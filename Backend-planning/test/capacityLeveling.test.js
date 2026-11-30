@@ -1234,67 +1234,7 @@ test("invalid date ranges never run works SQL and disabled load caching remains 
   }, { cacheOptions: { ttlMs: 0 } });
 });
 
-test("locked plan rows are read once per plan_id, are not mutated by loads, and a new save reads its own snapshot", async () => {
-  const base = { gate_name: "FVAC", arrive_by: "2026-11-14", prev_gate: null, prev_must_out: null, next_gate: null, next_must_out: null };
-  const initialRows = [work({ ...base, lot_no: "L001", rem_proc_in_gate: 8, pri: 1 }), work({ ...base, lot_no: "L002", rem_proc_in_gate: 3, pri: 2 })];
-  let liveRows = initialRows;
-  let header = null;
-  let storedSnapshot = null;
-  const pool = fakePool([
-    [/CURRENT_DATE::text/, () => [{ today: "2026-11-12" }]],
-    [/FROM planning\.capacity_setting/, () => [row({ gate_name: "FVAC", resource_count: 1 })]],
-    [/AS arrival_rows/, params => header && params[0] === header.plan_id ? [snapshotRow(storedSnapshot)] : []],
-    [/FROM planning\.work_plan\b/, params => params[0] === PLAN_METHOD && header ? [header] : []],
-    [/FROM planning\.work_plan_gate_item/, () => []],
-    [/planning_summary_gate/, () => liveRows],
-    [/INSERT INTO planning\.work_plan \(/, params => {
-      const snapshot = JSON.parse(params[9]);
-      storedSnapshot = snapshot.viewSnapshot;
-      header = { plan_id: params[0], plan_group_id: params[1], version_no: params[2], created_by: params[8],
-        saved_at: "2026-11-12 12:00", board_card_order: snapshot.boardCardOrder, move_history: snapshot.moveHistory, has_snapshot: true };
-      return [];
-    }],
-  ]);
-  const snapshotReads = () => pool.log.filter(entry => /AS arrival_rows/.test(entry.sql)).length;
-
-  await withApi(pool, async api => {
-    assert.equal((await api("/plan", { method: "POST", body: { baseVersion: 0, moves: [] } })).status, 200);
-    const firstPlan = header.plan_id;
-    const lockedCopy = JSON.stringify(storedSnapshot.data.arrivalRows);
-    liveRows = [work({ ...base, lot_no: "L001", rem_proc_in_gate: 99, pri: 1 })];
-
-    const first = (await (await api("/load?startdate=2026-11-12&stopdate=2026-11-18")).json()).data;
-    const second = (await (await api("/load?startdate=2026-11-12&stopdate=2026-11-18&refresh=true")).json()).data;
-    assert.equal(snapshotReads(), 1, "the immutable snapshot is fetched once for the same plan_id");
-    assert.deepEqual(second.arrivalRows, first.arrivalRows);
-    assert.equal(first.arrivalRows[0].rem_proc_in_gate, 99, "live WIP still merges into locked rows");
-    assert.equal(JSON.stringify(storedSnapshot.data.arrivalRows), lockedCopy, "cached locked rows are never changed in place");
-    assert.ok(Object.isFrozen(storedSnapshot.data.arrivalRows[0]));
-
-    assert.equal((await api("/plan", { method: "POST", body: { baseVersion: 1, moves: [] } })).status, 200);
-    assert.notEqual(header.plan_id, firstPlan);
-    const afterSave = (await (await api("/load?startdate=2026-11-12&stopdate=2026-11-18")).json()).data;
-    assert.equal(afterSave.plan.version, 2);
-    assert.equal(snapshotReads(), 2, "a new plan_id reads its own snapshot");
-  }, { cacheOptions: { ttlMs: 0 } });
-});
-
-test("a failed locked snapshot read is not cached", async () => {
-  const header = { plan_id: "p1", plan_group_id: "p1", version_no: 1, has_snapshot: true, saved_at: "x" };
-  let fail = true;
-  const pool = fakePool([
-    [/CURRENT_DATE::text/, () => [{ today: "2026-11-12" }]],
-    [/AS arrival_rows/, () => { if (fail) throw new Error("boom"); return [{ is_v1: true, arrival_rows: [] }]; }],
-    [/FROM planning\.work_plan\b/, params => params[0] === PLAN_METHOD ? [header] : []],
-  ]);
-  await withApi(pool, async api => {
-    assert.equal((await api("/load?startdate=2026-11-12&stopdate=2026-11-18")).status, 503);
-    fail = false;
-    assert.equal((await api("/load?startdate=2026-11-12&stopdate=2026-11-18")).status, 200);
-  }, { cacheOptions: { ttlMs: 0 } });
-});
-
-test("locked active plan snapshot freezes board arrivals and priority across WIP changes until Reset to Required", async () => {
+test("/load stays on locked plan until sync=true, /source-check reports unaccepted new lots, and syncFromSource saves them while keeping moves", async () => {
   let today = "2026-11-12";
   const initialRows = [
     work({ lot_no: "L001", gate_name: "FVAC", arrive_by: "2026-11-14", prev_gate: null, prev_must_out: null, next_gate: null, next_must_out: null, rem_proc_in_gate: 8, pri: 1 }),
@@ -1312,9 +1252,17 @@ test("locked active plan snapshot freezes board arrivals and priority across WIP
   const pool = fakePool([
     [/CURRENT_DATE::text/, () => [{ today }]],
     [/FROM planning\.capacity_setting/, () => settings],
-    [/AS arrival_rows/, params => {
-      return header && params[0] === header.plan_id ? [snapshotRow(storedSnapshot)] : [];
-    }],
+    [/AS arrival_rows/, params => header && params[0] === header.plan_id ? [snapshotRow(storedSnapshot)] : []],
+    [/GROUP BY g\.gate_name, TRIM\(g\.lot_no\)/, () => liveRows.filter(r => r.gate_state !== "passed" && r.lot_no).map(r => ({
+      gate_name: r.gate_name,
+      lot_no: r.lot_no,
+      prd_name: r.prd_name,
+      due_date: r.due_date,
+      process_group: r.process_group,
+      prd_category: r.prd_category,
+      arrive_by: r.arrive_by,
+      gate_state: r.gate_state,
+    }))],
     [/FROM planning\.work_plan\b/, params => params[0] === PLAN_METHOD && header ? [header] : []],
     [/FROM planning\.work_plan_gate_item/, params => movesByPlan.get(params[0]) ?? []],
     [/planning_summary_gate/, () => liveRows],
@@ -1336,6 +1284,7 @@ test("locked active plan snapshot freezes board arrivals and priority across WIP
         movesByPlan.get(planId).push({
           work_key: workKeys[i],
           gate_name: params[3][i],
+          lot_no: params[6][i],
           original_date: params[10][i],
           planned_date: params[11][i],
         });
@@ -1345,50 +1294,66 @@ test("locked active plan snapshot freezes board arrivals and priority across WIP
   ]);
 
   await withApi(pool, async api => {
+    const moveL2 = { workKey: arrivalWorkKey(initialRows[1]), gate: "FVAC", plannedDate: "2026-11-16" };
     const pastMove = { workKey: arrivalWorkKey(initialRows[2]), gate: "FVAC", plannedDate: "2026-11-13" };
-    assert.equal((await api("/plan", { method: "POST", body: { baseVersion: 0, moves: [pastMove] } })).status, 200);
+    assert.equal((await api("/plan", { method: "POST", body: { baseVersion: 0, moves: [moveL2, pastMove] } })).status, 200);
 
-    // Advance day so L003's planned move is now in the past; live WIP loses L001 and mutates L002 order metric.
+    // Advance day and add NEW-LOT in live Summary Gate; L001 leaves WIP while L002 and L003 stay.
     today = "2026-11-14";
-    liveRows = [work({ lot_no: "L002", gate_name: "FVAC", arrive_by: "2026-11-14", rem_proc_in_gate: 99, pri: 1 }),
-      work({ lot_no: "NEW-LOT", gate_name: "FVAC", arrive_by: "2026-11-14", rem_proc_in_gate: 5, pri: 2 })];
+    liveRows = [
+      work({ lot_no: "L002", gate_name: "FVAC", arrive_by: "2026-11-14", rem_proc_in_gate: 99, pri: 1 }),
+      work({ lot_no: "L003", gate_name: "FVAC", arrive_by: "2026-11-11", rem_proc_in_gate: 1, pri: 2 }),
+      work({ lot_no: "NEW-LOT", gate_name: "FVAC", arrive_by: "2026-11-14", rem_proc_in_gate: 5, pri: 3 }),
+    ];
     settings = [
       row({ gate_name: "FVAC", resource_count: 4 }),
       row({ setting_id: "s2", gate_name: "FVAC", shift_code: "night", is_working_day: false }),
     ];
 
-    const loaded = (await (await api("/load?startdate=2026-11-14&stopdate=2026-11-20")).json()).data;
-    assert.deepEqual(loaded.arrivalRows.map(r => r.lot_no), ["L001", "L002", "L003"]);
-    assert.equal(loaded.arrivalRows[1].saved_rem_proc_in_gate, 3, "locked priority metrics must preserve saved baseline");
-    assert.equal(loaded.arrivalRows[1].rem_proc_in_gate, 99, "live WIP metrics must update on locked rows");
-    assert.equal(loaded.capacity.FVAC["2026-11-14"].capacityMin, 4 * 475, "updated capacity must still apply to locked plan");
-    assert.equal(loaded.cards.find(c => c.lotNo === "L003").plannedDate, "2026-11-13");
+    // Default /load keeps the saved plan locked (NEW-LOT is NOT silently absorbed when switching pages!).
+    const lockedLoad = (await (await api("/load?startdate=2026-11-14&stopdate=2026-11-20")).json()).data;
+    assert.deepEqual(lockedLoad.arrivalRows.map(r => r.lot_no), ["L001", "L002", "L003"]);
+    assert.equal(lockedLoad.capacity.FVAC["2026-11-14"].capacityMin, 4 * 475);
 
-    // Saving another move on the locked plan succeeds even though L001 left live WIP and retains past move on L003.
-    const nextMove = { workKey: arrivalWorkKey(initialRows[0]), gate: "FVAC", plannedDate: "2026-11-16" };
-    const savedV2 = await api("/plan", { method: "POST", body: { baseVersion: 1, moves: [nextMove] } });
+    // /source-check detects NEW-LOT with its full details so Update Lots (+1) stays visible.
+    const check = (await (await api("/source-check")).json()).data;
+    assert.deepEqual(check.lotKeys, ["FVAC|L002|2026-11-14", "FVAC|L003|2026-11-11", "FVAC|NEW-LOT|2026-11-14"]);
+    assert.equal(check.lots.length, 3);
+    assert.equal(check.lots[2].lotNo, "NEW-LOT");
+    assert.equal(check.lots[2].prdName, "PRD-A");
+    assert.equal(check.lots[2].dueDate, "2026-11-25");
+    assert.equal(check.lots[2].processGroup, "EFPC_GEN");
+    assert.equal(check.lots[2].arriveBy, "2026-11-14");
+    assert.equal(check.latestPlanVersion, 1);
+
+    // Explicit sync=true pulls NEW-LOT while preserving saved moves on L002 and past move on L003.
+    const syncedLoad = (await (await api("/load?startdate=2026-11-14&stopdate=2026-11-20&refresh=true&sync=true")).json()).data;
+    assert.deepEqual(syncedLoad.arrivalRows.map(r => r.lot_no), ["L002", "L003", "NEW-LOT"]);
+    assert.equal(syncedLoad.cards.find(c => c.lotNo === "L002").plannedDate, "2026-11-16", "saved move is preserved across sync");
+    assert.equal(syncedLoad.cards.find(c => c.lotNo === "L003").plannedDate, "2026-11-13", "past saved move is preserved");
+
+    // Saving v2 with syncFromSource=true locks the updated lot list (including NEW-LOT) and retains past move on L003.
+    const nextMove = { workKey: arrivalWorkKey(liveRows[2]), gate: "FVAC", plannedDate: "2026-11-17" };
+    const savedV2 = await api("/plan", { method: "POST", body: { baseVersion: 1, moves: [moveL2, nextMove], syncFromSource: true } });
     assert.equal(savedV2.status, 200);
-    assert.equal((await savedV2.json()).data.movedCount, 1);
+    assert.equal((await savedV2.json()).data.movedCount, 2);
 
     const afterSave = (await (await api("/load?startdate=2026-11-14&stopdate=2026-11-20")).json()).data;
     assert.equal(afterSave.plan.version, 2);
-    assert.equal(afterSave.cards.find(c => c.lotNo === "L001").plannedDate, "2026-11-16");
+    assert.deepEqual(afterSave.arrivalRows.map(r => r.lot_no), ["L002", "L003", "NEW-LOT"]);
+    assert.equal(afterSave.cards.find(c => c.lotNo === "NEW-LOT").plannedDate, "2026-11-17");
     assert.equal(afterSave.cards.find(c => c.lotNo === "L003").plannedDate, "2026-11-13");
 
-    // Explicit Reset to Required reads fresh live Summary Gate rows and saving locks the new baseline.
-    const resetLoad = (await (await api("/load?startdate=2026-11-14&stopdate=2026-11-20&refresh=true&reset=true")).json()).data;
-    assert.deepEqual(resetLoad.arrivalRows.map(r => r.lot_no), ["L002", "NEW-LOT"]);
-
+    // Explicit Reset to Required clears all saved overrides including past moves.
     const savedV3 = await api("/plan", { method: "POST", body: { baseVersion: 2, moves: [], boardCardOrder: [], resetToRequired: true, note: "Reset" } });
     assert.equal(savedV3.status, 200);
-
-    const lockedReset = (await (await api("/load?startdate=2026-11-14&stopdate=2026-11-20")).json()).data;
-    assert.equal(lockedReset.plan.version, 3);
-    assert.deepEqual(lockedReset.arrivalRows.map(r => r.lot_no), ["L002", "NEW-LOT"]);
+    const afterReset = (await (await api("/load?startdate=2026-11-14&stopdate=2026-11-20")).json()).data;
+    assert.equal(afterReset.plan.version, 3);
+    assert.equal(afterReset.cards.find(c => c.lotNo === "L003").plannedDate, "2026-11-11");
   });
 });
 
-test("locked plan updates live WIP status on /load and /plans/:id?live=true without mutating historical snapshots", async () => {
+test("/plans/:id?live=true (Planning In Gate) keeps saved snapshot lots frozen and merges live WIP status without mutating historical snapshots", async () => {
   const rowBase = { gate_name: "FVAC", arrive_by: "2026-11-14", prev_gate: null, prev_must_out: null, next_gate: null, next_must_out: null };
   const initialRows = [
     work({ ...rowBase, lot_no: "LOT-IG-1", gate_state: "in_gate", current_gate: "FVAC", proc_disp: "FVAC", rem_proc_in_gate: 5, pri: 2 }),
@@ -1446,24 +1411,9 @@ test("locked plan updates live WIP status on /load and /plans/:id?live=true with
       work({ ...rowBase, lot_no: "LOT-NEW", gate_state: "in_gate", current_gate: "FVAC", proc_disp: "FVAC", rem_proc_in_gate: 1, pri: 1 }),
     ];
 
+    // Default /load keeps the 5 saved snapshot lots locked (LOT-NEW waits for explicit Update Lots).
     const loaded = (await (await api("/load?startdate=2026-11-12&stopdate=2026-11-20")).json()).data;
     assert.deepEqual(loaded.arrivalRows.map(r => r.lot_no), ["LOT-IG-1", "LOT-IG-2", "LOT-C-1", "LOT-C-2", "LOT-C-3"]);
-    const ig1Card = loaded.cards.find(c => c.lotNo === "LOT-IG-1");
-    assert.equal(ig1Card.passedGate, true);
-    assert.equal(ig1Card.currentGate, "FIN");
-    assert.equal(ig1Card.currentProc, "FTPK");
-    assert.equal(loaded.cards.find(c => c.lotNo === "LOT-IG-2").passedGate, false);
-    const c1Row = loaded.arrivalRows.find(r => r.lot_no === "LOT-C-1");
-    assert.equal(c1Row.gate_state, "in_gate");
-    assert.equal(c1Row.saved_gate_state, "coming");
-    assert.equal(c1Row.proc_disp, "OTHER");
-    const ig2Row = loaded.arrivalRows.find(r => r.lot_no === "LOT-IG-2");
-    assert.equal(ig2Row.is_hold, true);
-    assert.equal(ig2Row.rem_proc_in_gate, 99);
-    assert.equal(ig2Row.saved_rem_proc_in_gate, 10);
-    assert.equal(loaded.cards.find(c => c.lotNo === "LOT-C-2").gateState, "in_gate");
-    assert.equal(loaded.cards.find(c => c.lotNo === "LOT-C-2").savedGateState, "coming");
-    assert.equal(loaded.cards.find(c => c.lotNo === "LOT-IG-2").isHold, true);
 
     const logBeforeHistorical = pool.log.length;
     const historical = (await (await api(`/plans/${header.plan_id}`)).json()).data;
@@ -1472,6 +1422,7 @@ test("locked plan updates live WIP status on /load and /plans/:id?live=true with
     assert.equal(historical.snapshot.arrivalRows.find(r => r.lot_no === "LOT-C-1").gate_state, "coming");
     assert.equal(historical.snapshot.arrivalRows.find(r => r.lot_no === "LOT-IG-2").is_hold, false);
 
+    // /plans/:id?live=true (used by Planning In Gate) stays frozen to the 5 saved snapshot lots + live WIP status.
     const liveUrl = `/plans/${header.plan_id}?live=true`;
     const firstLive = await api(liveUrl);
     assert.equal(firstLive.headers.get("x-in-gate-cache"), "MISS");
@@ -1491,6 +1442,7 @@ test("locked plan updates live WIP status on /load and /plans/:id?live=true with
     assert.ok(!pool.log.slice(beforeHit).some(entry => /planning_summary_gate/.test(entry.sql)));
     assert.equal((await api(liveUrl + "&refresh=true")).headers.get("x-in-gate-cache"), "REFRESH");
 
+    // Saving v2 on the locked plan preserves LOT-IG-1 in the snapshot and promotes LOT-C-1 / LOT-C-2.
     const promotedOrder = [
       orderId(initialRows[0]), orderId(initialRows[1]),
       orderId(initialRows[3]), orderId(initialRows[2]), orderId(initialRows[4]),

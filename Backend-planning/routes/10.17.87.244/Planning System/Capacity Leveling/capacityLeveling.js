@@ -352,7 +352,7 @@ const workKey = (row) => {
 };
 
 // Match Summary Gate's reporting identity, with the source arrival date as the move scope.
-// A changed source date becomes an orphan rather than reusing a release-date move.
+// A physical lot split across multiple SO arrival dates keeps one card per (gate, lot, arrive_by).
 const arrivalWorkKey = (row, index = 0) => {
   const lot = row.lot_no?.trim() || "";
   const need = row.gate_state === "need_wip" || lot.toUpperCase() === "NEED WIP";

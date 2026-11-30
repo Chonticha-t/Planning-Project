@@ -24,9 +24,47 @@ export const toApiFailure = (error: unknown): ApiFailure => {
   return { code: "UNKNOWN", message: "Something went wrong. Please try again." };
 };
 
-export const fetchLevelingData = async (startdate: string, stopdate: string, signal?: AbortSignal, refresh = false, reset = false) => {
+export interface SourceCheckLot {
+  key: string;
+  gate: string;
+  lotNo: string;
+  prdName: string;
+  dueDate: string;
+  processGroup: string | null;
+  prdCategory: string | null;
+  arriveBy: string;
+  gateState: string | null;
+}
+
+export interface SourceCheckData {
+  lotKeys: string[];
+  lots?: SourceCheckLot[];
+  totalLots: number;
+  latestPlanVersion: number;
+  latestPlanSavedAt: string | null;
+}
+
+export const fetchSourceCheck = async (signal?: AbortSignal) => {
+  const { data } = await axios.get<{ data: SourceCheckData }>(`${BASE}/source-check`, { signal });
+  return data.data;
+};
+
+export type LoadSourceMode = "locked" | "sync" | "reset";
+
+export const fetchLevelingData = async (
+  startdate: string,
+  stopdate: string,
+  signal?: AbortSignal,
+  refresh = false,
+  sourceMode: LoadSourceMode = "locked"
+) => {
   const { data } = await axios.get<{ data: LevelingData }>(`${BASE}/load`, {
-    params: { startdate, stopdate, refresh, ...(reset ? { reset: true } : {}) },
+    params: {
+      startdate,
+      stopdate,
+      refresh,
+      ...(sourceMode === "reset" ? { reset: true } : sourceMode === "sync" ? { sync: true } : {}),
+    },
     signal,
   });
   const next = data?.data;
@@ -73,7 +111,8 @@ export const savePlan = async (
   moves: PlanMove[],
   note: string,
   boardCardOrder: BoardCardOrderGroup[],
-  resetToRequired = false
+  resetToRequired = false,
+  syncFromSource = false
 ) => {
   const { data } = await axios.post<{ data: { plan: PlanInfo; movedCount: number; orderedGroupCount: number } }>(`${BASE}/plan`, {
     calculationMethod: "gate_arrival_max_target_v1",
@@ -82,6 +121,7 @@ export const savePlan = async (
     note,
     boardCardOrder,
     ...(resetToRequired ? { resetToRequired: true } : {}),
+    ...(syncFromSource ? { syncFromSource: true } : {}),
   });
   return data.data;
 };

@@ -97,6 +97,26 @@ const readRouteRows = async (db, prdNames) => {
 
 const withRouteLeads = async (db, rows) => attachRouteLeads(rows, await readRouteRows(db, rows.map((row) => row.prd_name)));
 
+const SOURCE_CHECK_SQL = `
+  SELECT g.gate_name,
+         TRIM(g.lot_no) AS lot_no,
+         to_char(g.arrive_by, 'YYYY-MM-DD') AS arrive_by,
+         MIN(g.prd_name) AS prd_name,
+         to_char(MIN(g.due_date), 'YYYY-MM-DD') AS due_date,
+         MIN(g.process_group) AS process_group,
+         MIN(g.prd_category) AS prd_category,
+         MIN(g.gate_state) AS gate_state
+  FROM (${ROUTED_SUMMARY_GATE_SQL}) g
+  WHERE g.gate_name = ANY($1)
+    AND g.gate_state <> 'passed'
+    AND g.gate_state <> 'need_wip'
+    AND g.arrive_by IS NOT NULL
+    AND g.lot_no IS NOT NULL
+    AND TRIM(g.lot_no) <> ''
+    AND UPPER(TRIM(g.lot_no)) <> 'NEED WIP'
+  GROUP BY g.gate_name, TRIM(g.lot_no), g.arrive_by
+  ORDER BY g.arrive_by ASC, g.gate_name ASC, TRIM(g.lot_no) ASC`;
+
 // Find the head by version first so only that one row's large baseline_snapshot is detoasted.
 // Projecting snapshot fields before ORDER BY ... LIMIT would detoast every saved version.
 const LATEST_PLAN_SQL = `
@@ -725,7 +745,43 @@ const createCapacityLevelingRouter = ({ pool, verifyPlanner, loadCalendar, cache
     }
   });
 
-  // Capacity per gate and day plus one card per work item and gate, with the latest saved plan applied.
+  // Lightweight live lot check so the editor can notify when new lots arrive in Summary Gate while leveling.
+  router.get("/source-check", async (_req, res) => {
+    res.set("Cache-Control", "no-store");
+    try {
+      const [lotsRes, planRes] = await Promise.all([
+        pool.query(SOURCE_CHECK_SQL, [LEVELING_GATES]),
+        pool.query(LATEST_PLAN_SQL, [PLAN_METHOD]),
+      ]);
+      const lots = lotsRes.rows.map((row) => ({
+        key: `${row.gate_name}|${row.lot_no}|${row.arrive_by ?? ""}`,
+        gate: row.gate_name,
+        lotNo: row.lot_no,
+        prdName: row.prd_name ?? "",
+        dueDate: row.due_date ?? "",
+        processGroup: row.process_group ?? null,
+        prdCategory: row.prd_category ?? null,
+        arriveBy: row.arrive_by ?? "",
+        gateState: row.gate_state ?? null,
+      }));
+      const lotKeys = lots.map((item) => item.key);
+      const latest = planRes.rows[0];
+      return res.json({
+        status: "OK",
+        data: {
+          lotKeys,
+          lots,
+          totalLots: lotKeys.length,
+          latestPlanVersion: latest?.version_no ?? 0,
+          latestPlanSavedAt: latest?.saved_at ?? null,
+        },
+      });
+    } catch (error) {
+      return fail(res, error, "Unable to check Summary Gate for new lots.");
+    }
+  });
+
+  // Capacity per gate and day plus live work items from Summary Gate, with the latest saved plan overrides applied.
   router.get("/load", async (req, res) => {
     res.set("Cache-Control", "no-store");
     const profile = createCapacityLoadProfiler(res, pool, { log: logLoadPerformance });
@@ -750,10 +806,12 @@ const createCapacityLevelingRouter = ({ pool, verifyPlanner, loadCalendar, cache
       const latest = plan.rows[0];
       const force = req.query.refresh === "true";
       const reset = req.query.reset === "true";
-      const key = JSON.stringify([today, start, end, capacityRevision({ config, configByGroup }), latest?.plan_id ?? null, latest?.version_no ?? 0, ...(reset ? ["reset"] : [])]);
+      const sync = req.query.sync === "true";
+      const useLiveSource = reset || sync;
+      const key = JSON.stringify([today, start, end, capacityRevision({ config, configByGroup }), latest?.plan_id ?? null, latest?.version_no ?? 0, ...(reset ? ["reset"] : sync ? ["sync"] : [])]);
       const reading = performance.now();
       const cached = await loadCache.read(key, async () => {
-        const lockedRows = reset ? null : await readLockedSourceRows(db, latest);
+        const lockedRows = useLiveSource ? null : await readLockedSourceRows(db, latest);
         const [works, moves, legacy] = await Promise.all([
           db.query(WORKS_SQL, [LEVELING_GATES]),
           latest ? db.query(MOVES_SQL, [latest.plan_id]).then(result => result.rows) : [],
@@ -784,10 +842,12 @@ const createCapacityLevelingRouter = ({ pool, verifyPlanner, loadCalendar, cache
       const { baseVersion, note, moves, boardCardOrder } = parsePlanPayload(req.body, today);
       const resetToRequired = req.body?.resetToRequired === true ||
         (note === "Reset to Required" && moves.length === 0 && Array.isArray(boardCardOrder) && boardCardOrder.length === 0);
+      const syncFromSource = req.body?.syncFromSource === true;
+      const useLiveSource = resetToRequired || syncFromSource;
       const outcome = await inTransaction(async (client) => {
         const latest = (await client.query(LATEST_PLAN_SQL, [PLAN_METHOD])).rows[0];
         if ((latest?.version_no ?? 0) !== baseVersion) return { conflict: "PLAN_VERSION_CONFLICT" };
-        const lockedRows = resetToRequired ? null : await readLockedSourceRows(client, latest);
+        const lockedRows = useLiveSource ? null : await readLockedSourceRows(client, latest);
         const liveRows = (await client.query(WORKS_SQL, [LEVELING_GATES])).rows;
         const sourceRows = await withRouteLeads(client, lockedRows ? mergeLiveStatusIntoLockedRows(lockedRows, liveRows) : liveRows);
         const { config, configByGroup } = await readConfigBundle(client);
@@ -797,7 +857,7 @@ const createCapacityLevelingRouter = ({ pool, verifyPlanner, loadCalendar, cache
         if (missing.length) return { conflict: "WORK_NOT_FOUND", missing: missing.length };
         const previousMoves = latest ? (await client.query(MOVES_SQL, [latest.plan_id])).rows : [];
         const submittedKeys = new Set(moves.map((move) => `${move.workKey}|${move.gate}`));
-        const retainedPastMoves = !resetToRequired && lockedRows
+        const retainedPastMoves = !resetToRequired
           ? previousMoves
             .filter((move) => move.planned_date < today && source.has(`${move.work_key}|${move.gate_name}`) && !submittedKeys.has(`${move.work_key}|${move.gate_name}`))
             .map((move) => ({ workKey: move.work_key, gate: move.gate_name, plannedDate: move.planned_date }))

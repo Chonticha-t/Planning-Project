@@ -242,6 +242,15 @@ export const plannedArrivalDate = (
   return date && /^\d{4}-\d{2}-\d{2}$/.test(date) && dayjs(date).isValid() && dayjs(date).format("YYYY-MM-DD") === date ? date : null;
 };
 
+/** Format a saved plan timestamp as "30 Nov · 08:30" (with clean fallback when timestamp is absent). */
+export const formatPlanLabel = (savedAt?: string | null, fallbackVersion?: number): string => {
+  if (savedAt) {
+    const parsed = dayjs(savedAt);
+    if (parsed.isValid()) return parsed.format("DD MMM · HH:mm");
+  }
+  return fallbackVersion ? `Plan #${fallbackVersion}` : "Not saved";
+};
+
 export const lotKind = (lot: LotItem) => lot.kind ?? (lot.gateState === "need_wip" || lot.label.trim().toUpperCase() === "NEED WIP" ? "need" : "lot");
 export const boardCounts = (lots: LotItem[]) => ({
   lots: lots.filter((lot) => lotKind(lot) === "lot").length,

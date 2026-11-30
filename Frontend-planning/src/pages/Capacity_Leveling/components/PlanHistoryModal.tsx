@@ -4,6 +4,7 @@ import { ArrowLeft, Eye, History, RefreshCw, Trash2, X } from "lucide-react";
 import toast from "react-hot-toast";
 import { useAuth } from "@/context/AuthContext";
 import { deletePlanVersion, fetchPlanHistory, fetchPlanHistoryDetail, toApiFailure } from "../hooks/api";
+import { formatPlanLabel } from "../utils/levelingCalculations";
 import type { LevelingData, PlanHistoryDetail, PlanHistoryInfo } from "../types";
 
 const cardLabel = (id: string) => {
@@ -133,7 +134,7 @@ export const PlanHistoryModal: React.FC<Props> = ({ onClose, onPreview }) => {
       await deletePlanVersion(target.planId);
       setConfirm(null);
       setPlans((previous) => previous.filter((plan) => plan.planId !== target.planId));
-      toast.success(`Plan v${target.version} removed from history`);
+      toast.success(`Plan (${formatPlanLabel(target.savedAt, target.version)}) removed from history`);
       await loadHistory();
     } catch (failure) {
       const failed = toApiFailure(failure);
@@ -174,7 +175,7 @@ export const PlanHistoryModal: React.FC<Props> = ({ onClose, onPreview }) => {
         className="flex max-h-[90vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-base-300 bg-base-100 text-base-content shadow-2xl">
         <div className="flex items-center justify-between gap-3 border-b border-base-300 bg-base-200/40 px-5 py-4">
           <div>
-            <h2 id="plan-history-title" className="text-base font-bold">Plan History{selected ? ` · v${selected.version}` : ""}</h2>
+            <h2 id="plan-history-title" className="text-base font-bold">Plan History{selected ? ` · ${formatPlanLabel(selected.savedAt, selected.version)}` : ""}</h2>
             <p className="text-xs text-base-content/60">Capacity Leveling · All process groups</p>
           </div>
           <button ref={closeRef} type="button" onClick={close} disabled={deleting} className={`${button} btn-ghost btn-square`} aria-label="Close plan history"><X size={18} /></button>
@@ -183,27 +184,27 @@ export const PlanHistoryModal: React.FC<Props> = ({ onClose, onPreview }) => {
         <div className="min-h-0 flex-1 overflow-auto p-5">
           {confirm ? (
             <div role="alert" className="mx-auto max-w-lg space-y-4 rounded-xl border border-rose-200 bg-rose-50 p-5 text-rose-950">
-              <h3 className="font-bold">Delete Plan v{confirm.version}?</h3>
-              <p className="text-sm">This version will be removed from history. The active plan will stay unchanged.</p>
+              <h3 className="font-bold">Delete Plan · {formatPlanLabel(confirm.savedAt, confirm.version)}?</h3>
+              <p className="text-sm">This saved plan will be removed from history. The active plan will stay unchanged.</p>
               <p className="text-xs">Saved by {confirm.savedBy} · {confirm.savedAt}</p>
               {confirm.note && <p className="break-words text-sm">{confirm.note}</p>}
               <div className="flex justify-end gap-2">
                 <button ref={cancelRef} type="button" disabled={deleting} onClick={() => setConfirm(null)} className={`${button} bg-base-100`}>Cancel</button>
                 <button type="button" disabled={deleting} onClick={() => void handleDelete()} className={`${button} btn-error`}>
-                  {deleting ? <span className="loading loading-spinner loading-xs" /> : <Trash2 size={14} />} Delete v{confirm.version}
+                  {deleting ? <span className="loading loading-spinner loading-xs" /> : <Trash2 size={14} />} Delete
                 </button>
               </div>
             </div>
           ) : selected ? (
             <div className="space-y-4">
-              <button type="button" onClick={() => setSelected(null)} className={`${button} btn-ghost`}><ArrowLeft size={15} /> Back to versions</button>
+              <button type="button" onClick={() => setSelected(null)} className={`${button} btn-ghost`}><ArrowLeft size={15} /> Back to plans</button>
               {detailLoading && <p role="status" className="py-8 text-center text-sm">Loading plan details…</p>}
               {detailError && <div role="alert" className="rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-900">
                 {detailError}<button type="button" className={`${button} btn-ghost ml-2`} onClick={() => setDetailAttempt((value) => value + 1)}>Retry</button>
               </div>}
               {detail && <>
                 <div className="space-y-2 rounded-xl border border-base-300 bg-base-200/40 p-4 text-sm">
-                  <div className="flex flex-wrap items-center gap-2"><strong>Plan v{detail.plan.version}</strong>{detail.plan.isActive && <span className="badge badge-primary badge-sm">Active</span>}</div>
+                  <div className="flex flex-wrap items-center gap-2"><strong>Plan · {formatPlanLabel(detail.plan.savedAt, detail.plan.version)}</strong>{detail.plan.isActive && <span className="badge badge-primary badge-sm">Active</span>}</div>
                   <p>Saved by {detail.plan.savedBy} · {detail.plan.savedAt}</p>
                   <p className="whitespace-pre-wrap break-words">{detail.plan.note || "No note"}</p>
                 </div>
@@ -243,17 +244,17 @@ export const PlanHistoryModal: React.FC<Props> = ({ onClose, onPreview }) => {
               {error && <div role="alert" className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-sm text-rose-900">{error}</div>}
               <div className="overflow-x-auto rounded-xl border border-base-300">
                 <table className="table table-sm">
-                  <thead><tr><th>Version</th><th>Saved at</th><th>Saved by</th><th>Note</th><th>Actions</th></tr></thead>
+                  <thead><tr><th>Plan</th><th>Saved by</th><th>Note</th><th>Actions</th></tr></thead>
                   <tbody>{plans.map((plan) => <tr key={plan.planId}>
-                    <td className="whitespace-nowrap"><strong>v{plan.version}</strong>{plan.isActive && <span className="badge badge-primary badge-sm ml-2">Active</span>}</td>
-                    <td className="whitespace-nowrap">{plan.savedAt}</td><td>{plan.savedBy}</td><td className="max-w-64 whitespace-pre-wrap break-words">{plan.note || "—"}</td>
+                    <td className="whitespace-nowrap"><strong>{formatPlanLabel(plan.savedAt, plan.version)}</strong>{plan.isActive && <span className="badge badge-primary badge-sm ml-2">Active</span>}</td>
+                    <td>{plan.savedBy}</td><td className="max-w-64 whitespace-pre-wrap break-words">{plan.note || "—"}</td>
                     <td><div className="flex gap-1">
                       {plan.hasSnapshot && <button type="button" disabled={openingPlan !== null} onClick={() => void openSavedPlan(plan)} className={`${button} btn-ghost text-primary`}>
                         {openingPlan === plan.planId ? <span className="loading loading-spinner loading-xs" /> : <Eye size={14} />} View Plan
                       </button>}
-                      {!plan.isActive && <button type="button" onClick={() => setConfirm(plan)} className={`${button} btn-ghost text-error`} aria-label={`Delete Plan v${plan.version}`}><Trash2 size={14} /> Delete</button>}
+                      {!plan.isActive && <button type="button" onClick={() => setConfirm(plan)} className={`${button} btn-ghost text-error`} aria-label={`Delete Plan ${formatPlanLabel(plan.savedAt, plan.version)}`}><Trash2 size={14} /> Delete</button>}
                     </div></td>
-                  </tr>)}{!loading && !error && plans.length === 0 && <tr><td colSpan={5} className="py-10 text-center text-base-content/60">No saved plans yet.</td></tr>}</tbody>
+                  </tr>)}{!loading && !error && plans.length === 0 && <tr><td colSpan={4} className="py-10 text-center text-base-content/60">No saved plans yet.</td></tr>}</tbody>
                 </table>
               </div>
               {loading && <p role="status" className="py-4 text-center text-sm">Loading history…</p>}

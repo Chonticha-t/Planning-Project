@@ -1,16 +1,19 @@
 import React, { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
-import { AlertTriangle, CheckCircle2, X } from "lucide-react";
-import type { LevelingKpiData } from "../types";
+import dayjs from "dayjs";
+import { AlertTriangle, CheckCircle2, Info, X } from "lucide-react";
+import type { LevelingKpiData, ProcessCategory } from "../types";
 
 interface SavePlanModalProps {
   isOpen: boolean;
   onClose: () => void;
   onConfirmSave: (reason: string) => void;
-  nextVersion: number;
   isSaving: boolean;
   kpis: LevelingKpiData;
   resetToRequired?: boolean;
+  syncedFromSource?: boolean;
+  activeCategory?: ProcessCategory;
+  pendingNewLots?: number;
 }
 
 const QUICK_REASONS = [
@@ -19,14 +22,23 @@ const QUICK_REASONS = [
   "Material readiness aligned",
 ];
 
+const CATEGORY_LABELS: Record<ProcessCategory, string> = {
+  ALL: "ALL",
+  EFPC_GEN: "FPC-GEN",
+  EFPC_AUTO: "FPC-AUTO",
+  SMT: "SMT",
+};
+
 export const SavePlanModal: React.FC<SavePlanModalProps> = ({
   isOpen,
   onClose,
   onConfirmSave,
-  nextVersion,
   isSaving,
   kpis,
   resetToRequired = false,
+  syncedFromSource = false,
+  activeCategory = "ALL",
+  pendingNewLots = 0,
 }) => {
   const [reason, setReason] = useState("");
   const [errorMsg, setErrorMsg] = useState("");
@@ -67,10 +79,11 @@ export const SavePlanModal: React.FC<SavePlanModalProps> = ({
         <div className="px-6 py-4 border-b border-base-300 flex items-center justify-between bg-base-200/40">
           <div>
             <h3 className="text-base font-bold text-base-content leading-tight">
-              Save Plan v{nextVersion}
+              Save Plan · {dayjs().format("DD MMM · HH:mm")}
             </h3>
             <p className="text-xs text-base-content/60 mt-0.5">
-              Saves arrival dates and card order as a new version; earlier versions are kept
+              Scope: All Process Groups (FPC-GEN + FPC-AUTO + SMT)
+              {activeCategory !== "ALL" ? ` · totals include all groups, not only ${CATEGORY_LABELS[activeCategory]}` : ""}
             </p>
           </div>
           <button
@@ -85,9 +98,21 @@ export const SavePlanModal: React.FC<SavePlanModalProps> = ({
         {/* 2. Body */}
         <div className="p-6 flex flex-col gap-4 tabular-nums">
           {resetToRequired && <p className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-950">
-            Saving the reset draft for all process groups and gates. Earlier versions are kept.
+            Saving the reset draft for all process groups and gates. Earlier saved plans are kept in history.
             Zero moved cards means the saved date overrides will be cleared. Any changes made after resetting are included.
           </p>}
+          {syncedFromSource && !resetToRequired && <p className="rounded-xl border border-sky-200 bg-sky-50 p-3 text-xs text-sky-950">
+            Saving the updated lot list from Summary Gate for all process groups and gates. Existing moved dates are preserved.
+          </p>}
+          {pendingNewLots > 0 && (
+            <div className="rounded-xl border border-sky-200 bg-sky-50 p-3 text-xs text-sky-900 flex items-start gap-2">
+              <Info size={15} className="text-sky-600 shrink-0 mt-0.5" />
+              <span>
+                <strong>+{pendingNewLots} new lot(s)</strong> are waiting in Summary Gate.
+                Saving now keeps the current plan&apos;s lot list (without pulling them yet). Cancel and click <strong>Update Lots</strong> first to include them.
+              </span>
+            </div>
+          )}
           {/* Summary 3-Card Row */}
           <div className="grid grid-cols-3 gap-2.5">
             <div className="p-3 rounded-xl bg-base-200/50 border border-base-300 text-center">

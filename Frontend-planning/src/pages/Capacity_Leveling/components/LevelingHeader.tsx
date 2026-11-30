@@ -12,8 +12,10 @@ import {
   Undo2,
   ChevronRight,
   MoreHorizontal,
+  PackagePlus,
 } from "lucide-react";
 import type { ProcessCategory } from "../types";
+import { formatPlanLabel } from "../utils/levelingCalculations";
 
 const PROCESS_GROUP_OPTIONS: { value: ProcessCategory; label: string }[] = [
   { value: "ALL", label: "ALL" },
@@ -38,6 +40,9 @@ interface LevelingHeaderProps {
   onDiscardDraft?: () => void;
   onResetRequired: () => void;
   canReset: boolean;
+  /** Number of new lots detected in Summary Gate while editing */
+  pendingNewLots?: number;
+  onUpdateLots?: () => void;
   /** 0 = no plan has been saved yet */
   planVersion: number;
   planSavedAt: string | null;
@@ -61,6 +66,8 @@ export const LevelingHeader: React.FC<LevelingHeaderProps> = ({
   onDiscardDraft,
   onResetRequired,
   canReset,
+  pendingNewLots = 0,
+  onUpdateLots,
   planVersion,
   planSavedAt,
   isDraftModified,
@@ -158,8 +165,8 @@ export const LevelingHeader: React.FC<LevelingHeaderProps> = ({
             aria-label="Open plan history"
             title={
               planSavedAt
-                ? `Plan v${planVersion} saved ${planSavedAt} · Click to view version history`
-                : "Click to view plan version history"
+                ? `Last saved ${formatPlanLabel(planSavedAt, planVersion)} · Click to view plan history`
+                : "Click to view plan history"
             }
             className={`group inline-flex h-7 items-center gap-1.5 px-2.5 rounded-lg text-xs font-semibold border transition-all cursor-pointer shadow-2xs focus-visible:outline-2 focus-visible:outline-primary ${
               isDraftModified
@@ -181,7 +188,7 @@ export const LevelingHeader: React.FC<LevelingHeaderProps> = ({
                   ? `Draft (${draftChangesCount} unsaved)`
                   : "Draft · not saved"
                 : planVersion > 0
-                ? `Plan v${planVersion}`
+                ? `Plan · ${formatPlanLabel(planSavedAt, planVersion)}`
                 : "History"}
             </span>
             <ChevronRight
@@ -232,8 +239,21 @@ export const LevelingHeader: React.FC<LevelingHeaderProps> = ({
 
         <div className="h-5 w-[1px] bg-base-300 hidden sm:block mx-0.5" />
 
-        {/* Action Group: Discard Draft (if draft modified) + Save Plan (Primary) + More Options (···) */}
+        {/* Action Group: Update Lots (when new lots arrive) + Discard Draft + Save Plan + More Options */}
         <div className="inline-flex items-center gap-1.5">
+          {!readOnly && pendingNewLots > 0 && onUpdateLots && (
+            <button
+              type="button"
+              onClick={onUpdateLots}
+              disabled={isLoading}
+              title={`Pull ${pendingNewLots} new lot(s) from Summary Gate without losing your unsaved draft moves`}
+              className="btn btn-xs h-8 px-3 rounded-lg bg-sky-600 hover:bg-sky-700 border-0 text-xs font-bold text-white flex items-center gap-1.5 cursor-pointer shadow-xs transition-colors tabular-nums"
+            >
+              <PackagePlus size={14} className="text-white" />
+              <span>Update Lots (+{pendingNewLots})</span>
+            </button>
+          )}
+
           {/* Discard Draft button (paired directly with Save Plan) */}
           {isDraftModified && onDiscardDraft && !readOnly && (
             <button
@@ -295,20 +315,6 @@ export const LevelingHeader: React.FC<LevelingHeaderProps> = ({
 
               {moreMenuOpen && (
                 <div className="absolute right-0 top-full mt-1 w-48 rounded-xl border border-base-content/9 bg-base-100 py-1 shadow-lg z-50">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMoreMenuOpen(false);
-                      onOpenPlanHistory();
-                    }}
-                    className="w-full flex items-center gap-2.5 px-3 py-2 text-left text-xs font-medium text-base-content hover:bg-base-200/70 transition-colors cursor-pointer"
-                  >
-                    <History size={14} className="text-base-content/60" />
-                    <span>Plan History</span>
-                  </button>
-
-                  <div className="my-1 border-t border-base-200" />
-
                   <button
                     type="button"
                     disabled={!canReset}
