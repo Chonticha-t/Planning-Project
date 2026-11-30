@@ -34,6 +34,15 @@ export interface MoveHistoryEntry {
   note?: string;
 }
 
+/** The planner's current note for one lot, shared by all of its gate cards and not tied to a plan version. */
+export interface LotNoteEntry {
+  note: string;
+  /** Sent back on save so the server can reject an edit made over someone else's newer note. */
+  revision: number;
+  updatedBy: string;
+  updatedAt: string;
+}
+
 /**
  * How an actual lot's load was derived. routing = routing lead into the gate ÷ its processes;
  * first_gate / not_in_routing = no load counted. null = plan saved before routing lead times.

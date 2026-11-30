@@ -1953,3 +1953,97 @@ test("saved capacity covers cards outside the 28-day window and live active plan
     assert.equal(historical.snapshot.capacity.FADL["2026-11-02"].shifts.night.capacityMin, 950);
   });
 });
+
+const { parseLotNotePayload, NOTE_MAX_LENGTH } = require("../routes/10.17.87.244/Planning System/Capacity Leveling/capacityLevelingLotNotes");
+const noteRow = (overrides = {}) => ({
+  note: "hold for QA", revision: 1, updated_by_name: "planner", updated_at: new Date("2026-11-30T03:00:00Z"), ...overrides,
+});
+const lotNoteSql = (pool, verb) => pool.log.filter(entry => new RegExp(`^${verb} .*planning\.capacity_leveling_lot_note`).test(entry.sql));
+
+test("lot note payloads trim text and reject invalid lots, oversized notes and revisions", () => {
+  assert.deepEqual(parseLotNotePayload({ lotNo: " L001 ", note: "  hold for QA\n", baseRevision: 2 }),
+    { lotNo: "L001", note: "hold for QA", baseRevision: 2 });
+  assert.equal(parseLotNotePayload({ lotNo: "L001", note: "   ", baseRevision: 0 }).note, "");
+  for (const body of [
+    { lotNo: "", note: "x", baseRevision: 0 },
+    { lotNo: "   ", note: "x", baseRevision: 0 },
+    { lotNo: "L".repeat(101), note: "x", baseRevision: 0 },
+    { lotNo: "L001", note: 5, baseRevision: 0 },
+    { lotNo: "L001", note: "x".repeat(NOTE_MAX_LENGTH + 1), baseRevision: 0 },
+    { lotNo: "L001", note: "x", baseRevision: -1 },
+    { lotNo: "L001", note: "x", baseRevision: 1.5 },
+    { lotNo: "L001", note: "x" },
+  ]) assert.throws(() => parseLotNotePayload(body), ValidationError);
+});
+
+test("lot notes save immediately with the token's author and reject stale revisions", async () => {
+  const pool = fakePool([
+    [/INSERT INTO planning\.capacity_leveling_lot_note/, (params) => [noteRow({ note: params[1] })]],
+    [/UPDATE planning\.capacity_leveling_lot_note/, (params) => (params[4] === 1 ? [noteRow({ note: params[1], revision: 2 })] : [])],
+    [/DELETE FROM planning\.capacity_leveling_lot_note/, (params) => (params[1] === 3 ? [{ lot_no: params[0] }] : [])],
+    [/SELECT .* FROM planning\.capacity_leveling_lot_note/, [noteRow({ note: "newer", revision: 3 })]],
+  ]);
+  await withApi(pool, async api => {
+    const created = await api("/lot-note", { method: "PUT", body: { lotNo: " L001 ", note: " hold for QA ", baseRevision: 0, updatedBy: "forged" } });
+    assert.equal(created.status, 200);
+    assert.deepEqual((await created.json()).data,
+      { note: "hold for QA", revision: 1, updatedBy: "planner", updatedAt: "2026-11-30T03:00:00.000Z" });
+    assert.deepEqual(lotNoteSql(pool, "INSERT")[0].params, ["L001", "hold for QA", "planner", "planner"]);
+
+    const updated = await api("/lot-note", { method: "PUT", body: { lotNo: "L001", note: "moved to FIN", baseRevision: 1 } });
+    assert.equal(updated.status, 200);
+    assert.equal((await updated.json()).data.revision, 2);
+    assert.deepEqual(lotNoteSql(pool, "UPDATE")[0].params, ["L001", "moved to FIN", "planner", "planner", 1]);
+
+    const stale = await api("/lot-note", { method: "PUT", body: { lotNo: "L001", note: "stale edit", baseRevision: 2 } });
+    assert.equal(stale.status, 409);
+    const conflict = await stale.json();
+    assert.equal(conflict.code, "NOTE_CONFLICT");
+    assert.deepEqual({ note: conflict.data.note, revision: conflict.data.revision }, { note: "newer", revision: 3 });
+
+    const cleared = await api("/lot-note", { method: "PUT", body: { lotNo: "L001", note: "  ", baseRevision: 3 } });
+    assert.equal(cleared.status, 200);
+    assert.equal((await cleared.json()).data, null);
+    assert.deepEqual(lotNoteSql(pool, "DELETE")[0].params, ["L001", 3]);
+
+    const staleClear = await api("/lot-note", { method: "PUT", body: { lotNo: "L001", note: "", baseRevision: 1 } });
+    assert.equal(staleClear.status, 409);
+
+    const read = await api("/lot-note?lotNo=L001");
+    assert.equal(read.status, 200);
+    assert.equal(read.headers.get("cache-control"), "no-store");
+    assert.equal((await read.json()).data.note, "newer");
+    assert.equal((await api("/lot-note")).status, 400);
+    assert.equal((await api("/lot-note", { method: "PUT", body: { lotNo: "L001", note: "x" } })).status, 400);
+  });
+});
+
+test("clearing a lot note that is already gone succeeds and missing notes read as null", async () => {
+  const pool = fakePool([[/capacity_leveling_lot_note/, []]]);
+  await withApi(pool, async api => {
+    assert.equal((await (await api("/lot-note?lotNo=L404")).json()).data, null);
+    const cleared = await api("/lot-note", { method: "PUT", body: { lotNo: "L404", note: "", baseRevision: 2 } });
+    assert.equal(cleared.status, 200);
+    assert.equal((await cleared.json()).data, null);
+    const blank = await api("/lot-note", { method: "PUT", body: { lotNo: "L404", note: "", baseRevision: 0 } });
+    assert.equal(blank.status, 200);
+    assert.equal(lotNoteSql(pool, "DELETE").length, 1);
+  });
+});
+
+test("lot note writes need a planner and report a missing table as schema not ready", async () => {
+  const pool = fakePool([]);
+  await withApi(pool, async api => {
+    assert.equal((await api("/lot-note", { method: "PUT", body: { lotNo: "L001", note: "x", baseRevision: 0 } })).status, 401);
+  }, { admin: false });
+  assert.equal(lotNoteSql(pool, "INSERT").length, 0);
+
+  const missing = fakePool([[/capacity_leveling_lot_note/, Object.assign(new Error("relation does not exist"), { code: "42P01" })]]);
+  await withApi(missing, async api => {
+    const read = await api("/lot-note?lotNo=L001");
+    assert.equal(read.status, 503);
+    assert.equal((await read.json()).code, "SCHEMA_NOT_READY");
+    const write = await api("/lot-note", { method: "PUT", body: { lotNo: "L001", note: "x", baseRevision: 0 } });
+    assert.equal(write.status, 503);
+  });
+});

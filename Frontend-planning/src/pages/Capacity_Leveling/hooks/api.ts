@@ -162,6 +162,31 @@ export const fetchActivePlanDetail = async (signal?: AbortSignal, live = true, r
   return data.data;
 };
 
+export const fetchLotNote = async (lotNo: string, signal?: AbortSignal) => {
+  const { data } = await axios.get<{ data: LotNoteEntry | null }>(`${BASE}/lot-note`, { params: { lotNo }, signal });
+  return data.data;
+};
+
+export type SaveLotNoteResult =
+  | { status: "saved"; entry: LotNoteEntry | null }
+  | { status: "conflict"; latest: LotNoteEntry | null; message: string };
+
+/** Saves immediately (no Save Plan). An empty note clears it. A stale baseRevision returns the latest note instead. */
+export const saveLotNote = async (lotNo: string, note: string, baseRevision: number): Promise<SaveLotNoteResult> => {
+  try {
+    const { data } = await axios.put<{ data: LotNoteEntry | null }>(`${BASE}/lot-note`, { lotNo, note, baseRevision });
+    return { status: "saved", entry: data.data };
+  } catch (error) {
+    const body = axios.isAxiosError(error)
+      ? (error.response?.data as { code?: string; message?: string; data?: LotNoteEntry | null } | undefined)
+      : undefined;
+    if (body?.code === "NOTE_CONFLICT") {
+      return { status: "conflict", latest: body.data ?? null, message: body.message || "Someone else changed this note." };
+    }
+    throw error;
+  }
+};
+
 export const deletePlanVersion = async (planId: string) => {
   await axios.delete(`${BASE}/plans/${encodeURIComponent(planId)}`);
 };

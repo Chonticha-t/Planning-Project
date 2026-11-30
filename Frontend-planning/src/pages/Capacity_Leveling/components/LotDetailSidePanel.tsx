@@ -12,6 +12,7 @@ import {
 import type { CapacityDay, LotItem, DayGateLoad, MoveHistoryEntry, LevelingData, ProcessCategory } from "../types";
 import { adjacentGateDates, expandBoardLots, occupancyWindow, buildGrid, cellPct, formatMinutes, lotKind, moveWarning, plannedArrivalDate, pctPillClass, WARNING_TEXT, ZERO_LOAD_TEXT, zeroLoadReason } from "../utils/levelingCalculations";
 import { DatePickerPopover } from "./DatePickerPopover";
+import { LotNoteBox } from "./LotNoteBox";
 import { mergeMoveHistory } from "../utils/moveHistory";
 
 interface LotDetailSidePanelProps {
@@ -122,6 +123,7 @@ const LotDetailSidePanelView: React.FC<LotDetailSidePanelProps> = ({
     lotKind(activeLot) === "lot" ? activeLot.label.trim() : activeLot.workKey]);
   const savedOrder = data.boardCardOrder?.find((group) => group.gate === activeLot.gate && group.date === activeLot.savedDate);
   const savedPosition = (savedOrder?.cardIds.indexOf(savedOrderId) ?? -1) + 1;
+  const noteLotNo = lotKind(activeLot) === "lot" ? activeLot.label.trim() || null : null;
   // Older plans have snapshots but no audit events. Label these summaries explicitly.
   const historyEntries: MoveHistoryEntry[] = mergeMoveHistory(
     activeLot.moveHistory,
@@ -407,6 +409,9 @@ const LotDetailSidePanelView: React.FC<LotDetailSidePanelProps> = ({
               </>
             )}
           </div>
+
+          {/* Lot Note: one per lot, shared by all of its gate cards; saved immediately */}
+          <LotNoteBox key={noteLotNo ?? activeLot.id} lotNo={noteLotNo} readOnly={readOnly} />
 
           {/* Move History */}
           <div className="rounded-xl border border-base-200 p-3 bg-base-100 flex flex-col gap-2 tabular-nums">
