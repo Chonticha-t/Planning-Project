@@ -99,10 +99,12 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
   const [syncedFromSource, setSyncedFromSource] = useState(false);
   const syncedFromSourceRef = useRef(false);
   const [pendingNewLotsList, setPendingNewLotsList] = useState<SourceCheckLot[]>([]);
-  const [pendingBeyondRangeCount, setPendingBeyondRangeCount] = useState(0);
   const [justAddedLotKeys, setJustAddedLotKeys] = useState<ReadonlySet<string>>(() => new Set());
   const [updateLotsModalOpen, setUpdateLotsModalOpen] = useState(false);
-  const pendingNewLots = pendingNewLotsList.length;
+  const pendingNewLots = useMemo(
+    () => new Set(pendingNewLotsList.map((item) => item.lotNo.trim()).filter(Boolean)).size,
+    [pendingNewLotsList]
+  );
   // Unsaved moves survive a reload (for example after capacity settings change).
   const draftRef = useRef(new Map<string, string>());
   const draftHistoryRef = useRef(new Map<string, MoveHistoryEntry[]>());
@@ -171,7 +173,6 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
       const sourceLots = reset ? requiredLots(next.cards) : next.cards.map(toLotItem);
       setData(next);
       setPendingNewLotsList([]);
-      setPendingBeyondRangeCount(0);
       setLots(sourceLots.map((lot) => {
         const draftDate = draft.get(lot.id);
         const restored = draftDate && draftDate >= next.today ? { ...lot, plannedDate: draftDate } : lot;
@@ -256,7 +257,6 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
         const lastDay = data.days[data.days.length - 1]?.date ?? dayjs(data.today).add(RANGE_DAYS - 1, "day").format("YYYY-MM-DD");
         const inRangeLots = addedLots.filter((item) => item.arriveBy >= firstDay && item.arriveBy <= lastDay);
         setPendingNewLotsList(inRangeLots);
-        setPendingBeyondRangeCount(addedLots.length - inRangeLots.length);
       } catch {
         // Background check is best-effort; ignore transient network errors.
       }
@@ -282,7 +282,7 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
   }, []);
 
   const handleConfirmUpdateLots = useCallback(() => {
-    const count = pendingNewLotsList.length;
+    const count = pendingNewLots;
     const incomingKeys = pendingNewLotsList.map(
       (item) => `${item.gate}|${item.lotNo.trim()}|${item.arriveBy}`
     );
@@ -297,7 +297,7 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
         );
       }
     });
-  }, [load, pendingNewLotsList]);
+  }, [load, pendingNewLots, pendingNewLotsList]);
 
   useEffect(() => {
     draftRef.current = new Map(
@@ -1013,7 +1013,6 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
         isOpen={updateLotsModalOpen}
         busy={loading}
         lots={pendingNewLotsList}
-        beyondRangeCount={pendingBeyondRangeCount}
         dateRangeText={dateRangeText}
         draftChangesCount={draftChangesCount}
         onCancel={() => setUpdateLotsModalOpen(false)}
