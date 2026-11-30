@@ -37,8 +37,8 @@ interface LotDetailSidePanelProps {
 const formatDate = (value: string | null) => (value ? dayjs(value).format("DD/MM/YYYY") : "-");
 
 const solidPctBadge = (val: number) => {
-  if (val > 100) return "bg-rose-600 text-white font-bold";
-  if (val > 85) return "bg-amber-600 text-white font-bold";
+  if (val > 90) return "bg-rose-600 text-white font-bold";
+  if (val > 80) return "bg-amber-600 text-white font-bold";
   return "bg-emerald-600 text-white font-bold";
 };
 

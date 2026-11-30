@@ -181,6 +181,9 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
       if (mode === "sync") {
         syncedFromSourceRef.current = true;
         setSyncedFromSource(true);
+        // Clear undo/redo history across a source sync so Ctrl+Z never reverts newly pulled lots.
+        setUndoStack([]);
+        setRedoStack([]);
       } else if (mode !== "keep") {
         requiredResetRef.current = reset;
         setRequiredReset(reset);

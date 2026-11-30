@@ -217,8 +217,8 @@ const capacityGridsByGroup = (configByGroup, fallbackConfig, days, options) => {
   return { combined, byGroup };
 };
 
-// Green up to 85%, yellow up to 100%, red above.
-const loadStatus = (pct) => (pct > 100 ? "red" : pct > 85 ? "yellow" : "green");
+// Green up to 80%, yellow up to 90%, red above.
+const loadStatus = (pct) => (pct > 90 ? "red" : pct > 80 ? "yellow" : "green");
 
 const specialFromRow = (row) => (!row.is_working_day ? "off" : row.ot_enabled ? "ot" : "work");
 

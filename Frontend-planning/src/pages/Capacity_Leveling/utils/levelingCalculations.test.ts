@@ -403,7 +403,7 @@ test("load counts arrivals once on arrive_by, not every occupied date or release
   assert.deepEqual([cell.loadMin, cell.pct, cell.lotCount, cell.totalPcs], [1900, 100, 2, 2000]);
   assert.equal(Math.ceil(cell.totalSheets!), 167);
   assert.equal(cellOf(grid, "2026-11-17", "FADL").lotCount, 0);
-  assert.deepEqual([85, 86, 100, 101].map(loadStatus), ["green", "yellow", "yellow", "red"]);
+  assert.deepEqual([80, 81, 90, 91].map(loadStatus), ["green", "yellow", "yellow", "red"]);
 });
 
 test("same Summary Gate helper produces 32 actual lots and 3 separate need items", () => {

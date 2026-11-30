@@ -15,7 +15,7 @@ import type {
   ShiftConfig,
 } from "../types";
 
-/** Green up to 85%, yellow up to 100%, red above. */
+/** Green up to 80%, yellow up to 90%, red above. */
 export const loadStatus = (pct: number): LoadStatus =>
   pct > 90 ? "red" : pct > 80 ? "yellow" : "green";
 

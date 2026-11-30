@@ -44,8 +44,8 @@ test("holidays and closed shifts are OFF; special days override one shift only",
   assert.equal(dayCapacity(gate({ otEnabled: true, specialDays: { "2026-11-17": "work" } }, { enabled: false }), "2026-11-17", true).capacityMin, 475);
 });
 
-test("load colors switch at 85 and 100 percent", () => {
-  assert.deepEqual([85, 85.1, 100, 100.1].map(loadStatus), ["green", "yellow", "yellow", "red"]);
+test("load colors switch at 80 and 90 percent", () => {
+  assert.deepEqual([80, 80.1, 90, 90.1].map(loadStatus), ["green", "yellow", "yellow", "red"]);
 });
 
 const row = (overrides = {}) => ({
