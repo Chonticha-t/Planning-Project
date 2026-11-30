@@ -8,6 +8,8 @@ interface UpdateLotsModalProps {
   isOpen: boolean;
   busy: boolean;
   lots: SourceCheckLot[];
+  beyondRangeCount?: number;
+  dateRangeText?: string;
   draftChangesCount: number;
   onCancel: () => void;
   onConfirm: () => void;
@@ -40,6 +42,8 @@ export const UpdateLotsModal: React.FC<UpdateLotsModalProps> = ({
   isOpen,
   busy,
   lots,
+  beyondRangeCount = 0,
+  dateRangeText,
   draftChangesCount,
   onCancel,
   onConfirm,
@@ -92,7 +96,8 @@ export const UpdateLotsModal: React.FC<UpdateLotsModalProps> = ({
                 Update New Lots from Summary Gate (+{lots.length})
               </h3>
               <p className="mt-0.5 text-xs text-base-content/60">
-                {distinctLots} physical lot(s) · {lots.length} gate arrival(s) ready to pull into the board
+                {distinctLots} physical lot(s) · {lots.length} gate arrival(s)
+                {dateRangeText ? ` within ${dateRangeText}` : ""}
               </p>
             </div>
           </div>
@@ -169,24 +174,33 @@ export const UpdateLotsModal: React.FC<UpdateLotsModalProps> = ({
         </div>
 
         {/* Footer */}
-        <div className="flex items-center justify-end gap-2.5 border-t border-base-300 bg-base-200/30 px-6 py-4">
-          <button
-            type="button"
-            disabled={busy}
-            onClick={onCancel}
-            className="btn btn-sm h-9 px-4 rounded-xl border border-base-300 bg-base-100 hover:bg-base-200 text-xs font-semibold text-base-content cursor-pointer"
-          >
-            Cancel
-          </button>
-          <button
-            type="button"
-            disabled={busy || lots.length === 0}
-            onClick={onConfirm}
-            className="btn btn-sm h-9 px-5 rounded-xl border-0 bg-sky-600 hover:bg-sky-700 text-xs font-bold text-white shadow-xs flex items-center gap-1.5 cursor-pointer"
-          >
-            <PackagePlus size={14} />
-            <span>{busy ? "Updating…" : `Confirm & Update Lots (+${lots.length})`}</span>
-          </button>
+        <div className="flex flex-wrap items-center justify-between gap-2.5 border-t border-base-300 bg-base-200/30 px-6 py-4">
+          <div className="min-w-0 flex-1 text-[11px] text-base-content/60">
+            {beyondRangeCount > 0 && (
+              <span>
+                +{beyondRangeCount.toLocaleString()} arrival(s) outside {dateRangeText || "the 28-day window"} will also be synced in the background.
+              </span>
+            )}
+          </div>
+          <div className="ml-auto flex shrink-0 items-center gap-2.5">
+            <button
+              type="button"
+              disabled={busy}
+              onClick={onCancel}
+              className="btn btn-sm h-9 px-4 rounded-xl border border-base-300 bg-base-100 hover:bg-base-200 text-xs font-semibold text-base-content cursor-pointer"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              disabled={busy || lots.length === 0}
+              onClick={onConfirm}
+              className="btn btn-sm h-9 px-5 rounded-xl border-0 bg-sky-600 hover:bg-sky-700 text-xs font-bold text-white shadow-xs flex items-center gap-1.5 cursor-pointer"
+            >
+              <PackagePlus size={14} />
+              <span>{busy ? "Updating…" : `Confirm & Update Lots (+${lots.length})`}</span>
+            </button>
+          </div>
         </div>
       </div>
     </div>,

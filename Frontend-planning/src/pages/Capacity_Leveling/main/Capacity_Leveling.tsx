@@ -99,6 +99,7 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
   const [syncedFromSource, setSyncedFromSource] = useState(false);
   const syncedFromSourceRef = useRef(false);
   const [pendingNewLotsList, setPendingNewLotsList] = useState<SourceCheckLot[]>([]);
+  const [pendingBeyondRangeCount, setPendingBeyondRangeCount] = useState(0);
   const [updateLotsModalOpen, setUpdateLotsModalOpen] = useState(false);
   const pendingNewLots = pendingNewLotsList.length;
   // Unsaved moves survive a reload (for example after capacity settings change).
@@ -169,6 +170,7 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
       const sourceLots = reset ? requiredLots(next.cards) : next.cards.map(toLotItem);
       setData(next);
       setPendingNewLotsList([]);
+      setPendingBeyondRangeCount(0);
       setLots(sourceLots.map((lot) => {
         const draftDate = draft.get(lot.id);
         const restored = draftDate && draftDate >= next.today ? { ...lot, plannedDate: draftDate } : lot;
@@ -248,7 +250,11 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
                 const [gate = "", lotNo = "", arriveBy = ""] = key.split("|");
                 return { key, gate, lotNo, prdName: "", dueDate: "", processGroup: null, prdCategory: null, arriveBy, gateState: null };
               });
-        setPendingNewLotsList(addedLots);
+        const firstDay = data.days[0]?.date ?? data.today;
+        const lastDay = data.days[data.days.length - 1]?.date ?? dayjs(data.today).add(RANGE_DAYS - 1, "day").format("YYYY-MM-DD");
+        const inRangeLots = addedLots.filter((item) => item.arriveBy >= firstDay && item.arriveBy <= lastDay);
+        setPendingNewLotsList(inRangeLots);
+        setPendingBeyondRangeCount(addedLots.length - inRangeLots.length);
       } catch {
         // Background check is best-effort; ignore transient network errors.
       }
@@ -1000,6 +1006,8 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
         isOpen={updateLotsModalOpen}
         busy={loading}
         lots={pendingNewLotsList}
+        beyondRangeCount={pendingBeyondRangeCount}
+        dateRangeText={dateRangeText}
         draftChangesCount={draftChangesCount}
         onCancel={() => setUpdateLotsModalOpen(false)}
         onConfirm={handleConfirmUpdateLots}
