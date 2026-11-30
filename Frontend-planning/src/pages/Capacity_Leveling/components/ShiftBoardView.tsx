@@ -33,6 +33,7 @@ interface ShiftBoardViewProps {
   readOnly?: boolean;
   isFullscreen: boolean;
   focusedDate: string | null;
+  newLotKeys?: ReadonlySet<string>;
   scrollContainerRef: React.RefObject<HTMLDivElement | null>;
   draggedLot: LotItem | null;
   activeMovingLots: LotItem[];
@@ -97,6 +98,7 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
   readOnly = false,
   isFullscreen,
   focusedDate,
+  newLotKeys,
   scrollContainerRef,
   draggedLot,
   activeMovingLots,
@@ -204,17 +206,28 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
     const isDragging = Boolean(draggedLot) && movingIds.has(lot.id);
     const alloc = shiftAllocations.get(lot.sourceIds?.[0] ?? lot.id);
     const queuePos = dayPositions?.get(lot.id)?.position;
+    const isNew = Boolean(
+      newLotKeys &&
+      newLotKeys.size > 0 &&
+      (newLotKeys.has(`${lot.gate}|${lot.label.trim()}|${lot.baseDate}`) ||
+        lot.allocations?.some((row) =>
+          row.lot_no?.trim() && newLotKeys.has(`${row.gate_name}|${row.lot_no.trim()}|${row.arrive_by}`)
+        ))
+    );
 
-    const shiftLeftBorder =
-      variant === "day"
-        ? "border-l-2 border-l-amber-400"
-        : variant === "night"
-        ? "border-l-2 border-l-indigo-500"
-        : variant === "over"
-        ? "border-l-2 border-l-rose-500"
-        : "border-l-2 border-l-slate-500";
+    const shiftLeftBorder = isNew
+      ? "border-l-[3.5px] border-l-sky-600"
+      : variant === "day"
+      ? "border-l-2 border-l-amber-400"
+      : variant === "night"
+      ? "border-l-2 border-l-indigo-500"
+      : variant === "over"
+      ? "border-l-2 border-l-rose-500"
+      : "border-l-2 border-l-slate-500";
 
-    let cardStyle = `border border-slate-300 ${shiftLeftBorder} bg-base-100 text-base-content hover:border-slate-400 shadow-[0_1px_2px_rgba(15,23,42,0.04)]`;
+    let cardStyle = isNew
+      ? `border border-sky-600 ${shiftLeftBorder} bg-base-100 text-base-content hover:border-sky-700 shadow-xs`
+      : `border border-slate-300 ${shiftLeftBorder} bg-base-100 text-base-content hover:border-slate-400 shadow-[0_1px_2px_rgba(15,23,42,0.04)]`;
     if (isExactSelected) {
       cardStyle =
         "border-2 border-[#1e1b4b] bg-[#4f46e5] text-white shadow-sm";
@@ -224,13 +237,14 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
     } else if (isBatchSelected) {
       cardStyle =
         "border-[1.5px] border-[#4f46e5] bg-[#eef2ff] text-base-content";
-    } else if (variant === "over") {
+    } else if (!isNew && variant === "over") {
       cardStyle = `border border-slate-300 ${shiftLeftBorder} bg-base-100 text-base-content hover:border-rose-400 shadow-[0_1px_2px_rgba(15,23,42,0.04)]`;
-    } else if (variant === "other") {
+    } else if (!isNew && variant === "other") {
       cardStyle = `border border-slate-300 ${shiftLeftBorder} bg-base-100 text-base-content hover:border-slate-400 shadow-[0_1px_2px_rgba(15,23,42,0.04)]`;
     }
 
     const tooltipParts = [
+      isNew ? "NEW (Just pulled from Summary Gate)" : null,
       `${lot.product} · ${lot.label}`,
       lot.loadMin !== null ? `Load: ${formatMinutes(lot.loadMin)}` : null,
       alloc?.reason ? alloc.reason : null,
@@ -314,6 +328,17 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
                   isLate ? "bg-rose-500" : "bg-emerald-500"
                 } ${isExactSelected || isSameProduct ? "ring-1 ring-white/85" : ""}`}
               />
+            )}
+            {isNew && (
+              <span
+                className={`inline-flex shrink-0 items-center rounded px-1.5 py-0.5 text-[9.5px] font-extrabold uppercase tracking-wide leading-none ${
+                  isExactSelected || isSameProduct
+                    ? "bg-white text-[#4f46e5]"
+                    : "bg-sky-600 text-white"
+                }`}
+              >
+                NEW
+              </span>
             )}
             <span className="font-semibold text-[11.5px] leading-tight truncate">
               {lot.product}

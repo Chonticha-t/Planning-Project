@@ -14,6 +14,7 @@ import {
   GripVertical,
   LayoutGrid,
   Moon,
+  PackagePlus,
   Pencil,
   Redo2,
   Search,
@@ -69,6 +70,7 @@ interface ReleaseBoardProps {
   activeMovingLots: LotItem[];
   activePreviewTargetDate: string | null;
   focusedDate?: string | null;
+  newLotKeys?: ReadonlySet<string>;
   isDraftModified?: boolean;
   canUndo?: boolean;
   canRedo?: boolean;
@@ -168,6 +170,7 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
   activeMovingLots,
   activePreviewTargetDate,
   focusedDate = null,
+  newLotKeys,
   readOnly = false,
   isDraftModified = false,
   canUndo = false,
@@ -183,6 +186,32 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
   const searchDropdownRef = useRef<HTMLDivElement>(null);
   const [gateStateFilter, setGateStateFilter] = useState<BoardGateStateFilter>("ALL");
   const [shiftFilter, setShiftFilter] = useState<"ALL" | BoardShiftAllocation["status"]>("ALL");
+  const [newOnlyFilter, setNewOnlyFilter] = useState(false);
+
+  const isNewLot = useCallback(
+    (lot: LotItem) =>
+      Boolean(
+        newLotKeys &&
+        newLotKeys.size > 0 &&
+        (newLotKeys.has(`${lot.gate}|${lot.label.trim()}|${lot.baseDate}`) ||
+          lot.allocations?.some(
+            (row) =>
+              row.lot_no?.trim() &&
+              newLotKeys.has(`${row.gate_name}|${row.lot_no.trim()}|${row.arrive_by}`)
+          ))
+      ),
+    [newLotKeys]
+  );
+
+  const hasNewLots = Boolean(newLotKeys && newLotKeys.size > 0);
+  const newLotsInGateCount = useMemo(
+    () => (hasNewLots ? lots.filter(isNewLot).length : 0),
+    [hasNewLots, lots, isNewLot]
+  );
+
+  useEffect(() => {
+    if (!hasNewLots) setNewOnlyFilter(false);
+  }, [hasNewLots]);
 
   useEffect(() => {
     if (!searchDropdownOpen) return;
@@ -255,11 +284,15 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
         if (shiftStatus !== shiftFilter) return false;
       }
 
+      if (newOnlyFilter && !isNewLot(lot)) {
+        return false;
+      }
+
       return true;
     });
-  }, [lots, searchQuery, gateStateFilter, shiftFilter, shiftAllocations]);
+  }, [lots, searchQuery, gateStateFilter, shiftFilter, shiftAllocations, newOnlyFilter, isNewLot]);
 
-  const isFiltered = searchQuery.trim() !== "" || gateStateFilter !== "ALL" || shiftFilter !== "ALL";
+  const isFiltered = searchQuery.trim() !== "" || gateStateFilter !== "ALL" || shiftFilter !== "ALL" || newOnlyFilter;
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const [isEditMode, setIsEditMode] = useState(false);
   const [hasFocusedLot, setHasFocusedLot] = useState(false);
@@ -811,6 +844,37 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
         <option value="over">Over</option>
       </select>
 
+      {/* Solid New Only Filter Toggle (only visible right after Update Lots until Save/Discard) */}
+      {hasNewLots && (
+        <button
+          type="button"
+          aria-pressed={newOnlyFilter}
+          onClick={() => setNewOnlyFilter((prev) => !prev)}
+          title={
+            newOnlyFilter
+              ? "Showing only newly pulled lots (click to show all)"
+              : `Filter board to ${newLotsInGateCount} newly pulled lot(s) at ${boardGate}`
+          }
+          className={`group/new inline-flex h-7 shrink-0 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-bold transition-colors cursor-pointer tabular-nums shadow-2xs ${
+            newOnlyFilter
+              ? "bg-sky-600 hover:bg-sky-700 border-sky-700 text-white"
+              : "bg-base-100 border-sky-600 text-sky-700 hover:bg-sky-600 hover:text-white"
+          }`}
+        >
+          <PackagePlus size={13} className="shrink-0" />
+          <span>New Only</span>
+          <span
+            className={`inline-flex items-center rounded px-1.5 py-0.5 text-[10px] font-extrabold leading-none ${
+              newOnlyFilter
+                ? "bg-white text-sky-700"
+                : "bg-sky-600 text-white group-hover/new:bg-white group-hover/new:text-sky-700"
+            }`}
+          >
+            +{newLotsInGateCount}
+          </span>
+        </button>
+      )}
+
       {isEditMode && (
         <button
           type="button"
@@ -917,6 +981,7 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
                 setSearchQuery("");
                 setGateStateFilter("ALL");
                 setShiftFilter("ALL");
+                setNewOnlyFilter(false);
               }}
               className="badge badge-sm bg-primary/10 text-primary border-primary/20 hover:bg-primary/20 text-[11px] font-semibold gap-1 cursor-pointer shrink-0"
               title="Click to reset filters"
@@ -1260,6 +1325,7 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
           readOnly={readOnly}
           isFullscreen={isFullscreen}
           focusedDate={focusedDate}
+          newLotKeys={newLotKeys}
           scrollContainerRef={scrollContainerRef}
           draggedLot={draggedLot}
           activeMovingLots={activeMovingLots}
@@ -1736,6 +1802,7 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
                 const isReorderTargetAfter = reorderTarget?.lotId === lot.id && reorderTarget.position === "after";
 
                 const moved = isMoved(lot);
+                const isNew = isNewLot(lot);
                 const originalDateDisplay = lot.baseDate ? dayjs(lot.baseDate).format("DD/MM/YYYY") : null;
                 const originalDateShort = lot.baseDate ? dayjs(lot.baseDate).format("DD/MM") : null;
                 const moveDiffDays = lot.baseDate ? dayjs(lot.plannedDate).diff(dayjs(lot.baseDate), "day") : 0;
@@ -1758,7 +1825,11 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
                     {/* Drag Grip + Selection Checkbox */}
                     <td
                       className={`px-2 relative transition-all ${
-                        moved ? "border-l-[3.5px] !border-l-indigo-600 bg-indigo-50/20" : ""
+                        moved
+                          ? "border-l-[3.5px] !border-l-indigo-600 bg-indigo-50/20"
+                          : isNew
+                          ? "border-l-[3.5px] !border-l-sky-600"
+                          : ""
                       }`}
                       title={
                         moved
@@ -1796,9 +1867,16 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
 
                     {/* LOT */}
                     <td>
-                      <span className="font-mono font-bold text-[12.5px] tracking-wide tabular-nums text-base-content select-all">
-                        {lot.label}
-                      </span>
+                      <div className="inline-flex items-center justify-center gap-1.5">
+                        {isNew && (
+                          <span className="inline-flex shrink-0 items-center rounded bg-sky-600 px-1.5 py-0.5 text-[10px] font-extrabold uppercase tracking-wide leading-none text-white">
+                            NEW
+                          </span>
+                        )}
+                        <span className="font-mono font-bold text-[12.5px] tracking-wide tabular-nums text-base-content select-all">
+                          {lot.label}
+                        </span>
+                      </div>
                     </td>
 
                     {/* PCS */}

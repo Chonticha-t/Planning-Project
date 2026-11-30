@@ -100,6 +100,7 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
   const syncedFromSourceRef = useRef(false);
   const [pendingNewLotsList, setPendingNewLotsList] = useState<SourceCheckLot[]>([]);
   const [pendingBeyondRangeCount, setPendingBeyondRangeCount] = useState(0);
+  const [justAddedLotKeys, setJustAddedLotKeys] = useState<ReadonlySet<string>>(() => new Set());
   const [updateLotsModalOpen, setUpdateLotsModalOpen] = useState(false);
   const pendingNewLots = pendingNewLotsList.length;
   // Unsaved moves survive a reload (for example after capacity settings change).
@@ -184,6 +185,7 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
         setRequiredReset(reset);
         syncedFromSourceRef.current = false;
         setSyncedFromSource(false);
+        setJustAddedLotKeys(new Set());
         draftRef.current = new Map();
         draftHistoryRef.current = new Map();
         setBoardCardOrder(new Map());
@@ -281,8 +283,12 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
 
   const handleConfirmUpdateLots = useCallback(() => {
     const count = pendingNewLotsList.length;
+    const incomingKeys = pendingNewLotsList.map(
+      (item) => `${item.gate}|${item.lotNo.trim()}|${item.arriveBy}`
+    );
     void load(true, "sync").then((ok) => {
       if (ok) {
+        setJustAddedLotKeys((prev) => new Set([...prev, ...incomingKeys]));
         setUpdateLotsModalOpen(false);
         toast.success(
           count > 0
@@ -291,7 +297,7 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
         );
       }
     });
-  }, [load, pendingNewLotsList.length]);
+  }, [load, pendingNewLotsList]);
 
   useEffect(() => {
     draftRef.current = new Map(
@@ -465,6 +471,7 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
     setRequiredReset(false);
     syncedFromSourceRef.current = false;
     setSyncedFromSource(false);
+    setJustAddedLotKeys(new Set());
     draftRef.current = new Map();
     draftHistoryRef.current = new Map();
     setBoardCardOrder(new Map());
@@ -1090,6 +1097,7 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
                 activeMovingLots={activeMovingLots}
                 activePreviewTargetDate={activePreviewTargetDate}
                 focusedDate={focusedBoardDate}
+                newLotKeys={justAddedLotKeys}
                 isDraftModified={isDraftModified}
                 canUndo={undoStack.length > 0}
                 canRedo={redoStack.length > 0}

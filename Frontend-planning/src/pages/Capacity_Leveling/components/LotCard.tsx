@@ -33,6 +33,7 @@ interface LotCardProps {
   shiftAllocation?: BoardShiftAllocation;
   isSelected: boolean;
   isBatchSelected: boolean;
+  isNew?: boolean;
   showSelection: boolean;
   compact?: boolean;
   onToggleSelection: (lot: LotItem) => void;
@@ -58,6 +59,7 @@ const LotCardView: React.FC<LotCardProps> = ({
   shiftAllocation,
   isSelected,
   isBatchSelected,
+  isNew = false,
   showSelection,
   compact = false,
   readOnly = false,
@@ -198,8 +200,9 @@ const LotCardView: React.FC<LotCardProps> = ({
     );
   }
 
-  let borderClass =
-    "border border-base-content/9 bg-base-100 hover:border-base-content/30 text-base-content";
+  let borderClass = isNew
+    ? "border border-sky-600 border-l-[3.5px] border-l-sky-600 bg-base-100 hover:border-sky-700 text-base-content shadow-xs"
+    : "border border-base-content/9 bg-base-100 hover:border-base-content/30 text-base-content";
   if (isSelected) {
     borderClass =
       "border-2 border-[#4f46e5] bg-[#4f46e5] text-white shadow-md";
@@ -208,12 +211,12 @@ const LotCardView: React.FC<LotCardProps> = ({
       "border-2 border-[#4f46e5] bg-[#eef2ff]/30 shadow-xs text-base-content";
   } else if (isLate) {
     borderClass = warning === "order"
-      ? "border-2 border-rose-700 bg-rose-100/60 text-base-content"
-      : "border-[1.5px] border-rose-500 bg-rose-50/30 text-base-content";
+      ? `border-2 border-rose-700 ${isNew ? "border-l-[3.5px] border-l-sky-600" : ""} bg-rose-100/60 text-base-content`
+      : `border-[1.5px] border-rose-500 ${isNew ? "border-l-[3.5px] border-l-sky-600" : ""} bg-rose-50/30 text-base-content`;
   } else if (isEarly) {
-    borderClass = "border-[1.5px] border-amber-400 bg-amber-50/40 text-base-content";
+    borderClass = `border-[1.5px] border-amber-400 ${isNew ? "border-l-[3.5px] border-l-sky-600" : ""} bg-amber-50/40 text-base-content`;
   } else if (isMoved) {
-    borderClass = "border-[1.5px] border-indigo-300 bg-base-100 text-base-content";
+    borderClass = `border-[1.5px] border-indigo-300 ${isNew ? "border-l-[3.5px] border-l-sky-600" : ""} bg-base-100 text-base-content`;
   }
 
   return (
@@ -241,9 +244,18 @@ const LotCardView: React.FC<LotCardProps> = ({
         >
           <div
             title={lot.product}
-            className={`font-bold ${compact ? "text-[11px] leading-tight truncate" : "text-xs leading-snug break-all"}`}
+            className={`flex items-center gap-1 font-bold ${compact ? "text-[11px] leading-tight truncate" : "text-xs leading-snug break-all"}`}
           >
-            {lot.product}
+            {isNew && (
+              <span
+                className={`inline-flex shrink-0 items-center rounded px-1.5 py-0.5 text-[9.5px] font-extrabold uppercase tracking-wide leading-none ${
+                  isSelected ? "bg-white text-[#4f46e5]" : "bg-sky-600 text-white"
+                }`}
+              >
+                NEW
+              </span>
+            )}
+            <span className="truncate">{lot.product}</span>
           </div>
           <div
             title={lot.label}
