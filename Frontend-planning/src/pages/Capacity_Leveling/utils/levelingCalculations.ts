@@ -713,3 +713,94 @@ export const shiftCapacityMin = (cfg: ShiftConfig, otOn = cfg.otEnabled): number
 
 export const formatMinutes = (value: number | null) =>
   value === null ? "Set MC" : `${Math.round(value).toLocaleString()} min`;
+
+export type PendingLotChangeType = "new_lot" | "date_changed";
+export type DateShiftDirection = "earlier" | "later" | "changed";
+
+export interface SourceLotInput {
+  key: string;
+  gate: string;
+  lotNo: string;
+  prdName: string;
+  dueDate: string;
+  processGroup: string | null;
+  prdCategory: string | null;
+  arriveBy: string;
+  gateState: string | null;
+}
+
+export interface ClassifiedPendingLot extends SourceLotInput {
+  changeType: PendingLotChangeType;
+  oldArriveBy: string | null;
+  shiftDirection: DateShiftDirection | null;
+}
+
+/**
+ * Compares live Summary Gate arrivals against currently loaded plan cards inside [firstDay, lastDay]
+ * and classifies each missing arrival as either a brand-new physical lot ("new_lot") or an existing
+ * lot whose arrive_by date shifted ("date_changed" with earlier/later direction).
+ */
+export const classifyPendingSourceLots = (
+  cards: ReadonlyArray<Pick<ApiCard, "kind" | "passedGate" | "gate" | "lotNo" | "baseDate">>,
+  sourceLots: ReadonlyArray<SourceLotInput>,
+  firstDay: string,
+  lastDay: string
+): ClassifiedPendingLot[] => {
+  const exactKeys = new Set<string>();
+  const loadedLotNos = new Set<string>();
+  const oldDatesByLotGate = new Map<string, string[]>();
+
+  for (const card of cards) {
+    if (card.kind !== "lot" || card.passedGate) continue;
+    const lotNo = card.lotNo?.trim();
+    if (!lotNo) continue;
+    exactKeys.add(`${card.gate}|${lotNo}|${card.baseDate}`);
+    loadedLotNos.add(lotNo);
+    const lgKey = `${card.gate}|${lotNo}`;
+    const list = oldDatesByLotGate.get(lgKey);
+    if (list) {
+      if (!list.includes(card.baseDate)) list.push(card.baseDate);
+    } else {
+      oldDatesByLotGate.set(lgKey, [card.baseDate]);
+    }
+  }
+  for (const dates of oldDatesByLotGate.values()) dates.sort();
+
+  const result: ClassifiedPendingLot[] = [];
+  for (const item of sourceLots) {
+    const lotNo = item.lotNo.trim();
+    if (!lotNo) continue;
+    if (item.arriveBy < firstDay || item.arriveBy > lastDay) continue;
+    const normalizedKey = `${item.gate}|${lotNo}|${item.arriveBy}`;
+    if (exactKeys.has(normalizedKey)) continue;
+
+    if (!loadedLotNos.has(lotNo)) {
+      result.push({
+        ...item,
+        lotNo,
+        key: normalizedKey,
+        changeType: "new_lot",
+        oldArriveBy: null,
+        shiftDirection: null,
+      });
+    } else {
+      const oldDates = oldDatesByLotGate.get(`${item.gate}|${lotNo}`);
+      const oldArriveBy = oldDates && oldDates.length > 0 ? oldDates[0] : null;
+      const shiftDirection: DateShiftDirection =
+        oldArriveBy && item.arriveBy < oldArriveBy
+          ? "earlier"
+          : oldArriveBy && item.arriveBy > oldArriveBy
+            ? "later"
+            : "changed";
+      result.push({
+        ...item,
+        lotNo,
+        key: normalizedKey,
+        changeType: "date_changed",
+        oldArriveBy,
+        shiftDirection,
+      });
+    }
+  }
+  return result;
+};

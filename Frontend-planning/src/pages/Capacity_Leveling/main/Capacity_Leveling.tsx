@@ -30,11 +30,12 @@ import {
   requiredGridSignature,
   resolveCapacityForCategory,
   formatPlanLabel,
+  classifyPendingSourceLots,
 } from "../utils/levelingCalculations";
 import { allocateBoardShifts } from "../utils/boardShiftAllocation";
 import { applyBoardCardOrder, readBoardCardOrder, reorderBoardCards, serializeBoardCardOrder, type BoardCardOrder } from "../utils/boardCardOrder";
 import { appendMoveHistory, mergeMoveHistory, reorderMoveHistory } from "../utils/moveHistory";
-import { fetchLevelingData, fetchSourceCheck, savePlan, toApiFailure, type ApiFailure, type SourceCheckLot } from "../hooks/api";
+import { fetchLevelingData, fetchSourceCheck, savePlan, toApiFailure, type ApiFailure, type PendingSourceLot, type SourceCheckLot } from "../hooks/api";
 
 import { LevelingHeader } from "../components/LevelingHeader";
 import { GateLoadGrid } from "../components/GateLoadGrid";
@@ -98,7 +99,7 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
   const requiredResetRef = useRef(false);
   const [syncedFromSource, setSyncedFromSource] = useState(false);
   const syncedFromSourceRef = useRef(false);
-  const [pendingNewLotsList, setPendingNewLotsList] = useState<SourceCheckLot[]>([]);
+  const [pendingNewLotsList, setPendingNewLotsList] = useState<PendingSourceLot[]>([]);
   const [justAddedLotKeys, setJustAddedLotKeys] = useState<ReadonlySet<string>>(() => new Set());
   const [updateLotsModalOpen, setUpdateLotsModalOpen] = useState(false);
   const pendingNewLots = useMemo(
@@ -224,16 +225,6 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
   }, [load]);
 
   // Quietly check Summary Gate in the background while editing; notify via "Update Lots (+N)" without jumping the board.
-  const loadedLotKeys = useMemo(() => {
-    const keys = new Set<string>();
-    for (const card of data?.cards ?? []) {
-      if (card.kind === "lot" && !card.passedGate && card.lotNo?.trim()) {
-        keys.add(`${card.gate}|${card.lotNo.trim()}|${card.baseDate}`);
-      }
-    }
-    return keys;
-  }, [data]);
-
   useEffect(() => {
     if (readOnly || preview || !data || typeof fetchSourceCheck !== "function") return;
     let active = true;
@@ -245,26 +236,21 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
       try {
         const res = await fetchSourceCheck(controller.signal);
         if (!active || controller.signal.aborted) return;
-        const addedLots: SourceCheckLot[] = Array.isArray(res.lots)
-          ? res.lots.filter((item) => {
-              const normalizedKey = `${item.gate}|${item.lotNo.trim()}|${item.arriveBy}`;
-              return !loadedLotKeys.has(normalizedKey);
-            })
-          : (res.lotKeys ?? [])
-              .filter((key) => !loadedLotKeys.has(key))
-              .map((key) => {
-                const [gate = "", lotNo = "", arriveBy = ""] = key.split("|");
-                return { key, gate, lotNo, prdName: "", dueDate: "", processGroup: null, prdCategory: null, arriveBy, gateState: null };
-              });
+        const incomingLots: SourceCheckLot[] = Array.isArray(res.lots)
+          ? res.lots
+          : (res.lotKeys ?? []).map((key) => {
+              const [gate = "", lotNo = "", arriveBy = ""] = key.split("|");
+              return { key, gate, lotNo, prdName: "", dueDate: "", processGroup: null, prdCategory: null, arriveBy, gateState: null };
+            });
         const firstDay = data.days[0]?.date ?? data.today;
         const lastDay = data.days[data.days.length - 1]?.date ?? dayjs(data.today).add(RANGE_DAYS - 1, "day").format("YYYY-MM-DD");
-        const inRangeLots = addedLots.filter((item) => item.arriveBy >= firstDay && item.arriveBy <= lastDay);
-        setPendingNewLotsList(inRangeLots);
+        const classified = classifyPendingSourceLots(data.cards, incomingLots, firstDay, lastDay);
+        setPendingNewLotsList(classified);
       } catch {
         // Background check is best-effort; ignore transient network errors.
       }
     };
-    // Check immediately when the board loads so unaccepted new lots stay visible across page switches.
+    // Check immediately when the board loads so unaccepted updates stay visible across page switches.
     void check();
     const timer = typeof window !== "undefined" && typeof window.setInterval === "function"
       ? window.setInterval(() => void check(), SOURCE_CHECK_INTERVAL_MS)
@@ -277,7 +263,7 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
       if (timer !== null && typeof window !== "undefined") window.clearInterval(timer);
       if (typeof window !== "undefined") window.removeEventListener("focus", onFocus);
     };
-  }, [readOnly, preview, data, loadedLotKeys]);
+  }, [readOnly, preview, data]);
 
   const handleOpenUpdateLotsModal = useCallback(() => {
     setSelectedLotId(null);

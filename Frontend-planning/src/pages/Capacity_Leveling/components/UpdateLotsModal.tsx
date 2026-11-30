@@ -1,21 +1,23 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import dayjs from "dayjs";
-import { PackagePlus, Search, X } from "lucide-react";
-import type { SourceCheckLot } from "../hooks/api";
+import { ArrowRight, PackagePlus, Search, X } from "lucide-react";
+import type { DateShiftDirection, PendingLotChangeType, PendingSourceLot } from "../hooks/api";
 import type { ProcessCategory } from "../types";
 
 interface UpdateLotsModalProps {
   isOpen: boolean;
   busy: boolean;
-  lots: SourceCheckLot[];
+  lots: PendingSourceLot[];
   dateRangeText?: string;
   draftChangesCount: number;
   onCancel: () => void;
   onConfirm: () => void;
 }
 
-interface GroupedNewLot {
+type ChangeFilter = "all" | PendingLotChangeType;
+
+interface GroupedPendingLot {
   lotNo: string;
   prdName: string;
   dueDate: string;
@@ -24,6 +26,10 @@ interface GroupedNewLot {
   earliestArriveBy: string;
   hasFpcGate: boolean;
   hasSmtGate: boolean;
+  changeType: PendingLotChangeType;
+  shiftDirection: DateShiftDirection | null;
+  oldArriveBy: string | null;
+  newArriveBy: string | null;
 }
 
 const SMT_GATES = new Set(["MMOT", "MBLK", "MFIN"]);
@@ -58,10 +64,34 @@ const formatDateFull = (value: string) => {
   return parsed.isValid() ? parsed.format("DD/MM/YYYY") : value;
 };
 
-const matchesGroupTab = (item: GroupedNewLot, tab: ProcessCategory): boolean => {
+const formatDateShort = (value: string | null) => {
+  if (!value) return "—";
+  const parsed = dayjs(value);
+  return parsed.isValid() ? parsed.format("DD/MM") : value;
+};
+
+const shiftPriority = (dir: DateShiftDirection | null): number => {
+  if (dir === "earlier") return 0;
+  if (dir === "later") return 1;
+  return 2;
+};
+
+const sortPriority = (item: GroupedPendingLot): number => {
+  if (item.changeType === "new_lot") return 0;
+  if (item.shiftDirection === "earlier") return 1;
+  if (item.shiftDirection === "later") return 2;
+  return 3;
+};
+
+const matchesGroupTab = (item: GroupedPendingLot, tab: ProcessCategory): boolean => {
   if (tab === "ALL") return true;
   if (tab === "SMT") return item.hasSmtGate || item.processGroup === "SMT";
   return item.hasFpcGate && item.processGroup === tab;
+};
+
+const matchesChangeTab = (item: GroupedPendingLot, tab: ChangeFilter): boolean => {
+  if (tab === "all") return true;
+  return item.changeType === tab;
 };
 
 export const UpdateLotsModal: React.FC<UpdateLotsModalProps> = ({
@@ -75,11 +105,13 @@ export const UpdateLotsModal: React.FC<UpdateLotsModalProps> = ({
 }) => {
   const [search, setSearch] = useState("");
   const [groupTab, setGroupTab] = useState<ProcessCategory>("ALL");
+  const [changeTab, setChangeTab] = useState<ChangeFilter>("all");
 
   useEffect(() => {
     if (!isOpen) return;
     setSearch("");
     setGroupTab("ALL");
+    setChangeTab("all");
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape" && !busy) onCancel();
     };
@@ -88,8 +120,8 @@ export const UpdateLotsModal: React.FC<UpdateLotsModalProps> = ({
   }, [isOpen, busy, onCancel]);
 
   // Collapse per-gate arrivals into 1 row per physical Lot.
-  const groupedLots = useMemo<GroupedNewLot[]>(() => {
-    const map = new Map<string, GroupedNewLot>();
+  const groupedLots = useMemo<GroupedPendingLot[]>(() => {
+    const map = new Map<string, GroupedPendingLot>();
     for (const item of lots) {
       const lotNo = item.lotNo.trim();
       if (!lotNo) continue;
@@ -104,6 +136,10 @@ export const UpdateLotsModal: React.FC<UpdateLotsModalProps> = ({
           earliestArriveBy: item.arriveBy || "",
           hasFpcGate: false,
           hasSmtGate: false,
+          changeType: item.changeType,
+          shiftDirection: item.shiftDirection,
+          oldArriveBy: item.oldArriveBy,
+          newArriveBy: item.changeType === "date_changed" ? item.arriveBy : null,
         };
         map.set(lotNo, entry);
       }
@@ -116,38 +152,78 @@ export const UpdateLotsModal: React.FC<UpdateLotsModalProps> = ({
       }
       if (SMT_GATES.has(item.gate)) entry.hasSmtGate = true;
       else entry.hasFpcGate = true;
+
+      // For date_changed lots, keep the highest-priority representative shift (earlier > later > changed, then earliest new date).
+      if (item.changeType === "date_changed") {
+        entry.changeType = "date_changed";
+        const curPrio = shiftPriority(entry.shiftDirection);
+        const nextPrio = shiftPriority(item.shiftDirection);
+        if (
+          nextPrio < curPrio ||
+          (nextPrio === curPrio && item.arriveBy && (!entry.newArriveBy || item.arriveBy < entry.newArriveBy))
+        ) {
+          entry.shiftDirection = item.shiftDirection;
+          entry.oldArriveBy = item.oldArriveBy;
+          entry.newArriveBy = item.arriveBy;
+        }
+      }
     }
     return [...map.values()].sort(
       (a, b) =>
+        sortPriority(a) - sortPriority(b) ||
         a.earliestArriveBy.localeCompare(b.earliestArriveBy) ||
         a.lotNo.localeCompare(b.lotNo)
     );
   }, [lots]);
+
+  const changeCounts = useMemo(() => {
+    let newLot = 0;
+    let dateChanged = 0;
+    for (const item of groupedLots) {
+      if (item.changeType === "new_lot") newLot += 1;
+      else dateChanged += 1;
+    }
+    return { all: groupedLots.length, new_lot: newLot, date_changed: dateChanged };
+  }, [groupedLots]);
+
+  const changeFiltered = useMemo(
+    () => groupedLots.filter((item) => matchesChangeTab(item, changeTab)),
+    [groupedLots, changeTab]
+  );
 
   const tabCounts = useMemo(
     () =>
       Object.fromEntries(
         GROUP_TABS.map(({ value }) => [
           value,
-          groupedLots.filter((item) => matchesGroupTab(item, value)).length,
+          changeFiltered.filter((item) => matchesGroupTab(item, value)).length,
         ])
       ) as Record<ProcessCategory, number>,
-    [groupedLots]
+    [changeFiltered]
   );
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return groupedLots.filter((item) => {
+    return changeFiltered.filter((item) => {
       if (!matchesGroupTab(item, groupTab)) return false;
       if (!q) return true;
+      const changeText =
+        item.changeType === "new_lot"
+          ? "new"
+          : item.shiftDirection === "earlier"
+            ? "earlier date changed"
+            : item.shiftDirection === "later"
+              ? "later date changed"
+              : "date changed";
       return (
         item.prdName.toLowerCase().includes(q) ||
         item.lotNo.toLowerCase().includes(q) ||
         item.dueDate.toLowerCase().includes(q) ||
-        formatTypeLabel(item.processGroup, item.prdCategory).toLowerCase().includes(q)
+        formatTypeLabel(item.processGroup, item.prdCategory).toLowerCase().includes(q) ||
+        changeText.includes(q)
       );
     });
-  }, [groupedLots, groupTab, search]);
+  }, [changeFiltered, groupTab, search]);
 
   if (!isOpen || typeof document === "undefined") return null;
 
@@ -158,7 +234,7 @@ export const UpdateLotsModal: React.FC<UpdateLotsModalProps> = ({
         aria-modal="true"
         aria-labelledby="update-lots-title"
         aria-busy={busy}
-        className="flex max-h-[85vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-base-300 bg-base-100 text-base-content shadow-2xl"
+        className="flex max-h-[85vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-base-300 bg-base-100 text-base-content shadow-2xl"
       >
         {/* Header */}
         <div className="flex items-center justify-between gap-3 border-b border-base-300 bg-base-200/40 px-6 py-4">
@@ -168,11 +244,13 @@ export const UpdateLotsModal: React.FC<UpdateLotsModalProps> = ({
             </div>
             <div>
               <h3 id="update-lots-title" className="text-base font-bold leading-tight text-base-content">
-                Update New Lots from Summary Gate (+{groupedLots.length})
+                Update Lots from Summary Gate (+{groupedLots.length})
               </h3>
-              <p className="mt-0.5 text-xs text-base-content/60">
-                {groupedLots.length} new lot(s)
-                {dateRangeText ? ` within ${dateRangeText}` : ""}
+              <p className="mt-0.5 text-xs text-base-content/65">
+                <span className="font-semibold text-sky-700">{changeCounts.new_lot} new lot(s)</span>
+                {" · "}
+                <span className="font-semibold text-amber-700">{changeCounts.date_changed} date changed</span>
+                {dateRangeText ? ` (${dateRangeText})` : ""}
               </p>
             </div>
           </div>
@@ -195,11 +273,59 @@ export const UpdateLotsModal: React.FC<UpdateLotsModalProps> = ({
             </p>
           )}
 
-          {/* Group Filter Tabs & Search */}
+          {/* Change Type Tabs (New Lot vs Date Changed) + Search */}
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div
               role="group"
-              aria-label="Filter new lots by process group"
+              aria-label="Filter by change type"
+              className="inline-flex h-8 items-center gap-0.5 rounded-lg border border-base-content/9 bg-base-200/80 p-0.5 tabular-nums"
+            >
+              {(
+                [
+                  { value: "all" as ChangeFilter, label: "All", count: changeCounts.all, activeClass: "bg-slate-800 text-white" },
+                  { value: "new_lot" as ChangeFilter, label: "New Lot", count: changeCounts.new_lot, activeClass: "bg-sky-600 text-white" },
+                  { value: "date_changed" as ChangeFilter, label: "Date Changed", count: changeCounts.date_changed, activeClass: "bg-amber-600 text-white" },
+                ]
+              ).map(({ value, label, count, activeClass }) => {
+                const active = changeTab === value;
+                return (
+                  <button
+                    key={value}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => setChangeTab(value)}
+                    className={`inline-flex h-full items-center gap-1 rounded-md px-2.5 text-xs font-bold transition-colors cursor-pointer ${
+                      active ? `${activeClass} shadow-xs` : "text-base-content/75 hover:bg-base-300/60"
+                    }`}
+                  >
+                    <span>{label}</span>
+                    <span className={`text-[10.5px] ${active ? "text-white/90" : "text-base-content/50"}`}>
+                      ({count})
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+
+            {groupedLots.length > 5 && (
+              <label className="relative flex items-center">
+                <Search size={13} className="pointer-events-none absolute left-2.5 text-base-content/45" />
+                <input
+                  type="text"
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  placeholder="Filter prd, lot, due, type..."
+                  className="input input-xs h-8 w-52 rounded-lg border-base-300 bg-base-100 pl-8 pr-2.5 text-xs"
+                />
+              </label>
+            )}
+          </div>
+
+          {/* Process Group Filter Tabs */}
+          <div className="flex flex-wrap items-center gap-2">
+            <div
+              role="group"
+              aria-label="Filter lots by process group"
               className="inline-flex h-8 items-center gap-0.5 rounded-lg border border-base-content/9 bg-base-200/80 p-0.5 tabular-nums"
             >
               {GROUP_TABS.map(({ value, label }) => {
@@ -225,19 +351,6 @@ export const UpdateLotsModal: React.FC<UpdateLotsModalProps> = ({
                 );
               })}
             </div>
-
-            {groupedLots.length > 5 && (
-              <label className="relative flex items-center">
-                <Search size={13} className="pointer-events-none absolute left-2.5 text-base-content/45" />
-                <input
-                  type="text"
-                  value={search}
-                  onChange={(e) => setSearch(e.target.value)}
-                  placeholder="Filter prd, lot, due, type..."
-                  className="input input-xs h-8 w-48 rounded-lg border-base-300 bg-base-100 pl-8 pr-2.5 text-xs"
-                />
-              </label>
-            )}
           </div>
 
           {/* 1 Row = 1 Physical Lot */}
@@ -249,6 +362,7 @@ export const UpdateLotsModal: React.FC<UpdateLotsModalProps> = ({
                   <th>Lot No.</th>
                   <th>SO Due</th>
                   <th>Type</th>
+                  <th>Change</th>
                 </tr>
               </thead>
               <tbody>
@@ -262,11 +376,48 @@ export const UpdateLotsModal: React.FC<UpdateLotsModalProps> = ({
                         {formatTypeLabel(item.processGroup, item.prdCategory)}
                       </span>
                     </td>
+                    <td className="whitespace-nowrap">
+                      {item.changeType === "new_lot" ? (
+                        <span className="inline-flex items-center rounded-md bg-sky-600 px-2 py-0.5 text-[10.5px] font-bold text-white">
+                          NEW
+                        </span>
+                      ) : item.shiftDirection === "earlier" ? (
+                        <div className="inline-flex items-center gap-1.5">
+                          <span className="inline-flex items-center rounded-md bg-rose-600 px-2 py-0.5 text-[10.5px] font-bold text-white">
+                            Earlier
+                          </span>
+                          {item.oldArriveBy && item.newArriveBy && (
+                            <span className="inline-flex items-center gap-1 font-mono text-[11px] font-semibold text-rose-700">
+                              <span>{formatDateShort(item.oldArriveBy)}</span>
+                              <ArrowRight size={11} />
+                              <span>{formatDateShort(item.newArriveBy)}</span>
+                            </span>
+                          )}
+                        </div>
+                      ) : item.shiftDirection === "later" ? (
+                        <div className="inline-flex items-center gap-1.5">
+                          <span className="inline-flex items-center rounded-md bg-amber-600 px-2 py-0.5 text-[10.5px] font-bold text-white">
+                            Later
+                          </span>
+                          {item.oldArriveBy && item.newArriveBy && (
+                            <span className="inline-flex items-center gap-1 font-mono text-[11px] font-semibold text-base-content/75">
+                              <span>{formatDateShort(item.oldArriveBy)}</span>
+                              <ArrowRight size={11} />
+                              <span>{formatDateShort(item.newArriveBy)}</span>
+                            </span>
+                          )}
+                        </div>
+                      ) : (
+                        <span className="inline-flex items-center rounded-md bg-amber-600 px-2 py-0.5 text-[10.5px] font-bold text-white">
+                          Changed
+                        </span>
+                      )}
+                    </td>
                   </tr>
                 ))}
                 {filtered.length === 0 && (
                   <tr>
-                    <td colSpan={4} className="py-8 text-center text-xs text-base-content/55">
+                    <td colSpan={5} className="py-8 text-center text-xs text-base-content/55">
                       No matching lots found.
                     </td>
                   </tr>
