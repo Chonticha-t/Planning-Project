@@ -10,6 +10,7 @@ import type {
   Granularity,
   PlanMode,
   LotItem,
+  LotNoteEntry,
   LevelingData,
   MoveHistoryEntry,
   BoardShiftAllocation,
@@ -35,7 +36,7 @@ import { allocateBoardShifts } from "../utils/boardShiftAllocation";
 import { applyBoardCardOrder, readBoardCardOrder, reorderBoardCards, type BoardCardOrder } from "../utils/boardCardOrder";
 import { appendMoveHistory, mergeMoveHistory, reorderMoveHistory } from "../utils/moveHistory";
 import { buildGateSaveEntries, gateMode, summarizeGateDrafts } from "../utils/gateDraft";
-import { fetchLevelingData, fetchSourceCheck, saveGates, toApiFailure, type ApiFailure, type PendingSourceLot, type SourceCheckLot } from "../hooks/api";
+import { fetchAllLotNotes, fetchLevelingData, fetchSourceCheck, saveGates, toApiFailure, type ApiFailure, type PendingSourceLot, type SourceCheckLot } from "../hooks/api";
 
 import { LevelingHeader } from "../components/LevelingHeader";
 import { GateLoadGrid } from "../components/GateLoadGrid";
@@ -110,6 +111,7 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
     setSyncGates(sync);
   }, []);
   const [pendingNewLotsList, setPendingNewLotsList] = useState<PendingSourceLot[]>([]);
+  const [lotNotes, setLotNotes] = useState<Readonly<Record<string, LotNoteEntry>>>({});
   const [justAddedLotKeys, setJustAddedLotKeys] = useState<ReadonlySet<string>>(() => new Set());
   const [updateLotsModalOpen, setUpdateLotsModalOpen] = useState(false);
   const pendingNewLots = useMemo(
@@ -215,6 +217,46 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
     void load();
     return () => requestRef.current?.abort();
   }, [load]);
+
+  // Load all lot notes once (and refresh on window focus) so cards can display the Excel-style corner note indicator.
+  useEffect(() => {
+    if (typeof fetchAllLotNotes !== "function") return;
+    let active = true;
+    let controller: AbortController | null = null;
+    const refreshNotes = async () => {
+      if (!active || (typeof document !== "undefined" && document.visibilityState === "hidden")) return;
+      controller?.abort();
+      controller = new AbortController();
+      try {
+        const next = await fetchAllLotNotes(controller.signal);
+        if (active && !controller.signal.aborted) setLotNotes(next);
+      } catch {
+        // Best-effort; cards simply omit the indicator if unavailable.
+      }
+    };
+    void refreshNotes();
+    const onFocus = () => void refreshNotes();
+    if (typeof window !== "undefined") window.addEventListener("focus", onFocus);
+    return () => {
+      active = false;
+      controller?.abort();
+      if (typeof window !== "undefined") window.removeEventListener("focus", onFocus);
+    };
+  }, [data?.plan?.planId]);
+
+  const handleLotNoteChange = useCallback((lotNo: string, entry: LotNoteEntry | null) => {
+    setLotNotes((prev) => {
+      if (!entry) {
+        if (!(lotNo in prev)) return prev;
+        const next = { ...prev };
+        delete next[lotNo];
+        return next;
+      }
+      const existing = prev[lotNo];
+      if (existing && existing.revision === entry.revision && existing.note === entry.note) return prev;
+      return { ...prev, [lotNo]: entry };
+    });
+  }, []);
 
   // Quietly check Summary Gate in the background while editing; notify via "Update Lots (+N)" without jumping the board.
   useEffect(() => {
@@ -1155,6 +1197,7 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
                 activePreviewTargetDate={activePreviewTargetDate}
                 focusedDate={focusedBoardDate}
                 newLotKeys={justAddedLotKeys}
+                lotNotes={lotNotes}
                 isDraftModified={isDraftModified}
                 canUndo={undoStack.length > 0}
                 canRedo={redoStack.length > 0}
@@ -1183,6 +1226,7 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
             queuePosition={selectedLot ? dayPositions.get(selectedLot.id) : undefined}
             onReorderToPosition={handleStageReorderToPosition}
             isDraggingCard={Boolean(draggedLot)}
+            onLotNoteChange={handleLotNoteChange}
           />
 
           {/* Confirm popup when a card is dropped on another date */}

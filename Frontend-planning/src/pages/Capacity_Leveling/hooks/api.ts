@@ -181,6 +181,11 @@ export const fetchCurrentPlan = async (signal?: AbortSignal, refresh = false, co
   return data.data;
 };
 
+export const fetchAllLotNotes = async (signal?: AbortSignal) => {
+  const { data } = await axios.get<{ data: Record<string, LotNoteEntry> }>(`${BASE}/lot-notes`, { signal });
+  return data.data ?? {};
+};
+
 export const fetchLotNote = async (lotNo: string, signal?: AbortSignal) => {
   const { data } = await axios.get<{ data: LotNoteEntry | null }>(`${BASE}/lot-note`, { params: { lotNo }, signal });
   return data.data;

@@ -1,11 +1,12 @@
 import React, { useEffect, useMemo, useState } from "react";
 import dayjs from "dayjs";
-import { Info, Moon, Redo2, Sun, Undo2, X } from "lucide-react";
+import { Info, Moon, Pin, Redo2, Sun, Undo2, X } from "lucide-react";
 import type {
   BoardShiftAllocation,
   DayGateLoad,
   LevelingData,
   LotItem,
+  LotNoteEntry,
   MoveWarning,
 } from "../types";
 import {
@@ -34,6 +35,7 @@ interface ShiftBoardViewProps {
   isFullscreen: boolean;
   focusedDate: string | null;
   newLotKeys?: ReadonlySet<string>;
+  lotNotes?: Readonly<Record<string, LotNoteEntry>>;
   scrollContainerRef: React.RefObject<HTMLDivElement | null>;
   draggedLot: LotItem | null;
   activeMovingLots: LotItem[];
@@ -99,6 +101,7 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
   isFullscreen,
   focusedDate,
   newLotKeys,
+  lotNotes,
   scrollContainerRef,
   draggedLot,
   activeMovingLots,
@@ -243,6 +246,8 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
       cardStyle = `border border-slate-300 ${shiftLeftBorder} bg-base-100 text-base-content hover:border-slate-400 shadow-[0_1px_2px_rgba(15,23,42,0.04)]`;
     }
 
+    const lotNote = lotKind(lot) === "lot" ? lotNotes?.[lot.label.trim()] : undefined;
+
     const tooltipParts = [
       isNew ? "NEW (Just pulled from Summary Gate)" : null,
       `${lot.product} · ${lot.label}`,
@@ -251,6 +256,7 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
       moved
         ? `Moved from ${dayjs(lot.baseDate).format("DD/MM/YYYY")}`
         : null,
+      lotNote ? `Note (${lotNote.updatedBy}): ${lotNote.note}` : null,
       isEditMode
         ? "Click to select / deselect"
         : "Click to highlight · Double-click for details",
@@ -292,10 +298,27 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
             onSelectLot(lot);
           }}
           title={tooltipParts.join(" | ")}
-          className={`group flex items-center justify-between gap-1.5 rounded-lg px-2.5 py-1.5 text-xs transition-all select-none ${
+          className={`relative group flex items-center justify-between gap-1.5 rounded-lg px-2.5 py-1.5 text-xs transition-all select-none ${
             readOnly ? "cursor-pointer" : "cursor-grab active:cursor-grabbing"
           } ${isDragging ? "opacity-45 border-dashed" : ""} ${cardStyle}`}
         >
+          {lotNote && (
+            <span
+              aria-label={`Has note: ${lotNote.note}`}
+              title={`Note (${lotNote.updatedBy}): ${lotNote.note}`}
+              className="pointer-events-none absolute -top-1.5 -right-1 z-10 inline-flex items-center justify-center"
+            >
+              <Pin
+                size={12}
+                strokeWidth={2}
+                className={`rotate-45 ${
+                  isExactSelected || isSameProduct
+                    ? "fill-sky-300 text-blue-900"
+                    : "fill-blue-600 text-blue-700"
+                }`}
+              />
+            </span>
+          )}
           <div className="flex items-center gap-1.5 min-w-0">
             {isEditMode && (
               <input
@@ -545,7 +568,7 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
             </div>
 
             {/* Scrollable Shift Sections */}
-            <div className="flex-1 flex flex-col gap-2 overflow-y-auto pr-0.5 min-h-0 thin-scrollbar">
+            <div className="flex-1 flex flex-col gap-2 overflow-y-auto pt-1.5 pr-1.5 min-h-0 thin-scrollbar">
               {/* Day Shift Section */}
               <div className="flex flex-col gap-1">
                 <div

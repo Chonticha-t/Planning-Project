@@ -12,8 +12,9 @@ import {
   AlertTriangle,
   Clock3,
   CircleSlash,
+  Pin,
 } from "lucide-react";
-import type { BoardShiftAllocation, DayGateLoad, LevelingData, LotItem, MoveWarning } from "../types";
+import type { BoardShiftAllocation, DayGateLoad, LevelingData, LotItem, LotNoteEntry, MoveWarning } from "../types";
 import { formatMinutes, isMoved as cardIsMoved, WARNING_TEXT, ZERO_LOAD_TEXT, zeroLoadReason } from "../utils/levelingCalculations";
 import { DatePickerPopover } from "./DatePickerPopover";
 import { MovePositionModal } from "./MovePositionModal";
@@ -34,6 +35,7 @@ interface LotCardProps {
   isSelected: boolean;
   isBatchSelected: boolean;
   isNew?: boolean;
+  lotNote?: LotNoteEntry;
   showSelection: boolean;
   compact?: boolean;
   onToggleSelection: (lot: LotItem) => void;
@@ -60,6 +62,7 @@ const LotCardView: React.FC<LotCardProps> = ({
   isSelected,
   isBatchSelected,
   isNew = false,
+  lotNote,
   showSelection,
   compact = false,
   readOnly = false,
@@ -230,6 +233,23 @@ const LotCardView: React.FC<LotCardProps> = ({
       onClick={() => onSelect(lot)}
       className={`relative group rounded-xl overflow-hidden ${compact ? "p-2" : "p-2.5"} shadow-2xs transition-all ${readOnly ? "cursor-pointer" : "cursor-grab active:cursor-grabbing"} select-none ${borderClass}`}
     >
+      {lotNote && (
+        <span
+          aria-label={`Has note: ${lotNote.note}`}
+          title={`Note (${lotNote.updatedBy}): ${lotNote.note}`}
+          className="pointer-events-none absolute top-1 right-1 z-10 inline-flex items-center justify-center"
+        >
+          <Pin
+            size={12}
+            strokeWidth={2}
+            className={`rotate-45 ${
+              isSelected
+                ? "fill-sky-300 text-blue-900"
+                : "fill-blue-600 text-blue-700"
+            }`}
+          />
+        </span>
+      )}
       {/* Top Row: Product & Lot ID & Drag Grip */}
       <div className="flex items-start justify-between gap-1">
         {showSelection && <input type="checkbox" aria-label={`Select ${lot.product} ${lot.label}`}

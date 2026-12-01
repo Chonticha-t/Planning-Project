@@ -1825,5 +1825,26 @@ test("lot note writes need a planner and report a missing table as schema not re
     assert.equal((await read.json()).code, "SCHEMA_NOT_READY");
     const write = await api("/lot-note", { method: "PUT", body: { lotNo: "L001", note: "x", baseRevision: 0 } });
     assert.equal(write.status, 503);
+    const listMissing = await api("/lot-notes");
+    assert.equal(listMissing.status, 200);
+    assert.deepEqual((await listMissing.json()).data, {});
+  });
+});
+
+test("lot notes index returns a map of all lot notes keyed by lot_no", async () => {
+  const pool = fakePool([
+    [/SELECT lot_no, .* FROM planning\.capacity_leveling_lot_note/, [
+      noteRow({ lot_no: "L001", note: "hold for QA", revision: 2 }),
+      noteRow({ lot_no: "L002", note: "rush customer", revision: 1, updated_by_name: "alice" }),
+    ]],
+  ]);
+  await withApi(pool, async api => {
+    const res = await api("/lot-notes");
+    assert.equal(res.status, 200);
+    assert.equal(res.headers.get("cache-control"), "no-store");
+    assert.deepEqual((await res.json()).data, {
+      L001: { note: "hold for QA", revision: 2, updatedBy: "planner", updatedAt: "2026-11-30T03:00:00.000Z" },
+      L002: { note: "rush customer", revision: 1, updatedBy: "alice", updatedAt: "2026-11-30T03:00:00.000Z" },
+    });
   });
 });

@@ -16,6 +16,7 @@ import {
   Moon,
   PackagePlus,
   Pencil,
+  Pin,
   Redo2,
   Search,
   Sun,
@@ -25,7 +26,7 @@ import {
   Minimize2,
   X,
 } from "lucide-react";
-import type { BoardShiftAllocation, LotItem, DayGateLoad, GateInfo, ViewMode, Granularity, LevelingData, BoardGateStateFilter } from "../types";
+import type { BoardShiftAllocation, LotItem, LotNoteEntry, DayGateLoad, GateInfo, ViewMode, Granularity, LevelingData, BoardGateStateFilter } from "../types";
 import { formatGateQuantity } from "../../Planning_Summary_Gate/gateUnits";
 import { boardCountLabel, lotKind, cellPct, isMoved, loadStatus, moveWarning } from "../utils/levelingCalculations";
 import { ShiftBoardView } from "./ShiftBoardView";
@@ -73,6 +74,7 @@ interface ReleaseBoardProps {
   activePreviewTargetDate: string | null;
   focusedDate?: string | null;
   newLotKeys?: ReadonlySet<string>;
+  lotNotes?: Readonly<Record<string, LotNoteEntry>>;
   isDraftModified?: boolean;
   canUndo?: boolean;
   canRedo?: boolean;
@@ -174,6 +176,7 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
   activePreviewTargetDate,
   focusedDate = null,
   newLotKeys,
+  lotNotes,
   readOnly = false,
   isDraftModified = false,
   canUndo = false,
@@ -1333,6 +1336,7 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
           isFullscreen={isFullscreen}
           focusedDate={focusedDate}
           newLotKeys={newLotKeys}
+          lotNotes={lotNotes}
           scrollContainerRef={scrollContainerRef}
           draggedLot={draggedLot}
           activeMovingLots={activeMovingLots}
@@ -1873,18 +1877,35 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
                     </td>
 
                     {/* LOT */}
-                    <td>
-                      <div className="inline-flex items-center justify-center gap-1.5">
-                        {isNew && (
-                          <span className="inline-flex shrink-0 items-center rounded bg-sky-600 px-1.5 py-0.5 text-[10px] font-extrabold uppercase tracking-wide leading-none text-white">
-                            NEW
-                          </span>
-                        )}
-                        <span className="font-mono font-bold text-[12.5px] tracking-wide tabular-nums text-base-content select-all">
-                          {lot.label}
-                        </span>
-                      </div>
-                    </td>
+                    {(() => {
+                      const rowNote = lotKind(lot) === "lot" ? lotNotes?.[lot.label.trim()] : undefined;
+                      return (
+                        <td
+                          className="relative"
+                          title={rowNote ? `Note (${rowNote.updatedBy}): ${rowNote.note}` : undefined}
+                        >
+                          {rowNote && (
+                            <span
+                              aria-label={`Has note: ${rowNote.note}`}
+                              title={`Note (${rowNote.updatedBy}): ${rowNote.note}`}
+                              className="pointer-events-none absolute top-1 right-1 inline-flex items-center justify-center"
+                            >
+                              <Pin size={12} strokeWidth={2.2} className="rotate-45 fill-current text-blue-600" />
+                            </span>
+                          )}
+                          <div className="inline-flex items-center justify-center gap-1.5">
+                            {isNew && (
+                              <span className="inline-flex shrink-0 items-center rounded bg-sky-600 px-1.5 py-0.5 text-[10px] font-extrabold uppercase tracking-wide leading-none text-white">
+                                NEW
+                              </span>
+                            )}
+                            <span className="font-mono font-bold text-[12.5px] tracking-wide tabular-nums text-base-content select-all">
+                              {lot.label}
+                            </span>
+                          </div>
+                        </td>
+                      );
+                    })()}
 
                     {/* PCS */}
                     <td className="font-bold text-[13px] text-base-content tabular-nums">

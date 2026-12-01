@@ -13,10 +13,12 @@ interface LotNoteBoxProps {
   lotNo: string | null;
   /** Viewing an older plan version: show the lot's current note without editing. */
   readOnly?: boolean;
+  /** Notify parent immediately when a note is loaded, saved, cleared, or synced so board indicators stay live. */
+  onNoteChange?: (lotNo: string, entry: LotNoteEntry | null) => void;
 }
 
 /** One note per lot, shared by all of its gate cards. Saves immediately, outside Save Plan. */
-export const LotNoteBox: React.FC<LotNoteBoxProps> = ({ lotNo, readOnly = false }) => {
+export const LotNoteBox: React.FC<LotNoteBoxProps> = ({ lotNo, readOnly = false, onNoteChange }) => {
   const { requirePlanner } = useAuth();
   const [entry, setEntry] = useState<LotNoteEntry | null>(null);
   const [draft, setDraft] = useState("");
@@ -33,12 +35,13 @@ export const LotNoteBox: React.FC<LotNoteBoxProps> = ({ lotNo, readOnly = false 
         setEntry(next);
         setDraft(next?.note ?? "");
         setStatus("ready");
+        onNoteChange?.(lotNo, next);
       })
       .catch(() => {
         if (!controller.signal.aborted) setStatus("error");
       });
     return () => controller.abort();
-  }, [lotNo, reloadKey]);
+  }, [lotNo, reloadKey, onNoteChange]);
 
   // The server trims notes, so whitespace-only edits are not changes.
   const dirty = draft.trim() !== (entry?.note ?? "");
@@ -55,11 +58,13 @@ export const LotNoteBox: React.FC<LotNoteBoxProps> = ({ lotNo, readOnly = false 
         if (result.status === "conflict") {
           setEntry(result.latest);
           setDraft(result.latest?.note ?? "");
+          onNoteChange?.(lotNo, result.latest);
           toast.error(result.message);
           return;
         }
         setEntry(result.entry);
         setDraft(result.entry?.note ?? "");
+        onNoteChange?.(lotNo, result.entry);
         toast.success(result.entry ? "Note saved" : "Note cleared");
       } catch (error) {
         toast.error(toApiFailure(error).message);

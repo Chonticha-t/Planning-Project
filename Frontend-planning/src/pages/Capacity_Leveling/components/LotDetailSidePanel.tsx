@@ -9,7 +9,7 @@ import {
   X,
   ArrowRight,
 } from "lucide-react";
-import type { CapacityDay, LotItem, DayGateLoad, MoveHistoryEntry, LevelingData, ProcessCategory } from "../types";
+import type { CapacityDay, LotItem, LotNoteEntry, DayGateLoad, MoveHistoryEntry, LevelingData, ProcessCategory } from "../types";
 import { adjacentGateDates, expandBoardLots, occupancyWindow, buildGrid, cellPct, formatMinutes, lotKind, moveWarning, plannedArrivalDate, pctPillClass, WARNING_TEXT, ZERO_LOAD_TEXT, zeroLoadReason } from "../utils/levelingCalculations";
 import { DatePickerPopover } from "./DatePickerPopover";
 import { LotNoteBox } from "./LotNoteBox";
@@ -31,6 +31,7 @@ interface LotDetailSidePanelProps {
   queuePosition?: { position: number; total: number };
   onReorderToPosition?: (lot: LotItem, targetPosition: number) => void;
   isDraggingCard?: boolean;
+  onLotNoteChange?: (lotNo: string, entry: LotNoteEntry | null) => void;
 }
 
 const formatDate = (value: string | null) => (value ? dayjs(value).format("DD/MM/YYYY") : "-");
@@ -57,6 +58,7 @@ const LotDetailSidePanelView: React.FC<LotDetailSidePanelProps> = ({
   onReorderToPosition,
   isDraggingCard = false,
   readOnly = false,
+  onLotNoteChange,
 }) => {
   const releaseBoxRef = useRef<HTMLDivElement>(null);
   const [popoverOpen, setPopoverOpen] = useState(false);
@@ -410,7 +412,7 @@ const LotDetailSidePanelView: React.FC<LotDetailSidePanelProps> = ({
           </div>
 
           {/* Lot Note: one per lot, shared by all of its gate cards; saved immediately */}
-          <LotNoteBox key={noteLotNo ?? activeLot.id} lotNo={noteLotNo} readOnly={readOnly} />
+          <LotNoteBox key={noteLotNo ?? activeLot.id} lotNo={noteLotNo} readOnly={readOnly} onNoteChange={onLotNoteChange} />
 
           {/* Move History */}
           <div className="rounded-xl border border-base-200 p-3 bg-base-100 flex flex-col gap-2 tabular-nums">
