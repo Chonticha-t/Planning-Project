@@ -112,6 +112,10 @@ export const UpdateLotsModal: React.FC<UpdateLotsModalProps> = ({
     setSearch("");
     setGroupTab("ALL");
     setChangeTab("all");
+  }, [isOpen]);
+
+  useEffect(() => {
+    if (!isOpen) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape" && !busy) onCancel();
     };
