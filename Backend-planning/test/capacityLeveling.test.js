@@ -922,7 +922,7 @@ test("history schema errors explain setup and failed deletions roll back", async
       assert.equal(response.status, 503);
       const body = await response.json();
       assert.equal(body.code, "HISTORY_SCHEMA_NOT_READY");
-      assert.match(body.message, /planning_in_gate_test/);
+      assert.match(body.message, /manage\.py Capacity_Leveling/);
     }
   });
   assert.equal(pool.log.at(-1).sql, "ROLLBACK");

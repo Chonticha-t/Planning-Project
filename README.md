@@ -3,7 +3,7 @@
 เว็บระบบบริหารและติดตามแผนการผลิต (Production Planning System) ดึงและจัดการข้อมูลแผนผลิตจากตารางใน Schema `planning` (Database `smart` บน PostgreSQL `10.17.87.244`)
 
 ```
-Django (smartfactory) planning_plan  ──เขียนข้อมูลรอบปกติ──►  PostgreSQL (DB: smart)
+Django (smartfactory) apps/planning  ──เขียนข้อมูลรอบปกติ──►  PostgreSQL (DB: smart)
                                                                │ SELECT / UPDATE
                                                                ▼
                                      Backend-planning (Node.js + Express @ Port 3001)
@@ -68,7 +68,7 @@ Planning-project/
 
 ## 🗂️ โครงสร้างเมนู Sidebar (Left Drawer Menu)
 
-ใน [Frontend-planning/src/routes/config.tsx](file:///c:/Users/Jinda.I/Desktop/Planning-project/Frontend-planning/src/routes/config.tsx) เมนูด้านซ้ายแบ่งเป็น 2 กลุ่มหลัก:
+ใน [Frontend-planning/src/routes/config.tsx](Frontend-planning/src/routes/config.tsx) เมนูด้านซ้ายแบ่งเป็น 2 กลุ่มหลัก:
 
 ```text
 ▼ CAPACITY
@@ -182,6 +182,13 @@ POSTGRES_PORTS_10_17_87_244=5432
 POSTGRES_USER_NAME_10_17_87_244=your_username
 POSTGRES_PASSWORD_10_17_87_244=your_password
 POSTGRES_DATABASE_NAME_10_17_87_244=smart
+
+# ปฏิทินวันทำงาน (MariaDB ตาราง tbl_date) ใช้ใน Planning Summary, Summary Gate, Capacity Leveling, Planning Overview
+MARIADB_HOST_NAME_10_17_87_50=10.17.87.50
+MARIADB_PORTS_10_17_87_50=3306
+MARIADB_USER_NAME_10_17_87_50=your_username
+MARIADB_PASSWORD_10_17_87_50=your_password
+MARIADB_DATABASE_NAME_10_17_87_50=your_database
 ```
 
 เริ่มรัน Backend:
@@ -223,31 +230,30 @@ Prefix หลักของ API: `/api_p1/planning`
 | **Summary Gate** | `/planning_summary_gate`| แผนการผลิตแยกตาม Gate, แผน Must-Out, Caching |
 | **Capacity Leveling**| `/capacity_leveling` | เกลี่ยโหลดตามกะ, ล็อกการ์ด, บันทึกแผน, ตรวจสอบ Presence |
 | **Forecast** | `/forecast` | ข้อมูลพยากรณ์ความต้องการผลิต, Customer Mix, Summary Cards |
-| **In-Gate Routing** | `/capacity_leveling/in_gate` | ข้อมูล Routing Window, Finished Today, สรุปรายเดือน |
+| **In-Gate Routing** | `/capacity_leveling/routing` | ข้อมูล Routing ของล็อต, Finished Today, สรุปรายเดือน |
+| **In-Gate Queue Order** | `/in_gate` | ลำดับคิวงานหน้า Gate รายวัน และประวัติการจัดลำดับ |
+| **Planning Overview** | `/planning_overview` | PO Balance เทียบ B/L FG รายสินค้า (อ่านอย่างเดียว) |
 
 ---
 
-## 📜 ประวัติเวอร์ชัน Save Plan (Plan History Migration)
+## 🗄️ การเตรียมฐานข้อมูล (Database Setup)
 
-ก่อนใช้งานฟีเจอร์ **Plan History** ในหน้า Capacity Leveling ให้รัน Migration เพื่อเตรียม Schema:
+Backend ฝั่ง Node **ไม่สร้างตารางเอง** ตาราง (DDL) ทั้งหมดของ Capacity Leveling และ Planning In Gate สร้างด้วยคำสั่ง Django ในโปรเจกต์ smartfactory (`apps/planning/management/commands/`) ทุกคำสั่งรันซ้ำได้อย่างปลอดภัย ไม่ลบข้อมูลเดิม
 
-### ทางเลือกที่ 1: รันคำสั่ง Node (แนะนำสำหรับทีม Node.js)
+รันจาก root ของโปรเจกต์ smartfactory:
 ```powershell
-cd Backend-planning
-npm run migrate:plan-history
+python manage.py Capacity_Leveling        # capacity_setting, work_plan (+ Plan History), work_plan_gate_item, work_plan_lot_card, presence, lot note
+python manage.py planning_in_gate_order   # in_gate_queue_order, in_gate_queue_order_history, in_gate_queue_order_move
 ```
-*คำสั่งนี้จะใช้ Connection จาก `Backend-planning/.env` รันสคริปต์ `migrations/20261112_work_plan_history.sql` สามารถรันซ้ำได้อย่างปลอดภัยโดยไม่ลบแผนเดิม*
+* ระบุฐานข้อมูลอื่นได้ด้วย `--database <alias>` (ค่าเริ่มต้นใช้ connection ของ planning)
+* ถ้ายังไม่ได้รัน API จะตอบ `503 SCHEMA_NOT_READY` หรือ `503 HISTORY_SCHEMA_NOT_READY` พร้อมบอกคำสั่งที่ต้องรัน
 
-### ทางเลือกที่ 2: รันผ่านคำสั่ง Django
-นำไฟล์ [planning_in_gate_test.py](Backend-planning/database_setup/planning_in_gate_test.py) ไปแทนไฟล์ในโปรเจกต์ Django แล้วรัน:
-```powershell
-python manage.py planning_in_gate_test --database <alias>
-```
+## 📜 ประวัติเวอร์ชัน Save Plan (Plan History)
 
 ### การใช้งาน Plan History ในระบบ
 * **ป้ายแสดงเวอร์ชัน**: กดป้าย `Plan v… · saved` ในหน้า Capacity Leveling เพื่อเปิดหน้าต่างประวัติ (เรียงเวอร์ชันล่าสุดลงมา ครั้งละ 50 เวอร์ชัน)
 * **View (ดูแผน)**: ตรวจสอบรายการปรับวันและลำดับงานที่บันทึกไว้ใน Snapshot (บันทึกช่วง 28 วัน) โดยไม่กระทบแผนปัจจุบัน
-* **Soft Delete**: ลบประวัติเวอร์ชันเก่าได้เฉพาะผู้ใช้ที่มีสิทธิ์ Admin โดยระบบจะบันทึก `deleted_at` และ `deleted_by` ไว้
+* **Soft Delete**: ผู้ใช้สิทธิ์ Planner หรือ Admin ลบประวัติเวอร์ชันเก่าได้ (ลบเวอร์ชันที่ใช้งานอยู่ไม่ได้) โดยระบบจะบันทึก `deleted_at` และ `deleted_by` ไว้
 * **API เส้นประวัติ** (`/api_p1/planning/capacity_leveling`):
   * `GET /plans?before=<version>` : ดึงรายการประวัติ
   * `GET /plans/:planId` : ดึงข้อมูล Snapshot ฉบับเต็ม

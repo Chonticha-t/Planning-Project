@@ -3,7 +3,7 @@ const { LEVELING_GATES, isDate } = require("./capacityLeveling");
 
 const PRESENCE_TTL_MS = 45000;
 const PRESENCE_REFRESH_MS = 10000;
-// Matches created_by elsewhere; planning_in_gate_test widens existing tables to this.
+// Matches created_by elsewhere; the smartfactory Capacity_Leveling command widens existing tables to this.
 const NAME_MAX_LENGTH = 150;
 const validTab = (value) => typeof value === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
 const parseScopes = (value) => {
