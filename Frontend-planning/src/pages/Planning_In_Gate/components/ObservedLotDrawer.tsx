@@ -22,7 +22,8 @@ type ShiftFilter = "all" | "D/S" | "N/S";
 
 interface ObservedLotDrawerProps {
   selection: OutputSelection;
-  planVersion?: number;
+  /** For example "current plan" or "plan as of 30/11". */
+  planLabel?: string;
   onClose: () => void;
 }
 
@@ -47,7 +48,7 @@ const formatEvidenceTime = (row: OutputLot) =>
     hourCycle: "h23",
   }).format(new Date(row.outAt));
 
-export function ObservedLotDrawer({ selection, planVersion, onClose }: ObservedLotDrawerProps) {
+export function ObservedLotDrawer({ selection, planLabel, onClose }: ObservedLotDrawerProps) {
   const [state, setState] = useState<{ rows: OutputLot[]; nextCursor: string | null; loading: boolean; error?: string }>({
     rows: [],
     nextCursor: null,
@@ -229,9 +230,9 @@ export function ObservedLotDrawer({ selection, planVersion, onClose }: ObservedL
                 <span className="px-2 py-0.5 rounded text-[11px] font-semibold bg-slate-700 text-white">
                   Observed output
                 </span>
-                {selection.planId && (
+                {selection.plan && (
                   <span className="px-2 py-0.5 rounded text-[11px] font-bold bg-emerald-600 text-white">
-                    {planVersion ? `In Plan v${planVersion} only` : "Saved plan only"}
+                    {`In ${planLabel ?? "saved plan"} only`}
                   </span>
                 )}
               </div>
@@ -527,8 +528,8 @@ export function ObservedLotDrawer({ selection, planVersion, onClose }: ObservedL
             {hasMore ? "loaded records shown" : "records shown"}
             <span className="mx-1.5 text-base-content/30">•</span>
             <span>
-              {selection.planId
-                ? "Filtered to lots planned in this saved plan for the month."
+              {selection.plan
+                ? `Filtered to lots planned in the ${planLabel ?? "saved plan"} for the month.`
                 : "Showing all recorded output for this month."}
             </span>
           </div>

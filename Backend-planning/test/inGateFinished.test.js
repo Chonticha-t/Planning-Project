@@ -112,7 +112,11 @@ test("API reads all observed lots from gate_output_log in a parameterized read-o
     const scan = queries.find(([sql]) => sql.includes("FROM planning.gate_output_log"));
     assert.deepEqual(scan[1], [date]);
     assert.match(scan[0], /g\.source_in_date >= \(\$1::text\)::date AND g\.source_in_date < \(\$1::text\)::date/);
-    assert.match(scan[0], /FROM planning\.work_plan_lot_card|JOIN planning\.work_plan_lot_card/);
+    // Planned lots come from each gate's newest revision (v2 tables), never the old plan tables.
+    assert.match(scan[0], /SELECT DISTINCT ON \(r\.gate_name\) r\.gate_name, r\.revision_no\s+FROM planning\.capacity_leveling_revision r\s+ORDER BY r\.gate_name, r\.revision_no DESC/);
+    assert.doesNotMatch(scan[0], /capacity_leveling_plan\b|plan_version/);
+    assert.match(scan[0], /JOIN planning\.capacity_leveling_revision_card c\s+ON c\.gate_name = cr\.gate_name AND c\.revision_no = cr\.revision_no/);
+    assert.doesNotMatch(scan[0], /work_plan|baseline_snapshot|jsonb_array_elements/);
     assert.match(scan[0], /planned_on_day/);
     // Never mix untyped/text $1 with $1::date in the same query (PostgreSQL rejects 42P08).
     assert.ok(!/\$1::date\b/.test(scan[0]), "SQL must cast $1 consistently as text before casting to date");
@@ -121,31 +125,19 @@ test("API reads all observed lots from gate_output_log in a parameterized read-o
     assert.equal(queries.at(-1)[0], "RELEASE");
   });
 });
-test("finished endpoint falls back cleanly to legacy JSONB SQL when work_plan_lot_card does not exist yet", async () => {
+test("finished endpoint reports unavailable without a legacy fallback when the v2 plan tables are missing", async () => {
   const queries = [];
   const pool = {
     connect: async () => ({
       release: () => queries.push(["RELEASE"]),
       query: async (sql, params) => {
         queries.push([sql, params]);
-        if (sql.includes("work_plan_lot_card")) {
-          const err = new Error('relation "planning.work_plan_lot_card" does not exist');
+        if (sql.includes("capacity_leveling_revision_card")) {
+          const err = new Error('relation "planning.capacity_leveling_revision_card" does not exist');
           err.code = "42P01";
           throw err;
         }
-        return {
-          rows: sql.includes("FROM planning.gate_output_log") ? [{
-            prd_name: "PRODUCT-A",
-            lot_no: "LOT-A",
-            gate_name: "GATE-A",
-            next_gate: "GATE-B",
-            source_process: "PROCESS-1",
-            scan_type: "SCAN IN",
-            scanned_at: `${date}T22:56:00.000`,
-            process_group: "EFPC_GEN",
-            updated_at: `${date} 23:00`,
-          }] : [],
-        };
+        return { rows: [] };
       },
     }),
   };
@@ -156,13 +148,11 @@ test("finished endpoint falls back cleanly to legacy JSONB SQL when work_plan_lo
   try {
     const response = await fetch(`http://127.0.0.1:${server.address().port}/finished?date=${date}`);
     const body = await response.json();
-    assert.equal(response.status, 200);
-    assert.equal(body.data.rows.length, 1);
-    assert.equal(body.data.rows[0].lotNo, "LOT-A");
-    assert.ok(queries.some(([sql]) => sql.includes("work_plan_lot_card")));
-    assert.ok(queries.some(([sql]) => sql === "ROLLBACK"));
-    assert.ok(queries.some(([sql]) => sql.includes("FROM active_plan p, jsonb_array_elements")));
-    assert.equal(queries.at(-2)[0], "COMMIT");
+    assert.equal(response.status, 503);
+    assert.equal(body.code, "FINISHED_UNAVAILABLE");
+    assert.ok(!JSON.stringify(body).includes("capacity_leveling_revision_card"));
+    assert.ok(!queries.some(([sql]) => /work_plan|jsonb_array_elements/.test(sql ?? "")));
+    assert.equal(queries.at(-2)[0], "ROLLBACK");
     assert.equal(queries.at(-1)[0], "RELEASE");
   } finally {
     server.closeAllConnections();

@@ -8,18 +8,20 @@ const { createPresenceRouter } = require("./capacityLevelingPresence");
 const { createLotNoteRouter } = require("./capacityLevelingLotNotes");
 const { buildLevelingView } = require("./capacityLevelingView");
 const { buildSavedMoveHistory } = require("./capacityLevelingHistory");
+const { createPlanStore } = require("./capacityLevelingStore");
+const {
+  cardRowsById, buildRevisionCards, cardsSignature, newChanges, restoreChanges, gateView, baselineRowsFor,
+} = require("./capacityLevelingPlanMerge");
 const {
   LEVELING_GATES, VALID_RESOURCE_GROUPS, SHIFTS, NORMAL_VALID_FROM, NORMAL_VALID_TO, ValidationError,
   isDate, dayCapacity, buildCapacityConfig, buildCapacityConfigByGroup, parseSettingsPayload, sameShift,
-  arrivalWorkKey, buildArrivalCards, arrivalEndDate, parsePlanPayload, resolveBoardCardOrder,
-  mergeLiveStatusIntoLockedRows, enrichSnapshotWithLiveStatus, applyCapacityConfigToSnapshot,
-  attachRouteLeads, dropUnroutedFromSnapshot,
+  arrivalWorkKey, buildArrivalCards, arrivalEndDate, parseGateSavePayload, resolveBoardCardOrder,
+  mergeLiveStatusIntoLockedRows, attachRouteLeads, dropUnroutedFromSnapshot,
 } = require("./capacityLeveling");
 const { ROUTED_SUMMARY_GATE_SQL } = require("../Planning Summary Gate/routedGates");
 
-// Arrival dates must never reuse plans saved as release dates.
+// Arrival dates must never reuse plans saved as release dates. Still sent by the client and checked.
 const PLAN_METHOD = "gate_arrival_max_target_v1";
-const LEGACY_PLAN_METHODS = ["gate_max_target_occupancy_v1", "gate_segment_target_uph_v1"];
 const PLAN_LOCK_KEY = 0x504c4e4c564c; // Serializes capacity and plan writers.
 const MAX_RANGE_DAYS = 62;
 // Special days older than this are kept on record but no longer read or edited.
@@ -118,181 +120,62 @@ const SOURCE_CHECK_SQL = `
   GROUP BY g.gate_name, TRIM(g.lot_no), g.arrive_by
   ORDER BY g.arrive_by ASC, g.gate_name ASC, TRIM(g.lot_no) ASC`;
 
-// Find the head by version first so only that one row's large baseline_snapshot is detoasted.
-// Projecting snapshot fields before ORDER BY ... LIMIT would detoast every saved version.
-const LATEST_PLAN_SQL = `
-  SELECT plan_id, plan_group_id, version_no, note, created_by,
-         baseline_snapshot->'boardCardOrder' AS board_card_order,
-         baseline_snapshot->'moveHistory' AS move_history,
-         (baseline_snapshot->'viewSnapshot'->>'version' = '1') AS has_snapshot,
-         to_char(created_at, 'YYYY-MM-DD HH24:MI') AS saved_at
-  FROM planning.work_plan
-  WHERE plan_id = (
-    SELECT head.plan_id FROM planning.work_plan head
-    WHERE head.calculation_method = $1
-    ORDER BY head.version_no DESC
-    LIMIT 1
-  )`;
+// Public shape of one gate revision: one save of that gate.
+const revisionInfo = (row) => ({
+  gate: row.gate_name,
+  revision: Number(row.revision_no),
+  saveMode: row.save_mode,
+  restoredFrom: row.restored_from_revision_no === null || row.restored_from_revision_no === undefined
+    ? null : Number(row.restored_from_revision_no),
+  /** The revision whose baseline rows this revision uses (itself after a first save, sync or reset). */
+  baselineRevision: Number(row.baseline_revision_no),
+  note: row.note ?? null,
+  savedBy: row.saved_by,
+  savedByName: row.saved_by_name,
+  savedAt: row.saved_at,
+  cardCount: Number(row.card_count),
+  movedCount: Number(row.moved_count),
+  hasSnapshot: Boolean(row.has_snapshot),
+});
+// Which revision every gate is on; any save of any gate changes it.
+const revisionFingerprint = (rows) => rows.map((row) => `${row.gate_name}:${row.revision_no}`).join(",");
+const publicMoves = (moves) => moves.map((move) => ({ workKey: move.work_key, gate: move.gate_name,
+  prdName: move.prd_name, lotNo: move.lot_no, dueDate: move.due_date,
+  originalDate: move.original_date, plannedDate: move.planned_date }));
 
-// Only the locked arrival rows are needed, not the whole saved view (cards, calendar, capacity).
-// The jsonb comparison keeps the exact `version === 1` rule; the inner query detoasts the snapshot once.
-const PLAN_SNAPSHOT_SQL = `
-  SELECT (s.view_snapshot->'version' = '1'::jsonb) AS is_v1,
-         s.view_snapshot->'data'->'arrivalRows' AS arrival_rows
-  FROM (
-    SELECT baseline_snapshot->'viewSnapshot' AS view_snapshot
-    FROM planning.work_plan
-    WHERE plan_id = $1
-    OFFSET 0
-  ) s`;
-
-const lockedRowsFromSnapshot = (snapshot) => (
-  snapshot?.version === 1 && Array.isArray(snapshot?.data?.arrivalRows) ? snapshot.data.arrivalRows : null
-);
-
-// Shared across requests, so the rows must never be changed in place.
-const freezeRows = (rows) => {
-  if (!Array.isArray(rows)) return null;
-  for (const row of rows) Object.freeze(row);
-  return Object.freeze(rows);
+// Saved gates read their locked baseline rows, merged with live Summary Gate status. A gate that has
+// never been saved, or is listed in liveGates (Reset to Required / Update Lots), reads live rows.
+const composeSourceRows = (state, liveRows, liveGates = new Set()) => {
+  if (!state || state.gates.size === 0) return liveRows;
+  const lockedRows = liveGates.size ? state.lockedRows.filter((row) => !liveGates.has(row.gate_name)) : state.lockedRows;
+  const locked = mergeLiveStatusIntoLockedRows(lockedRows, liveRows);
+  const unlocked = liveRows.filter((row) => !state.gates.has(row.gate_name) || liveGates.has(row.gate_name));
+  return unlocked.length ? [...locked, ...unlocked] : locked;
 };
 
-// A saved plan version is immutable (only INSERTed; deletion only sets deleted_at), so the head
-// plan's locked rows are read once per plan_id. A new save has a new plan_id and replaces the entry.
-const createLockedRowsReader = () => {
-  let entry = null;
-  return async (db, latest) => {
-    if (!latest) return null;
-    if (latest.view_snapshot !== undefined) return lockedRowsFromSnapshot(latest.view_snapshot);
-    if (!latest.has_snapshot) return null;
-    if (entry?.planId !== latest.plan_id) {
-      const current = { planId: latest.plan_id, promise: null };
-      current.promise = db.query(PLAN_SNAPSHOT_SQL, [latest.plan_id]).then(({ rows }) => (
-        rows[0]?.is_v1 === true ? freezeRows(rows[0].arrival_rows) : null
-      ));
-      // Errors are not cached: the next request retries.
-      current.promise.catch(() => { if (entry === current) entry = null; });
-      entry = current;
-    }
-    return entry.promise;
-  };
+// ?sync= / ?reset=: "true" for every gate, or a comma-separated list of leveled gates.
+const parseLiveGates = (value) => {
+  if (value === undefined || value === "" || value === "false") return [];
+  if (value === "true") return [...LEVELING_GATES];
+  if (typeof value !== "string") throw new ValidationError("The gate list is invalid.");
+  const gates = [...new Set(value.split(",").map((gate) => gate.trim()).filter(Boolean))];
+  if (!gates.length || gates.some((gate) => !LEVELING_GATES.includes(gate))) throw new ValidationError("The gate list is invalid.");
+  return gates;
 };
-
-const MOVES_SQL = `
-  SELECT work_key, gate_name, prd_name, lot_no, to_char(due_date, 'YYYY-MM-DD') AS due_date,
-         to_char(original_date, 'YYYY-MM-DD') AS original_date, to_char(planned_date, 'YYYY-MM-DD') AS planned_date
-  FROM planning.work_plan_gate_item
-  WHERE plan_id = $1`;
-
-const INSERT_GATE_ITEMS_SQL = `
-  INSERT INTO planning.work_plan_gate_item (
-    item_id, plan_id, work_key, gate_name, prd_name, item, lot_no, due_date, source_status,
-    source_qty, original_date, planned_date
-  )
-  SELECT u.item_id, $1::uuid, u.work_key, u.gate_name, u.prd_name, u.item, u.lot_no, u.due_date,
-         u.source_status, u.source_qty, u.original_date, u.planned_date
-  FROM UNNEST(
-    $2::uuid[], $3::text[], $4::varchar[], $5::varchar[], $6::varchar[], $7::varchar[],
-    $8::date[], $9::varchar[], $10::numeric[], $11::date[], $12::date[]
-  ) AS u(item_id, work_key, gate_name, prd_name, item, lot_no, due_date, source_status,
-         source_qty, original_date, planned_date)`;
-
-const buildGateItemColumns = (storedMoves, source) => {
-  const cols = {
-    itemIds: [], workKeys: [], gates: [], prdNames: [], items: [], lotNos: [],
-    dueDates: [], sourceStatuses: [], sourceQtys: [], originalDates: [], plannedDates: [],
-  };
-  for (const move of storedMoves) {
-    const row = source.get(`${move.workKey}|${move.gate}`);
-    cols.itemIds.push(randomUUID());
-    cols.workKeys.push(move.workKey);
-    cols.gates.push(move.gate);
-    cols.prdNames.push(row.prdName);
-    cols.items.push(row.item ?? null);
-    cols.lotNos.push(row.lotNo ?? null);
-    cols.dueDates.push(row.dueDate || null);
-    cols.sourceStatuses.push(row.status ?? null);
-    cols.sourceQtys.push(finiteNonNegative(row.qty));
-    cols.originalDates.push(row.baseDate);
-    cols.plannedDates.push(move.plannedDate);
-  }
-  return cols;
+const parseGate = (value) => {
+  if (!LEVELING_GATES.includes(value)) throw new ValidationError("Unknown gate.");
+  return value;
 };
-
-const INSERT_PLAN_LOT_CARDS_SQL = `
-  INSERT INTO planning.work_plan_lot_card (
-    plan_id, version_no, lot_no, gate_name, prd_name, next_gate,
-    process_group, planned_date, qty_pcs, qty_sheets, pcs_per_sheet
-  )
-  SELECT $1::uuid, $2::integer, u.lot_no, u.gate_name, u.prd_name, u.next_gate,
-         u.process_group, u.planned_date, u.qty_pcs, u.qty_sheets, u.pcs_per_sheet
-  FROM UNNEST(
-    $3::varchar[], $4::varchar[], $5::varchar[], $6::varchar[],
-    $7::varchar[], $8::date[], $9::numeric[], $10::numeric[], $11::numeric[]
-  ) AS u(lot_no, gate_name, prd_name, next_gate, process_group, planned_date, qty_pcs, qty_sheets, pcs_per_sheet)
-  ON CONFLICT (plan_id, lot_no, gate_name, planned_date) DO NOTHING`;
-
-const finiteNonNegative = (value) => {
-  const num = Number(value);
-  return value !== null && value !== undefined && value !== "" && Number.isFinite(num) && num >= 0 ? num : null;
+const parseRevisionNo = (value) => {
+  if (typeof value !== "string" || !/^[1-9]\d{0,8}$/.test(value)) throw new ValidationError("The revision number is invalid.");
+  return Number(value);
 };
+const addDays = (date, days) => new Date(Date.parse(`${date}T00:00:00Z`) + days * 86400000).toISOString().slice(0, 10);
+// Planning In Gate reads the current plan for about a month on each side of today.
+const CURRENT_PAST_DAYS = 31;
+const CURRENT_FUTURE_DAYS = 30;
 
-const finitePositive = (value) => {
-  const num = Number(value);
-  return value !== null && value !== undefined && value !== "" && Number.isFinite(num) && num > 0 ? num : null;
-};
-
-// Deduplicate lot cards by (lot_no, gate_name, planned_date) for relational indexing.
-const buildPlanLotCardColumns = (cards) => {
-  const seen = new Set();
-  const cols = {
-    lotNos: [], gates: [], prdNames: [], nextGates: [],
-    processGroups: [], plannedDates: [], qtyPcs: [], qtySheets: [], pcsPerSheet: [],
-  };
-  for (const card of Array.isArray(cards) ? cards : []) {
-    if (card?.kind !== "lot") continue;
-    const lotNo = typeof card.lotNo === "string" ? card.lotNo.trim() : "";
-    const gateName = typeof card.gate === "string" ? card.gate.trim() : "";
-    const prdName = typeof card.prdName === "string" ? card.prdName.trim() : "";
-    const plannedDate = card.plannedDate;
-    if (!lotNo || !gateName || !prdName || !isDate(plannedDate)) continue;
-    const key = `${lotNo}\0${gateName}\0${plannedDate}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
-    const nextGate = typeof card.nextGate === "string" && card.nextGate.trim() ? card.nextGate.trim() : null;
-    const processGroup = typeof card.processGroup === "string" && card.processGroup.trim() ? card.processGroup.trim() : null;
-    cols.lotNos.push(lotNo);
-    cols.gates.push(gateName);
-    cols.prdNames.push(prdName);
-    cols.nextGates.push(nextGate);
-    cols.processGroups.push(processGroup);
-    cols.plannedDates.push(plannedDate);
-    cols.qtyPcs.push(finiteNonNegative(card.qty));
-    cols.qtySheets.push(finiteNonNegative(card.sheets));
-    cols.pcsPerSheet.push(finitePositive(card.allocations?.[0]?.pcs_per_sheet));
-  }
-  return cols;
-};
-
-const planInfo = (row) => (row ? {
-  planId: row.plan_id, version: row.version_no, note: row.note, savedBy: row.created_by, savedAt: row.saved_at,
-} : null);
-
-// The highest version stays active: only older versions may be soft-deleted.
-// Include deleted versions when determining the head so version numbers are never reused.
-// Read the boolean has_snapshot column when available so listing 50 plans never detoasts baseline_snapshot.
-const HISTORY_META_COLUMNS = `p.plan_id, p.version_no, p.note, p.created_by,
-  p.has_snapshot,
-  to_char(p.created_at, 'YYYY-MM-DD HH24:MI') AS saved_at,
-  (SELECT head.plan_id FROM planning.work_plan head
-   WHERE head.calculation_method = $1 ORDER BY head.version_no DESC LIMIT 1) AS current_plan_id`;
-const HISTORY_COLUMNS = `p.plan_id, p.version_no, p.note, p.created_by,
-  (p.baseline_snapshot->'viewSnapshot'->>'version' = '1') AS has_snapshot,
-  to_char(p.created_at, 'YYYY-MM-DD HH24:MI') AS saved_at,
-  (SELECT head.plan_id FROM planning.work_plan head
-   WHERE head.calculation_method = $1 ORDER BY head.version_no DESC LIMIT 1) AS current_plan_id`;
-const historyInfo = (row) => ({ ...planInfo(row), isActive: row.plan_id === row.current_plan_id, hasSnapshot: Boolean(row.has_snapshot) });
-const isPlanId = (value) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
+const nameOf = (req) => String(req.user?.full_name || req.user?.username || "admin").trim().slice(0, 150) || "admin";
 
 // Compact live snapshot for Planning In Gate: cards already have allocations in arrivalRows,
 // and Planning In Gate rebuilds board rows from arrivalRows + cards without needing card.allocations duplicated.
@@ -304,7 +187,7 @@ const compactLiveSnapshot = (snapshot) => {
   };
 };
 
-const createCapacityLevelingRouter = ({ pool, verifyPlanner, loadCalendar, cacheOptions = {}, inGateCacheOptions = {}, logLoadPerformance }) => {
+const createCapacityLevelingRouter = ({ pool, verifyPlanner, loadCalendar, cacheOptions = {}, inGateCacheOptions = {}, logLoadPerformance, planStore }) => {
   const router = express.Router();
   const observationCacheOptions = { maxBytes: 16 * 1024 * 1024, ...inGateCacheOptions };
   const finishedCache = createGateTableCache(observationCacheOptions);
@@ -325,7 +208,8 @@ const createCapacityLevelingRouter = ({ pool, verifyPlanner, loadCalendar, cache
     ...cacheOptions,
   });
   router.use(createPresenceRouter({ pool, verifyPlanner }));
-  const readLockedSourceRows = createLockedRowsReader();
+  // v2 plan tables; tests pass an in-memory store with the same row shapes.
+  const store = planStore ?? createPlanStore();
   const capacityRevision = (gates) => createHash("sha256").update(JSON.stringify(gates, (_key, value) =>
     value && typeof value === "object" && !Array.isArray(value)
       ? Object.fromEntries(Object.keys(value).sort().map((key) => [key, value[key]])) : value)).digest("hex");
@@ -338,7 +222,7 @@ const createCapacityLevelingRouter = ({ pool, verifyPlanner, loadCalendar, cache
     // 42P01 / 42703: the capacity tables have not been created or upgraded yet.
     if (error?.code === "42P01" || error?.code === "42703") {
       return res.status(503).json({ status: "ERROR", code: "SCHEMA_NOT_READY",
-        message: "Capacity tables are not set up yet. Run python manage.py Capacity_Leveling in smartfactory first." });
+        message: "Capacity tables are not set up yet. Run python manage.py Capacity_Leveling and python manage.py capacity_leveling_v2 in smartfactory first." });
     }
     return res.status(503).json({ status: "ERROR", code: "UNAVAILABLE", message });
   };
@@ -379,297 +263,90 @@ const createCapacityLevelingRouter = ({ pool, verifyPlanner, loadCalendar, cache
   };
   const actorOf = (req) => String(req.user?.username || "admin").slice(0, 150);
 
-  const historyFail = (res, error) => {
-    if (error?.code === "42703") {
-      return res.status(503).json({ status: "ERROR", code: "HISTORY_SCHEMA_NOT_READY",
-        message: "Plan history is not set up yet. Run python manage.py Capacity_Leveling in smartfactory to upgrade the tables." });
-    }
-    return fail(res, error, "Unable to access plan history. Please try again.");
-  };
+  const historyFail = (res, error) => fail(res, error, "Unable to access gate history. Please try again.");
 
-  // Cache immutable saved plan snapshots (and moves/order) by plan_id in a plain in-memory LRU
-  // (avoiding JSON.stringify byte-counting of large 20-40MB objects on every cold load).
-  const planDetailStore = new Map();
-  const MAX_PLAN_DETAIL_ENTRIES = 2;
-  const planDetailCache = {
-    invalidate() { planDetailStore.clear(); },
-  };
-  let hasSnapshotColumnAvailable = null;
-
-  const queryPlanMeta = async (sqlWithColumn, sqlFallback, params) => {
-    if (hasSnapshotColumnAvailable === false) {
-      return pool.query(sqlFallback, params);
-    }
-    try {
-      const result = await pool.query(sqlWithColumn, params);
-      hasSnapshotColumnAvailable = true;
-      return result;
-    } catch (error) {
-      if (error?.code === "42703" && /has_snapshot/i.test(error.message || "")) {
-        hasSnapshotColumnAvailable = false;
-        return pool.query(sqlFallback, params);
-      }
-      throw error;
-    }
-  };
-
-  // Detoast baseline_snapshot only ONCE per plan_id via subquery (OFFSET 0), and fetch moves in parallel.
-  const loadImmutablePlanDetail = async (planId) => {
-    const existing = planDetailStore.get(planId);
-    if (existing) {
-      planDetailStore.delete(planId);
-      planDetailStore.set(planId, existing);
-      return existing;
-    }
-    const promise = (async () => {
-      const [planRes, movesRes] = await Promise.all([
-        pool.query(`SELECT s.plan_id, s.version_no, s.note, s.created_by, s.saved_at,
-            s.baseline_snapshot->'boardCardOrder' AS board_card_order,
-            s.baseline_snapshot->'viewSnapshot' AS view_snapshot
-          FROM (
-            SELECT p.plan_id, p.version_no, p.note, p.created_by,
-                   to_char(p.created_at, 'YYYY-MM-DD HH24:MI') AS saved_at,
-                   p.baseline_snapshot
-            FROM planning.work_plan p
-            WHERE p.calculation_method = $1 AND p.plan_id = $2 AND p.deleted_at IS NULL
-            OFFSET 0
-          ) s`,
-        [PLAN_METHOD, planId]),
-        pool.query(MOVES_SQL, [planId]),
-      ]);
-      if (!planRes.rows.length) return null;
-      const row = planRes.rows[0];
-      const baseSnapshot = row.view_snapshot?.version === 1 && row.view_snapshot?.data
-        ? { ...row.view_snapshot.data, plan: planInfo(row) } : null;
-      return {
-        row,
-        moves: movesRes.rows.map((move) => ({ workKey: move.work_key, gate: move.gate_name,
-          prdName: move.prd_name, lotNo: move.lot_no, dueDate: move.due_date,
-          originalDate: move.original_date, plannedDate: move.planned_date })),
-        boardCardOrder: row.board_card_order ?? [],
-        baseSnapshot,
-      };
-    })();
-    planDetailStore.set(planId, promise);
-    while (planDetailStore.size > MAX_PLAN_DETAIL_ENTRIES) {
-      planDetailStore.delete(planDetailStore.keys().next().value);
-    }
-    promise.then((val) => {
-      if (val === null && planDetailStore.get(planId) === promise) planDetailStore.delete(planId);
-    }).catch(() => {
-      if (planDetailStore.get(planId) === promise) planDetailStore.delete(planId);
-    });
-    return promise;
-  };
-
-  // Pre-serialized live payload cache: stores ONLY one representation per (planId, isActive, compact) key
-  // as a JSON string so gateTableCache never wastes CPU running JSON.stringify twice or hitting OVERSIZE.
-  const loadLivePlanPayload = async (metaRow, { refresh = false, compact = false } = {}) => {
-    const planId = metaRow.plan_id;
-    const plan = historyInfo(metaRow);
-    const cacheKey = `${planId}|${plan.isActive ? "active" : "older"}|${compact ? "compact" : "full"}`;
-    const cached = await livePlanCache.read(cacheKey, async () => {
-      // Run immutable snapshot read, live Summary Gate query, and current capacity config in parallel.
-      const [detail, worksRes, { config, configByGroup }] = await Promise.all([
-        loadImmutablePlanDetail(planId),
-        pool.query(WORKS_SQL, [LEVELING_GATES]),
-        readConfigBundle(pool),
-      ]);
-      if (!detail || !detail.baseSnapshot) return null;
-      const routes = await readRouteRows(pool, (detail.baseSnapshot.arrivalRows ?? []).map((row) => row.prd_name));
-      const enriched = enrichSnapshotWithLiveStatus(
-        dropUnroutedFromSnapshot(detail.baseSnapshot, routes),
-        worksRes.rows
-      );
-      let extraCalendarDays = [];
-      if (Array.isArray(enriched.calendarDays) && enriched.capacity) {
-        const knownDates = new Set(
-          [...enriched.calendarDays, ...(enriched.days ?? [])]
-            .map((entry) => entry?.date)
-            .filter(isDate)
-        );
-        const missing = [...new Set(
-          (enriched.cards ?? [])
-            .map((card) => card?.plannedDate)
-            .filter((date) => isDate(date) && !knownDates.has(date))
-        )].sort();
-        if (missing.length > 0) {
-          const { calendar } = await loadCalendar(missing[0], missing[missing.length - 1]);
-          extraCalendarDays = missing.map((date) => ({ date, isWorking: calendar.isWorking(date) }));
-        }
-      }
-      const liveSnapshot = applyCapacityConfigToSnapshot(enriched, config, extraCalendarDays, configByGroup);
-      const snapshot = compact ? compactLiveSnapshot(liveSnapshot) : liveSnapshot;
-      return JSON.stringify({
-        status: "OK",
-        data: {
-          plan,
-          moves: detail.moves,
-          boardCardOrder: detail.boardCardOrder,
-          snapshot: { ...snapshot, plan: planInfo(metaRow) },
-        },
-      });
-    }, { force: refresh });
-    return cached;
-  };
-
-  const buildPlanDetailPayload = async (metaRow, { live = false, refresh = false, compact = false } = {}) => {
-    const planId = metaRow.plan_id;
-    const plan = historyInfo(metaRow);
-    if (live && plan.hasSnapshot) {
-      const cached = await loadLivePlanPayload(metaRow, { refresh, compact });
-      if (cached.value) {
-        return { cacheStatus: cached.status, serializedJson: cached.value };
-      }
-    }
-
-    const detail = await loadImmutablePlanDetail(planId);
-    if (!detail) return null;
-    if (detail.baseSnapshot && live) {
-      const cached = await loadLivePlanPayload(metaRow, { refresh, compact });
-      if (cached.value) {
-        return { cacheStatus: cached.status, serializedJson: cached.value };
-      }
-    }
-    return {
-      cacheStatus: null,
-      data: {
-        plan,
-        moves: detail.moves,
-        boardCardOrder: detail.boardCardOrder,
-        snapshot: detail.baseSnapshot ? { ...detail.baseSnapshot, plan: planInfo(metaRow) } : null,
-      },
-    };
-  };
-
-  router.get("/plans", async (req, res) => {
+  // History of one gate: its revisions, newest first.
+  router.get("/gates/:gate/revisions", async (req, res) => {
     res.set("Cache-Control", "no-store");
     try {
+      const gate = parseGate(req.params.gate);
       const before = req.query.before;
-      if (before !== undefined && (typeof before !== "string" || !/^[1-9]\d*$/.test(before) ||
-        !Number.isSafeInteger(Number(before)) || Number(before) > 2147483647)) {
+      if (before !== undefined && (typeof before !== "string" || !/^[1-9]\d{0,8}$/.test(before))) {
         throw new ValidationError("The history cursor is invalid.");
       }
-      const params = [PLAN_METHOD, before === undefined ? null : Number(before)];
-      const whereClause = `FROM planning.work_plan p
-        WHERE p.calculation_method = $1 AND p.deleted_at IS NULL
-          AND ($2::integer IS NULL OR p.version_no < $2)
-        ORDER BY p.version_no DESC LIMIT 51`;
-      const { rows } = await queryPlanMeta(
-        `SELECT ${HISTORY_META_COLUMNS} ${whereClause}`,
-        `SELECT ${HISTORY_COLUMNS} ${whereClause}`,
-        params
-      );
+      const [rows, current] = await Promise.all([
+        store.listRevisions(pool, gate, before === undefined ? null : Number(before)),
+        store.readCurrentRevisions(pool),
+      ]);
+      const currentNo = Number(current.find((row) => row.gate_name === gate)?.revision_no ?? 0);
       return res.json({ status: "OK", data: {
-        plans: rows.slice(0, 50).map(historyInfo),
-        nextBefore: rows.length > 50 ? rows[49].version_no : null,
+        gate,
+        revisions: rows.slice(0, 50).map((row) => ({ ...revisionInfo(row), isCurrent: Number(row.revision_no) === currentNo })),
+        nextBefore: rows.length > 50 ? Number(rows[49].revision_no) : null,
       } });
     } catch (error) {
       return historyFail(res, error);
     }
   });
 
-  const sendPlanDetailResult = (res, result) => {
-    if (result.cacheStatus) res.set("X-In-Gate-Cache", result.cacheStatus);
-    if (result.serializedJson) {
-      return res.type("application/json").send(result.serializedJson);
-    }
-    return res.json({ status: "OK", data: result.data });
-  };
-
-  // Single-request endpoint for Planning In Gate to fetch the active plan directly
-  // without first calling GET /plans to discover the active planId.
-  router.get("/plans/active", async (req, res) => {
+  // One revision of one gate: its moves, its card order and that gate's board as it was saved.
+  router.get("/gates/:gate/revisions/:revision", async (req, res) => {
     res.set("Cache-Control", "no-store");
     try {
-      const whereClause = `FROM planning.work_plan p
-        WHERE p.calculation_method = $1 AND p.deleted_at IS NULL
-        ORDER BY p.version_no DESC LIMIT 1`;
-      const { rows } = await queryPlanMeta(
-        `SELECT ${HISTORY_META_COLUMNS} ${whereClause}`,
-        `SELECT ${HISTORY_COLUMNS} ${whereClause}`,
-        [PLAN_METHOD]
-      );
-      if (!rows.length) return res.json({ status: "OK", data: null });
-      const live = req.query.live === "true";
-      const refresh = req.query.refresh === "true";
-      const compact = req.query.compact === "true";
-      const result = await buildPlanDetailPayload(rows[0], { live, refresh, compact });
-      if (!result) return res.json({ status: "OK", data: null });
-      return sendPlanDetailResult(res, result);
-    } catch (error) {
-      return historyFail(res, error);
-    }
-  });
-
-  router.get("/plans/:planId", async (req, res) => {
-    res.set("Cache-Control", "no-store");
-    try {
-      if (!isPlanId(req.params.planId)) throw new ValidationError("The plan ID is invalid.");
-      const live = req.query.live === "true";
-      const refresh = req.query.refresh === "true";
-      const compact = req.query.compact === "true";
-      if (live) {
-        const whereClause = `FROM planning.work_plan p
-          WHERE p.calculation_method = $1 AND p.plan_id = $2 AND p.deleted_at IS NULL`;
-        const { rows } = await queryPlanMeta(
-          `SELECT ${HISTORY_META_COLUMNS} ${whereClause}`,
-          `SELECT ${HISTORY_COLUMNS} ${whereClause}`,
-          [PLAN_METHOD, req.params.planId]
-        );
-        if (!rows.length) return res.status(404).json({ status: "ERROR", code: "PLAN_NOT_FOUND",
-          message: "This plan was deleted or is no longer available." });
-        const result = await buildPlanDetailPayload(rows[0], { live: true, refresh, compact });
-        if (!result) return res.status(404).json({ status: "ERROR", code: "PLAN_NOT_FOUND",
-          message: "This plan was deleted or is no longer available." });
-        return sendPlanDetailResult(res, result);
+      const gate = parseGate(req.params.gate);
+      const revisionNo = parseRevisionNo(req.params.revision);
+      const [row, current] = await Promise.all([store.readRevision(pool, gate, revisionNo), store.readCurrentRevisions(pool)]);
+      if (!row) {
+        return res.status(404).json({ status: "ERROR", code: "REVISION_NOT_FOUND", message: `${gate} r${revisionNo} does not exist.` });
       }
-
-      const { rows } = await pool.query(`SELECT ${HISTORY_COLUMNS},
-          p.baseline_snapshot->'boardCardOrder' AS board_card_order,
-          p.baseline_snapshot->'viewSnapshot' AS view_snapshot
-        FROM planning.work_plan p
-        WHERE p.calculation_method = $1 AND p.plan_id = $2 AND p.deleted_at IS NULL`,
-      [PLAN_METHOD, req.params.planId]);
-      if (!rows.length) return res.status(404).json({ status: "ERROR", code: "PLAN_NOT_FOUND",
-        message: "This plan was deleted or is no longer available." });
-      const moves = (await pool.query(MOVES_SQL, [req.params.planId])).rows;
-      const snapshot = rows[0].view_snapshot?.version === 1 && rows[0].view_snapshot?.data
-        ? { ...rows[0].view_snapshot.data, plan: planInfo(rows[0]) } : null;
+      const [state, view] = await Promise.all([store.readBoardState(pool, [row]), store.readRevisionView(pool, gate, revisionNo)]);
+      const info = { ...revisionInfo(row),
+        isCurrent: current.some((item) => item.gate_name === gate && Number(item.revision_no) === revisionNo) };
       return res.json({ status: "OK", data: {
-        plan: historyInfo(rows[0]),
-        moves: moves.map((move) => ({ workKey: move.work_key, gate: move.gate_name,
-          prdName: move.prd_name, lotNo: move.lot_no, dueDate: move.due_date,
-          originalDate: move.original_date, plannedDate: move.planned_date })),
-        boardCardOrder: rows[0].board_card_order ?? [],
-        snapshot,
+        revision: info,
+        moves: publicMoves(state.moves),
+        boardCardOrder: state.boardCardOrder,
+        snapshot: view ? { ...view, revisions: [info] } : null,
       } });
     } catch (error) {
       return historyFail(res, error);
     }
   });
 
-  router.delete("/plans/:planId", verifyPlanner, async (req, res) => {
+  // The current plan of every gate on one board, for Planning In Gate: each gate's newest revision,
+  // with live Summary Gate status and the current capacity settings.
+  router.get("/current", async (req, res) => {
     res.set("Cache-Control", "no-store");
     try {
-      if (!isPlanId(req.params.planId)) throw new ValidationError("The plan ID is invalid.");
-      const outcome = await inTransaction(async (client) => {
-        const latest = (await client.query(LATEST_PLAN_SQL, [PLAN_METHOD])).rows[0];
-        if (latest?.plan_id === req.params.planId) return "ACTIVE_PLAN";
-        const { rows } = await client.query(`UPDATE planning.work_plan
-          SET deleted_at = CURRENT_TIMESTAMP, deleted_by = $3
-          WHERE calculation_method = $1 AND plan_id = $2 AND deleted_at IS NULL
-          RETURNING plan_id`, [PLAN_METHOD, req.params.planId, actorOf(req)]);
-        return rows.length ? "DELETED" : "PLAN_NOT_FOUND";
-      });
-      if (outcome === "ACTIVE_PLAN") return res.status(409).json({ status: "ERROR", code: outcome,
-        message: "The active plan cannot be deleted. Only older versions can be deleted." });
-      if (outcome === "PLAN_NOT_FOUND") return res.status(404).json({ status: "ERROR", code: outcome,
-        message: "This plan was deleted or is no longer available." });
-      loadCache.invalidate();
-      planDetailCache.invalidate();
-      livePlanCache.invalidate();
-      return res.json({ status: "OK", message: "Plan removed from history. The active plan is unchanged." });
+      const compact = req.query.compact === "true";
+      const [todayResult, current, { config, configByGroup }] = await Promise.all([
+        pool.query("SELECT CURRENT_DATE::text AS today"),
+        store.readCurrentRevisions(pool),
+        readConfigBundle(pool),
+      ]);
+      if (!current.length) return res.json({ status: "OK", data: null });
+      const today = todayResult.rows[0].today;
+      const key = JSON.stringify(["current", today, capacityRevision({ config, configByGroup }), revisionFingerprint(current), compact]);
+      const cached = await livePlanCache.read(key, async () => {
+        const [works, state] = await Promise.all([
+          pool.query(WORKS_SQL, [LEVELING_GATES]),
+          store.readBoardState(pool, current),
+        ]);
+        // Saved rows at gates the product's routing no longer visits are left out of the floor view.
+        const composed = composeSourceRows(state, works.rows);
+        const routes = await readRouteRows(pool, composed.map((row) => row.prd_name));
+        const sourceRows = attachRouteLeads(dropUnroutedFromSnapshot({ arrivalRows: composed, cards: [] }, routes).arrivalRows, routes);
+        const revisions = current.map(revisionInfo);
+        const view = await buildLevelingView({ sourceRows, moves: state.moves, config, configByGroup, today,
+          start: addDays(today, -CURRENT_PAST_DAYS), end: addDays(today, CURRENT_FUTURE_DAYS), loadCalendar,
+          history: state.moveHistory, order: state.boardCardOrder, revisions, calculationMethod: PLAN_METHOD });
+        return JSON.stringify({ status: "OK", data: {
+          revisions, moves: publicMoves(state.moves), boardCardOrder: state.boardCardOrder,
+          snapshot: compact ? compactLiveSnapshot(view) : view,
+        } });
+      }, { force: req.query.refresh === "true" });
+      if (cached.status) res.set("X-In-Gate-Cache", cached.status);
+      return res.type("application/json").send(cached.value);
     } catch (error) {
       return historyFail(res, error);
     }
@@ -752,10 +429,7 @@ const createCapacityLevelingRouter = ({ pool, verifyPlanner, loadCalendar, cache
   router.get("/source-check", async (_req, res) => {
     res.set("Cache-Control", "no-store");
     try {
-      const [lotsRes, planRes] = await Promise.all([
-        pool.query(SOURCE_CHECK_SQL, [LEVELING_GATES]),
-        pool.query(LATEST_PLAN_SQL, [PLAN_METHOD]),
-      ]);
+      const lotsRes = await pool.query(SOURCE_CHECK_SQL, [LEVELING_GATES]);
       const lots = lotsRes.rows.map((row) => ({
         key: `${row.gate_name}|${row.lot_no}|${row.arrive_by ?? ""}`,
         gate: row.gate_name,
@@ -768,23 +442,14 @@ const createCapacityLevelingRouter = ({ pool, verifyPlanner, loadCalendar, cache
         gateState: row.gate_state ?? null,
       }));
       const lotKeys = lots.map((item) => item.key);
-      const latest = planRes.rows[0];
-      return res.json({
-        status: "OK",
-        data: {
-          lotKeys,
-          lots,
-          totalLots: lotKeys.length,
-          latestPlanVersion: latest?.version_no ?? 0,
-          latestPlanSavedAt: latest?.saved_at ?? null,
-        },
-      });
+      return res.json({ status: "OK", data: { lotKeys, lots, totalLots: lotKeys.length } });
     } catch (error) {
       return fail(res, error, "Unable to check Summary Gate for new lots.");
     }
   });
 
-  // Capacity per gate and day plus live work items from Summary Gate, with the latest saved plan overrides applied.
+  // Capacity per gate and day plus work items: each saved gate on its newest revision (locked rows,
+  // moves and order), unsaved gates and gates listed in ?sync= / ?reset= on live Summary Gate rows.
   router.get("/load", async (req, res) => {
     res.set("Cache-Control", "no-store");
     const profile = createCapacityLoadProfiler(res, pool, { log: logLoadPerformance });
@@ -801,31 +466,27 @@ const createCapacityLevelingRouter = ({ pool, verifyPlanner, loadCalendar, cache
         Date.parse(`${end}T00:00:00Z`) - Date.parse(`${start}T00:00:00Z`) > (MAX_RANGE_DAYS - 1) * 86400000) {
         throw new ValidationError(`A valid date range of up to ${MAX_RANGE_DAYS} days is required.`);
       }
+      const liveGates = new Set([...parseLiveGates(req.query.reset), ...parseLiveGates(req.query.sync)]);
       // Small dependency reads stay fresh, including changes made by another backend process.
-      const [{ config, configByGroup }, plan] = await Promise.all([
+      const [{ config, configByGroup }, current] = await Promise.all([
         readConfigBundle(db),
-        db.query(LATEST_PLAN_SQL, [PLAN_METHOD]),
+        store.readCurrentRevisions(db),
       ]);
-      const latest = plan.rows[0];
       const force = req.query.refresh === "true";
-      const reset = req.query.reset === "true";
-      const sync = req.query.sync === "true";
-      const useLiveSource = reset || sync;
-      const key = JSON.stringify([today, start, end, capacityRevision({ config, configByGroup }), latest?.plan_id ?? null, latest?.version_no ?? 0, ...(reset ? ["reset"] : sync ? ["sync"] : [])]);
+      const key = JSON.stringify([today, start, end, capacityRevision({ config, configByGroup }),
+        revisionFingerprint(current), [...liveGates].sort()]);
       const reading = performance.now();
       const cached = await loadCache.read(key, async () => {
-        const lockedRows = useLiveSource ? null : await readLockedSourceRows(db, latest);
-        const [works, moves, legacy] = await Promise.all([
+        // Saved moves, order and history still apply after Update Lots; only the source rows go live.
+        const [works, state] = await Promise.all([
           db.query(WORKS_SQL, [LEVELING_GATES]),
-          latest ? db.query(MOVES_SQL, [latest.plan_id]).then(result => result.rows) : [],
-          latest ? false : Promise.all(LEGACY_PLAN_METHODS.map(method => db.query(LATEST_PLAN_SQL, [method])))
-            .then(results => results.some(result => result.rows.length > 0)),
+          current.length ? store.readBoardState(db, current) : null,
         ]);
-        const sourceRows = await withRouteLeads(db, lockedRows ? mergeLiveStatusIntoLockedRows(lockedRows, works.rows) : works.rows);
-        return buildLevelingView({ sourceRows, moves, config, configByGroup, today, start, end,
+        const sourceRows = await withRouteLeads(db, composeSourceRows(state, works.rows, liveGates));
+        return buildLevelingView({ sourceRows, moves: state?.moves ?? [], config, configByGroup, today, start, end,
           loadCalendar: force ? (from, to) => loadCalendar(from, to, { force: true }) : loadCalendar,
-          history: latest?.move_history, order: latest?.board_card_order,
-          plan: planInfo(latest), legacy, calculationMethod: PLAN_METHOD });
+          history: state?.moveHistory, order: state?.boardCardOrder,
+          revisions: current.map(revisionInfo), legacy: false, calculationMethod: PLAN_METHOD });
       }, { force });
       profile.cache(cached, performance.now() - reading);
       res.set("X-Capacity-Cache", cached.status);
@@ -837,35 +498,48 @@ const createCapacityLevelingRouter = ({ pool, verifyPlanner, loadCalendar, cache
     }
   });
 
-  // Every immutable version stores date overrides and the shared gate/day card order.
-  router.post("/plan", verifyPlanner, async (req, res) => {
+  const invalidatePlanCaches = () => {
+    loadCache.invalidate();
+    finishedCache.invalidate();
+    monthlyCache.invalidate();
+    livePlanCache.invalidate();
+  };
+
+  // Save gates: one new revision for each chosen gate that changed. Every gate is checked on its own
+  // against the revision this client edited, so saving one gate never touches another.
+  router.post("/save", verifyPlanner, async (req, res) => {
     try {
       const today = (await pool.query("SELECT CURRENT_DATE::text AS today")).rows[0].today;
       if (req.body?.calculationMethod !== PLAN_METHOD) throw new ValidationError("Reload the page before saving an arrival plan. Release-date clients are not supported.");
-      const { baseVersion, note, moves, boardCardOrder } = parsePlanPayload(req.body, today);
-      const resetToRequired = req.body?.resetToRequired === true ||
-        (note === "Reset to Required" && moves.length === 0 && Array.isArray(boardCardOrder) && boardCardOrder.length === 0);
-      const syncFromSource = req.body?.syncFromSource === true;
-      const useLiveSource = resetToRequired || syncFromSource;
+      const { note, gates: entries } = parseGateSavePayload(req.body, today);
+      const actor = actorOf(req);
       const outcome = await inTransaction(async (client) => {
-        const latest = (await client.query(LATEST_PLAN_SQL, [PLAN_METHOD])).rows[0];
-        if ((latest?.version_no ?? 0) !== baseVersion) return { conflict: "PLAN_VERSION_CONFLICT" };
-        const lockedRows = useLiveSource ? null : await readLockedSourceRows(client, latest);
+        const currentRows = await store.readCurrentRevisions(client);
+        const current = new Map(currentRows.map((row) => [row.gate_name, row]));
+        const stale = entries.filter((entry) => Number(current.get(entry.gate)?.revision_no ?? 0) !== entry.baseRevision);
+        if (stale.length) return { conflict: "GATE_REVISION_CONFLICT", gates: stale.map((entry) => entry.gate) };
+        const state = currentRows.length ? await store.readBoardState(client, currentRows) : null;
+        const modes = new Map(entries.map((entry) => [entry.gate, entry.mode]));
+        const liveGates = new Set(entries.filter((entry) => entry.mode !== "normal").map((entry) => entry.gate));
+
         const liveRows = (await client.query(WORKS_SQL, [LEVELING_GATES])).rows;
-        const sourceRows = await withRouteLeads(client, lockedRows ? mergeLiveStatusIntoLockedRows(lockedRows, liveRows) : liveRows);
+        const sourceRows = await withRouteLeads(client, composeSourceRows(state, liveRows, liveGates));
         const { config, configByGroup } = await readConfigBundle(client);
         const { cards } = buildArrivalCards(sourceRows, [], today, config);
         const source = new Map(cards.map((card) => [`${card.workKey}|${card.gate}`, card]));
+        const moves = entries.flatMap((entry) => entry.moves);
         const missing = moves.filter((move) => !source.has(`${move.workKey}|${move.gate}`));
         if (missing.length) return { conflict: "WORK_NOT_FOUND", missing: missing.length };
-        const previousMoves = latest ? (await client.query(MOVES_SQL, [latest.plan_id])).rows : [];
+        const previousMoves = state?.moves ?? [];
         const submittedKeys = new Set(moves.map((move) => `${move.workKey}|${move.gate}`));
-        const retainedPastMoves = !resetToRequired
-          ? previousMoves
-            .filter((move) => move.planned_date < today && source.has(`${move.work_key}|${move.gate_name}`) && !submittedKeys.has(`${move.work_key}|${move.gate_name}`))
-            .map((move) => ({ workKey: move.work_key, gate: move.gate_name, plannedDate: move.planned_date }))
-          : [];
-        const storedMoves = [...moves, ...retainedPastMoves];
+        // Gates not saved now keep every saved move; saved gates keep past moves unless reset.
+        const keptMoves = previousMoves.filter((move) => {
+          const mode = modes.get(move.gate_name);
+          if (mode === undefined) return true;
+          const key = `${move.work_key}|${move.gate_name}`;
+          return mode !== "reset" && move.planned_date < today && source.has(key) && !submittedKeys.has(key);
+        }).map((move) => ({ workKey: move.work_key, gate: move.gate_name, plannedDate: move.planned_date }));
+        const storedMoves = [...moves, ...keptMoves];
         const gateConfig = new Map(config.map((gate) => [gate.gate, gate]));
         if (moves.length) {
           const moving = moves.map((move) => source.get(`${move.workKey}|${move.gate}`));
@@ -874,7 +548,7 @@ const createCapacityLevelingRouter = ({ pool, verifyPlanner, loadCalendar, cache
           }
           const allDates = [today, ...cards.map((card) => card.baseDate), ...storedMoves.map((move) => move.plannedDate)].sort();
           const maxLead = cards.reduce((max, card) => Math.max(max, card.leadDays || 1), 1);
-          const calendarEnd = new Date(Date.parse(`${allDates.at(-1)}T00:00:00Z`) + (maxLead * 7 + 14) * 86400000).toISOString().slice(0, 10);
+          const calendarEnd = addDays(allDates.at(-1), maxLead * 7 + 14);
           if (Date.parse(`${calendarEnd}T00:00:00Z`) - Date.parse(`${allDates[0]}T00:00:00Z`) > 3660 * 86400000) {
             throw new ValidationError("The planned arrival exceeds the supported calendar range.");
           }
@@ -884,8 +558,9 @@ const createCapacityLevelingRouter = ({ pool, verifyPlanner, loadCalendar, cache
             if (dayCapacity(gateConfig.get(move.gate), move.plannedDate, calendar.isWorking(move.plannedDate)).off) {
               throw new ValidationError("Choose an open gate day for every planned arrival.");
             }
-            const end = arrivalEndDate(move.plannedDate, card.leadDays, calendar);
-            if (!end) throw new ValidationError("The arrival has no complete planning window.");
+            if (!arrivalEndDate(move.plannedDate, card.leadDays, calendar)) {
+              throw new ValidationError("The arrival has no complete planning window.");
+            }
           }
         }
 
@@ -893,15 +568,40 @@ const createCapacityLevelingRouter = ({ pool, verifyPlanner, loadCalendar, cache
         const proposedCards = cards.map((card) => ({ ...card,
           plannedDate: proposedDates.get(`${card.workKey}|${card.gate}`) ?? card.baseDate,
         }));
-        // Older clients omit order: retain valid saved groups instead of erasing a planner's sequence.
-        const order = resolveBoardCardOrder(boardCardOrder ?? latest?.board_card_order, proposedCards, today, boardCardOrder !== undefined);
-        const planId = randomUUID();
+        const keptOrder = (state?.boardCardOrder ?? []).filter((group) => !modes.has(group.gate));
+        const order = [
+          ...resolveBoardCardOrder(entries.flatMap((entry) => entry.boardCardOrder), proposedCards, today, true),
+          ...resolveBoardCardOrder(keptOrder, proposedCards, today),
+        ];
         const previousCards = buildArrivalCards(sourceRows, previousMoves, today, config).cards;
-        const history = buildSavedMoveHistory(previousCards, proposedCards, latest?.board_card_order ?? [], order,
-          latest?.move_history, { planId, planVersion: baseVersion + 1, changedBy: actorOf(req),
-            changedAt: new Date().toISOString(), note });
-        const dates = [today, ...moves.map((move) => move.plannedDate), ...order.map((group) => group.date)].sort();
-        const end = new Date(Date.parse(`${today}T00:00:00Z`) + 27 * 86400000).toISOString().slice(0, 10);
+        const changedAt = new Date().toISOString();
+        const rowsByCard = cardRowsById(sourceRows);
+        const history = Object.assign(Object.create(null), state?.moveHistory ?? {});
+        const planned = [];
+        const unchanged = [];
+        for (const entry of entries) {
+          const cur = current.get(entry.gate);
+          const revisionNo = Number(cur?.revision_no ?? 0) + 1;
+          const eventId = `${entry.gate}:r${revisionNo}`;
+          const onGate = (item) => item.gate === entry.gate;
+          const gateCards = proposedCards.filter(onGate);
+          const revisionCards = buildRevisionCards(gateCards, order, rowsByCard);
+          // A normal save that changes nothing keeps the gate on its current revision.
+          if (cur && entry.mode === "normal"
+            && cardsSignature(revisionCards) === cardsSignature(state.gateCards.get(entry.gate) ?? [])) {
+            unchanged.push(entry.gate);
+            continue;
+          }
+          const gateHistory = buildSavedMoveHistory(previousCards.filter(onGate), gateCards,
+            (state?.boardCardOrder ?? []).filter(onGate), order.filter(onGate), state?.moveHistory,
+            { eventId, revision: revisionNo, changedBy: actor, changedAt, note });
+          Object.assign(history, gateHistory);
+          planned.push({ entry, cur, revisionNo, cards: revisionCards, changes: newChanges(gateCards, gateHistory, eventId) });
+        }
+        if (!planned.length) return { saved: [], unchanged };
+
+        // Saved view for History (derived cache): each saved gate's board exactly as it is saved now.
+        const end = addDays(today, 27);
         const orderedGroups = new Set(order.map((group) => `${group.gate}|${group.date}`));
         const snapshotSourceRows = sourceRows.map((row, index) => {
           if (row.gate_state === "passed" || !isDate(row.arrive_by)) return row;
@@ -918,61 +618,75 @@ const createCapacityLevelingRouter = ({ pool, verifyPlanner, loadCalendar, cache
         });
         const view = await buildLevelingView({ sourceRows: snapshotSourceRows, config, configByGroup, today, start: today, end, loadCalendar,
           moves: storedMoves.map((move) => ({ work_key: move.workKey, gate_name: move.gate,
-            original_date: source.get(`${move.workKey}|${move.gate}`).baseDate, planned_date: move.plannedDate })),
+            original_date: source.get(`${move.workKey}|${move.gate}`)?.baseDate ?? move.plannedDate, planned_date: move.plannedDate })),
           history, order, calculationMethod: PLAN_METHOD });
-        await client.query(`INSERT INTO planning.work_plan (
-            plan_id, plan_group_id, version_no, previous_plan_id, plan_name, product_group, status,
-            horizon_start, horizon_end, source_as_of, calculation_method, note, created_by, baseline_snapshot
-          ) VALUES ($1, $2, $3, $4, 'Capacity Leveling', 'ALL', 'draft', $5, $6, CURRENT_TIMESTAMP, $7, $8, $9, $10::jsonb)`,
-        [planId, latest?.plan_group_id ?? planId, baseVersion + 1, latest?.plan_id ?? null,
-          dates[0], dates[dates.length - 1], PLAN_METHOD, note || null, actorOf(req),
-          JSON.stringify({ boardCardOrderVersion: 1, boardCardOrder: order, moveHistory: history,
-            viewSnapshot: { version: 1, capturedAt: new Date().toISOString(), data: view } })]);
-        if (storedMoves.length) {
-          const itemCols = buildGateItemColumns(storedMoves, source);
-          await client.query(INSERT_GATE_ITEMS_SQL, [
-            planId,
-            itemCols.itemIds, itemCols.workKeys, itemCols.gates, itemCols.prdNames, itemCols.items,
-            itemCols.lotNos, itemCols.dueDates, itemCols.sourceStatuses, itemCols.sourceQtys,
-            itemCols.originalDates, itemCols.plannedDates,
-          ]);
-        }
-        const lotCards = buildPlanLotCardColumns(view.cards);
-        if (lotCards.lotNos.length) {
-          await client.query("SAVEPOINT sp_work_plan_lot_card");
-          try {
-            await client.query(INSERT_PLAN_LOT_CARDS_SQL, [
-              planId, baseVersion + 1,
-              lotCards.lotNos, lotCards.gates, lotCards.prdNames, lotCards.nextGates,
-              lotCards.processGroups, lotCards.plannedDates, lotCards.qtyPcs, lotCards.qtySheets, lotCards.pcsPerSheet,
-            ]);
-            await client.query("RELEASE SAVEPOINT sp_work_plan_lot_card");
-          } catch (cardError) {
-            if (cardError?.code === "42P01") {
-              await client.query("ROLLBACK TO SAVEPOINT sp_work_plan_lot_card");
-              await client.query("RELEASE SAVEPOINT sp_work_plan_lot_card");
-            } else {
-              throw cardError;
-            }
-          }
-        }
-        return { plan: planInfo((await client.query(LATEST_PLAN_SQL, [PLAN_METHOD])).rows[0]), orderedGroupCount: order.length };
+
+        await store.saveRevisions(client, planned.map(({ entry, cur, revisionNo, cards: revisionCards, changes }) => ({
+          gate: entry.gate, revisionNo, saveMode: entry.mode, restoredFrom: null, note,
+          savedBy: actor, savedByName: nameOf(req),
+          ...(!cur || entry.mode !== "normal"
+            ? { baselineRows: baselineRowsFor(entry.gate, sourceRows) }
+            : { baselineRevisionNo: Number(cur.baseline_revision_no) }),
+          cards: revisionCards, changes, view: gateView(view, entry.gate),
+        })));
+        return { saved: planned.map(({ entry, revisionNo }) => ({ gate: entry.gate, revision: revisionNo })), unchanged };
       });
-      if (outcome.conflict === "PLAN_VERSION_CONFLICT") {
-        return res.status(409).json({ status: "ERROR", code: outcome.conflict,
-          message: "Someone saved a newer plan. Reload the page before saving again." });
+      if (outcome.conflict === "GATE_REVISION_CONFLICT") {
+        return res.status(409).json({ status: "ERROR", code: outcome.conflict, gates: outcome.gates,
+          message: `Someone saved ${outcome.gates.join(", ")} after you loaded the board. Reload the page before saving again.` });
       }
       if (outcome.conflict) {
         return res.status(409).json({ status: "ERROR", code: outcome.conflict,
           message: `${outcome.missing} moved card(s) are no longer in Summary Gate. Reload the page before saving again.` });
       }
-      loadCache.invalidate();
-      finishedCache.invalidate();
-      livePlanCache.invalidate();
-      return res.json({ status: "OK", data: { plan: outcome.plan, movedCount: moves.length,
-        orderedGroupCount: outcome.orderedGroupCount }, message: "Plan saved." });
+      if (outcome.saved.length) invalidatePlanCaches();
+      return res.json({ status: "OK", data: { saved: outcome.saved, unchanged: outcome.unchanged },
+        message: outcome.saved.length ? "Saved." : "No changes to save." });
     } catch (error) {
-      return fail(res, error, "Unable to save the plan. Nothing was changed.");
+      return fail(res, error, "Unable to save. Nothing was changed.");
+    }
+  });
+
+  // Restore: a new revision of the gate that copies an older one (its cards, order and baseline).
+  router.post("/gates/:gate/revisions/:revision/restore", verifyPlanner, async (req, res) => {
+    try {
+      const gate = parseGate(req.params.gate);
+      const revisionNo = parseRevisionNo(req.params.revision);
+      const baseRevision = req.body?.baseRevision;
+      if (!Number.isSafeInteger(baseRevision) || baseRevision < 1) throw new ValidationError("The gate revision is invalid.");
+      const note = typeof req.body?.note === "string" ? req.body.note.trim().slice(0, 500) : "";
+      const actor = actorOf(req);
+      const outcome = await inTransaction(async (client) => {
+        const cur = (await store.readCurrentRevisions(client)).find((row) => row.gate_name === gate);
+        if (!cur || Number(cur.revision_no) !== baseRevision) return { conflict: "GATE_REVISION_CONFLICT" };
+        if (revisionNo >= Number(cur.revision_no)) return { conflict: "ALREADY_CURRENT" };
+        const restored = await store.readRevision(client, gate, revisionNo);
+        if (!restored) return { notFound: true };
+        const restoredCards = await store.readRevisionCards(client, restored);
+        const currentCards = await store.readRevisionCards(client, cur);
+        const view = await store.readRevisionView(client, gate, revisionNo);
+        const next = Number(cur.revision_no) + 1;
+        await store.saveRevisions(client, [{ gate, revisionNo: next, saveMode: "restore", restoredFrom: revisionNo,
+          note: note || `Restored from ${gate} r${revisionNo}`, savedBy: actor, savedByName: nameOf(req),
+          baselineRevisionNo: Number(restored.baseline_revision_no), cards: restoredCards,
+          changes: restoreChanges(restoredCards, currentCards), view }]);
+        return { revision: next };
+      });
+      if (outcome.conflict === "GATE_REVISION_CONFLICT") {
+        return res.status(409).json({ status: "ERROR", code: outcome.conflict, gates: [gate],
+          message: `Someone saved ${gate} after you opened its history. Reload before restoring.` });
+      }
+      if (outcome.conflict) {
+        return res.status(409).json({ status: "ERROR", code: outcome.conflict, message: `${gate} r${revisionNo} is already the current plan.` });
+      }
+      if (outcome.notFound) {
+        return res.status(404).json({ status: "ERROR", code: "REVISION_NOT_FOUND", message: `${gate} r${revisionNo} does not exist.` });
+      }
+      invalidatePlanCaches();
+      return res.json({ status: "OK", data: { gate, revision: outcome.revision, restoredFrom: revisionNo },
+        message: `${gate} restored from r${revisionNo} as r${outcome.revision}.` });
+    } catch (error) {
+      return fail(res, error, "Unable to restore. Nothing was changed.");
     }
   });
 

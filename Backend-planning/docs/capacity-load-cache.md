@@ -13,13 +13,14 @@ No database schema or service installation is needed.
 
 ## Freshness
 
-Each request still reads PostgreSQL's current date, the current capacity configuration and the latest
-plan header. The cache key includes that date, the requested date range, the configuration revision,
-and the latest immutable plan ID/version. Changes to capacity or plan head from another backend
-process therefore select a new view immediately on the next request, without waiting for the TTL.
+Each request still reads PostgreSQL's current date, the current capacity configuration and the newest
+revision of every gate. The cache key includes that date, the requested date range, the configuration
+revision, every gate's revision number and the gates loaded live (`?sync=` / `?reset=`). A save of any
+gate, or a capacity change, from another backend process therefore selects a new view immediately on
+the next request, without waiting for the TTL.
 Cache hits skip the expensive Summary Gate works SQL, moves lookup, calendar loading and view rebuild.
 
-Successful plan/capacity saves and history deletion invalidate local load entries after COMMIT.
+Successful gate saves, restores and capacity saves invalidate local load entries after COMMIT.
 Failed validation, conflicts and failed transactions do not invalidate them. An invalidated pending
 read cannot repopulate the cache. Plan writes continue validating source rows and capacity directly
 inside the transaction; saved history/snapshots and presence are not cached by this change.
@@ -32,13 +33,17 @@ behavior. Identical pending loads share expensive work; every caller still check
 The frontend uses this after saves/conflicts and for explicit Refresh/retry. Normal navigation uses
 the cache. All original response fields, drafts and snapshot preview behavior are preserved.
 
-## Locked plan rows
+## Locked gate rows
 
-The active plan's locked `arrivalRows` are read from `baseline_snapshot` once per `plan_id` and kept
-in memory (one entry, frozen). Saved plan versions are immutable, so this needs no TTL: a new save
-has a new `plan_id` and replaces the entry. Only `arrivalRows` is fetched, not the whole saved view.
-Failed reads are not cached. A manual database edit of an existing `baseline_snapshot` is not seen
-until the backend restarts.
+Each gate is saved on its own as a revision in the v2 tables (`python manage.py capacity_leveling_v2`).
+`capacityLevelingStore.js` reads the newest revision of every gate, then each revision's cards, its
+baseline rows (the locked arrival rows) and the gate's change audit, and rebuilds the locked rows, moves,
+board order and move history. The rows of each revision are kept in memory by gate and revision number
+(36 entries). Baseline rows are stored under the revision that captured them and shared by later revisions through `baseline_revision_no`. Revisions are immutable, so this needs no TTL: a save creates a new revision. Gates that
+have never been saved, and gates in `?sync=` / `?reset=`, read live Summary Gate rows. The saved view
+used by gate History (`capacity_leveling_revision.view_data`) is read separately and only for history
+requests. Failed reads are not cached. A manual database edit of an existing revision or baseline is not seen until the
+backend restarts.
 
 ## Diagnostics
 

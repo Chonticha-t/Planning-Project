@@ -93,20 +93,20 @@ export const HistoryPanel: React.FC<HistoryPanelProps> = ({
       key: string;
       changedBy: string;
       changedAt: string;
-      planVersion?: number;
+      revision?: number;
       note?: string;
       moves: typeof allMoves;
     }[] = [];
 
     for (const move of allMoves) {
-      const key = `${move.planVersion ?? ""}|${move.changedAt}|${move.changedBy}|${move.note ?? ""}`;
+      const key = `${move.revision ?? ""}|${move.changedAt}|${move.changedBy}|${move.note ?? ""}`;
       let group = groups.find((g) => g.key === key);
       if (!group) {
         group = {
           key,
           changedBy: move.changedBy,
           changedAt: move.changedAt,
-          planVersion: move.planVersion,
+          revision: move.revision,
           note: move.note,
           moves: [],
         };
@@ -237,7 +237,7 @@ export const HistoryPanel: React.FC<HistoryPanelProps> = ({
                         </span>
                       )}
                       <span className="inline-flex items-center px-2 py-0.5 rounded text-xs font-bold bg-[#316be8]/10 text-[#316be8]">
-                        Plan v{e.planVersion}
+                        Plan r{e.planRevision}
                       </span>
                       <span className="text-xs font-bold text-base-content">{e.savedBy}</span>
                       <span className="text-xs text-base-content/50">· {dayjs(e.savedAt).format("DD/MM HH:mm")}</span>
@@ -282,9 +282,9 @@ export const HistoryPanel: React.FC<HistoryPanelProps> = ({
                   {/* Event summary header */}
                   <div className="flex items-center justify-between gap-2 flex-wrap mb-2">
                     <div className="flex items-center gap-1.5 flex-wrap">
-                      {group.planVersion ? (
+                      {group.revision ? (
                         <span className="inline-flex items-center px-2 py-0.5 rounded text-xs font-bold bg-[#316be8]/10 text-[#316be8]">
-                          Plan v{group.planVersion}
+                          Plan r{group.revision}
                         </span>
                       ) : (
                         <span className="inline-flex items-center px-2 py-0.5 rounded text-xs font-bold bg-amber-500/10 text-amber-700 dark:text-amber-400 border border-amber-500/20">
@@ -367,7 +367,7 @@ export const HistoryPanel: React.FC<HistoryPanelProps> = ({
               <li className="relative">
                 <span className="absolute -left-[27px] top-1.5 h-3.5 w-3.5 rounded-full border-2 border-base-100 bg-base-300" />
                 <div className="flex items-center gap-1.5 text-xs font-bold text-base-content/70">
-                  <Send size={12} /> Plan v{plan.version} sent from Capacity Leveling
+                  <Send size={12} /> {plan.label} sent from Capacity Leveling
                 </div>
                 <div className="text-xs text-base-content/50 mt-0.5">
                   {plan.savedBy} · {dayjs(plan.savedAt).format("DD/MM HH:mm")} · original planning order

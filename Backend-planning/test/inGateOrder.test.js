@@ -9,18 +9,19 @@ const {
   inferItemMeta,
 } = require("../routes/10.17.87.244/Planning System/Planning In Gate/inGateOrderRouter");
 
-const PLAN_V10_ID = "11111111-1111-4111-8111-111111111110";
-const PLAN_V11_ID = "11111111-1111-4111-8111-111111111111";
+// FVAC's saved Capacity Leveling revisions the queues are ordered from.
+const PLAN_R10 = 10;
+const PLAN_R11 = 11;
 const CARD_A = JSON.stringify(["FVAC", "2026-11-23", "lot", "LOT-A"]);
 const CARD_B = JSON.stringify(["FVAC", "2026-11-23", "lot", "LOT-B"]);
 const CARD_C = JSON.stringify(["FVAC", "2026-11-23", "need", "NEED|PROD-C|2026-11-30"]);
 const CARD_D = JSON.stringify(["FVAC", "2026-11-23", "lot", "LOT-D"]);
 
-test("parseSaveOrderPayload rejects malformed gates, dates, UUIDs, duplicates and control characters", () => {
+test("parseSaveOrderPayload rejects malformed gates, dates, plan revisions, duplicates and control characters", () => {
   const valid = {
     gate: "FVAC",
     date: "2026-11-23",
-    planId: PLAN_V10_ID,
+    planRevision: PLAN_R10,
     baseRevision: 0,
     cardIdsBefore: [CARD_A, CARD_B],
     cardIds: [CARD_B, CARD_A],
@@ -31,7 +32,9 @@ test("parseSaveOrderPayload rejects malformed gates, dates, UUIDs, duplicates an
   for (const bad of [
     { ...valid, gate: "FFPC" },
     { ...valid, date: "2026-02-30" },
-    { ...valid, planId: "not-a-uuid" },
+    { ...valid, planRevision: 0 },
+    { ...valid, planRevision: "10" },
+    { ...valid, planRevision: undefined },
     { ...valid, baseRevision: -1 },
     { ...valid, cardIds: [] },
     { ...valid, cardIds: [CARD_A, CARD_A] },
@@ -44,7 +47,7 @@ test("parseSaveOrderPayload rejects malformed gates, dates, UUIDs, duplicates an
 });
 
 test("Option A reconciliation preserves prior saved order across plan versions and computes exact moves", () => {
-  // Plan v10 saved order: [A, B, C]. Plan v11 removed B and added D at the end: before=[A, C, D].
+  // FVAC r10 saved order: [A, B, C]. FVAC r11 removed B and added D at the end: before=[A, C, D].
   // Planner moves D to #1: after=[D, A, C].
   const before = reconcileBeforeOrder([CARD_A, CARD_B, CARD_C], [CARD_A, CARD_C, CARD_D], [CARD_D, CARD_A, CARD_C]);
   assert.deepEqual(before, [CARD_A, CARD_C, CARD_D]);
@@ -89,22 +92,28 @@ test("inferItemMeta extracts lot and need metadata from board card IDs safely", 
   assert.deepEqual(inferItemMeta("plain-id"), { cardId: "plain-id", lotNo: null, prdName: null, itemKind: "lot" });
 });
 
+// In-memory stand-in for the v2 tables: in_gate_order (+ _card, _history, _history_card, _history_lot, _move)
+// and capacity_leveling_revision. Writes inside BEGIN are applied on COMMIT and discarded on ROLLBACK.
 function createFakeDb({ schemaMissing = false, failOnQuery = false } = {}) {
-  const plans = new Map([
-    [PLAN_V10_ID, { plan_id: PLAN_V10_ID, version_no: 10 }],
-    [PLAN_V11_ID, { plan_id: PLAN_V11_ID, version_no: 11 }],
-  ]);
-  const orders = new Map(); // key: `${gate}|${date}`
-  const histories = [];
-  const moves = [];
+  const revisions = new Set([`FVAC|${PLAN_R10}`, `FVAC|${PLAN_R11}`]);
+  const committed = { orders: new Map(), orderCards: new Map(), histories: [], historyCards: [], historyLots: [], moves: [] };
   const log = [];
-  let seqMoveId = 1;
+  const copy = (state) => ({
+    orders: new Map([...state.orders].map(([key, value]) => [key, { ...value }])),
+    orderCards: new Map([...state.orderCards].map(([key, value]) => [key, [...value]])),
+    histories: state.histories.map((row) => ({ ...row })),
+    historyCards: state.historyCards.map((row) => ({ ...row })),
+    historyLots: state.historyLots.map((row) => ({ ...row })),
+    moves: state.moves.map((row) => ({ ...row })),
+  });
+  const lotsOf = (state, historyId, effect) => state.historyLots
+    .filter((lot) => lot.history_id === historyId && lot.capacity_effect === effect)
+    .sort((a, b) => a.list_order - b.list_order).map((lot) => lot.lot_label);
 
   const pool = {
     connect: async () => {
-      let txOrders = null;
-      let txHistories = null;
-      let txMoves = null;
+      let tx = null;
+      const view = () => tx ?? committed;
       return {
         release() {
           log.push("RELEASE");
@@ -112,23 +121,16 @@ function createFakeDb({ schemaMissing = false, failOnQuery = false } = {}) {
         async query(sql, params = []) {
           log.push(sql.trim().split("\n")[0]);
           if (sql.startsWith("BEGIN")) {
-            txOrders = new Map([...orders.entries()].map(([k, v]) => [k, { ...v }]));
-            txHistories = histories.map((h) => ({ ...h }));
-            txMoves = moves.map((m) => ({ ...m }));
+            tx = copy(committed);
             return { rows: [] };
           }
           if (sql === "COMMIT") {
-            if (txOrders) {
-              orders.clear();
-              for (const [k, v] of txOrders) orders.set(k, v);
-              histories.splice(0, histories.length, ...txHistories);
-              moves.splice(0, moves.length, ...txMoves);
-            }
-            txOrders = txHistories = txMoves = null;
+            if (tx) Object.assign(committed, tx);
+            tx = null;
             return { rows: [] };
           }
           if (sql === "ROLLBACK") {
-            txOrders = txHistories = txMoves = null;
+            tx = null;
             return { rows: [] };
           }
           if (sql.startsWith("SET LOCAL") || sql.includes("pg_advisory_xact_lock")) {
@@ -137,114 +139,101 @@ function createFakeDb({ schemaMissing = false, failOnQuery = false } = {}) {
           if (failOnQuery) {
             throw new Error("Sensitive host=10.17.87.244 password=secret");
           }
-          if (schemaMissing && sql.includes("in_gate_queue_order")) {
-            const err = new Error('relation "planning.in_gate_queue_order" does not exist');
+          if (schemaMissing && /in_gate_order|capacity_leveling_revision/.test(sql)) {
+            const err = new Error('relation "planning.in_gate_order" does not exist');
             err.code = "42P01";
             throw err;
           }
-          if (sql.includes("FROM planning.work_plan")) {
-            const plan = plans.get(params[0]);
-            return { rows: plan ? [plan] : [] };
+          const state = view();
+          if (sql.includes("FROM planning.capacity_leveling_revision")) {
+            return { rows: revisions.has(`${params[0]}|${params[1]}`) ? [{ revision_no: params[1] }] : [] };
           }
-          if (sql.includes("FROM planning.in_gate_queue_order_history")) {
+          if (sql.includes("FROM planning.in_gate_order_history h")) {
             const [gate, date, limit] = params;
-            const rows = histories
+            const rows = state.histories
               .filter((h) => h.gate_name === gate && h.planned_date === date)
               .sort((a, b) => b.saved_at - a.saved_at || b.revision - a.revision)
-              .slice(0, limit);
+              .slice(0, limit)
+              .map((h) => ({ ...h,
+                pushed_out_lots: lotsOf(state, h.history_id, "pushed_out"),
+                now_fit_lots: lotsOf(state, h.history_id, "now_fit") }));
             return { rows };
           }
-          if (sql.includes("FROM planning.in_gate_queue_order_move")) {
+          if (sql.includes("FROM planning.in_gate_order_move")) {
             const idSet = new Set(params[0]);
-            const rows = moves
+            const rows = state.moves
               .filter((m) => idSet.has(m.history_id))
-              .sort((a, b) => a.to_position - b.to_position || a.move_id - b.move_id);
+              .sort((a, b) => a.to_position - b.to_position || a.card_id.localeCompare(b.card_id))
+              .map((m) => ({ ...m, item_kind: m.card_kind }));
             return { rows };
           }
-          if (sql.includes("FROM planning.in_gate_queue_order") && sql.includes("FOR UPDATE")) {
-            const row = (txOrders ?? orders).get(`${params[0]}|${params[1]}`);
-            return { rows: row ? [row] : [] };
+          if (sql.includes("FROM planning.in_gate_order") && sql.includes("FOR UPDATE")) {
+            const row = state.orders.get(`${params[0]}|${params[1]}`);
+            return { rows: row ? [{ order_id: row.order_id, revision: row.revision }] : [] };
           }
-          if (sql.includes("FROM planning.in_gate_queue_order")) {
+          if (sql.includes("SELECT card_id FROM planning.in_gate_order_card")) {
+            return { rows: (state.orderCards.get(params[0]) ?? []).map((cardId) => ({ card_id: cardId })) };
+          }
+          if (sql.includes("FROM planning.in_gate_order o")) {
             const [gate, date, from, to] = params;
-            const rows = [...orders.values()]
+            const rows = [...state.orders.values()]
               .filter((r) => (!gate || r.gate_name === gate)
                 && (!date || r.planned_date === date)
                 && (!from || r.planned_date >= from)
                 && (!to || r.planned_date <= to))
-              .sort((a, b) => a.planned_date.localeCompare(b.planned_date) || a.gate_name.localeCompare(b.gate_name));
+              .sort((a, b) => a.planned_date.localeCompare(b.planned_date) || a.gate_name.localeCompare(b.gate_name))
+              .map((r) => ({ ...r, card_ids: state.orderCards.get(r.order_id) ?? [] }));
             return { rows };
           }
-          if (sql.includes("INSERT INTO planning.in_gate_queue_order ")) {
-            const [orderId, gate, date, planId, planVersion, revision, cardIdsJson, note, actor] = params;
-            const row = {
-              order_id: orderId,
-              gate_name: gate,
-              planned_date: date,
-              plan_id: planId,
-              plan_version: planVersion,
-              revision,
-              card_ids: JSON.parse(cardIdsJson),
-              note,
-              updated_by: actor,
-              updated_at: new Date("2026-11-23T09:00:00.000Z"),
-            };
-            txOrders.set(`${gate}|${date}`, row);
+          if (sql.includes("INSERT INTO planning.in_gate_order (")) {
+            const [orderId, gate, date, planRevision, revision, note, actor, actorName] = params;
+            const row = { order_id: orderId, gate_name: gate, planned_date: date, plan_revision_no: planRevision, revision,
+              note, updated_by: actor, updated_by_name: actorName, updated_at: new Date("2026-11-23T09:00:00.000Z") };
+            state.orders.set(`${gate}|${date}`, row);
             return { rows: [row] };
           }
-          if (sql.includes("UPDATE planning.in_gate_queue_order")) {
-            const [orderId, planId, planVersion, revision, cardIdsJson, note, actor] = params;
-            const entry = [...txOrders.values()].find((r) => r.order_id === orderId);
-            const updated = {
-              ...entry,
-              plan_id: planId,
-              plan_version: planVersion,
-              revision,
-              card_ids: JSON.parse(cardIdsJson),
-              note,
-              updated_by: actor,
-              updated_at: new Date("2026-11-23T09:10:00.000Z"),
-            };
-            txOrders.set(`${updated.gate_name}|${updated.planned_date}`, updated);
+          if (sql.includes("UPDATE planning.in_gate_order")) {
+            const [orderId, planRevision, revision, note, actor, actorName] = params;
+            const entry = [...state.orders.values()].find((r) => r.order_id === orderId);
+            const updated = { ...entry, plan_revision_no: planRevision, revision, note, updated_by: actor,
+              updated_by_name: actorName, updated_at: new Date("2026-11-23T09:10:00.000Z") };
+            state.orders.set(`${updated.gate_name}|${updated.planned_date}`, updated);
             return { rows: [updated] };
           }
-          if (sql.includes("INSERT INTO planning.in_gate_queue_order_history")) {
-            const [
-              historyId, orderId, gate, date, planId, planVersion, revision,
-              beforeJson, afterJson, pushedJson, nowFitJson, reason, actor,
-            ] = params;
-            const row = {
-              history_id: historyId,
-              order_id: orderId,
-              gate_name: gate,
-              planned_date: date,
-              plan_id: planId,
-              plan_version: planVersion,
-              revision,
-              card_ids_before: JSON.parse(beforeJson),
-              card_ids_after: JSON.parse(afterJson),
-              pushed_out_lots: JSON.parse(pushedJson),
-              now_fit_lots: JSON.parse(nowFitJson),
-              reason,
-              saved_by: actor,
-              saved_at: new Date(Date.parse("2026-11-23T09:00:00.000Z") + revision * 60000),
-            };
-            txHistories.push(row);
+          if (sql.includes("DELETE FROM planning.in_gate_order_card")) {
+            state.orderCards.delete(params[0]);
+            return { rows: [] };
+          }
+          if (sql.includes("INSERT INTO planning.in_gate_order_card")) {
+            const [orderId, positions, cardIds] = params;
+            state.orderCards.set(orderId, positions.map((_, index) => cardIds[index]));
+            return { rows: [] };
+          }
+          if (sql.includes("INSERT INTO planning.in_gate_order_history_card")) {
+            const [historyId, listTypes, positions, cardIds, kinds, lotNos] = params;
+            listTypes.forEach((listType, index) => state.historyCards.push({ history_id: historyId, list_type: listType,
+              queue_position: positions[index], card_id: cardIds[index], card_kind: kinds[index], lot_no: lotNos[index] }));
+            return { rows: [] };
+          }
+          if (sql.includes("INSERT INTO planning.in_gate_order_history_lot")) {
+            const [historyId, effects, orders, labels] = params;
+            effects.forEach((effect, index) => state.historyLots.push({ history_id: historyId, capacity_effect: effect,
+              list_order: orders[index], lot_label: labels[index] }));
+            return { rows: [] };
+          }
+          if (sql.includes("INSERT INTO planning.in_gate_order_history (")) {
+            const [historyId, orderId, gate, date, planRevision, revision, reason, actor, actorName] = params;
+            const row = { history_id: historyId, order_id: orderId, gate_name: gate, planned_date: date,
+              plan_revision_no: planRevision, revision, reason, saved_by: actor, saved_by_name: actorName,
+              saved_at: new Date(Date.parse("2026-11-23T09:00:00.000Z") + revision * 60000) };
+            state.histories.push(row);
             return { rows: [row] };
           }
-          if (sql.includes("INSERT INTO planning.in_gate_queue_order_move")) {
-            const [historyId, cardIds, lotNos, prdNames, itemKinds, froms, tos] = params;
+          if (sql.includes("INSERT INTO planning.in_gate_order_move")) {
+            const [historyId, cardIds, lotNos, prdNames, kinds, froms, tos] = params;
             for (let i = 0; i < cardIds.length; i++) {
-              txMoves.push({
-                move_id: seqMoveId++,
-                history_id: historyId,
-                card_id: cardIds[i],
-                lot_no: lotNos[i],
-                prd_name: prdNames[i],
-                item_kind: itemKinds[i],
-                from_position: froms[i],
-                to_position: tos[i],
-              });
+              state.moves.push({ history_id: historyId, card_id: cardIds[i], lot_no: lotNos[i], prd_name: prdNames[i],
+                card_kind: kinds[i], from_position: froms[i], to_position: tos[i] });
             }
             return { rows: [] };
           }
@@ -254,7 +243,15 @@ function createFakeDb({ schemaMissing = false, failOnQuery = false } = {}) {
     },
   };
 
-  return { pool, orders, histories, moves, log };
+  return {
+    pool, log,
+    get orders() { return committed.orders; },
+    get orderCards() { return committed.orderCards; },
+    get histories() { return committed.histories; },
+    get historyCards() { return committed.historyCards; },
+    get historyLots() { return committed.historyLots; },
+    get moves() { return committed.moves; },
+  };
 }
 
 async function withServer(options, callback) {
@@ -280,14 +277,14 @@ async function withServer(options, callback) {
 
 test("saving In Gate order stores revisioned order + history + moves without modifying work_plan", async () => {
   await withServer({ actor: "chonticha" }, async (base, db) => {
-    // Save rev 1 against Plan v10
+    // Save rev 1 against FVAC r10
     const res1 = await fetch(`${base}/order`, {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         gate: "FVAC",
         date: "2026-11-23",
-        planId: PLAN_V10_ID,
+        planRevision: PLAN_R10,
         baseRevision: 0,
         cardIdsBefore: [CARD_A, CARD_B, CARD_C],
         cardIds: [CARD_B, CARD_A, CARD_C],
@@ -305,7 +302,7 @@ test("saving In Gate order stores revisioned order + history + moves without mod
     assert.equal(res1.headers.get("cache-control"), "no-store");
     const body1 = await res1.json();
     assert.equal(body1.data.order.revision, 1);
-    assert.equal(body1.data.order.planVersion, 10);
+    assert.equal(body1.data.order.planRevision, PLAN_R10);
     assert.equal(body1.data.order.updatedBy, "chonticha");
     assert.deepEqual(body1.data.order.cardIds, [CARD_B, CARD_A, CARD_C]);
     assert.equal(body1.data.historyEntry.moves.length, 2);
@@ -313,15 +310,24 @@ test("saving In Gate order stores revisioned order + history + moves without mod
     assert.deepEqual(body1.data.historyEntry.nowFit, ["LOT-B"]);
     // Ensure work_plan was never INSERTed or UPDATEd
     assert.ok(db.log.every((line) => !/^(INSERT|UPDATE|DELETE).*work_plan/i.test(line)));
+    // The queue, the before/after lists and the capacity effects are stored as rows, not JSON arrays.
+    assert.deepEqual(db.orderCards.get(body1.data.order.orderId), [CARD_B, CARD_A, CARD_C]);
+    assert.deepEqual(db.historyCards.map((card) => [card.list_type, card.queue_position, card.card_id, card.card_kind, card.lot_no]), [
+      ["before", 1, CARD_A, "lot", "LOT-A"], ["before", 2, CARD_B, "lot", "LOT-B"], ["before", 3, CARD_C, "need", null],
+      ["after", 1, CARD_B, "lot", "LOT-B"], ["after", 2, CARD_A, "lot", "LOT-A"], ["after", 3, CARD_C, "need", null],
+    ]);
+    assert.deepEqual(db.historyLots.map((lot) => [lot.capacity_effect, lot.list_order, lot.lot_label]),
+      [["pushed_out", 1, "LOT-A"], ["now_fit", 1, "LOT-B"]]);
+    assert.equal(db.histories[0].saved_by_name, "chonticha");
 
-    // Option A: Save rev 2 against a newer Capacity Plan v11 (which added CARD_D)
+    // Option A: Save rev 2 against a newer FVAC r11 (which added CARD_D)
     const res2 = await fetch(`${base}/order`, {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         gate: "FVAC",
         date: "2026-11-23",
-        planId: PLAN_V11_ID,
+        planRevision: PLAN_R11,
         baseRevision: 1,
         cardIdsBefore: [CARD_B, CARD_A, CARD_C, CARD_D],
         cardIds: [CARD_D, CARD_B, CARD_A, CARD_C],
@@ -336,7 +342,7 @@ test("saving In Gate order stores revisioned order + history + moves without mod
     assert.equal(res2.status, 200);
     const body2 = await res2.json();
     assert.equal(body2.data.order.revision, 2);
-    assert.equal(body2.data.order.planVersion, 11);
+    assert.equal(body2.data.order.planRevision, PLAN_R11);
     assert.equal(body2.data.order.orderId, body1.data.order.orderId); // Same Option A row updated
 
     // Read active orders & history
@@ -367,7 +373,7 @@ test("stale baseRevision returns 409 ORDER_VERSION_CONFLICT without overwriting"
       body: JSON.stringify({
         gate: "FVAC",
         date: "2026-11-23",
-        planId: PLAN_V10_ID,
+        planRevision: PLAN_R10,
         baseRevision: 0,
         cardIdsBefore: [CARD_A, CARD_B],
         cardIds: [CARD_B, CARD_A],
@@ -381,7 +387,7 @@ test("stale baseRevision returns 409 ORDER_VERSION_CONFLICT without overwriting"
       body: JSON.stringify({
         gate: "FVAC",
         date: "2026-11-23",
-        planId: PLAN_V10_ID,
+        planRevision: PLAN_R10,
         baseRevision: 0,
         cardIdsBefore: [CARD_A, CARD_B],
         cardIds: [CARD_A, CARD_B],
@@ -405,7 +411,7 @@ test("writes require planner auth while reads remain accessible to Viewers", asy
       body: JSON.stringify({
         gate: "FVAC",
         date: "2026-11-23",
-        planId: PLAN_V10_ID,
+        planRevision: PLAN_R10,
         baseRevision: 0,
         cardIds: [CARD_A, CARD_B],
       }),
@@ -431,7 +437,7 @@ test("missing tables degrade gracefully on reads and report SCHEMA_NOT_READY on 
       body: JSON.stringify({
         gate: "FVAC",
         date: "2026-11-23",
-        planId: PLAN_V10_ID,
+        planRevision: PLAN_R10,
         baseRevision: 0,
         cardIdsBefore: [CARD_A, CARD_B],
         cardIds: [CARD_B, CARD_A],
@@ -442,7 +448,7 @@ test("missing tables degrade gracefully on reads and report SCHEMA_NOT_READY on 
   });
 });
 
-test("unknown planId returns 404, no-op returns 400, and DB errors hide sensitive details", async () => {
+test("an unknown plan revision returns 404, no-op returns 400, and DB errors hide sensitive details", async () => {
   await withServer({}, async (base) => {
     const missingPlan = await fetch(`${base}/order`, {
       method: "PUT",
@@ -450,7 +456,7 @@ test("unknown planId returns 404, no-op returns 400, and DB errors hide sensitiv
       body: JSON.stringify({
         gate: "FVAC",
         date: "2026-11-23",
-        planId: "99999999-9999-4999-8999-999999999999",
+        planRevision: 99,
         baseRevision: 0,
         cardIdsBefore: [CARD_A, CARD_B],
         cardIds: [CARD_B, CARD_A],
@@ -465,7 +471,7 @@ test("unknown planId returns 404, no-op returns 400, and DB errors hide sensitiv
       body: JSON.stringify({
         gate: "FVAC",
         date: "2026-11-23",
-        planId: PLAN_V10_ID,
+        planRevision: PLAN_R10,
         baseRevision: 0,
         cardIdsBefore: [CARD_A, CARD_B],
         cardIds: [CARD_A, CARD_B],
@@ -494,7 +500,7 @@ test("resetToPlan clears active card_ids while preserving revision lineage, hist
       body: JSON.stringify({
         gate: "FVAC",
         date: "2026-11-23",
-        planId: PLAN_V10_ID,
+        planRevision: PLAN_R10,
         baseRevision: 0,
         cardIdsBefore: [CARD_A, CARD_B],
         cardIds: [CARD_A, CARD_B],
@@ -511,7 +517,7 @@ test("resetToPlan clears active card_ids while preserving revision lineage, hist
       body: JSON.stringify({
         gate: "FVAC",
         date: "2026-11-23",
-        planId: PLAN_V10_ID,
+        planRevision: PLAN_R10,
         baseRevision: 0,
         cardIdsBefore: [CARD_A, CARD_B],
         cardIds: [CARD_B, CARD_A],
@@ -519,14 +525,14 @@ test("resetToPlan clears active card_ids while preserving revision lineage, hist
     });
     assert.equal(save1.status, 200);
 
-    // 3. Reset back to Plan v10 order ([A, B]) -> rev 2 with cardIds: []
+    // 3. Reset back to FVAC r10 order ([A, B]) -> rev 2 with cardIds: []
     const resetRes = await fetch(`${base}/order`, {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         gate: "FVAC",
         date: "2026-11-23",
-        planId: PLAN_V10_ID,
+        planRevision: PLAN_R10,
         baseRevision: 1,
         cardIdsBefore: [CARD_B, CARD_A],
         cardIds: [CARD_A, CARD_B],
@@ -537,7 +543,7 @@ test("resetToPlan clears active card_ids while preserving revision lineage, hist
     const resetBody = await resetRes.json();
     assert.equal(resetBody.data.order.revision, 2);
     assert.deepEqual(resetBody.data.order.cardIds, []);
-    assert.equal(resetBody.data.historyEntry.reason, "Reset to Plan v10");
+    assert.equal(resetBody.data.historyEntry.reason, "Reset to FVAC r10");
     assert.equal(resetBody.data.historyEntry.moves.length, 2);
 
     // 4. Subsequent reorder after reset works cleanly against baseRevision=2 -> rev 3
@@ -547,7 +553,7 @@ test("resetToPlan clears active card_ids while preserving revision lineage, hist
       body: JSON.stringify({
         gate: "FVAC",
         date: "2026-11-23",
-        planId: PLAN_V11_ID,
+        planRevision: PLAN_R11,
         baseRevision: 2,
         cardIdsBefore: [CARD_A, CARD_B, CARD_D],
         cardIds: [CARD_D, CARD_A, CARD_B],
@@ -561,6 +567,6 @@ test("resetToPlan clears active card_ids while preserving revision lineage, hist
     // 5. History retains all 3 revisions newest first
     const hist = await (await fetch(`${base}/order/history?gate=FVAC&date=2026-11-23`)).json();
     assert.deepEqual(hist.data.entries.map((e) => e.revision), [3, 2, 1]);
-    assert.equal(hist.data.entries[1].reason, "Reset to Plan v10");
+    assert.equal(hist.data.entries[1].reason, "Reset to FVAC r10");
   });
 });

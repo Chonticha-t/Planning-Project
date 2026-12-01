@@ -26,7 +26,8 @@ export interface MoveHistoryEntry {
   kind?: "date" | "reorder";
   fromPosition?: number;
   toPosition?: number;
-  planVersion?: number;
+  /** The gate revision that saved this change (FVAC r3 -> 3); absent on unsaved draft entries. */
+  revision?: number;
   fromDate: string; // YYYY-MM-DD
   toDate: string; // YYYY-MM-DD
   changedAt: string;
@@ -142,12 +143,25 @@ export interface GateArrivalRow extends PlanningSummaryGateRow {
   route_total_proc?: number | null;
 }
 
-export interface PlanInfo {
-  planId: string;
-  version: number;
+/** How a gate revision was saved. */
+export type GateSaveMode = "normal" | "sync" | "reset" | "restore";
+
+/** One save of one gate (FVAC r3): each gate is saved on its own; its newest revision is its plan. */
+export interface GateRevisionInfo {
+  gate: string;
+  revision: number;
+  saveMode: GateSaveMode;
+  /** For saveMode "restore": the older revision that was copied. */
+  restoredFrom: number | null;
+  /** The revision whose baseline rows (Summary Gate rows) this revision uses; equals revision after a first save, Update Lots or Reset. */
+  baselineRevision: number;
   note: string | null;
   savedBy: string;
+  savedByName: string;
   savedAt: string;
+  cardCount: number;
+  movedCount: number;
+  hasSnapshot: boolean;
 }
 
 export interface BoardCardOrderGroup {
@@ -156,19 +170,28 @@ export interface BoardCardOrderGroup {
   cardIds: string[];
 }
 
-export interface PlanHistoryInfo extends PlanInfo {
-  hasSnapshot: boolean;
-  isActive: boolean;
+export interface GateHistoryRevision extends GateRevisionInfo {
+  isCurrent: boolean;
 }
 
-export interface PlanHistoryPage {
-  plans: PlanHistoryInfo[];
+export interface GateHistoryPage {
+  gate: string;
+  revisions: GateHistoryRevision[];
   nextBefore: number | null;
 }
 
-export interface PlanHistoryDetail {
+/** One revision of one gate with that gate's board as it was saved. */
+export interface GateRevisionDetail {
+  revision: GateHistoryRevision;
   snapshot: LevelingData | null;
-  plan: PlanHistoryInfo;
+  moves: OrphanMove[];
+  boardCardOrder: BoardCardOrderGroup[];
+}
+
+/** Every gate's current plan on one live board (Planning In Gate). */
+export interface CurrentPlanDetail {
+  revisions: GateRevisionInfo[];
+  snapshot: LevelingData;
   moves: OrphanMove[];
   boardCardOrder: BoardCardOrderGroup[];
 }
@@ -204,7 +227,8 @@ export interface LevelingData {
   duplicateWorkCount: number;
   calculationMethod: string;
   legacyPlanAvailable: boolean;
-  plan: PlanInfo | null;
+  /** The newest revision of every saved gate; a gate without one follows Summary Gate live. */
+  revisions: GateRevisionInfo[];
   boardCardOrder?: BoardCardOrderGroup[];
 }
 

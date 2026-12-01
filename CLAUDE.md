@@ -66,9 +66,9 @@ Env: the backend reads `Backend-planning/.env`; the README lists the `POSTGRES_*
 **Capacity Leveling domain (the most complex module):**
 - The leveled gates are `LEVELING_GATES` in `capacityLeveling.js`: FPC gates FVAC, FADL, FIN and SMT gates MMOT, MBLK, MFIN. Capacity comes from `planning.capacity_setting`: normal rows plus special-day overrides per gate, shift and resource group, with breaks, OT and efficiency applied.
 - Work rows come from `planning.planning_summary_gate` through `ROUTED_SUMMARY_GATE_SQL` (`routedGates.js`). That SQL drops gates outside the product's routing before it links previous and next gates.
-- Saved plans are immutable versions. Each version has a header row in `planning.work_plan` with a `baseline_snapshot`, plus `work_plan_lot_card` and `work_plan_gate_item` rows. `PLAN_METHOD` tags a plan as arrival-based; plans with legacy methods must not be reused.
-- `/load` stays on the active plan's locked baseline until a sync (`/source-check`, then `/load?sync=true`, then a save with `syncFromSource`). Tests assert this behaviour, so ask before changing it.
-- Planning In Gate builds its queue and "finished vs plan" views from the saved plan (`/plans/active`). Changes to the plan's shape therefore affect `inGateFinished.js`, `inGateMonthly.js`, `inGateOrderRouter.js` and the frontend `Planning_In_Gate/savedPlan.ts`.
+- Each gate is saved on its own; there is no plan that spans gates. One save of one gate is an immutable revision (`capacity_leveling_revision`, keyed by `(gate_name, revision_no)`: FVAC r1, r2, …) holding who/when/why, `save_mode` (`normal`, `sync`, `reset`, `restore`), every card (`capacity_leveling_revision_card`), the audit (`capacity_leveling_change`) and the Summary Gate rows it was planned on (`capacity_leveling_baseline_row`, kept under the revision that captured them on a first save, sync or reset; other revisions point to them through `baseline_revision_no`; view `v_capacity_leveling_baseline`). A gate's current plan is its newest revision; a gate that was never saved follows Summary Gate live. `POST /save` writes the chosen gates (each checked against its own `baseRevision`); `/gates/:gate/revisions` is the per-gate history and `.../restore` copies an older revision as a new one. The tables come from smartfactory `capacity_leveling_v2` (the old `work_plan*` tables are no longer read). `PLAN_METHOD` is still sent by the client and checked.
+- `/load` keeps every saved gate on its revision's locked baseline until a sync of that gate (`/source-check`, then `/load?sync=FVAC,…` or `?reset=…`, then a `/save` entry with `mode: "sync"` / `"reset"`). Tests assert this behaviour, so ask before changing it.
+- Planning In Gate builds its queue and "finished vs plan" views from every gate's current revision (`/current`); queue orders store the gate's revision (`in_gate_order.plan_revision_no`) and the monthly "In Plan only" filter takes `plan=current|YYYY-MM-DD`. Changes to the revision shape therefore affect `inGateFinished.js`, `inGateMonthly.js`, `inGateOrderRouter.js` and the frontend `Planning_In_Gate/savedPlan.ts`.
 
 ## Working with smartfactory (Django commands)
 
@@ -83,24 +83,21 @@ Run the commands from the smartfactory root with `python manage.py <command>`. T
 | `prd_routing_master` | hourly | `prd_routing_master`; seeds `gate_lead_time_master` | `routedGates.js` (Summary Gate, Capacity Leveling), Planning In Gate |
 | `planning_summary` | every 5 min | `planning_summary` (lots allocated FIFO to SO due dates, honouring `planning_lot_skip`) | Planning Summary |
 | `planning_summary_gate` | every 5 min | `planning_summary_gate` (`arrive_by`/`must_out` counted backward from the SO due date in working days) | Summary Gate, Capacity Leveling |
-| `gate_output_log` | every 60 s (`--interval`) | `gate_output_log` (upsert); backfills `work_plan_lot_card` | Planning In Gate (`inGateFinished.js`, `inGateMonthly.js`) |
+| `gate_output_log` | every 60 s (`--interval`) | `gate_output_log` (upsert), for lots of the 20 newest revisions of each gate | Planning In Gate (`inGateFinished.js`, `inGateMonthly.js`) |
 | `forecast` | hourly | `forecast` | Forecast |
 | `so_price` | 20th of each month, 08:30 | `so_price` | SO Balance |
 | `machines_smt` | weekly | `machines_smt` (from MariaDB) | nothing yet (Machine Loading) |
 
 **Setup commands.** These run once and are safe to re-run: they hold the DDL, and existing rows are kept. To add a table or column, edit the matching command using `IF NOT EXISTS` / `ADD COLUMN IF NOT EXISTS`, then run it.
-- `Capacity_Leveling`: `capacity_setting` (seeds defaults for each gate and shift), `work_plan`, `work_plan_gate_item`, `work_plan_lot_card` (with a backfill), `capacity_leveling_presence`, `capacity_leveling_lot_note`.
+- `Capacity_Leveling`: `capacity_setting` (seeds defaults for each gate and shift), the old `work_plan*` tables (no longer read), `capacity_leveling_presence`, `capacity_leveling_lot_note`.
+- `capacity_leveling_v2`: the per-gate revision tables, their views and the `in_gate_order*` queue tables. It stops with a DROP list when it finds an earlier v2 layout.
 - `planning_in_gate_order`: `in_gate_queue_order`, `in_gate_queue_order_history`, `in_gate_queue_order_move`.
 - `planning_lot_skip`, `currency_exchange` (`exchange_rate_monthly`), `prd_category_lead_time` (config table that planners edit with UPDATE), and `so_amount` (view `v_so_amount`).
 - The old `planning_in_gate_test` setup command no longer exists. If you see it mentioned anywhere, the replacement is `Capacity_Leveling`.
 
 **Logic that lives in both repos. Change both sides together:**
 - **Leveled gates:** `LEVELING_GATES` is hard-coded in Node `capacityLeveling.js` and again in Django `Capacity_Leveling.py` and `gate_output_log.py`.
-- **Saved-plan format:** Django reads plans written by Node.
-  - `gate_output_log.py` and the `Capacity_Leveling.py` backfill select plans by `calculation_method = 'gate_arrival_max_target_v1'`, Node's `PLAN_METHOD`, with `deleted_at IS NULL`.
-  - They read the cards from `work_plan.baseline_snapshot -> 'viewSnapshot' -> 'data' -> 'cards'`, using the fields `kind`, `lotNo`, `gate`, `prdName`, `nextGate`, `processGroup`, `plannedDate`, `qty`, `sheets` and `allocations[0].pcs_per_sheet`.
-  - If you rename `PLAN_METHOD` or change the snapshot shape, Planning In Gate's actual-output evidence silently stops updating.
-- **Plan lot cards:** Node inserts `work_plan_lot_card` rows when it saves a plan, inside a savepoint so a missing table is tolerated. Django backfills plans that have no rows, and both sides rely on the `(plan_id, lot_no, gate_name, planned_date)` conflict key.
+- **Saved revisions:** Django `gate_output_log.py` reads the revision cards Node writes (`capacity_leveling_revision_card`: `card_kind = 'lot'`, `lot_no`, `gate_name`, `next_gate`, `process_group`, `qty_pcs`, `qty_sheets`, `pcs_per_sheet`). Renaming those columns or the revision keys silently stops Planning In Gate's actual-output evidence.
 - **WIP-to-due-date allocation:** `reallocateProductWithSkips` in `Planning Summary.js` recomputes one product straight away after Skip/Unskip/Assign. It copies the FIFO rules in `planning_summary.py`, and the next 5-minute Django run overwrites its result. `planning_lot_assign` is applied only by Node, as an overlay when the table is read; Django does not read it.
 - **Working-day calendar:** Django `working_calendar.py` (a helper module, not a command) and Node `WorkingDayCalendar/workingCalendar.js` both read MariaDB `tbl_date`, where `w_date` is `dd/mm/yyyy`. Both need to agree on what counts as a working day.
 

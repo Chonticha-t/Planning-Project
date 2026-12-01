@@ -20,8 +20,8 @@ export interface InGateOrderHistoryResponse {
 export interface SaveInGateOrderPayload {
   gate: string;
   date: string;
-  planId: string;
-  planVersion: number;
+  /** The gate's current Capacity Leveling revision. */
+  planRevision: number;
   baseRevision: number;
   cardIdsBefore: string[];
   cardIds: string[];

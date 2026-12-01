@@ -119,45 +119,45 @@ test("source failures and summary limits return an explicit failure and always r
   }
 });
 
-test("optional planId scopes monthly summary and lots to planned lots in that month and validates UUID", async () => {
-  const planId = "11111111-1111-4111-8111-111111111111";
+test("optional plan scope limits monthly summary and lots to lots planned in the month, current or as of a day", async () => {
   await withApi(async (api, queries) => {
-    assert.equal((await api("month", { month: "2026-11", planId: "not-a-uuid" })).status, 400);
+    for (const plan of ["11111111-1111-4111-8111-111111111111", "2026-02-30", "latest"]) {
+      assert.equal((await api("month", { month: "2026-11", plan })).status, 400);
+    }
     assert.equal(queries.length, 0);
 
-    const monthRes = await api("month", { month: "2026-11", category: "ALL", planId });
+    // plan=current: each gate's newest revision (NULL as-of parameter).
+    const monthRes = await api("month", { month: "2026-11", category: "ALL", plan: "current" });
     assert.equal(monthRes.status, 200);
-    assert.equal(monthRes.body.data.planId, planId);
+    assert.equal(monthRes.body.data.plan, "current");
     const summaryQuery = queries.find(([sql]) => sql.includes("COUNT(*)::integer"));
-    assert.equal(summaryQuery[1][4], planId);
-    assert.match(summaryQuery[0], /FROM planning\.work_plan_lot_card/);
+    assert.equal(summaryQuery[1][4], null);
+    assert.match(summaryQuery[0], /WHERE \$5::date IS NULL OR r\.saved_at < \$5::date \+ 1\s+ORDER BY r\.gate_name, r\.revision_no DESC/);
+    assert.match(summaryQuery[0], /JOIN planning\.capacity_leveling_revision_card c\s+ON c\.gate_name = pr\.gate_name AND c\.revision_no = pr\.revision_no/);
+    assert.doesNotMatch(summaryQuery[0], /work_plan|jsonb_array_elements|capacity_leveling_plan\b/);
     assert.match(summaryQuery[0], /EXISTS \(\s*SELECT 1 FROM planned_in_month/);
 
-    const lotsRes = await api("lots", { month: "2026-11", category: "ALL", gate: "GATE_A", date: "2026-11-12", asOf, planId });
+    // plan=YYYY-MM-DD: the plan as it stood at the end of that day.
+    const lotsRes = await api("lots", { month: "2026-11", category: "ALL", gate: "GATE_A", date: "2026-11-12", asOf, plan: "2026-11-10" });
     assert.equal(lotsRes.status, 200);
-    assert.equal(lotsRes.body.data.planId, planId);
+    assert.equal(lotsRes.body.data.plan, "2026-11-10");
     const lotsQuery = queries.find(([sql]) => sql.includes("output_id::text"));
-    assert.equal(lotsQuery[1][8], planId);
-    assert.match(lotsQuery[0], /FROM planning\.work_plan_lot_card/);
+    assert.equal(lotsQuery[1][8], "2026-11-10");
+    assert.match(lotsQuery[0], /WHERE \$9::date IS NULL OR r\.saved_at < \$9::date \+ 1/);
   });
 });
 
-test("planId-scoped monthly query falls back to legacy JSONB SQL when work_plan_lot_card table is missing", async () => {
-  const planId = "22222222-2222-4222-8222-222222222222";
+test("a plan-scoped monthly query reports unavailable without a legacy fallback when the v2 plan tables are missing", async () => {
   const queries = [];
   const pool = {
     connect: async () => ({
       release: () => queries.push(["RELEASE"]),
       query: async (sql, params) => {
         queries.push([sql, params]);
-        if (sql.includes("work_plan_lot_card")) {
-          const err = new Error("relation planning.work_plan_lot_card does not exist");
+        if (sql.includes("capacity_leveling_revision_card")) {
+          const err = new Error("relation planning.capacity_leveling_revision_card does not exist");
           err.code = "42P01";
           throw err;
-        }
-        if (sql.includes("FROM planning.gate_output_log")) {
-          if (sql.includes("JSONB_AGG")) return { rows: [{ first_recorded_at: asOf, last_recorded_at: asOf, rules: [rule] }] };
-          return { rows: [group] };
         }
         return { rows: [] };
       },
@@ -168,13 +168,12 @@ test("planId-scoped monthly query falls back to legacy JSONB SQL when work_plan_
   const server = app.listen(0, "127.0.0.1");
   await new Promise(resolve => server.once("listening", resolve));
   try {
-    const response = await fetch(`http://127.0.0.1:${server.address().port}/output/month?month=2026-11&planId=${planId}`);
-    assert.equal(response.status, 200);
-    const body = await response.json();
-    assert.equal(body.data.planId, planId);
-    assert.equal(body.data.rows.length, 1);
-    assert.ok(queries.some(([sql]) => sql === "ROLLBACK"));
-    assert.ok(queries.some(([sql]) => sql.includes("jsonb_array_elements") && !sql.includes("work_plan_lot_card")));
+    const response = await fetch(`http://127.0.0.1:${server.address().port}/output/month?month=2026-11&plan=current`);
+    assert.equal(response.status, 503);
+    assert.equal((await response.json()).code, "OUTPUT_UNAVAILABLE");
+    assert.ok(!queries.some(([sql]) => /work_plan|jsonb_array_elements/.test(sql ?? "")));
+    assert.equal(queries.at(-2)[0], "ROLLBACK");
+    assert.equal(queries.at(-1)[0], "RELEASE");
   } finally {
     server.closeAllConnections();
     await new Promise(resolve => server.close(resolve));

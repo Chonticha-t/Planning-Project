@@ -1,18 +1,27 @@
-import type { BoardShiftAllocation, LevelingData, LotItem, PlanHistoryDetail, PlanHistoryPage, ProcessCategory } from "../Capacity_Leveling/types";
+import type { BoardShiftAllocation, CurrentPlanDetail, GateRevisionInfo, LevelingData, LotItem, ProcessCategory } from "../Capacity_Leveling/types";
 import type { CountUnit } from "./types";
 import { buildBoardLots, toLotItem } from "../Capacity_Leveling/utils/levelingCalculations.ts";
 import { applyBoardCardOrder, readBoardCardOrder } from "../Capacity_Leveling/utils/boardCardOrder.ts";
 
+/** Every gate's current Capacity Leveling plan (its newest revision) on one live board. */
 export interface SavedGatePlan {
-  plan: PlanHistoryDetail["plan"];
+  revisions: GateRevisionInfo[];
   snapshot: LevelingData;
 }
 
 export interface PlanReader {
-  list: (signal?: AbortSignal) => Promise<PlanHistoryPage>;
-  detail: (id: string, signal?: AbortSignal) => Promise<PlanHistoryDetail>;
-  active?: (signal?: AbortSignal) => Promise<PlanHistoryDetail | null>;
+  current: (signal?: AbortSignal) => Promise<CurrentPlanDetail | null>;
 }
+
+/** The current revision of one gate, or null when that gate has never been saved. */
+export const gateRevisionOf = (saved: SavedGatePlan | null | undefined, gate: string): GateRevisionInfo | null =>
+  saved?.revisions.find(revision => revision.gate === gate) ?? null;
+
+/** "FVAC r3", or "FVAC (not saved)" for a gate that still follows Summary Gate live. */
+export const gateRevisionLabel = (saved: SavedGatePlan | null | undefined, gate: string): string => {
+  const revision = gateRevisionOf(saved, gate);
+  return revision ? `${gate} r${revision.revision}` : `${gate} (not saved)`;
+};
 
 const object = (value: unknown): value is Record<string, unknown> =>
   Boolean(value) && typeof value === "object" && !Array.isArray(value);
@@ -61,45 +70,25 @@ export function validateSnapshot(value: unknown): asserts value is LevelingData 
   }
 }
 
-/** Pin both metadata and rows to one version; prefer single-request active endpoint when available. */
+const validRevision = (value: unknown): value is GateRevisionInfo => object(value)
+  && typeof value.gate === "string" && Number.isSafeInteger(value.revision) && Number(value.revision) >= 1
+  && typeof value.savedAt === "string" && typeof value.savedBy === "string" && typeof value.savedByName === "string"
+  && (value.note === null || typeof value.note === "string");
+
+/** Read every gate's current plan in one request; null when no gate has been saved yet. */
 export async function readLatestSavedPlan(reader: PlanReader, signal?: AbortSignal): Promise<SavedGatePlan | null> {
-  if (reader.active) {
-    signal?.throwIfAborted();
-    const detail = await reader.active(signal);
-    signal?.throwIfAborted();
-    if (detail === null) return null;
-    if (!detail?.plan || typeof detail.plan.planId !== "string"
-      || !Number.isSafeInteger(detail.plan.version) || detail.plan.version < 1
-      || typeof detail.plan.savedAt !== "string" || typeof detail.plan.savedBy !== "string"
-      || (detail.plan.note !== null && typeof detail.plan.note !== "string")) {
-      throw new Error("The active saved plan is unavailable. Please reload.");
-    }
-    if (!detail.snapshot) throw new Error("This plan has no saved snapshot. Save a new version in Capacity Leveling first.");
-    validateSnapshot(detail.snapshot);
-    return { plan: detail.plan, snapshot: detail.snapshot };
+  signal?.throwIfAborted();
+  const detail = await reader.current(signal);
+  signal?.throwIfAborted();
+  if (detail === null) return null;
+  if (!object(detail) || !Array.isArray(detail.revisions) || detail.revisions.length === 0
+    || !detail.revisions.every(validRevision)
+    || new Set(detail.revisions.map(revision => revision.gate)).size !== detail.revisions.length) {
+    throw new Error("The current Capacity Leveling plan is unavailable. Please reload.");
   }
-  for (let attempt = 0; attempt < 2; attempt++) {
-    signal?.throwIfAborted();
-    const page = await reader.list(signal);
-    if (!Array.isArray(page?.plans)) throw new Error("The saved plan list is invalid. Please reload.");
-    if (!page.plans.length) return null;
-    const head = page.plans.find(plan => plan.isActive);
-    if (!head || typeof head.planId !== "string" || !Number.isSafeInteger(head.version) || head.version < 1) {
-      throw new Error("The active saved plan is unavailable. Please reload.");
-    }
-    const detail = await reader.detail(head.planId, signal);
-    signal?.throwIfAborted();
-    if (detail?.plan?.planId !== head.planId || detail.plan.version !== head.version
-      || typeof detail.plan.savedAt !== "string" || typeof detail.plan.savedBy !== "string"
-      || (detail.plan.note !== null && typeof detail.plan.note !== "string")) {
-      throw new Error("The saved plan version does not match its details. Please reload.");
-    }
-    if (!detail.plan.isActive) continue;
-    if (!detail.snapshot) throw new Error("This plan has no saved snapshot. Save a new version in Capacity Leveling first.");
-    validateSnapshot(detail.snapshot);
-    return { plan: detail.plan, snapshot: detail.snapshot };
-  }
-  throw new Error("The active plan changed while loading. Please reload the latest saved plan.");
+  if (!detail.snapshot) throw new Error("The current Capacity Leveling plan has no board. Please reload.");
+  validateSnapshot(detail.snapshot);
+  return { revisions: detail.revisions, snapshot: detail.snapshot };
 }
 
 /** Reuse the board's allocation grouping, quantities, source priority and explicit order. */

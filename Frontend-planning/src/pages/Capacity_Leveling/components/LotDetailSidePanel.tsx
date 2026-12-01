@@ -25,8 +25,6 @@ interface LotDetailSidePanelProps {
   capacity: Record<string, Record<string, CapacityDay>>;
   today: string;
   plannedIndex: Map<string, string>;
-  /** 0 = no plan has been saved yet */
-  planVersion: number;
   onApply: (lot: LotItem, newDate: string) => void;
   onCancel: () => void;
   onOpenCapacityModal: () => void;
@@ -52,7 +50,6 @@ const LotDetailSidePanelView: React.FC<LotDetailSidePanelProps> = ({
   capacity,
   today,
   plannedIndex,
-  planVersion,
   onApply,
   onCancel,
   onOpenCapacityModal,
@@ -124,22 +121,24 @@ const LotDetailSidePanelView: React.FC<LotDetailSidePanelProps> = ({
   const savedOrder = data.boardCardOrder?.find((group) => group.gate === activeLot.gate && group.date === activeLot.savedDate);
   const savedPosition = (savedOrder?.cardIds.indexOf(savedOrderId) ?? -1) + 1;
   const noteLotNo = lotKind(activeLot) === "lot" ? activeLot.label.trim() || null : null;
-  // Older plans have snapshots but no audit events. Label these summaries explicitly.
+  // The gate's current revision. Saved moves without an audit event are labelled explicitly.
+  const gateRevision = data.revisions?.find((item) => item.gate === activeLot.gate) ?? null;
+  const savedLabel = gateRevision ? `Saved ${activeLot.gate} r${gateRevision.revision}` : "Saved plan";
   const historyEntries: MoveHistoryEntry[] = mergeMoveHistory(
     activeLot.moveHistory,
-    activeLot.savedDate !== activeLot.baseDate && !activeLot.moveHistory?.some((entry) => entry.planVersion && entry.kind !== "reorder")
+    activeLot.savedDate !== activeLot.baseDate && !activeLot.moveHistory?.some((entry) => entry.revision && entry.kind !== "reorder")
       ? [{
           id: "mh-saved-plan",
           fromDate: activeLot.baseDate,
           toDate: activeLot.savedDate,
           changedAt: "",
-          changedBy: planVersion > 0 ? `Saved plan v${planVersion}` : "Saved plan",
+          changedBy: savedLabel,
         }]
       : [],
-    savedPosition > 0 && !activeLot.moveHistory?.some((entry) => entry.planVersion && entry.kind === "reorder")
+    savedPosition > 0 && !activeLot.moveHistory?.some((entry) => entry.revision && entry.kind === "reorder")
       ? [{ id: "mh-saved-order", kind: "reorder", fromDate: activeLot.savedDate, toDate: activeLot.savedDate,
-          toPosition: savedPosition, changedAt: data.plan?.savedAt ?? "", changedBy: data.plan?.savedBy ?? "Saved plan",
-          planVersion: planVersion || undefined, note: "Saved order snapshot; earlier changes were not recorded" }]
+          toPosition: savedPosition, changedAt: gateRevision?.savedAt ?? "", changedBy: gateRevision?.savedByName ?? savedLabel,
+          revision: gateRevision?.revision, note: "Saved order snapshot; earlier changes were not recorded" }]
       : []
   );
 

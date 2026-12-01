@@ -117,7 +117,7 @@ const data = (cards: ApiCard[]): LevelingData => ({
   })),
   undatedArrivalCount: 0, loadBasis: "summary_gate_arrivals_v1",
   cards, orphanMoves: [], undatedCount: 0, duplicateWorkCount: 0,
-  calculationMethod: "gate_arrival_max_target_v1", legacyPlanAvailable: false, plan: null,
+  calculationMethod: "gate_arrival_max_target_v1", legacyPlanAvailable: false, revisions: [],
 });
 
 const cellOf = (grid: ReturnType<typeof buildGrid>, date: string, gate: string) =>
@@ -167,7 +167,7 @@ test("merged board cards preserve all members' histories without duplicating a s
   const source = data([card(), card({ id: "other", workKey: "other", arriveBy: "2026-11-17" })]);
   const event = { id: "shared", kind: "reorder" as const, fromDate: "2026-11-16", toDate: "2026-11-16",
     fromPosition: 2, toPosition: 1, changedAt: "2026-11-16T02:00:00Z", changedBy: "Planner" };
-  const earlier = { ...event, id: "earlier", changedAt: "2026-11-16T01:00:00Z", planVersion: 1 };
+  const earlier = { ...event, id: "earlier", changedAt: "2026-11-16T01:00:00Z", revision: 1 };
   const lots = source.cards.map(toLotItem).map((lot, i) => ({ ...lot, plannedDate: "2026-11-16",
     moveHistory: i === 0 ? [event] : [event, earlier] }));
   const merged = buildBoardLots(source, lots);

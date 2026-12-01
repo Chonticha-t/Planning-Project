@@ -4,6 +4,7 @@ import dayjs from "dayjs";
 import { ArrowRight, PackagePlus, Search, X } from "lucide-react";
 import type { DateShiftDirection, PendingLotChangeType, PendingSourceLot } from "../hooks/api";
 import type { ProcessCategory } from "../types";
+import { GatePicker } from "./GatePicker";
 
 interface UpdateLotsModalProps {
   isOpen: boolean;
@@ -11,8 +12,12 @@ interface UpdateLotsModalProps {
   lots: PendingSourceLot[];
   dateRangeText?: string;
   draftChangesCount: number;
+  /** Every leveled gate, in board order. */
+  gates: readonly string[];
+  currentGate: string;
   onCancel: () => void;
-  onConfirm: () => void;
+  /** The gates whose lot list is pulled from Summary Gate. */
+  onConfirm: (gates: string[]) => void;
 }
 
 type ChangeFilter = "all" | PendingLotChangeType;
@@ -100,10 +105,28 @@ export const UpdateLotsModal: React.FC<UpdateLotsModalProps> = ({
   lots,
   dateRangeText,
   draftChangesCount,
+  gates,
+  currentGate,
   onCancel,
   onConfirm,
 }) => {
   const [search, setSearch] = useState("");
+  // Gates with waiting lots start selected; any gate can be updated (for example to drop finished lots).
+  const lotsByGate = useMemo(() => {
+    const counts = new Map<string, Set<string>>();
+    for (const item of lots) {
+      const lotNo = item.lotNo.trim();
+      if (!lotNo) continue;
+      counts.set(item.gate, (counts.get(item.gate) ?? new Set()).add(lotNo));
+    }
+    return counts;
+  }, [lots]);
+  const [selectedGates, setSelectedGates] = useState<ReadonlySet<string>>(new Set());
+  const pendingGateKey = gates.filter((gate) => lotsByGate.has(gate)).join("|");
+  useEffect(() => {
+    if (isOpen) setSelectedGates(new Set(pendingGateKey ? pendingGateKey.split("|") : [currentGate]));
+  }, [isOpen, pendingGateKey, currentGate]);
+  const chosenGates = gates.filter((gate) => selectedGates.has(gate));
   const [groupTab, setGroupTab] = useState<ProcessCategory>("ALL");
   const [changeTab, setChangeTab] = useState<ChangeFilter>("all");
 
@@ -272,6 +295,9 @@ export const UpdateLotsModal: React.FC<UpdateLotsModalProps> = ({
               Your {draftChangesCount} unsaved draft change(s) will be kept.
             </p>
           )}
+          <GatePicker label="Gates to update" gates={gates} selected={selectedGates} onChange={setSelectedGates}
+            currentGate={currentGate} disabled={busy}
+            detail={(gate) => (lotsByGate.get(gate)?.size ? `+${lotsByGate.get(gate)!.size}` : null)} />
 
           {/* Change Type Tabs (New Lot vs Date Changed) + Search */}
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -439,12 +465,12 @@ export const UpdateLotsModal: React.FC<UpdateLotsModalProps> = ({
           </button>
           <button
             type="button"
-            disabled={busy || groupedLots.length === 0}
-            onClick={onConfirm}
+            disabled={busy || chosenGates.length === 0}
+            onClick={() => onConfirm(chosenGates)}
             className="btn btn-sm h-9 px-5 rounded-xl border-0 bg-sky-600 hover:bg-sky-700 text-xs font-bold text-white shadow-xs flex items-center gap-1.5 cursor-pointer"
           >
             <PackagePlus size={14} />
-            <span>{busy ? "Updating…" : `Confirm & Update Lots (+${groupedLots.length})`}</span>
+            <span>{busy ? "Updating…" : chosenGates.length === 1 ? `Update Lots · ${chosenGates[0]}` : `Update Lots · ${chosenGates.length} gates`}</span>
           </button>
         </div>
       </div>

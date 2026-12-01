@@ -5,7 +5,8 @@ import dayjs from "dayjs";
 interface Props {
   gate: string;
   date: string;
-  planVersion: number;
+  /** For example "FVAC r3". */
+  planLabel: string;
   hasSavedOrder: boolean;
   busy?: boolean;
   onCancel: () => void;
@@ -15,7 +16,7 @@ interface Props {
 export const ResetInGateOrderModal = ({
   gate,
   date,
-  planVersion,
+  planLabel,
   hasSavedOrder,
   busy = false,
   onCancel,
@@ -43,7 +44,7 @@ export const ResetInGateOrderModal = ({
       >
         <div>
           <h2 id="reset-ingate-order-title" className="text-base font-bold text-base-content leading-tight">
-            Reset to Plan v{planVersion}?
+            Reset to {planLabel}?
           </h2>
           <p className="text-xs text-base-content/55 mt-0.5 tabular-nums">
             Restore queue order for {gate} · {dayjs(date).format("ddd DD/MM/YYYY")}
@@ -54,7 +55,7 @@ export const ResetInGateOrderModal = ({
           <p>
             This will reset the queue order for <strong className="text-base-content">{gate}</strong> on{" "}
             <strong className="text-base-content tabular-nums">{date}</strong> back to the original order from{" "}
-            <strong className="text-base-content">Capacity Leveling (Plan v{planVersion})</strong>.
+            <strong className="text-base-content">Capacity Leveling ({planLabel})</strong>.
           </p>
           <p className="text-base-content/60">
             {hasSavedOrder ? (

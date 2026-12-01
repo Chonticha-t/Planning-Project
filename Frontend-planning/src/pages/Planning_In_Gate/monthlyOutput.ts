@@ -6,7 +6,8 @@ export interface OutputGroup {
 }
 export interface MonthlyOutput {
   month: string; category: InGateCategory; search: string; checkedAt: string;
-  planId?: string;
+  /** "current" or YYYY-MM-DD: output only for lots in that Capacity Leveling plan. */
+  plan?: string;
   coverage: "observed_only"; rows: OutputGroup[]; workToday: string | null;
   firstRecordedAt: string | null; lastRecordedAt: string | null;
   shiftRules: { timeZone: string; dayStart: string; nightStart: string }[];
@@ -18,12 +19,12 @@ export interface OutputLot {
 }
 export interface OutputLotPage {
   month: string; category: InGateCategory; search: string; checkedAt: string;
-  planId?: string;
+  plan?: string;
   rows: OutputLot[]; nextCursor: string | null;
 }
 export interface OutputSelection {
   month: string; category: InGateCategory; search: string;
-  gate: string; date: string; product?: string; asOf: string; planId?: string;
+  gate: string; date: string; product?: string; asOf: string; plan?: string;
 }
 
 const object = (value: unknown): value is Record<string, unknown> => Boolean(value) && typeof value === "object" && !Array.isArray(value);
@@ -43,11 +44,11 @@ export function validateMonthlyOutput(
   month: string,
   category: InGateCategory,
   search: string,
-  planId?: string | null,
+  plan?: string | null,
 ): MonthlyOutput {
-  const expectedPlanId = planId || null;
+  const expectedPlan = plan || null;
   if (!object(value) || value.month !== month || value.category !== category || value.search !== search.trim()
-    || (expectedPlanId ? value.planId !== expectedPlanId : value.planId !== undefined && value.planId !== null)
+    || (expectedPlan ? value.plan !== expectedPlan : value.plan !== undefined && value.plan !== null)
     || value.coverage !== "observed_only" || !timestamp(value.checkedAt)
     || !(value.workToday === null || day(value.workToday))
     || !(value.firstRecordedAt === null || timestamp(value.firstRecordedAt))
@@ -72,7 +73,7 @@ export function validateMonthlyOutput(
 export function validateOutputLots(value: unknown, selection: OutputSelection, cursor?: string): OutputLotPage {
   if (!object(value) || value.month !== selection.month || value.category !== selection.category
     || value.search !== selection.search.trim() || value.checkedAt !== selection.asOf
-    || (selection.planId ? value.planId !== selection.planId : value.planId !== undefined && value.planId !== null)
+    || (selection.plan ? value.plan !== selection.plan : value.plan !== undefined && value.plan !== null)
     || !Array.isArray(value.rows) || value.rows.length > 100
     || !(value.nextCursor === null || typeof value.nextCursor === "string" && /^[1-9]\d{0,18}$/.test(value.nextCursor))) {
     throw new Error("Invalid output details response.");

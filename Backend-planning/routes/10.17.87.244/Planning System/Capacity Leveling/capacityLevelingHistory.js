@@ -44,7 +44,10 @@ const boardPositions = (cards, order = []) => {
   return result;
 };
 
-/** The server derives saved changes; client-supplied names, timestamps and audit events are never trusted. */
+/**
+ * The server derives saved changes; client-supplied names, timestamps and audit events are never trusted.
+ * metadata: { eventId ("FVAC:r3"), revision, changedBy, changedAt, note }.
+ */
 const buildSavedMoveHistory = (before, after, beforeOrder, afterOrder, previousHistory, metadata) => {
   const previous = new Map(before.map((card) => [card.id, card]));
   const oldPositions = boardPositions(before, beforeOrder);
@@ -58,10 +61,10 @@ const buildSavedMoveHistory = (before, after, beforeOrder, afterOrder, previousH
     const kind = old && old.plannedDate !== card.plannedDate ? "date"
       : from && to && from.position !== to.position ? "reorder" : null;
     const entries = kind ? [{
-      id: `${metadata.planId}:${kind}:${from.boardId}:${to.boardId}`,
+      id: `${metadata.eventId}:${kind}:${from.boardId}:${to.boardId}`,
       kind, fromDate: old.plannedDate, toDate: card.plannedDate,
       ...(kind === "reorder" ? { fromPosition: from.position, toPosition: to.position } : {}),
-      changedBy: metadata.changedBy, changedAt: metadata.changedAt, planVersion: metadata.planVersion,
+      changedBy: metadata.changedBy, changedAt: metadata.changedAt, revision: metadata.revision,
       note: metadata.note || (kind === "reorder" ? "Reordered within the same day" : "Arrival date changed"),
     }, ...older] : older;
     if (entries.length) history[card.id] = entries.slice(0, HISTORY_LIMIT);

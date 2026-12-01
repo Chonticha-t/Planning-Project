@@ -2,19 +2,36 @@ import React, { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import dayjs from "dayjs";
 import { AlertTriangle, CheckCircle2, Info, X } from "lucide-react";
-import type { LevelingKpiData, ProcessCategory } from "../types";
+import type { GateRevisionInfo, LevelingKpiData, ProcessCategory } from "../types";
+import type { GateDraftSummary } from "../utils/gateDraft";
 
 interface SavePlanModalProps {
   isOpen: boolean;
   onClose: () => void;
-  onConfirmSave: (reason: string) => void;
+  /** The chosen gates; each one is saved as its own new revision. */
+  onConfirmSave: (reason: string, selectedGates: string[]) => void;
   isSaving: boolean;
   kpis: LevelingKpiData;
-  resetToRequired?: boolean;
-  syncedFromSource?: boolean;
   activeCategory?: ProcessCategory;
   pendingNewLots?: number;
+  /** Gates with unsaved changes, in board order. */
+  gateDrafts?: GateDraftSummary[];
+  /** Each saved gate's current revision. */
+  revisions?: GateRevisionInfo[];
+  currentGate?: string;
 }
+
+const MODE_LABEL: Record<GateDraftSummary["mode"], string | null> = {
+  normal: null,
+  sync: "Update Lots",
+  reset: "Reset to Required",
+};
+
+const describeDraft = ({ movedCards, reorderedDays, mode }: GateDraftSummary) => [
+  MODE_LABEL[mode],
+  movedCards > 0 ? `${movedCards} moved card${movedCards === 1 ? "" : "s"}` : null,
+  reorderedDays > 0 ? `${reorderedDays} reordered day${reorderedDays === 1 ? "" : "s"}` : null,
+].filter(Boolean).join(" · ");
 
 const QUICK_REASONS = [
   "Open OT on weekend",
@@ -35,21 +52,39 @@ export const SavePlanModal: React.FC<SavePlanModalProps> = ({
   onConfirmSave,
   isSaving,
   kpis,
-  resetToRequired = false,
-  syncedFromSource = false,
   activeCategory = "ALL",
   pendingNewLots = 0,
+  gateDrafts = [],
+  revisions = [],
+  currentGate,
 }) => {
   const [reason, setReason] = useState("");
   const [errorMsg, setErrorMsg] = useState("");
+  const [selectedGates, setSelectedGates] = useState<ReadonlySet<string>>(new Set());
+  const hasReset = gateDrafts.some((item) => item.mode === "reset");
   useEffect(() => {
     if (isOpen) {
-      setReason(resetToRequired ? "Reset to Required" : "");
+      setReason(hasReset ? "Reset to Required" : "");
       setErrorMsg("");
     }
-  }, [isOpen, resetToRequired]);
+  }, [isOpen, hasReset]);
+  // Every gate with changes starts selected each time the dialog opens.
+  const draftGateKey = gateDrafts.map((item) => item.gate).join("|");
+  useEffect(() => {
+    if (isOpen) setSelectedGates(new Set(draftGateKey ? draftGateKey.split("|") : []));
+  }, [isOpen, draftGateKey]);
 
   if (!isOpen || typeof document === "undefined") return null;
+
+  const chosen = gateDrafts.filter((item) => selectedGates.has(item.gate));
+  const savesAll = chosen.length === gateDrafts.length;
+  const revisionOf = (gate: string) => revisions.find((item) => item.gate === gate)?.revision ?? 0;
+  const toggleGate = (gate: string) => setSelectedGates((previous) => {
+    const next = new Set(previous);
+    if (next.has(gate)) next.delete(gate);
+    else next.add(gate);
+    return next;
+  });
 
   const movedCount = kpis.movedCount;
   const hasRedCells = kpis.overloadCells > 0;
@@ -58,13 +93,15 @@ export const SavePlanModal: React.FC<SavePlanModalProps> = ({
   const requiresReason = hasRedCells || hasLateLots;
 
   const handleSave = () => {
-    if (requiresReason && !reason.trim()) {
-      setErrorMsg(
-        "Please enter or select a reason before saving the plan."
-      );
+    if (chosen.length === 0) {
+      setErrorMsg("Select at least one gate to save.");
       return;
     }
-    onConfirmSave(reason);
+    if (requiresReason && !reason.trim()) {
+      setErrorMsg("Please enter or select a reason before saving.");
+      return;
+    }
+    onConfirmSave(reason, chosen.map((item) => item.gate));
   };
 
   return createPortal(
@@ -72,23 +109,24 @@ export const SavePlanModal: React.FC<SavePlanModalProps> = ({
       <div
         role="dialog"
         aria-modal="true"
-        aria-label="Save Plan"
+        aria-label="Save gates"
         className="w-full max-w-[520px] rounded-2xl bg-base-100 border border-base-300 shadow-2xl overflow-hidden text-base-content"
       >
         {/* 1. Header */}
         <div className="px-6 py-4 border-b border-base-300 flex items-center justify-between bg-base-200/40">
           <div>
             <h3 className="text-base font-bold text-base-content leading-tight">
-              Save Plan · {dayjs().format("DD MMM · HH:mm")}
+              Save Gates · {dayjs().format("DD MMM · HH:mm")}
             </h3>
             <p className="text-xs text-base-content/60 mt-0.5">
-              Scope: All Process Groups (FPC-GEN + FPC-AUTO + SMT)
-              {activeCategory !== "ALL" ? ` · totals include all groups, not only ${CATEGORY_LABELS[activeCategory]}` : ""}
+              Each chosen gate is saved as its own new revision. Other gates are not touched.
+              {activeCategory !== "ALL" ? ` Totals include all groups, not only ${CATEGORY_LABELS[activeCategory]}.` : ""}
             </p>
           </div>
           <button
             type="button"
             onClick={onClose}
+            aria-label="Close"
             className="btn btn-sm btn-ghost btn-square h-8 w-8 rounded-lg text-base-content/60 hover:text-base-content cursor-pointer"
           >
             <X size={18} />
@@ -97,22 +135,75 @@ export const SavePlanModal: React.FC<SavePlanModalProps> = ({
 
         {/* 2. Body */}
         <div className="p-6 flex flex-col gap-4 tabular-nums">
-          {resetToRequired && <p className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-950">
-            Saving the reset draft for all process groups and gates. Earlier saved plans are kept in history.
-            Zero moved cards means the saved date overrides will be cleared. Any changes made after resetting are included.
-          </p>}
-          {syncedFromSource && !resetToRequired && <p className="rounded-xl border border-sky-200 bg-sky-50 p-3 text-xs text-sky-950">
-            Saving the updated lot list from Summary Gate for all process groups and gates. Existing moved dates are preserved.
-          </p>}
           {pendingNewLots > 0 && (
             <div className="rounded-xl border border-sky-200 bg-sky-50 p-3 text-xs text-sky-900 flex items-start gap-2">
               <Info size={15} className="text-sky-600 shrink-0 mt-0.5" />
               <span>
                 <strong>+{pendingNewLots} new lot(s)</strong> are waiting in Summary Gate.
-                Saving now keeps the current plan&apos;s lot list (without pulling them yet). Cancel and click <strong>Update Lots</strong> first to include them.
+                Gates saved without <strong>Update Lots</strong> keep their saved lot list. Cancel and click Update Lots first to include them.
               </span>
             </div>
           )}
+          {/* Gates to save */}
+          <div className="rounded-xl border border-base-300 p-3 space-y-2" role="group" aria-label="Gates to save">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-bold text-base-content">Gates to save</span>
+              {gateDrafts.length > 1 && (
+                <div className="flex items-center gap-1.5 text-[11px]">
+                  <button type="button" className="px-2 py-0.5 rounded-md border border-base-300 hover:bg-base-200 cursor-pointer"
+                    onClick={() => setSelectedGates(new Set(gateDrafts.map((item) => item.gate)))}>All</button>
+                  {currentGate && gateDrafts.some((item) => item.gate === currentGate) && (
+                    <button type="button" className="px-2 py-0.5 rounded-md border border-base-300 hover:bg-base-200 cursor-pointer"
+                      onClick={() => setSelectedGates(new Set([currentGate]))}>Only {currentGate}</button>
+                  )}
+                </div>
+              )}
+            </div>
+            {gateDrafts.length === 0 ? (
+              <p className="text-xs text-base-content/70">
+                No unsaved changes. Every gate is already on its saved revision.
+              </p>
+            ) : (
+              <>
+                <ul className="space-y-1">
+                  {gateDrafts.map((item) => {
+                    const current = revisionOf(item.gate);
+                    return (
+                      <li key={item.gate}>
+                        <label className="flex items-center gap-2.5 rounded-lg px-2 py-1.5 hover:bg-base-200/60 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            className="checkbox checkbox-sm"
+                            checked={selectedGates.has(item.gate)}
+                            onChange={() => {
+                              toggleGate(item.gate);
+                              if (errorMsg) setErrorMsg("");
+                            }}
+                          />
+                          <span className="text-sm font-bold w-14">{item.gate}</span>
+                          <span className="flex-1 text-xs text-base-content/65">{describeDraft(item)}</span>
+                          <span className="text-[11px] font-semibold text-base-content/50 whitespace-nowrap"
+                            title={current ? `${item.gate} is on r${current}; saving creates r${current + 1}` : `${item.gate} has never been saved`}>
+                            {current ? `r${current} → r${current + 1}` : "first save"}
+                          </span>
+                        </label>
+                      </li>
+                    );
+                  })}
+                </ul>
+                {!savesAll && chosen.length > 0 && (
+                  <p className="text-[11px] text-base-content/60">
+                    Unselected gates are not saved; their changes stay on this board as draft.
+                    The summary below covers the whole board.
+                  </p>
+                )}
+              </>
+            )}
+            {chosen.length === 0 && errorMsg && (
+              <span className="text-xs font-semibold text-rose-600 block">{errorMsg}</span>
+            )}
+          </div>
+
           {/* Summary 3-Card Row */}
           <div className="grid grid-cols-3 gap-2.5">
             <div className="p-3 rounded-xl bg-base-200/50 border border-base-300 text-center">
@@ -196,20 +287,19 @@ export const SavePlanModal: React.FC<SavePlanModalProps> = ({
             </div>
           )}
 
-          {/* Reason Input (if required) */}
-          {requiresReason && (
-            <div className="space-y-2">
-              <div className="flex items-center justify-between">
-                <label className="text-xs font-bold text-base-content">
-                  Reason / Justification{" "}
-                  <span className="text-rose-500">*</span>
-                </label>
-                <span className="text-[11px] text-base-content/50">
-                  Required for overload / late cards
-                </span>
-              </div>
+          {/* Reason: required for overload / late cards, optional otherwise (saved as the revision note). */}
+          <div className="space-y-2">
+            <div className="flex items-center justify-between">
+              <label className="text-xs font-bold text-base-content" htmlFor="save-gates-reason">
+                {requiresReason ? "Reason / Justification" : "Note"}{" "}
+                {requiresReason && <span className="text-rose-500">*</span>}
+              </label>
+              <span className="text-[11px] text-base-content/50">
+                {requiresReason ? "Required for overload / late cards" : "Optional · shown in gate history"}
+              </span>
+            </div>
 
-              {/* Quick Select Reason Chips */}
+            {requiresReason && (
               <div className="flex flex-wrap gap-1.5">
                 {QUICK_REASONS.map((preset) => (
                   <button
@@ -229,24 +319,25 @@ export const SavePlanModal: React.FC<SavePlanModalProps> = ({
                   </button>
                 ))}
               </div>
+            )}
 
-              <textarea
-                rows={3}
-                value={reason}
-                onChange={(e) => {
-                  setReason(e.target.value);
-                  if (errorMsg) setErrorMsg("");
-                }}
-                placeholder="Enter justification or click a quick reason above..."
-                className="w-full rounded-xl border border-base-300 bg-base-100 p-3 text-sm text-base-content placeholder:text-base-content/40 focus:border-[#4f46e5] focus:outline-none focus:ring-2 focus:ring-[#4f46e5]/15"
-              />
-              {errorMsg && (
-                <span className="text-xs font-semibold text-rose-600 block">
-                  {errorMsg}
-                </span>
-              )}
-            </div>
-          )}
+            <textarea
+              id="save-gates-reason"
+              rows={requiresReason ? 3 : 2}
+              value={reason}
+              onChange={(e) => {
+                setReason(e.target.value);
+                if (errorMsg) setErrorMsg("");
+              }}
+              placeholder={requiresReason ? "Enter justification or click a quick reason above..." : "Why are you saving these gates?"}
+              className="w-full rounded-xl border border-base-300 bg-base-100 p-3 text-sm text-base-content placeholder:text-base-content/40 focus:border-[#4f46e5] focus:outline-none focus:ring-2 focus:ring-[#4f46e5]/15"
+            />
+            {errorMsg && chosen.length > 0 && (
+              <span className="text-xs font-semibold text-rose-600 block">
+                {errorMsg}
+              </span>
+            )}
+          </div>
         </div>
 
         {/* 3. Footer with Clear, Large Action Buttons */}
@@ -261,10 +352,10 @@ export const SavePlanModal: React.FC<SavePlanModalProps> = ({
           <button
             type="button"
             onClick={handleSave}
-            disabled={isSaving}
+            disabled={isSaving || chosen.length === 0}
             className="btn btn-sm h-10 px-6 bg-[#4f46e5] hover:bg-[#4338ca] text-white text-sm font-bold rounded-xl border-0 shadow-xs cursor-pointer"
           >
-            {isSaving ? "Saving..." : "Confirm & Save Plan"}
+            {isSaving ? "Saving..." : chosen.length === 1 ? `Save ${chosen[0].gate}` : `Save ${chosen.length} gates`}
           </button>
         </div>
       </div>

@@ -18,8 +18,13 @@ interface Props {
   today: string;
   unit: CountUnit;
   search: string;
-  version?: number;
-  planId?: string;
+  /** The gate's revision, for example "FVAC r3" (undefined = the gate has not been saved). */
+  planName?: string;
+  /** "current" or YYYY-MM-DD; undefined = no saved plan. */
+  planScope?: string;
+  /** Empty = the current plan; YYYY-MM-DD = the plan as it stood at the end of that day. */
+  planAsOf?: string;
+  onPlanAsOfChange?: (value: string) => void;
   gate: string;
   category: InGateCategory;
   output: ReturnType<typeof useMonthlyOutput>;
@@ -160,7 +165,7 @@ function summarizePlanOther(planCell: PlanShiftSummary, unit: CountUnit): { labe
 
 /** Keep saved arrivals separate from observed output and unknown historical coverage. */
 export function ApiMonthlySummary({
-  rows, snapshot, month, today, unit, search, version, planId, gate, category, output,
+  rows, snapshot, month, today, unit, search, planName, planScope, planAsOf = "", onPlanAsOfChange, gate, category, output,
   outputScope = "all", onOutputScopeChange, allocations, tvMode = false,
 }: Props) {
   const [selected, setSelected] = useState<{ date: string; product?: string; mode: "actual" | "plan"; asOf?: string } | null>(null);
@@ -271,8 +276,9 @@ export function ApiMonthlySummary({
   }), [data, actual, workToday, snapshot, unit]);
   const selection = useMemo(() => selected?.mode === "actual" && selected.asOf ? {
     month, category, search, gate, date: selected.date, product: selected.product, asOf: selected.asOf,
-    ...(outputScope === "plan" && planId ? { planId } : {}),
-  } : null, [selected, month, category, search, gate, outputScope, planId]);
+    ...(outputScope === "plan" && planScope ? { plan: planScope } : {}),
+  } : null, [selected, month, category, search, gate, outputScope, planScope]);
+  const planLabel = planAsOf ? `plan as of ${planAsOf}` : "current plan";
   const selectedRows = selected ? filtered.filter(row => row.plannedDate === selected.date && (!selected.product || row.product === selected.product)) : [];
   const selectedSummary = selected?.mode === "plan" ? planShiftTotals(selectedRows, unit, allocations) : null;
   const planTooltip = snapshot ? formatPlanTooltip(data.shifts, unit) : undefined;
@@ -312,14 +318,14 @@ export function ApiMonthlySummary({
       title: "Observed output (month)",
       value: show(actual.total, records.length > 0),
       sub: outputScope === "plan" && snapshot
-        ? `${unit} · Filtered to ${version ? `Plan v${version}` : "saved plan"} (${month})`
+        ? `${unit} · Filtered to the ${planLabel} (${month})`
         : `${unit} · All recorded gate output`,
     },
     {
       title: "Plan this month",
       value: snapshot ? fmt(data.total) : "—",
       sub: snapshot
-        ? `${version ? `Plan v${version}` : "Saved arrivals"} · D/S ${show(data.shifts.ds, data.shifts.hasDs)} · N/S ${show(data.shifts.ns, data.shifts.hasNs)}`
+        ? `${planName ?? "Saved arrivals"} · D/S ${show(data.shifts.ds, data.shifts.hasDs)} · N/S ${show(data.shifts.ns, data.shifts.hasNs)}`
         : "No saved plan available",
       titleAttr: planTooltip,
     },
@@ -357,15 +363,23 @@ export function ApiMonthlySummary({
             </button>
             <button
               type="button"
-              disabled={!snapshot || !planId}
+              disabled={!snapshot || !planScope}
               aria-pressed={outputScope === "plan"}
-              title={snapshot && planId ? `Show observed output only for lots in ${version ? `Plan v${version}` : "saved plan"} (${month})` : "No saved plan available"}
+              title={snapshot && planScope ? `Show observed output only for lots in the ${planLabel} (${month})` : "No saved plan available"}
               onClick={() => onOutputScopeChange("plan")}
               className={`btn btn-xs h-full min-h-0 rounded-md px-2.5 font-bold whitespace-nowrap transition-all disabled:opacity-40 ${outputScope === "plan" ? "btn-primary shadow-xs" : "btn-ghost text-base-content/70 hover:bg-base-300/50"}`}
             >
-              {version ? `In Plan v${version} only` : "In Plan only"}
+              In Plan only
             </button>
           </div>
+          {outputScope === "plan" && onPlanAsOfChange && (
+            <label className="inline-flex items-center gap-1.5" title="Each gate's plan as it stood at the end of this day. Empty = current plan.">
+              <span className="font-semibold text-base-content/60">as of</span>
+              <input type="date" aria-label="Plan as of" className="input input-xs h-8 w-auto rounded-lg" value={planAsOf} max={today}
+                onChange={(event) => onPlanAsOfChange(event.target.value)} />
+              {planAsOf && <button type="button" className="btn btn-ghost btn-xs h-8" onClick={() => onPlanAsOfChange("")}>Current</button>}
+            </label>
+          )}
         </div>
       )}
     </div>
@@ -394,7 +408,7 @@ export function ApiMonthlySummary({
         <span className="inline-block h-3.5 w-4 rounded-sm border border-dashed border-[#f97316]/70 bg-[#f97316]/[0.06]" />
         Plan (saved arrivals)
       </span>
-      <span className="inline-flex items-center gap-1.5"><i className="h-0.5 w-5 bg-[#f97316]" />{version ? `Plan v${version} line` : "Saved arrivals unavailable"}</span>
+      <span className="inline-flex items-center gap-1.5"><i className="h-0.5 w-5 bg-[#f97316]" />{planName ? `${planName} line` : "Saved arrivals unavailable"}</span>
       <span className="ml-auto">Click Actual or Plan to inspect lots · — No evidence · N/A Unknown quantity</span>
     </div>
     {typeof document !== "undefined" && createPortal(
@@ -594,7 +608,7 @@ export function ApiMonthlySummary({
       <ObservedLotDrawer
         key={JSON.stringify(selection)}
         selection={selection}
-        planVersion={version}
+        planLabel={planLabel}
         onClose={() => setSelected(null)}
       />
     )}
@@ -604,7 +618,7 @@ export function ApiMonthlySummary({
         gate={gate}
         date={selected.date}
         product={selected.product}
-        version={version}
+        planName={planName}
         unit={unit}
         rows={selectedRows}
         summary={selectedSummary}

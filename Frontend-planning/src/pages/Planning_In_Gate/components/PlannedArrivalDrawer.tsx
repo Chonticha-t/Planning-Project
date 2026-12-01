@@ -13,7 +13,8 @@ interface PlannedArrivalDrawerProps {
   gate: string;
   date: string;
   product?: string;
-  version?: number;
+  /** The gate's revision, for example "FVAC r3". */
+  planName?: string;
   unit: CountUnit;
   rows: LotItem[];
   summary: PlanShiftSummary | null;
@@ -52,7 +53,7 @@ export function PlannedArrivalDrawer({
   gate,
   date,
   product,
-  version,
+  planName,
   unit,
   rows,
   summary,
@@ -255,9 +256,9 @@ export function PlannedArrivalDrawer({
                 <span className="px-2 py-0.5 rounded text-[11px] font-semibold bg-slate-700 text-white">
                   Planned arrivals
                 </span>
-                {version !== undefined && (
+                {planName !== undefined && (
                   <span className="px-2 py-0.5 rounded text-[11px] font-bold bg-amber-600 text-white">
-                    Plan v{version}
+                    {planName}
                   </span>
                 )}
                 {summary?.hasOver && (
@@ -599,7 +600,7 @@ export function PlannedArrivalDrawer({
                 </strong>{" "}
                 {rows.length === 1 ? "record shown" : "records shown"}
                 <span className="mx-1.5 text-base-content/30">•</span>
-                <span>{version !== undefined ? `Saved snapshot baseline (Plan v${version}).` : "Saved snapshot baseline."}</span>
+                <span>{planName !== undefined ? `Saved snapshot baseline (${planName}).` : "Saved snapshot baseline."}</span>
               </>
             )}
           </div>

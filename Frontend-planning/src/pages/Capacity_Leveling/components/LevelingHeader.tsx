@@ -14,7 +14,7 @@ import {
   MoreHorizontal,
   PackagePlus,
 } from "lucide-react";
-import type { ProcessCategory } from "../types";
+import type { GateRevisionInfo, ProcessCategory } from "../types";
 import { formatPlanLabel } from "../utils/levelingCalculations";
 
 const PROCESS_GROUP_OPTIONS: { value: ProcessCategory; label: string }[] = [
@@ -43,9 +43,9 @@ interface LevelingHeaderProps {
   /** Number of new lots detected in Summary Gate while editing */
   pendingNewLots?: number;
   onUpdateLots?: () => void;
-  /** 0 = no plan has been saved yet */
-  planVersion: number;
-  planSavedAt: string | null;
+  /** The gate shown on the board and its current revision (null = never saved). */
+  boardGate: string;
+  gateRevision: GateRevisionInfo | null;
   isDraftModified: boolean;
   onOpenPlanHistory: () => void;
 }
@@ -68,8 +68,8 @@ export const LevelingHeader: React.FC<LevelingHeaderProps> = ({
   canReset,
   pendingNewLots = 0,
   onUpdateLots,
-  planVersion,
-  planSavedAt,
+  boardGate,
+  gateRevision,
   isDraftModified,
   onOpenPlanHistory,
 }) => {
@@ -158,15 +158,15 @@ export const LevelingHeader: React.FC<LevelingHeaderProps> = ({
             Capacity Leveling
           </h1>
 
-          {/* Clearly interactive Plan Status & History Button */}
+          {/* Clearly interactive gate revision & History button */}
           <button
             type="button"
             onClick={onOpenPlanHistory}
-            aria-label="Open plan history"
+            aria-label={`Open ${boardGate} history`}
             title={
-              planSavedAt
-                ? `Last saved ${formatPlanLabel(planSavedAt, planVersion)} · Click to view plan history`
-                : "Click to view plan history"
+              gateRevision
+                ? `${boardGate} r${gateRevision.revision} saved by ${gateRevision.savedByName} · ${formatPlanLabel(gateRevision.savedAt)} · Click to view ${boardGate} history`
+                : `${boardGate} has not been saved yet · Click to view gate history`
             }
             className={`group inline-flex h-7 items-center gap-1.5 px-2.5 rounded-lg text-xs font-semibold border transition-all cursor-pointer shadow-2xs focus-visible:outline-2 focus-visible:outline-primary ${
               isDraftModified
@@ -187,9 +187,9 @@ export const LevelingHeader: React.FC<LevelingHeaderProps> = ({
                 ? draftChangesCount > 0
                   ? `Draft (${draftChangesCount} unsaved)`
                   : "Draft · not saved"
-                : planVersion > 0
-                ? `Plan · ${formatPlanLabel(planSavedAt, planVersion)}`
-                : "History"}
+                : gateRevision
+                ? `${boardGate} r${gateRevision.revision} · ${formatPlanLabel(gateRevision.savedAt)}`
+                : `${boardGate} · not saved`}
             </span>
             <ChevronRight
               size={12}
@@ -260,7 +260,7 @@ export const LevelingHeader: React.FC<LevelingHeaderProps> = ({
               type="button"
               onClick={() => setConfirmDialog("discard")}
               disabled={isLoading}
-              title="Discard unsaved draft moves and restore the current saved plan"
+              title="Discard unsaved draft moves and restore every gate's saved plan"
               className="btn btn-xs h-8 px-2.5 rounded-lg bg-base-100 border border-base-content/9 hover:bg-base-200 text-xs font-semibold text-base-content/80 hover:text-base-content flex items-center gap-1.5 cursor-pointer shadow-2xs transition-colors"
             >
               <Undo2 size={13} />
@@ -275,8 +275,8 @@ export const LevelingHeader: React.FC<LevelingHeaderProps> = ({
               !canSave && saveDisabledReason
                 ? saveDisabledReason
                 : isDraftModified
-                ? "Save draft changes as a new plan version"
-                : "Save a new plan version"
+                ? "Save the changed gates; each gate gets its own new revision"
+                : "Save gates"
             }
           >
             <button
@@ -287,7 +287,7 @@ export const LevelingHeader: React.FC<LevelingHeaderProps> = ({
             >
               <Save size={13} />
               <span>
-                Save Plan
+                Save
                 {isDraftModified && draftChangesCount > 0
                   ? ` (${draftChangesCount})`
                   : ""}

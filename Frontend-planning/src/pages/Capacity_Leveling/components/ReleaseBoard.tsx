@@ -39,6 +39,8 @@ interface ReleaseBoardProps {
   /** The board shows the cards of one gate; a move changes that gate only */
   boardGate: string;
   onBoardGateChange: (gate: string) => void;
+  /** Gates with unsaved changes (shown as a dot on the gate tab). */
+  dirtyGates?: ReadonlySet<string>;
   /** Cards of this gate inside the visible date range */
   lots: LotItem[];
   shiftAllocations: ReadonlyMap<string, BoardShiftAllocation>;
@@ -142,6 +144,7 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
   gates,
   boardGate,
   onBoardGateChange,
+  dirtyGates,
   lots: rawLots,
   shiftAllocations,
   beyondRangeCount,
@@ -962,13 +965,17 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
                 type="button"
                 aria-pressed={boardGate === gate}
                 onClick={() => onBoardGateChange(gate)}
-                className={`rounded-md px-2.5 py-1 text-xs font-bold transition-colors cursor-pointer shrink-0 ${
+                title={dirtyGates?.has(gate) ? `${gate} has unsaved changes` : undefined}
+                className={`relative rounded-md px-2.5 py-1 text-xs font-bold transition-colors cursor-pointer shrink-0 ${
                   boardGate === gate
                     ? "bg-[#4f46e5] text-white shadow-xs"
                     : "text-base-content/70 hover:text-base-content hover:bg-base-100"
                 }`}
               >
                 {gate}
+                {dirtyGates?.has(gate) && (
+                  <span aria-label="unsaved changes" className="absolute -top-0.5 -right-0.5 h-2 w-2 rounded-full bg-amber-500 ring-2 ring-base-100" />
+                )}
               </button>
             ))}
           </div>

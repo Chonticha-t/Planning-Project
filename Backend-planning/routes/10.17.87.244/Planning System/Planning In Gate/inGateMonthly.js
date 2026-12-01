@@ -3,7 +3,6 @@ const express = require("express");
 const CATEGORIES = new Set(["ALL", "EFPC_GEN", "EFPC_AUTO", "SMT"]);
 const FPC_GATES_SQL = "ARRAY['FFPC','FVAC','FADL','FIN','W/H']";
 const SMT_GATES_SQL = "ARRAY['MFPC','MMOT','MBLK','MFIN','MW/H']";
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const MAX_GROUPS = 20000;
 const PAGE_SIZE = 100;
 const SCOPE_SQL = `FROM planning.gate_output_log
@@ -19,42 +18,20 @@ const PLAN_FILTER_SQL = `AND EXISTS (
     SELECT 1 FROM planned_in_month pm
     WHERE pm.lot_no = planning.gate_output_log.lot_no AND pm.gate_name = planning.gate_output_log.gate_name
   )`;
-const planCte = (paramRef, legacy = false) => legacy ? `WITH active_plan AS (
-    SELECT baseline_snapshot->'viewSnapshot'->'data'->'cards' AS cards
-    FROM planning.work_plan
-    WHERE plan_id = ${paramRef}::uuid AND deleted_at IS NULL
-      AND jsonb_typeof(baseline_snapshot->'viewSnapshot'->'data'->'cards') = 'array'
+// Lots planned in the month by Capacity Leveling (v2 tables): for each gate, the cards of its
+// newest revision, or of the newest revision saved by the end of the chosen day (NULL = current).
+const planCte = (paramRef) => `WITH plan_revision AS (
+    SELECT DISTINCT ON (r.gate_name) r.gate_name, r.revision_no
+    FROM planning.capacity_leveling_revision r
+    WHERE ${paramRef}::date IS NULL OR r.saved_at < ${paramRef}::date + 1
+    ORDER BY r.gate_name, r.revision_no DESC
   ), planned_in_month AS (
-    SELECT DISTINCT BTRIM(c->>'lotNo') AS lot_no, BTRIM(c->>'gate') AS gate_name
-    FROM active_plan p, jsonb_array_elements(p.cards) AS c
-    WHERE c->>'kind' = 'lot'
-      AND (c->>'plannedDate') ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'
-      AND LEFT(c->>'plannedDate', 7) = LEFT($1::text, 7)
-      AND NULLIF(BTRIM(c->>'lotNo'), '') IS NOT NULL
-      AND NULLIF(BTRIM(c->>'gate'), '') IS NOT NULL
-  )` : `WITH active_plan AS (
-    SELECT plan_id FROM planning.work_plan WHERE plan_id = ${paramRef}::uuid AND deleted_at IS NULL
-  ), indexed_planned AS (
     SELECT DISTINCT c.lot_no, c.gate_name
-    FROM active_plan p
-    JOIN planning.work_plan_lot_card c ON c.plan_id = p.plan_id
-    WHERE c.planned_date >= $1::date AND c.planned_date < $1::date + INTERVAL '1 month'
-  ), unindexed_plan AS (
-    SELECT w.baseline_snapshot->'viewSnapshot'->'data'->'cards' AS cards
-    FROM active_plan p
-    JOIN planning.work_plan w ON w.plan_id = p.plan_id
-    WHERE NOT EXISTS (SELECT 1 FROM planning.work_plan_lot_card c WHERE c.plan_id = p.plan_id)
-      AND jsonb_typeof(w.baseline_snapshot->'viewSnapshot'->'data'->'cards') = 'array'
-  ), planned_in_month AS (
-    SELECT lot_no, gate_name FROM indexed_planned
-    UNION
-    SELECT DISTINCT BTRIM(c->>'lotNo') AS lot_no, BTRIM(c->>'gate') AS gate_name
-    FROM unindexed_plan p, jsonb_array_elements(p.cards) AS c
-    WHERE c->>'kind' = 'lot'
-      AND (c->>'plannedDate') ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'
-      AND LEFT(c->>'plannedDate', 7) = LEFT($1::text, 7)
-      AND NULLIF(BTRIM(c->>'lotNo'), '') IS NOT NULL
-      AND NULLIF(BTRIM(c->>'gate'), '') IS NOT NULL
+    FROM plan_revision pr
+    JOIN planning.capacity_leveling_revision_card c
+      ON c.gate_name = pr.gate_name AND c.revision_no = pr.revision_no
+    WHERE c.card_kind = 'lot'
+      AND c.planned_date >= $1::date AND c.planned_date < $1::date + INTERVAL '1 month'
   )`;
 const SUMMARY_SQL = `SELECT gate_name AS gate, prd_name AS product, work_date::text AS date, shift,
   COUNT(*)::integer AS lots,
@@ -63,7 +40,7 @@ const SUMMARY_SQL = `SELECT gate_name AS gate, prd_name AS product, work_date::t
   ${SCOPE_SQL}
   GROUP BY gate_name, prd_name, work_date, shift
   ORDER BY gate_name, prd_name, work_date, shift LIMIT ${MAX_GROUPS + 1}`;
-const planSummarySql = (legacy = false) => `${planCte("$5", legacy)}
+const planSummarySql = () => `${planCte("$5")}
   SELECT gate_name AS gate, prd_name AS product, work_date::text AS date, shift,
   COUNT(*)::integer AS lots,
   CASE WHEN COUNT(qty_pcs) = COUNT(*) THEN SUM(qty_pcs)::text END AS pcs,
@@ -76,7 +53,7 @@ const META_SQL = `SELECT MIN(recorded_at) AS first_recorded_at, MAX(recorded_at)
   COALESCE(JSONB_AGG(DISTINCT JSONB_BUILD_OBJECT('timeZone', source_timezone,
     'dayStart', day_start::text, 'nightStart', night_start::text)), '[]'::jsonb) AS rules
   ${SCOPE_SQL}`;
-const planMetaSql = (legacy = false) => `${planCte("$5", legacy)}
+const planMetaSql = () => `${planCte("$5")}
   SELECT MIN(recorded_at) AS first_recorded_at, MAX(recorded_at) AS last_recorded_at,
   COALESCE(JSONB_AGG(DISTINCT JSONB_BUILD_OBJECT('timeZone', source_timezone,
     'dayStart', day_start::text, 'nightStart', night_start::text)), '[]'::jsonb) AS rules
@@ -91,7 +68,7 @@ const LOTS_SQL = `SELECT output_id::text AS id, prd_name AS product, lot_no AS l
     AND ($7::text IS NULL OR prd_name = $7)
     AND ($8::bigint IS NULL OR output_id < $8::bigint)
   ORDER BY output_id DESC LIMIT ${PAGE_SIZE + 1}`;
-const planLotsSql = (legacy = false) => `${planCte("$9", legacy)}
+const planLotsSql = () => `${planCte("$9")}
   SELECT output_id::text AS id, prd_name AS product, lot_no AS lot,
   gate_name AS gate, next_gate AS "nextGate", work_date::text AS date, shift,
   out_at AS "outAt", qty_pcs::text AS pcs, qty_sheets::text AS sheets,
@@ -114,15 +91,20 @@ function parseScope(query) {
   if (!/^[1-9]\d{3}-(0[1-9]|1[0-2])$/.test(month)) throw new Error("INVALID_QUERY");
   const category = query.category === undefined ? "ALL" : query.category;
   if (!CATEGORIES.has(category)) throw new Error("INVALID_QUERY");
-  const rawPlanId = query.planId === undefined ? "" : textValue(query.planId, 36);
-  if (rawPlanId && !UUID_RE.test(rawPlanId)) throw new Error("INVALID_QUERY");
+  // plan: "current" (each gate's newest revision) or YYYY-MM-DD (the plan as it stood at the end of that day).
+  const plan = query.plan === undefined ? "" : textValue(query.plan, 10);
+  if (plan && plan !== "current" && !(/^\d{4}-\d{2}-\d{2}$/.test(plan) && Number.isFinite(Date.parse(`${plan}T00:00:00Z`))
+    && new Date(`${plan}T00:00:00Z`).toISOString().slice(0, 10) === plan)) throw new Error("INVALID_QUERY");
   return {
     month,
     category,
     search: textValue(query.search, 150, true),
-    ...(rawPlanId ? { planId: rawPlanId } : {}),
+    ...(plan ? { plan } : {}),
   };
 }
+
+// The plan filter's SQL parameter: NULL for the current plan, otherwise the as-of day.
+const planParam = (scope) => (scope.plan ? [scope.plan === "current" ? null : scope.plan] : []);
 
 function quantity(value) {
   if (value === null) return null;
@@ -152,15 +134,15 @@ function createMonthlyOutputRouter({ pool, cache }) {
       await client.query("SET LOCAL statement_timeout = '8s'");
       await client.query("SET LOCAL lock_timeout = '2s'");
     };
-    const executeBody = async (legacy) => {
+    const executeBody = async () => {
       if (details) {
-        const sql = scope.planId ? planLotsSql(legacy) : LOTS_SQL;
+        const sql = scope.plan ? planLotsSql() : LOTS_SQL;
         const records = (await client.query(sql, params)).rows;
         const rows = records.slice(0, PAGE_SIZE).map(row => ({ ...row, pcs: quantity(row.pcs), sheets: quantity(row.sheets) }));
         return { ...scope, checkedAt, rows, nextCursor: records.length > PAGE_SIZE ? rows.at(-1).id : null };
       }
-      const summarySql = scope.planId ? planSummarySql(legacy) : SUMMARY_SQL;
-      const metaSql = scope.planId ? planMetaSql(legacy) : META_SQL;
+      const summarySql = scope.plan ? planSummarySql() : SUMMARY_SQL;
+      const metaSql = scope.plan ? planMetaSql() : META_SQL;
       const records = (await client.query(summarySql, params)).rows;
       if (records.length > MAX_GROUPS) throw new Error("OUTPUT_LIMIT");
       const meta = (await client.query(metaSql, params)).rows[0];
@@ -173,15 +155,7 @@ function createMonthlyOutputRouter({ pool, cache }) {
     try {
       client = await pool.connect();
       await beginReadOnly();
-      let data;
-      try {
-        data = await executeBody(false);
-      } catch (queryError) {
-        if (!scope.planId || queryError?.code !== "42P01") throw queryError;
-        await client.query("ROLLBACK");
-        await beginReadOnly();
-        data = await executeBody(true);
-      }
+      const data = await executeBody();
       await client.query("COMMIT");
       return data;
     } catch (error) {
@@ -212,10 +186,10 @@ function createMonthlyOutputRouter({ pool, cache }) {
           || !Number.isFinite(Date.parse(checkedAt)) || new Date(checkedAt).toISOString() !== checkedAt
           || Date.parse(checkedAt) > now.getTime()) throw new Error("INVALID_QUERY");
         params = [`${scope.month}-01`, scope.category, scope.search, checkedAt, gate, date, product, cursor,
-          ...(scope.planId ? [scope.planId] : [])];
+          ...planParam(scope)];
       } else {
         params = [`${scope.month}-01`, scope.category, scope.search, checkedAt,
-          ...(scope.planId ? [scope.planId] : [])];
+          ...planParam(scope)];
       }
     } catch {
       return res.status(400).json({ code: "INVALID_QUERY", message: "Choose a valid month, category and output selection." });
@@ -223,7 +197,7 @@ function createMonthlyOutputRouter({ pool, cache }) {
     try {
       const read = () => load(details, scope, params, checkedAt, now);
       if (details || !cache) return res.json({ status: "OK", data: await read() });
-      const key = JSON.stringify([scope.month, scope.category, scope.search, scope.planId ?? null]);
+      const key = JSON.stringify([scope.month, scope.category, scope.search, scope.plan ?? null]);
       const result = await cache.read(key, read, { force: req.query.refresh === "true" });
       res.set("X-In-Gate-Cache", result.status);
       return res.json({ status: "OK", data: result.value });

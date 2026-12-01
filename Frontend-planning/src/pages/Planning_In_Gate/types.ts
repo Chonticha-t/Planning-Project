@@ -88,9 +88,9 @@ export interface InGateLot {
   smartHint?: SmartHint;
 }
 
-/** Plan pushed from Capacity Leveling → Save Plan */
+/** The Capacity Leveling revision of one gate that the queue follows (for example "FVAC r3"). */
 export interface SavedPlanInfo {
-  version: number;
+  label: string;
   savedAt: string; // ISO
   savedBy: string;
   reason?: string;
@@ -102,8 +102,8 @@ export interface InGateQueueOrder {
   orderId: string;
   gate: string;
   date: string; // YYYY-MM-DD
-  planId: string;
-  planVersion: number;
+  /** Capacity Leveling revision of this gate the order was saved against. */
+  planRevision: number;
   revision: number;
   cardIds: string[];
   note: string | null;
@@ -117,7 +117,7 @@ export interface SavedOrder {
   savedAt: string; // ISO
   savedBy: string;
   summary: string; // "moved XXXXX-016 to #1, XXXXX-041 to #2"
-  planVersion: number;
+  planRevision: number;
 }
 
 /** One lot the planner deliberately moved (positions are 1-based) */
@@ -143,7 +143,7 @@ export interface OrderHistoryEntry extends OrderDiff {
   revision?: number;
   savedAt: string; // ISO
   savedBy: string;
-  planVersion: number;
+  planRevision: number;
   reason?: string;
 }
 

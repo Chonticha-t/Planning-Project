@@ -15,9 +15,7 @@ const MAX_ORDER_LIST_ROWS = 2000;
 const DEFAULT_HISTORY_LIMIT = 50;
 const MAX_HISTORY_LIMIT = 100;
 const ITEM_KINDS = new Set(["lot", "need", "unidentified"]);
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-const isUuid = (value) => typeof value === "string" && UUID_RE.test(value);
 const hasControlChars = (value) => /[\x00-\x1f\x7f]/.test(value);
 
 const cleanOptionalText = (value, maxLength, fieldName) => {
@@ -124,11 +122,9 @@ const parseSaveOrderPayload = (body) => {
   if (!isDate(body.date)) {
     throw new ValidationError("Choose a valid planned date (YYYY-MM-DD).");
   }
-  if (!isUuid(body.planId)) {
-    throw new ValidationError("A valid planId is required.");
-  }
-  if (body.planVersion !== undefined && (!Number.isSafeInteger(body.planVersion) || body.planVersion < 1)) {
-    throw new ValidationError("planVersion must be a positive integer.");
+  // The Capacity Leveling revision of this gate the queue was ordered from (FVAC r3 -> 3).
+  if (!Number.isSafeInteger(body.planRevision) || body.planRevision < 1 || body.planRevision > 2147483647) {
+    throw new ValidationError("planRevision must be the gate's saved Capacity Leveling revision.");
   }
   const baseRevision = body.baseRevision === undefined ? 0 : body.baseRevision;
   if (!Number.isSafeInteger(baseRevision) || baseRevision < 0 || baseRevision > 2147483647) {
@@ -149,7 +145,7 @@ const parseSaveOrderPayload = (body) => {
   return {
     gate: body.gate,
     date: body.date,
-    planId: body.planId,
+    planRevision: body.planRevision,
     baseRevision,
     cardIds,
     cardIdsBefore,
@@ -222,8 +218,7 @@ const formatOrderRow = (row) => ({
   orderId: row.order_id,
   gate: row.gate_name,
   date: row.planned_date,
-  planId: row.plan_id,
-  planVersion: row.plan_version,
+  planRevision: row.plan_revision_no,
   revision: row.revision,
   cardIds: Array.isArray(row.card_ids) ? row.card_ids : [],
   note: row.note ?? null,
@@ -245,50 +240,92 @@ const formatHistoryRow = (row, moves) => ({
   revision: row.revision,
   savedAt: toIso(row.saved_at),
   savedBy: row.saved_by,
-  planVersion: row.plan_version,
+  planRevision: row.plan_revision_no,
   ...(row.reason ? { reason: row.reason } : {}),
   pushedOut: Array.isArray(row.pushed_out_lots) ? row.pushed_out_lots : [],
   nowFit: Array.isArray(row.now_fit_lots) ? row.now_fit_lots : [],
   moves,
 });
 
+// v2 tables (python manage.py capacity_leveling_v2): card lists are rows, and each order points to
+// the Capacity Leveling revision of its own gate.
 const SELECT_ORDERS_SQL = `
-  SELECT order_id, gate_name, to_char(planned_date, 'YYYY-MM-DD') AS planned_date,
-         plan_id, plan_version, revision, card_ids, note, updated_by, updated_at
-  FROM planning.in_gate_queue_order
-  WHERE ($1::varchar IS NULL OR gate_name = $1)
-    AND ($2::date IS NULL OR planned_date = $2)
-    AND ($3::date IS NULL OR planned_date >= $3)
-    AND ($4::date IS NULL OR planned_date <= $4)
-  ORDER BY planned_date ASC, gate_name ASC
+  SELECT o.order_id, o.gate_name, to_char(o.planned_date, 'YYYY-MM-DD') AS planned_date,
+         o.plan_revision_no, o.revision,
+         COALESCE((SELECT json_agg(c.card_id ORDER BY c.queue_position)
+                   FROM planning.in_gate_order_card c WHERE c.order_id = o.order_id), '[]'::json) AS card_ids,
+         o.note, o.updated_by, o.updated_at
+  FROM planning.in_gate_order o
+  WHERE ($1::varchar IS NULL OR o.gate_name = $1)
+    AND ($2::date IS NULL OR o.planned_date = $2)
+    AND ($3::date IS NULL OR o.planned_date >= $3)
+    AND ($4::date IS NULL OR o.planned_date <= $4)
+  ORDER BY o.planned_date ASC, o.gate_name ASC
   LIMIT ${MAX_ORDER_LIST_ROWS}
 `;
 
+const historyLotsSql = (effect) => `COALESCE((SELECT json_agg(l.lot_label ORDER BY l.list_order)
+                   FROM planning.in_gate_order_history_lot l
+                   WHERE l.history_id = h.history_id AND l.capacity_effect = '${effect}'), '[]'::json)`;
+
 const SELECT_HISTORY_SQL = `
-  SELECT history_id, order_id, gate_name, to_char(planned_date, 'YYYY-MM-DD') AS planned_date,
-         plan_id, plan_version, revision, pushed_out_lots, now_fit_lots, reason, saved_by, saved_at
-  FROM planning.in_gate_queue_order_history
-  WHERE gate_name = $1 AND planned_date = $2::date
-  ORDER BY saved_at DESC, revision DESC
+  SELECT h.history_id, h.order_id, h.gate_name, to_char(h.planned_date, 'YYYY-MM-DD') AS planned_date,
+         h.plan_revision_no, h.revision,
+         ${historyLotsSql("pushed_out")} AS pushed_out_lots,
+         ${historyLotsSql("now_fit")} AS now_fit_lots,
+         h.reason, h.saved_by, h.saved_at
+  FROM planning.in_gate_order_history h
+  WHERE h.gate_name = $1 AND h.planned_date = $2::date
+  ORDER BY h.saved_at DESC, h.revision DESC
   LIMIT $3
 `;
 
 const SELECT_HISTORY_MOVES_SQL = `
-  SELECT history_id, card_id, lot_no, prd_name, item_kind, from_position, to_position
-  FROM planning.in_gate_queue_order_move
+  SELECT history_id, card_id, lot_no, prd_name, card_kind AS item_kind, from_position, to_position
+  FROM planning.in_gate_order_move
   WHERE history_id = ANY($1::uuid[])
-  ORDER BY to_position ASC, move_id ASC
+  ORDER BY to_position ASC, card_id ASC
 `;
 
 const INSERT_MOVES_SQL = `
-  INSERT INTO planning.in_gate_queue_order_move (
-    history_id, card_id, lot_no, prd_name, item_kind, from_position, to_position
+  INSERT INTO planning.in_gate_order_move (
+    history_id, card_id, lot_no, prd_name, card_kind, from_position, to_position
   )
-  SELECT $1::uuid, u.card_id, u.lot_no, u.prd_name, u.item_kind, u.from_position, u.to_position
+  SELECT $1::uuid, u.card_id, u.lot_no, u.prd_name, u.card_kind, u.from_position, u.to_position
   FROM UNNEST(
     $2::text[], $3::varchar[], $4::varchar[], $5::varchar[], $6::integer[], $7::integer[]
-  ) AS u(card_id, lot_no, prd_name, item_kind, from_position, to_position)
+  ) AS u(card_id, lot_no, prd_name, card_kind, from_position, to_position)
 `;
+
+const INSERT_ORDER_CARDS_SQL = `
+  INSERT INTO planning.in_gate_order_card (order_id, queue_position, card_id, card_kind, lot_no)
+  SELECT $1::uuid, u.queue_position, u.card_id, u.card_kind, u.lot_no
+  FROM UNNEST($2::integer[], $3::text[], $4::varchar[], $5::varchar[])
+    AS u(queue_position, card_id, card_kind, lot_no)
+`;
+
+const INSERT_HISTORY_CARDS_SQL = `
+  INSERT INTO planning.in_gate_order_history_card (history_id, list_type, queue_position, card_id, card_kind, lot_no)
+  SELECT $1::uuid, u.list_type, u.queue_position, u.card_id, u.card_kind, u.lot_no
+  FROM UNNEST($2::varchar[], $3::integer[], $4::text[], $5::varchar[], $6::varchar[])
+    AS u(list_type, queue_position, card_id, card_kind, lot_no)
+`;
+
+const INSERT_HISTORY_LOTS_SQL = `
+  INSERT INTO planning.in_gate_order_history_lot (history_id, capacity_effect, list_order, lot_label)
+  SELECT $1::uuid, u.capacity_effect, u.list_order, u.lot_label
+  FROM UNNEST($2::varchar[], $3::integer[], $4::varchar[]) AS u(capacity_effect, list_order, lot_label)
+`;
+
+// Column arrays for one ordered card list, with the kind and lot read from the submitted items.
+const cardColumns = (cardIds, itemMetaMap) => {
+  const metas = cardIds.map((cardId) => itemMetaMap.get(cardId) ?? inferItemMeta(cardId));
+  return {
+    positions: cardIds.map((_id, index) => index + 1),
+    kinds: metas.map((meta) => meta.itemKind),
+    lotNos: metas.map((meta) => meta.lotNo ?? null),
+  };
+};
 
 const isSchemaMissingError = (error) => error?.code === "42P01" || error?.code === "42703";
 
@@ -430,7 +467,7 @@ function createInGateOrderRouter({ pool, verifyPlanner }) {
     }
   });
 
-  // Planner write: persist Planning In Gate queue order independently of Capacity Leveling work_plan.
+  // Planner write: persist Planning In Gate queue order independently of Capacity Leveling plan versions.
   router.put("/order", verifyPlanner, async (req, res) => {
     res.set("Cache-Control", "no-store");
     let payload;
@@ -448,32 +485,39 @@ function createInGateOrderRouter({ pool, verifyPlanner }) {
       await client.query("SET LOCAL statement_timeout = '15s'");
       await client.query("SELECT pg_advisory_xact_lock($1)", [IN_GATE_ORDER_LOCK_KEY]);
 
-      // Verify the referenced Capacity Leveling plan exists and read its authoritative version_no.
+      // Verify the referenced Capacity Leveling revision of this gate exists.
       const planRes = await client.query(
-        `SELECT plan_id, version_no
-         FROM planning.work_plan
-         WHERE plan_id = $1 AND deleted_at IS NULL`,
-        [payload.planId]
+        `SELECT revision_no
+         FROM planning.capacity_leveling_revision
+         WHERE gate_name = $1 AND revision_no = $2`,
+        [payload.gate, payload.planRevision]
       );
       if (!planRes.rows.length) {
         await client.query("ROLLBACK");
         return res.status(404).json({
           status: "ERROR",
           code: "PLAN_NOT_FOUND",
-          message: "The referenced Capacity Leveling plan is no longer available. Reload and try again.",
+          message: `${payload.gate} r${payload.planRevision} is not a saved Capacity Leveling revision. Reload and try again.`,
         });
       }
-      const planVersion = planRes.rows[0].version_no;
+      const planRevision = planRes.rows[0].revision_no;
+      const planLabel = `${payload.gate} r${planRevision}`;
 
       // Read current active In Gate order for (gate_name, planned_date) under lock.
       const existingRes = await client.query(
-        `SELECT order_id, revision, card_ids
-         FROM planning.in_gate_queue_order
+        `SELECT order_id, revision
+         FROM planning.in_gate_order
          WHERE gate_name = $1 AND planned_date = $2::date
          FOR UPDATE`,
         [payload.gate, payload.date]
       );
       const existing = existingRes.rows[0] ?? null;
+      const existingCardIds = existing
+        ? (await client.query(
+          "SELECT card_id FROM planning.in_gate_order_card WHERE order_id = $1 ORDER BY queue_position",
+          [existing.order_id]
+        )).rows.map((row) => row.card_id)
+        : [];
       const currentRevision = existing ? existing.revision : 0;
 
       if (currentRevision !== payload.baseRevision) {
@@ -486,7 +530,7 @@ function createInGateOrderRouter({ pool, verifyPlanner }) {
         });
       }
 
-      if (payload.resetToPlan && (!existing || !Array.isArray(existing.card_ids) || existing.card_ids.length === 0)) {
+      if (payload.resetToPlan && existingCardIds.length === 0) {
         await client.query("ROLLBACK");
         return res.status(400).json({
           status: "ERROR",
@@ -495,7 +539,7 @@ function createInGateOrderRouter({ pool, verifyPlanner }) {
         });
       }
 
-      const beforeOrder = reconcileBeforeOrder(existing?.card_ids, payload.cardIdsBefore, payload.cardIds);
+      const beforeOrder = reconcileBeforeOrder(existingCardIds, payload.cardIdsBefore, payload.cardIds);
       let moves = computePositionMoves(beforeOrder, payload.cardIds, payload.items, payload.inactiveCardIds);
       if (moves.length === 0 && payload.inactiveCardIds.length > 0) {
         moves = computePositionMoves(beforeOrder, payload.cardIds, payload.items);
@@ -514,78 +558,68 @@ function createInGateOrderRouter({ pool, verifyPlanner }) {
       const orderId = existing ? existing.order_id : randomUUID();
       const historyId = randomUUID();
       const storedCardIds = payload.resetToPlan ? [] : payload.cardIds;
-      const storedReason = payload.reason || (payload.resetToPlan ? `Reset to Plan v${planVersion}` : null);
-      let savedOrderRow;
-
-      if (existing) {
-        savedOrderRow = (
-          await client.query(
-            `UPDATE planning.in_gate_queue_order
-             SET plan_id = $2,
-                 plan_version = $3,
-                 revision = $4,
-                 card_ids = $5::jsonb,
-                 note = $6,
-                 updated_by = $7,
-                 updated_at = CURRENT_TIMESTAMP
-             WHERE order_id = $1
-             RETURNING order_id, gate_name, to_char(planned_date, 'YYYY-MM-DD') AS planned_date,
-                       plan_id, plan_version, revision, card_ids, note, updated_by, updated_at`,
-            [orderId, payload.planId, planVersion, nextRevision, JSON.stringify(storedCardIds), storedReason, actor]
-          )
-        ).rows[0];
-      } else {
-        savedOrderRow = (
-          await client.query(
-            `INSERT INTO planning.in_gate_queue_order (
-               order_id, gate_name, planned_date, plan_id, plan_version,
-               revision, card_ids, note, updated_by
-             )
-             VALUES ($1, $2, $3::date, $4, $5, $6, $7::jsonb, $8, $9)
-             RETURNING order_id, gate_name, to_char(planned_date, 'YYYY-MM-DD') AS planned_date,
-                       plan_id, plan_version, revision, card_ids, note, updated_by, updated_at`,
-            [
-              orderId,
-              payload.gate,
-              payload.date,
-              payload.planId,
-              planVersion,
-              nextRevision,
-              JSON.stringify(storedCardIds),
-              storedReason,
-              actor,
-            ]
-          )
-        ).rows[0];
-      }
-
-      const historyRow = (
-        await client.query(
-          `INSERT INTO planning.in_gate_queue_order_history (
-             history_id, order_id, gate_name, planned_date, plan_id, plan_version,
-             revision, card_ids_before, card_ids_after, pushed_out_lots, now_fit_lots,
-             reason, saved_by
+      const storedReason = payload.reason || (payload.resetToPlan ? `Reset to ${planLabel}` : null);
+      const actorName = String(req.user?.full_name || actor).trim().slice(0, 150) || actor;
+      const ORDER_RETURNING = `order_id, gate_name, to_char(planned_date, 'YYYY-MM-DD') AS planned_date,
+                       plan_revision_no, revision, note, updated_by, updated_at`;
+      const orderRow = existing
+        ? (await client.query(
+          `UPDATE planning.in_gate_order
+           SET plan_revision_no = $2, revision = $3, note = $4,
+               updated_by = $5, updated_by_name = $6, updated_at = CURRENT_TIMESTAMP
+           WHERE order_id = $1
+           RETURNING ${ORDER_RETURNING}`,
+          [orderId, planRevision, nextRevision, storedReason, actor, actorName]
+        )).rows[0]
+        : (await client.query(
+          `INSERT INTO planning.in_gate_order (
+             order_id, gate_name, planned_date, plan_revision_no, revision, note, updated_by, updated_by_name
            )
-           VALUES ($1, $2, $3, $4::date, $5, $6, $7, $8::jsonb, $9::jsonb, $10::jsonb, $11::jsonb, $12, $13)
+           VALUES ($1, $2, $3::date, $4, $5, $6, $7, $8)
+           RETURNING ${ORDER_RETURNING}`,
+          [orderId, payload.gate, payload.date, planRevision, nextRevision, storedReason, actor, actorName]
+        )).rows[0];
+      // The current queue is replaced as a whole; an empty list means "follow the plan order".
+      await client.query("DELETE FROM planning.in_gate_order_card WHERE order_id = $1", [orderId]);
+      if (storedCardIds.length > 0) {
+        const cols = cardColumns(storedCardIds, payload.items);
+        await client.query(INSERT_ORDER_CARDS_SQL, [orderId, cols.positions, storedCardIds, cols.kinds, cols.lotNos]);
+      }
+      const savedOrderRow = { ...orderRow, card_ids: storedCardIds };
+
+      const historyHeader = (
+        await client.query(
+          `INSERT INTO planning.in_gate_order_history (
+             history_id, order_id, gate_name, planned_date, plan_revision_no, revision, reason, saved_by, saved_by_name
+           )
+           VALUES ($1, $2, $3, $4::date, $5, $6, $7, $8, $9)
            RETURNING history_id, order_id, gate_name, to_char(planned_date, 'YYYY-MM-DD') AS planned_date,
-                     plan_id, plan_version, revision, pushed_out_lots, now_fit_lots, reason, saved_by, saved_at`,
-          [
-            historyId,
-            orderId,
-            payload.gate,
-            payload.date,
-            payload.planId,
-            planVersion,
-            nextRevision,
-            JSON.stringify(beforeOrder),
-            JSON.stringify(payload.cardIds),
-            JSON.stringify(payload.pushedOutLots),
-            JSON.stringify(payload.nowFitLots),
-            storedReason,
-            actor,
-          ]
+                     plan_revision_no, revision, reason, saved_by, saved_at`,
+          [historyId, orderId, payload.gate, payload.date, planRevision, nextRevision, storedReason, actor, actorName]
         )
       ).rows[0];
+      const before = cardColumns(beforeOrder, payload.items);
+      const after = cardColumns(payload.cardIds, payload.items);
+      if (beforeOrder.length + payload.cardIds.length > 0) {
+        await client.query(INSERT_HISTORY_CARDS_SQL, [
+          historyId,
+          [...beforeOrder.map(() => "before"), ...payload.cardIds.map(() => "after")],
+          [...before.positions, ...after.positions],
+          [...beforeOrder, ...payload.cardIds],
+          [...before.kinds, ...after.kinds],
+          [...before.lotNos, ...after.lotNos],
+        ]);
+      }
+      const lots = [
+        ...payload.pushedOutLots.map((label, index) => ["pushed_out", index + 1, label]),
+        ...payload.nowFitLots.map((label, index) => ["now_fit", index + 1, label]),
+      ];
+      if (lots.length > 0) {
+        await client.query(INSERT_HISTORY_LOTS_SQL, [historyId, lots.map((lot) => lot[0]),
+          lots.map((lot) => lot[1]), lots.map((lot) => lot[2])]);
+      }
+      const historyRow = { ...historyHeader,
+        pushed_out_lots: payload.pushedOutLots, now_fit_lots: payload.nowFitLots };
 
       if (moves.length > 0) {
         await client.query(INSERT_MOVES_SQL, [
@@ -612,7 +646,7 @@ function createInGateOrderRouter({ pool, verifyPlanner }) {
 
       return res.json({
         status: "OK",
-        message: payload.resetToPlan ? `Queue order reset to Plan v${planVersion}.` : "Queue order saved.",
+        message: payload.resetToPlan ? `Queue order reset to ${planLabel}.` : "Queue order saved.",
         data: {
           order: formatOrderRow(savedOrderRow),
           historyEntry: formatHistoryRow(historyRow, formattedMoves),

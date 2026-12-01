@@ -94,8 +94,7 @@ test("Option A mergeInGateOrders overlays In Gate order on top of Capacity Level
       orderId: "ord-1",
       gate: "FVAC",
       date: DAY,
-      planId: "plan-v10",
-      planVersion: 10,
+      planRevision: 10,
       revision: 2,
       // Saved under Plan v10 before lotD existed and before lotB was removed in Plan v11
       cardIds: [lotC.id, lotB.id, lotA.id],

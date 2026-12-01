@@ -61,7 +61,7 @@ function harness() {
         if (name === "@/context/AuthContext") return { useAuth: () => ({ user: { username: "planner" }, requirePlanner: async callback => callback() }) };
         if (name.endsWith("/hooks/api")) return {
           fetchLevelingData: (...args) => new Promise((resolve, reject) => requests.push({ args, resolve, reject })),
-          savePlan: async (...args) => { saves.push(args); return { plan: { version: 6 }, movedCount: 0, orderedGroupCount: 0 }; },
+          saveGates: async (...args) => { saves.push(args); return { saved: args[0].map(entry => ({ gate: entry.gate, revision: entry.baseRevision + 1 })), unchanged: [] }; },
           toApiFailure: error => ({ message: error.message }),
         };
         if (name.endsWith("/hooks/useEditingPresence")) return { useEditingPresence: () => ({}) };
@@ -108,16 +108,21 @@ function harness() {
   };
 }
 
-const data = (arrival = "2026-11-12") => ({
+const revision = (gate, number) => ({ gate, revision: number, saveMode: "normal", restoredFrom: null, baselineRevision: 1, note: null,
+  savedBy: "planner", savedByName: "Planner", savedAt: "2026-11-12 08:00", cardCount: 1, movedCount: 1, hasSnapshot: true });
+const data = (arrival = "2026-11-12", revisions = [revision("FADL", 5), revision("MMOT", 2)]) => ({
   today: "2026-11-12", days: [], calendarDays: [], gates: [], capacity: {}, arrivalRows: [],
   cards: ["EFPC_GEN", "SMT"].map((processGroup, index) => ({ id: String(index), workKey: String(index),
     gate: index ? "MMOT" : "FADL", processGroup, baseDate: arrival, plannedDate: "2026-11-20",
     prdName: "SYNTHETIC", lotNo: `L${index}` })),
   boardCardOrder: [{ gate: "FADL", date: "2026-11-20", cardIds: ["0"] }],
-  plan: { version: 5 },
+  revisions,
 });
+// Values built inside the page's VM context have that context's prototypes; compare them as plain data.
+const plain = (value) => JSON.parse(JSON.stringify(value));
+const dateOf = (h, gate) => h.props("LotDetailSidePanel").allLots.find(lot => lot.gate === gate).plannedDate;
 
-test("reset requires confirmation, loads fresh data, survives reload and saves empty overrides as a new version", async () => {
+test("reset requires confirmation, loads the chosen gates fresh, survives reload and saves each gate's empty overrides", async () => {
   const h = harness();
   try {
     await h.resolve(data());
@@ -126,8 +131,9 @@ test("reset requires confirmation, loads fresh data, survives reload and saves e
     h.props("ResetRequiredModal").onCancel();
     assert.equal(h.props("ResetRequiredModal"), undefined);
     h.props("LevelingHeader").onResetRequired();
-    h.props("ResetRequiredModal").onConfirm();
+    h.props("ResetRequiredModal").onConfirm(["FADL", "MMOT"]);
     assert.equal(h.requests.at(-1).args[3], true, "reset must bypass backend cache");
+    assert.deepEqual(plain(h.requests.at(-1).args[4]), { reset: ["FADL", "MMOT"], sync: [] }, "only the chosen gates load live");
     await h.resolve(data("2026-11-13"));
     assert.equal(h.saves.length, 0, "reset must never auto-save");
     const lots = h.props("LotDetailSidePanel").allLots;
@@ -136,40 +142,44 @@ test("reset requires confirmation, loads fresh data, survives reload and saves e
     assert.equal(h.props("LevelingHeader").canSave, true);
     assert.equal(h.props("LevelingHeader").isDraftModified, true);
     h.props("LevelingHeader").onReload();
+    assert.deepEqual(plain(h.requests.at(-1).args[4].reset), ["FADL", "MMOT"], "a reload keeps the reset gates live");
     await h.resolve(data("2026-11-14"));
     assert.ok(h.props("LotDetailSidePanel").allLots.every(lot => lot.plannedDate === "2026-11-14"));
     h.props("LevelingHeader").onSavePlan();
-    assert.equal(h.props("SavePlanModal").resetToRequired, true);
-    h.props("SavePlanModal").onConfirmSave("Reset to Required");
+    assert.deepEqual(plain(h.props("SavePlanModal").gateDrafts.map(item => [item.gate, item.mode])), [["FADL", "reset"], ["MMOT", "reset"]]);
+    h.props("SavePlanModal").onConfirmSave("Reset to Required", ["FADL", "MMOT"]);
     await h.flush();
-    assert.equal(h.saves[0][0], 5);
-    assert.equal(h.saves[0][1].length, 0);
-    assert.equal(h.saves[0][2], "Reset to Required");
-    assert.equal(h.saves[0][3].length, 0, "saved ordering must be explicitly cleared");
-    assert.equal(h.saves[0][4], true, "reset save must flag resetToRequired");
-    const saved = data("2026-11-14");
+    const [entries, note] = h.saves[0];
+    assert.equal(note, "Reset to Required");
+    assert.deepEqual(plain(entries.map(entry => [entry.gate, entry.baseRevision, entry.mode, entry.moves.length])),
+      [["FADL", 5, "reset", 0], ["MMOT", 2, "reset", 0]]);
+    assert.ok(entries.every(entry => entry.boardCardOrder.length === 0), "saved ordering must be explicitly cleared");
+    assert.deepEqual(plain(h.requests.at(-1).args[4]), { reset: [], sync: [] }, "saved gates go back to their revision");
+    const saved = data("2026-11-14", [revision("FADL", 6), revision("MMOT", 3)]);
     saved.cards.forEach(card => { card.plannedDate = card.baseDate; });
     saved.boardCardOrder = [];
-    saved.plan.version = 6;
     await h.resolve(saved);
     assert.equal(h.props("LevelingHeader").isDraftModified, false);
   } finally { h.unmount(); }
 });
 
-test("failed reset preserves existing dates and permits retry", async () => {
+test("a failed reset preserves existing dates and permits retry; only the chosen gate is reset", async () => {
   const h = harness();
   try {
     await h.resolve(data());
     h.props("LevelingHeader").onResetRequired();
-    h.props("ResetRequiredModal").onConfirm();
+    h.props("ResetRequiredModal").onConfirm(["FADL"]);
     h.requests.at(-1).reject(new Error("Synthetic outage"));
     await h.flush();
     assert.ok(h.props("LotDetailSidePanel").allLots.every(lot => lot.plannedDate === "2026-11-20"));
     assert.equal(h.props("ResetRequiredModal").error, "Synthetic outage");
     assert.equal(h.saves.length, 0);
-    h.props("ResetRequiredModal").onConfirm();
+    h.props("ResetRequiredModal").onConfirm(["FADL"]);
     await h.resolve(data());
     assert.equal(h.props("ResetRequiredModal"), undefined);
-    assert.ok(h.props("LotDetailSidePanel").allLots.every(lot => lot.plannedDate === "2026-11-12"));
+    assert.equal(dateOf(h, "FADL"), "2026-11-12");
+    assert.equal(dateOf(h, "MMOT"), "2026-11-20", "MMOT was not chosen and keeps its saved date");
+    h.props("LevelingHeader").onSavePlan();
+    assert.deepEqual(plain(h.props("SavePlanModal").gateDrafts.map(item => [item.gate, item.mode])), [["FADL", "reset"]]);
   } finally { h.unmount(); }
 });

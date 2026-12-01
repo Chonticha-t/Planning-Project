@@ -9,7 +9,7 @@ import { applyBoardCardOrder, readBoardCardOrder, reorderBoardCards, type BoardC
 import { buildBoardLots, toLotItem } from "../../Capacity_Leveling/utils/levelingCalculations";
 import type { LotItem } from "../../Capacity_Leveling/types";
 import type { CountUnit, InGateCategory, InGateView, MonthOutputScope, WorkMode } from "../types";
-import { planStatus, savedPlanGates, savedViewRows } from "../savedPlan";
+import { gateRevisionLabel, gateRevisionOf, planStatus, savedPlanGates, savedViewRows } from "../savedPlan";
 import { buildWorkRows } from "../finishedPlan";
 import {
   buildSaveOrderItems,
@@ -51,6 +51,8 @@ export default function usePlanningInGate() {
   const view: InGateView = params.get("view") === "month" ? "month" : "day";
   const [workMode, setWorkMode] = useState<WorkMode>("view");
   const [outputScope, setOutputScope] = useState<MonthOutputScope>("all");
+  // Monthly "In Plan only": empty = each gate's current plan, YYYY-MM-DD = the plan at the end of that day.
+  const [planAsOf, setPlanAsOf] = useState("");
   const [unit, setUnit] = useState<CountUnit>("lots");
   const [search, setSearch] = useState("");
   const [tvMode, setTvMode] = useState(false);
@@ -59,9 +61,9 @@ export default function usePlanningInGate() {
   const inGateOrders = useInGateOrders(true);
   const { revalidate: revalidateOrders } = inGateOrders;
   const finished = useFinishedToday(date, view === "day");
-  const effectiveOutputScope: MonthOutputScope = outputScope === "plan" && saved?.plan.planId ? "plan" : "all";
-  const monthlyPlanId = effectiveOutputScope === "plan" ? saved?.plan.planId ?? null : null;
-  const monthly = useMonthlyOutput(month, category, search, view === "month", monthlyPlanId);
+  const effectiveOutputScope: MonthOutputScope = outputScope === "plan" && saved ? "plan" : "all";
+  const monthlyPlan = effectiveOutputScope === "plan" ? planAsOf || "current" : null;
+  const monthly = useMonthlyOutput(month, category, search, view === "month", monthlyPlan);
   const { loading: observedLoading, revalidate: revalidateObserved } = view === "day" ? finished : monthly;
 
   useEffect(() => {
@@ -99,10 +101,12 @@ export default function usePlanningInGate() {
   const [saving, setSaving] = useState(false);
   const [historyRefreshToken, setHistoryRefreshToken] = useState(0);
 
+  // Any gate saved again in Capacity Leveling replaces the plan the drafts were made on.
+  const revisionFingerprint = saved?.revisions.map((item) => `${item.gate}:${item.revision}`).join(",") ?? "";
   useEffect(() => {
     setDraftCardOrder(new Map());
     setResetScopes(new Set());
-  }, [saved?.plan.planId, saved?.plan.version]);
+  }, [revisionFingerprint]);
 
   const planCardOrder = useMemo(() => readBoardCardOrder(saved?.snapshot.boardCardOrder), [saved]);
   const savedCardOrder = useMemo(
@@ -335,9 +339,9 @@ export default function usePlanningInGate() {
         next.add(scopeKey);
         return next;
       });
-      toast.success(`Reset to Plan v${saved.plan.version}. Review the draft and click Save order to apply.`);
+      toast.success(`Reset to ${gateRevisionLabel(saved, gate)}. Review the draft and click Save order to apply.`);
     } else {
-      toast.success(`Draft changes reverted to Plan v${saved.plan.version}.`);
+      toast.success(`Draft changes reverted to ${gateRevisionLabel(saved, gate)}.`);
     }
   };
 
@@ -387,11 +391,14 @@ export default function usePlanningInGate() {
             .map((lot) => lot.id),
         );
         const diff = computeOrderDiff(saved.snapshot, scope.beforeLots, scope.afterLots, inactiveSet);
+        const planRevision = gateRevisionOf(saved, scope.gate)?.revision;
+        if (!planRevision) {
+          throw new Error(`${scope.gate} has not been saved in Capacity Leveling yet. Save it there before ordering its queue.`);
+        }
         const result = await saveInGateOrder({
           gate: scope.gate,
           date: scope.date,
-          planId: saved.plan.planId,
-          planVersion: saved.plan.version,
+          planRevision,
           baseRevision: existing?.revision ?? 0,
           cardIdsBefore: scope.beforeIds,
           cardIds: scope.afterIds,
@@ -399,7 +406,7 @@ export default function usePlanningInGate() {
           items: buildSaveOrderItems(scope.afterLots),
           pushedOutLots: diff?.pushedOut ?? [],
           nowFitLots: diff?.nowFit ?? [],
-          reason: reason ?? (scope.isReset ? `Reset to Plan v${saved.plan.version}` : undefined),
+          reason: reason ?? (scope.isReset ? `Reset to ${scope.gate} r${planRevision}` : undefined),
           resetToPlan: scope.isReset,
         });
         savedKeys.push(scope.key);
@@ -409,7 +416,7 @@ export default function usePlanningInGate() {
       toast.success(
         scopesToSave.length === 1 && lastRevision !== null
           ? lastWasReset
-            ? `Queue order reset to Plan v${saved.plan.version} (Order r${lastRevision})`
+            ? `Queue order reset to ${gateRevisionLabel(saved, scopesToSave[0].gate)} (Order r${lastRevision})`
             : `Queue order saved (Order r${lastRevision})`
           : `Queue order saved for ${savedKeys.length} gates/days`,
       );
@@ -487,17 +494,16 @@ export default function usePlanningInGate() {
     setExporting(true);
     try {
       await exportToExcel({
-        fileName: `InGate_Plan_v${saved.plan.version}_${gate}_${view === "month" ? month : date}`.replace(/[^a-zA-Z0-9_-]/g, "_"),
+        fileName: `InGate_${gateRevisionLabel(saved, gate)}_${view === "month" ? month : date}`.replace(/[^a-zA-Z0-9_-]/g, "_"),
         data: visible.map(({ lot, sequence }) => ({
-          planId: saved.plan.planId, version: saved.plan.version, savedAt: saved.plan.savedAt,
-          savedBy: saved.plan.savedBy, sequence, gate, plannedDate: lot.plannedDate,
+          planRevision: gateRevisionLabel(saved, gate), savedAt: gateRevisionOf(saved, gate)?.savedAt ?? "",
+          savedBy: gateRevisionOf(saved, gate)?.savedByName ?? "", sequence, gate, plannedDate: lot.plannedDate,
           product: lot.product, lot: lot.kind === "unidentified" ? "No lot identity" : lot.label, kind: lot.kind, pcs: lot.qty ?? "N/A",
           sheets: lot.sheets === null ? "N/A" : Math.ceil(lot.sheets),
           mustOut: lot.mustOut, capturedStatus: planStatus(lot),
         })),
         columns: [
-          { header: "Plan ID", key: "planId", width: 38 },
-          { header: "Version", key: "version", width: 10 },
+          { header: "Gate revision", key: "planRevision", width: 18 },
           { header: "Saved at", key: "savedAt", width: 22 },
           { header: "Saved by", key: "savedBy", width: 20 },
           { header: "Plan order", key: "sequence", width: 12 },
@@ -521,7 +527,7 @@ export default function usePlanningInGate() {
 
   return {
     today, category, view, date, setDate, month, setMonth, unit, setUnit, search, setSearch,
-    workMode, setWorkMode, outputScope: effectiveOutputScope, setOutputScope, tvMode, setTvMode, exporting,
+    workMode, setWorkMode, outputScope: effectiveOutputScope, setOutputScope, planAsOf, setPlanAsOf, tvMode, setTvMode, exporting,
     saved, loading, error, reload, finished, monthly,
     gates, gate, setSelectedGate, gateRows, dayPlanLots, savedPlanLots, scheduledDates, queue, visible,
     allocations, monthAllocations, finishedRows,

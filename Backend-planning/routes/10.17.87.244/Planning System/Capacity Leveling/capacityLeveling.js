@@ -353,13 +353,22 @@ const workKey = (row) => {
 
 // Match Summary Gate's reporting identity, with the source arrival date as the move scope.
 // A physical lot split across multiple SO arrival dates keeps one card per (gate, lot, arrive_by).
+// Readable card identity, stored as card_key in the v2 plan tables, for example
+// LOT:2411-0234@2026-12-05. A row read back from a saved baseline keeps its stored key,
+// so position-based keys of unidentified work stay stable after the rows are reordered.
+const MAX_READABLE_KEY_LENGTH = 300;
 const arrivalWorkKey = (row, index = 0) => {
+  if (typeof row.card_key === "string" && row.card_key) return row.card_key;
   const lot = row.lot_no?.trim() || "";
   const need = row.gate_state === "need_wip" || lot.toUpperCase() === "NEED WIP";
-  const identity = lot && !need ? ["lot", row.gate_name, lot, row.arrive_by]
-    : [need ? "need" : "unidentified", row.gate_name, row.prd_name, row.item, row.po_no,
-      row.due_date, row.pri, row.arrive_by, need ? null : index];
-  return `ARR|${require("node:crypto").createHash("sha256").update(JSON.stringify(identity)).digest("hex")}`;
+  const part = (value) => (value === null || value === undefined ? "" : String(value).trim());
+  const key = lot && !need ? `LOT:${lot}@${part(row.arrive_by)}`
+    : `${need ? "NEED" : "UNID"}:${[row.prd_name, row.item, row.po_no, row.due_date, row.pri].map(part).join("|")}`
+      + `@${part(row.arrive_by)}${need ? "" : `#${index}`}`;
+  if (key.length <= MAX_READABLE_KEY_LENGTH) return key;
+  // Very long product/item/PO text keeps a readable prefix and a hash for uniqueness.
+  const hash = require("node:crypto").createHash("sha256").update(key).digest("hex").slice(0, 16);
+  return `${key.slice(0, MAX_READABLE_KEY_LENGTH - 17)}~${hash}`;
 };
 
 const preferLiveRow = (current, candidate) => {
@@ -463,16 +472,17 @@ const buildArrivalCards = (rows, moves, today, config = buildCapacityConfig([]))
   rows.forEach((row, index) => {
     if (row.gate_state === "passed") return;
     if (!isDate(row.arrive_by)) { undated++; return; }
+    // The readable key does not name the gate: the same lot and arrive date at two gates are two cards.
     const key = arrivalWorkKey(row, index);
-    const group = groups.get(key) || [];
-    group.push(row);
-    groups.set(key, group);
+    const id = `${key}|${row.gate_name}`;
+    const group = groups.get(id) || { key, allocations: [] };
+    group.allocations.push(row);
+    groups.set(id, group);
   });
   const byMove = new Map(moves.map((move) => [`${move.work_key}|${move.gate_name}`, move]));
   const used = new Set();
-  const cards = [...groups].map(([key, allocations]) => {
+  const cards = [...groups].map(([id, { key, allocations }]) => {
     const row = allocations[0];
-    const id = `${key}|${row.gate_name}`;
     const move = byMove.get(id);
     if (move) used.add(id);
     const need = row.gate_state === "need_wip" || row.lot_no?.trim().toUpperCase() === "NEED WIP";
@@ -788,6 +798,40 @@ const parsePlanPayload = (body, today) => {
   return { baseVersion, note, moves, boardCardOrder };
 };
 
+const GATE_SAVE_MODES = ["normal", "sync", "reset"];
+
+/**
+ * One save request may save several gates; each gate is checked and written on its own.
+ * Every entry names the revision it was edited from (0 = never saved) and how it was edited:
+ * normal (on its saved baseline), sync (after Update Lots) or reset (after Reset to Required).
+ */
+const parseGateSavePayload = (body, today) => {
+  if (!Array.isArray(body?.gates) || body.gates.length === 0 || body.gates.length > LEVELING_GATES.length) {
+    throw new ValidationError("Choose at least one gate to save.");
+  }
+  const note = typeof body.note === "string" ? body.note.trim().slice(0, 500) : "";
+  const seen = new Set();
+  let total = 0;
+  const gates = body.gates.map((entry) => {
+    if (!LEVELING_GATES.includes(entry?.gate) || seen.has(entry.gate)) {
+      throw new ValidationError("A gate to save is invalid or repeated.");
+    }
+    seen.add(entry.gate);
+    const baseRevision = entry.baseRevision ?? 0;
+    if (!Number.isSafeInteger(baseRevision) || baseRevision < 0) throw new ValidationError("The gate revision is invalid.");
+    const mode = entry.mode ?? "normal";
+    if (!GATE_SAVE_MODES.includes(mode)) throw new ValidationError("The save mode is invalid.");
+    const { moves, boardCardOrder } = parsePlanPayload({ moves: entry.moves ?? [], boardCardOrder: entry.boardCardOrder ?? [] }, today);
+    if (moves.some((move) => move.gate !== entry.gate) || boardCardOrder.some((group) => group.gate !== entry.gate)) {
+      throw new ValidationError("A moved card or ordered day belongs to another gate.");
+    }
+    total += moves.length + boardCardOrder.length;
+    if (total > 5000) throw new ValidationError("Too many changes in one save.");
+    return { gate: entry.gate, baseRevision, mode, moves, boardCardOrder };
+  });
+  return { note, gates };
+};
+
 /** Match the frontend's physical-lot buckets; stale saved identities fall back to source priority. */
 const resolveBoardCardOrder = (groups, cards, today, strict = false) => {
   const allowed = new Set(cards.map((card) => JSON.stringify([
@@ -813,7 +857,7 @@ module.exports = {
   LEVELING_GATES, GATE_GROUP, CAPACITY_RESOURCE_GROUPS, VALID_RESOURCE_GROUPS, SHIFTS, SPECIAL_ACTIONS, NORMAL_VALID_FROM, NORMAL_VALID_TO, DEFAULT_SHIFT,
   ValidationError, isDate, dateRange, shiftMinutesPerMachine, effectiveShift, dayCapacity, capacityGrid, capacityGridsByGroup,
   loadStatus, buildCapacityConfig, buildCapacityConfigByGroup, parseSettingsPayload, sameShift,
-  workKey, buildCards, occupancyCalendarRange, parsePlanPayload, arrivalWorkKey, buildArrivalCards, arrivalEndDate, resolveBoardCardOrder,
+  workKey, buildCards, occupancyCalendarRange, parsePlanPayload, parseGateSavePayload, arrivalWorkKey, buildArrivalCards, arrivalEndDate, resolveBoardCardOrder,
   mergeLiveStatusIntoLockedRows, enrichSnapshotWithLiveStatus, applyCapacityConfigToSnapshot,
   ROUTE_GATE_ALIASES, attachRouteLeads, routeLoadBasis, dropUnroutedFromSnapshot,
 };

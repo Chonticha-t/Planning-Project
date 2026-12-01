@@ -1,9 +1,9 @@
 /// <reference types="node" />
 import test from "node:test";
 import assert from "node:assert/strict";
-import type { ApiCard, LevelingData, PlanHistoryDetail, PlanHistoryInfo } from "../Capacity_Leveling/types";
+import type { ApiCard, CurrentPlanDetail, GateRevisionInfo, LevelingData } from "../Capacity_Leveling/types";
 import { allocateBoardShifts } from "../Capacity_Leveling/utils/boardShiftAllocation.ts";
-import { planQuantity, planShiftBadge, planShiftTotals, planStatus, readLatestSavedPlan, savedMonth, savedPlanGates, savedPlanRows, savedViewRows, summarizeActivePlan, validateSnapshot } from "./savedPlan.ts";
+import { gateRevisionLabel, gateRevisionOf, planQuantity, planShiftBadge, planShiftTotals, planStatus, readLatestSavedPlan, savedMonth, savedPlanGates, savedPlanRows, savedViewRows, summarizeActivePlan, validateSnapshot } from "./savedPlan.ts";
 
 const day = "2026-11-16";
 function snapshot(): LevelingData {
@@ -28,17 +28,17 @@ function snapshot(): LevelingData {
     })),
     orphanMoves: [], undatedCount: 0, undatedArrivalCount: 0, duplicateWorkCount: 0,
     loadBasis: "summary_gate_arrivals_v1", calculationMethod: "gate_arrival_max_target_v1",
-    legacyPlanAvailable: false, plan: null,
+    legacyPlanAvailable: false, revisions: [],
     boardCardOrder: [{ gate: "GATE_A", date: day, cardIds: [
       JSON.stringify(["GATE_A", day, "lot", "LOT-C"]), JSON.stringify(["GATE_A", day, "lot", "LOT-A"]),
     ] }],
   };
 }
-const plan = (version = 1): PlanHistoryInfo => ({
-  planId: `plan-${version}`, version, note: null, savedAt: "2026-11-13 10:00", savedBy: "PLANNER",
-  hasSnapshot: true, isActive: true,
+const revision = (gate = "FVAC", number = 1): GateRevisionInfo => ({
+  gate, revision: number, saveMode: "normal", restoredFrom: null, baselineRevision: 1, note: null, savedBy: "planner",
+  savedByName: "PLANNER", savedAt: "2026-11-13 10:00", cardCount: 3, movedCount: 0, hasSnapshot: true,
 });
-const detail = (version = 1): PlanHistoryDetail => ({ plan: plan(version), snapshot: snapshot(), moves: [], boardCardOrder: [] });
+const detail = (number = 1): CurrentPlanDetail => ({ revisions: [revision("FVAC", number)], snapshot: snapshot(), moves: [], boardCardOrder: [] });
 
 test("saved rows include unmoved work, preserve arrival moves and apply saved physical-card order without mutation", () => {
   const data = snapshot();
@@ -79,37 +79,26 @@ test("Need WIP retains its identity and invalid conversion remains unknown", () 
   assert.equal(need.sheets, null);
 });
 
-test("no saved plan does not invent a default plan or request details", async () => {
-  const result = await readLatestSavedPlan({ list: async () => ({ plans: [], nextBefore: null }),
-    detail: async () => { throw new Error("Must not read details"); } });
-  assert.equal(result, null);
+test("no saved gate does not invent a default plan", async () => {
+  assert.equal(await readLatestSavedPlan({ current: async () => null }), null);
 });
 
-test("an older plan without a snapshot is not substituted with live or mock data", async () => {
-  await assert.rejects(readLatestSavedPlan({ list: async () => ({ plans: [plan()], nextBefore: null }),
-    detail: async () => ({ ...detail(), snapshot: null }) }), /no saved snapshot/);
+test("the current plan lists each saved gate's revision and labels unsaved gates", async () => {
+  const result = await readLatestSavedPlan({ current: async () => ({ ...detail(3), revisions: [revision("FVAC", 3), revision("FADL", 1)] }) });
+  assert.deepEqual(result?.revisions.map(item => [item.gate, item.revision]), [["FVAC", 3], ["FADL", 1]]);
+  assert.equal(result?.snapshot.cards.length, 3);
+  assert.equal(gateRevisionOf(result, "FADL")?.revision, 1);
+  assert.equal(gateRevisionLabel(result, "FVAC"), "FVAC r3");
+  assert.equal(gateRevisionLabel(result, "FIN"), "FIN (not saved)");
+  assert.equal(gateRevisionOf(null, "FVAC"), null);
 });
 
-test("a concurrent save retries metadata and details together", async () => {
-  let reads = 0;
-  const ids: string[] = [];
-  const result = await readLatestSavedPlan({
-    list: async () => ({ plans: [plan(++reads)], nextBefore: null }),
-    detail: async id => { ids.push(id); const value = detail(reads); value.plan.isActive = reads === 2; return value; },
-  });
-  assert.equal(result?.plan.version, 2);
-  assert.deepEqual(ids, ["plan-1", "plan-2"]);
-});
-
-test("repeated concurrent saves stop with a retryable error", async () => {
-  let reads = 0;
-  await assert.rejects(readLatestSavedPlan({ list: async () => { reads++; return { plans: [plan()], nextBefore: null }; },
-    detail: async () => ({ ...detail(), plan: { ...plan(), isActive: false } }) }), /changed while loading/);
-  assert.equal(reads, 2);
-});
-
-test("mismatched versions and malformed snapshots fail instead of displaying partial data", async () => {
-  await assert.rejects(readLatestSavedPlan({ list: async () => ({ plans: [plan()], nextBefore: null }), detail: async () => detail(2) }), /does not match/);
+test("malformed revisions and snapshots fail instead of displaying partial data", async () => {
+  for (const bad of [{ ...detail(), revisions: [] }, { ...detail(), revisions: [{ ...revision(), revision: 0 }] },
+    { ...detail(), revisions: [revision(), revision()] }, { ...detail(), revisions: null }]) {
+    await assert.rejects(readLatestSavedPlan({ current: async () => bad as unknown as CurrentPlanDetail }), /unavailable/);
+  }
+  await assert.rejects(readLatestSavedPlan({ current: async () => ({ ...detail(), snapshot: null as unknown as LevelingData }) }), /no board/);
   for (const corrupt of [null, { ...snapshot(), cards: [] }, { ...snapshot(), boardCardOrder: null },
     { ...snapshot(), orphanMoves: null }, { ...snapshot(), today: "2026-02-30" },
     { ...snapshot(), gates: [] }, { ...snapshot(), cards: [...snapshot().cards, snapshot().cards[0]] }]) {
@@ -120,8 +109,8 @@ test("mismatched versions and malformed snapshots fail instead of displaying par
 test("aborted reads and connection failures never return a saved plan", async () => {
   const controller = new AbortController();
   controller.abort();
-  await assert.rejects(readLatestSavedPlan({ list: async () => ({ plans: [], nextBefore: null }), detail: async () => detail() }, controller.signal), { name: "AbortError" });
-  await assert.rejects(readLatestSavedPlan({ list: async () => { throw new Error("Offline"); }, detail: async () => detail() }), /Offline/);
+  await assert.rejects(readLatestSavedPlan({ current: async () => detail() }, controller.signal), { name: "AbortError" });
+  await assert.rejects(readLatestSavedPlan({ current: async () => { throw new Error("Offline"); } }), /Offline/);
 });
 
 test("monthly view aggregates saved dates and units without creating actual output or weekend rules", () => {
@@ -234,23 +223,6 @@ test("day work list and active summary exclude passedGate lots while monthly bas
   const lotB = rows.find(row => row.label === "LOT-B")!;
   assert.deepEqual(allocations.get(lotA.id), { status: "none", dayMin: 0, nightMin: 0, overflowMin: 0 });
   assert.deepEqual(allocations.get(lotB.id), { status: "day", dayMin: 500, nightMin: 0, overflowMin: 0 });
-});
-
-test("readLatestSavedPlan uses single-request active reader without calling list/detail when provided", async () => {
-  const result = await readLatestSavedPlan({
-    active: async () => detail(3),
-    list: async () => { throw new Error("Must not call list when active reader is provided"); },
-    detail: async () => { throw new Error("Must not call detail when active reader is provided"); },
-  });
-  assert.equal(result?.plan.version, 3);
-  assert.equal(result?.snapshot.cards.length, 3);
-
-  const empty = await readLatestSavedPlan({
-    active: async () => null,
-    list: async () => { throw new Error("Must not call list"); },
-    detail: async () => { throw new Error("Must not call detail"); },
-  });
-  assert.equal(empty, null);
 });
 
 test("compact live snapshot without card.allocations still validates and renders Planning In Gate rows identically", () => {

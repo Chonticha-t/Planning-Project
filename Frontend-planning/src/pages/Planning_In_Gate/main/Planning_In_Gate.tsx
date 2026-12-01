@@ -14,12 +14,13 @@ import { HistoryPanel } from "../components/HistoryPanel";
 import { PlannedDateDropdown } from "../components/PlannedDateDropdown";
 import { ResetInGateOrderModal } from "../components/ResetInGateOrderModal";
 import { useDebouncedValue } from "../hooks/useDebouncedValue";
+import { gateRevisionLabel, gateRevisionOf } from "../savedPlan";
 
 const Planning_In_Gate = () => {
   const { requirePlanner } = useAuth();
   const {
     today, category, view, date, setDate, month, setMonth, unit, setUnit, search, setSearch,
-    workMode, setWorkMode, outputScope, setOutputScope, tvMode, setTvMode, exporting,
+    workMode, setWorkMode, outputScope, setOutputScope, planAsOf, setPlanAsOf, tvMode, setTvMode, exporting,
     saved, loading, error, reload, finished, monthly,
     gates, gate, setSelectedGate, gateRows, dayPlanLots, savedPlanLots, scheduledDates, queue, visible,
     allocations, monthAllocations, finishedRows,
@@ -32,6 +33,9 @@ const Planning_In_Gate = () => {
   const [resetModalOpen, setResetModalOpen] = useState(false);
   const [pendingReorder, setPendingReorder] = useState<StagedReorder | null>(null);
   const orderHistory = useInGateOrderHistory(gate, date, historyOpen, historyRefreshToken);
+  // The queue follows the Capacity Leveling revision of the chosen gate (FVAC r3).
+  const gateRevision = gateRevisionOf(saved, gate);
+  const planLabel = gateRevisionLabel(saved, gate);
 
   const handleStageMove = (lot: LotItem, direction: "up" | "down" | "top", filter: "queue" | "all") => {
     void requirePlanner(() => {
@@ -66,7 +70,7 @@ const Planning_In_Gate = () => {
 
   return <div className={`planning-summary-gate flex flex-col gap-4 w-full ${tvMode ? "fixed inset-0 z-[100] overflow-y-auto bg-base-200 p-4 sm:p-6" : ""}`}>
     <InGateHeader snapshotOnly busy={loading || exporting || finished.loading || monthly.loading} exportDisabled={!saved || Boolean(error) || !visible.length}
-      monthStatus={monthly.loading ? "Loading observed output…" : monthly.error ? (monthly.data ? "Showing last checked output" : "Observed output unavailable") : outputScope === "plan" && saved ? `Saved arrivals · Output in Plan v${saved.plan.version} only` : "Saved arrivals · All observed gate output"}
+      monthStatus={monthly.loading ? "Loading observed output…" : monthly.error ? (monthly.data ? "Showing last checked output" : "Observed output unavailable") : outputScope === "plan" && saved ? `Saved arrivals · Output in the ${planAsOf ? `plan as of ${planAsOf}` : "current plan"} only` : "Saved arrivals · All observed gate output"}
       view={view} onViewChange={changeView} month={month} thisMonth={today.slice(0, 7)} onMonthChange={setMonth}
       unit={unit} onUnitChange={setUnit} category={category} onCategoryChange={changeCategory}
       date={date} todayStr={today} onDateChange={setDate} orderBy="plan" onOrderByChange={() => {}}
@@ -95,7 +99,7 @@ const Planning_In_Gate = () => {
               <div className="text-sm font-bold">{item.gate}</div><div className="text-xs">{countText(item.gate)}</div>
             </button>)}
           </div>
-          {view === "month" ? <ApiMonthlySummary key={JSON.stringify([saved?.plan.planId, category, gate, month])} rows={gateRows} snapshot={saved?.snapshot} month={month} today={today} unit={unit} search={tableSearch} version={saved?.plan.version} planId={saved?.plan.planId} gate={gate} category={category} output={monthly} outputScope={outputScope} onOutputScopeChange={setOutputScope} allocations={monthAllocations} tvMode={tvMode} /> : saved ?
+          {view === "month" ? <ApiMonthlySummary key={JSON.stringify([gateRevision?.revision ?? 0, category, gate, month])} rows={gateRows} snapshot={saved?.snapshot} month={month} today={today} unit={unit} search={tableSearch} planName={gateRevision ? planLabel : undefined} planScope={saved ? planAsOf || "current" : undefined} planAsOf={planAsOf} onPlanAsOfChange={setPlanAsOf} gate={gate} category={category} output={monthly} outputScope={outputScope} onOutputScopeChange={setOutputScope} allocations={monthAllocations} tvMode={tvMode} /> : saved ?
             <div className="p-4 sm:p-5 flex flex-col gap-3">
               {/* Clean Unified Queue Header */}
               <div className="flex flex-wrap items-center justify-between gap-3 pb-2 border-b border-base-200">
@@ -103,7 +107,7 @@ const Planning_In_Gate = () => {
                 <div className="flex flex-wrap items-center gap-2.5">
                   <h2 className="text-sm font-extrabold uppercase tracking-wider text-base-content">Queue</h2>
                   <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-bold bg-[#316be8]/10 text-[#316be8] border border-[#316be8]/20">
-                    Plan v{saved.plan.version}
+                    {planLabel}
                   </span>
                   {hasSavedCurrentOrder && currentOrder && !isCurrentScopeReset && (
                     <span
@@ -115,9 +119,8 @@ const Planning_In_Gate = () => {
                   )}
                   <span className="inline-flex items-center gap-1.5 text-xs text-base-content/60 font-medium">
                     <Clock size={12} className="opacity-60" />
-                    <span>{saved.plan.savedAt}</span>
-                    <span className="opacity-40">·</span>
-                    <span>{saved.plan.savedBy}</span>
+                    <span>{gateRevision?.savedAt ?? "Follows Summary Gate live"}</span>
+                    {gateRevision && <><span className="opacity-40">·</span><span>{gateRevision.savedByName}</span></>}
                   </span>
                   <span className="text-[11px] font-medium text-base-content/50 bg-base-200/80 px-2 py-0.5 rounded">
                     Status at save
@@ -157,10 +160,10 @@ const Planning_In_Gate = () => {
                         onClick={() => void requirePlanner(() => setResetModalOpen(true))}
                         title={
                           canResetOrder
-                            ? `Reset ${gate} (${date}) queue order back to Plan v${saved.plan.version}`
+                            ? `Reset ${gate} (${date}) queue order back to ${planLabel}`
                             : isCurrentScopeReset
                               ? "Reset draft pending — click Save order to apply"
-                              : `Queue order already matches Plan v${saved.plan.version}`
+                              : `Queue order already matches ${planLabel}`
                         }
                         className="btn btn-xs h-8 rounded-lg border border-rose-200 bg-base-100 px-3 text-xs font-bold text-rose-600 flex items-center gap-1.5 hover:bg-rose-50 hover:border-rose-300 transition-colors disabled:border-base-300 disabled:text-base-content/40 disabled:opacity-35 cursor-pointer"
                       >
@@ -192,12 +195,12 @@ const Planning_In_Gate = () => {
               </div>
               {isCurrentScopeReset && workMode === "edit" && (
                 <div role="status" className="rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs font-medium text-amber-950">
-                  Reset to Plan v{saved.plan.version} · Draft not saved. Queue order for <strong>{gate}</strong> ({date}) was restored to Capacity Leveling order. Click <strong>Save order</strong> to apply or <strong>Undo</strong> to cancel.
+                  Reset to {planLabel} · Draft not saved. Queue order for <strong>{gate}</strong> ({date}) was restored to Capacity Leveling order. Click <strong>Save order</strong> to apply or <strong>Undo</strong> to cancel.
                 </div>
               )}
               {(saved.snapshot.undatedArrivalCount > 0 || saved.snapshot.orphanMoves.length > 0) && <p className="text-xs text-warning">Some arrivals have missing dates or unmatched overrides. Review this plan in Capacity Leveling.</p>}
               <ApiWorkListTable
-                key={JSON.stringify([saved.plan.planId, category, gate, date])}
+                key={JSON.stringify([gateRevision?.revision ?? 0, category, gate, date])}
                 planOrder={dayPlanLots}
                 savedPlanLots={savedPlanLots}
                 search={tableSearch}
@@ -230,20 +233,20 @@ const Planning_In_Gate = () => {
             loading={orderHistory.loading}
             error={orderHistory.error}
             snapshotLots={dayPlanLots}
-            plan={{
-              version: saved.plan.version,
-              savedAt: saved.plan.savedAt,
-              savedBy: saved.plan.savedBy,
-              reason: saved.plan.note ?? undefined,
+            plan={gateRevision ? {
+              label: planLabel,
+              savedAt: gateRevision.savedAt,
+              savedBy: gateRevision.savedByName,
+              reason: gateRevision.note ?? undefined,
               sourceCategory: category,
-            }}
+            } : undefined}
           />
         )}
         {resetModalOpen && saved && (
           <ResetInGateOrderModal
             gate={gate}
             date={date}
-            planVersion={saved.plan.version}
+            planLabel={planLabel}
             hasSavedOrder={hasSavedCurrentOrder}
             busy={saving}
             onCancel={() => setResetModalOpen(false)}

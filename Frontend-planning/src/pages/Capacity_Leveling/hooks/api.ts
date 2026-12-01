@@ -1,6 +1,9 @@
 import axios from "axios";
 import { getApiBaseUrl } from "@/utils/apiConfig";
-import type { BoardCardOrderGroup, CapacityResourceGroup, GateShiftConfig, LevelingData, LotNoteEntry, PlanInfo, PlanHistoryPage, PlanHistoryDetail } from "../types";
+import type {
+  BoardCardOrderGroup, CapacityResourceGroup, CurrentPlanDetail, GateHistoryPage, GateRevisionDetail, GateShiftConfig,
+  LevelingData, LotNoteEntry,
+} from "../types";
 
 const BASE = `${getApiBaseUrl()}/capacity_leveling`;
 
@@ -49,8 +52,6 @@ export interface SourceCheckData {
   lotKeys: string[];
   lots?: SourceCheckLot[];
   totalLots: number;
-  latestPlanVersion: number;
-  latestPlanSavedAt: string | null;
 }
 
 export const fetchSourceCheck = async (signal?: AbortSignal) => {
@@ -58,27 +59,32 @@ export const fetchSourceCheck = async (signal?: AbortSignal) => {
   return data.data;
 };
 
-export type LoadSourceMode = "locked" | "sync" | "reset";
+/** Gates loaded on live Summary Gate rows instead of their saved revision: after Update Lots or Reset to Required. */
+export interface LiveGates {
+  sync?: readonly string[];
+  reset?: readonly string[];
+}
 
 export const fetchLevelingData = async (
   startdate: string,
   stopdate: string,
   signal?: AbortSignal,
   refresh = false,
-  sourceMode: LoadSourceMode = "locked"
+  live: LiveGates = {}
 ) => {
   const { data } = await axios.get<{ data: LevelingData }>(`${BASE}/load`, {
     params: {
       startdate,
       stopdate,
       refresh,
-      ...(sourceMode === "reset" ? { reset: true } : sourceMode === "sync" ? { sync: true } : {}),
+      ...(live.sync?.length ? { sync: [...live.sync].sort().join(",") } : {}),
+      ...(live.reset?.length ? { reset: [...live.reset].sort().join(",") } : {}),
     },
     signal,
   });
   const next = data?.data;
   if (!next || next.calculationMethod !== "gate_arrival_max_target_v1" ||
-    next.loadBasis !== "summary_gate_arrivals_v1" || !Array.isArray(next.arrivalRows) ||
+    next.loadBasis !== "summary_gate_arrivals_v1" || !Array.isArray(next.arrivalRows) || !Array.isArray(next.revisions) ||
     !Array.isArray(next.gates) || next.gates.some((gate) => !gate.standardShiftMin) ||
     !Array.isArray(next.calendarDays) || !Array.isArray(next.cards) || !Array.isArray(next.boardCardOrder)) {
     const error = new Error("Arrival planning data is unavailable. Reload after the planning server is updated.");
@@ -115,45 +121,58 @@ export interface PlanMove {
   plannedDate: string;
 }
 
-export const savePlan = async (
-  baseVersion: number,
-  moves: PlanMove[],
-  note: string,
-  boardCardOrder: BoardCardOrderGroup[],
-  resetToRequired = false,
-  syncFromSource = false
-) => {
-  const { data } = await axios.post<{ data: { plan: PlanInfo; movedCount: number; orderedGroupCount: number } }>(`${BASE}/plan`, {
+/** How a gate is saved: on its saved baseline, after Update Lots, or after Reset to Required. */
+export type GateSaveModeInput = "normal" | "sync" | "reset";
+
+export interface GateSaveEntry {
+  gate: string;
+  /** The gate revision this board was edited from (0 = never saved). */
+  baseRevision: number;
+  mode: GateSaveModeInput;
+  moves: PlanMove[];
+  boardCardOrder: BoardCardOrderGroup[];
+}
+
+export interface GateSaveResult {
+  saved: { gate: string; revision: number }[];
+  /** Gates sent without any change: they stay on their revision. */
+  unchanged: string[];
+}
+
+/** Save the chosen gates. Each gate is checked on its own; a stale gate rejects the whole request. */
+export const saveGates = async (gates: GateSaveEntry[], note: string) => {
+  const { data } = await axios.post<{ data: GateSaveResult }>(`${BASE}/save`, {
     calculationMethod: "gate_arrival_max_target_v1",
-    baseVersion,
-    moves,
     note,
-    boardCardOrder,
-    ...(resetToRequired ? { resetToRequired: true } : {}),
-    ...(syncFromSource ? { syncFromSource: true } : {}),
+    gates,
   });
   return data.data;
 };
 
-export const fetchPlanHistory = async (before?: number, signal?: AbortSignal) => {
-  const { data } = await axios.get<{ data: PlanHistoryPage }>(`${BASE}/plans`, {
+export const fetchGateHistory = async (gate: string, before?: number, signal?: AbortSignal) => {
+  const { data } = await axios.get<{ data: GateHistoryPage }>(`${BASE}/gates/${encodeURIComponent(gate)}/revisions`, {
     params: { before }, signal,
   });
   return data.data;
 };
 
-export const fetchPlanHistoryDetail = async (planId: string, signal?: AbortSignal, live = false, refresh = false) => {
-  const { data } = await axios.get<{ data: PlanHistoryDetail }>(`${BASE}/plans/${encodeURIComponent(planId)}`, {
-    ...(live ? { params: { live: true, ...(refresh ? { refresh: true } : {}) } } : {}),
-    signal,
-  });
+export const fetchGateRevision = async (gate: string, revision: number, signal?: AbortSignal) => {
+  const { data } = await axios.get<{ data: GateRevisionDetail }>(
+    `${BASE}/gates/${encodeURIComponent(gate)}/revisions/${revision}`, { signal });
   return data.data;
 };
 
-export const fetchActivePlanDetail = async (signal?: AbortSignal, live = true, refresh = false, compact = true) => {
-  const { data } = await axios.get<{ data: PlanHistoryDetail | null }>(`${BASE}/plans/active`, {
+/** Save a new revision of the gate that copies an older one. */
+export const restoreGateRevision = async (gate: string, revision: number, baseRevision: number, note = "") => {
+  const { data } = await axios.post<{ data: { gate: string; revision: number; restoredFrom: number } }>(
+    `${BASE}/gates/${encodeURIComponent(gate)}/revisions/${revision}/restore`, { baseRevision, note });
+  return data.data;
+};
+
+/** Every gate's current plan on one live board, for Planning In Gate (null before any gate is saved). */
+export const fetchCurrentPlan = async (signal?: AbortSignal, refresh = false, compact = true) => {
+  const { data } = await axios.get<{ data: CurrentPlanDetail | null }>(`${BASE}/current`, {
     params: {
-      ...(live ? { live: true } : {}),
       ...(refresh ? { refresh: true } : {}),
       ...(compact ? { compact: true } : {}),
     },
@@ -185,8 +204,4 @@ export const saveLotNote = async (lotNo: string, note: string, baseRevision: num
     }
     throw error;
   }
-};
-
-export const deletePlanVersion = async (planId: string) => {
-  await axios.delete(`${BASE}/plans/${encodeURIComponent(planId)}`);
 };
