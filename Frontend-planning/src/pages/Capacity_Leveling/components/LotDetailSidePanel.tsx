@@ -60,27 +60,35 @@ const LotDetailSidePanelView: React.FC<LotDetailSidePanelProps> = ({
   readOnly = false,
   onLotNoteChange,
 }) => {
+  const panelRef = useRef<HTMLElement>(null);
   const releaseBoxRef = useRef<HTMLDivElement>(null);
   const [popoverOpen, setPopoverOpen] = useState(false);
-  const [posInput, setPosInput] = useState("");
-  const [expandedDue, setExpandedDue] = useState<string | null>(null);
-
-  useEffect(() => {
-    setPosInput(queuePosition ? String(queuePosition.position) : "");
-  }, [lot?.id, queuePosition?.position]);
+  const [posDraft, setPosDraft] = useState<{ key: string; value: string } | null>(null);
+  const [expandedDueState, setExpandedDueState] = useState<{ lotId: string; dueDate: string } | null>(null);
 
   // Keep last non-null lot so the drawer can animate sliding out smoothly
   const [renderedLot, setRenderedLot] = useState<LotItem | null>(lot);
   useEffect(() => {
     if (lot) {
       setRenderedLot(lot);
-      setExpandedDue(null);
     }
   }, [lot]);
 
+  const activeLot = lot || renderedLot;
+  const posKey = `${activeLot?.id ?? ""}|${queuePosition?.position ?? ""}`;
+  const posInput = posDraft && posDraft.key === posKey ? posDraft.value : (queuePosition ? String(queuePosition.position) : "");
+  const expandedDue = expandedDueState && activeLot && expandedDueState.lotId === activeLot.id ? expandedDueState.dueDate : null;
+  const setExpandedDue = (dueDate: string | null) => {
+    if (!activeLot || !dueDate) {
+      setExpandedDueState(null);
+    } else {
+      setExpandedDueState({ lotId: activeLot.id, dueDate });
+    }
+  };
+
   const isOpen = Boolean(lot) && !isDraggingCard;
 
-  // Allow closing with Escape key when popover is not open
+  // Close drawer on Escape or clicking blank space outside (leaving product highlight intact on the board)
   useEffect(() => {
     if (!isOpen) return;
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -88,11 +96,35 @@ const LotDetailSidePanelView: React.FC<LotDetailSidePanelProps> = ({
         onCancel();
       }
     };
+    const handleMouseDown = (e: MouseEvent) => {
+      if (popoverOpen) return;
+      if (document.querySelector('[aria-modal="true"]')) return;
+      const target = e.target as HTMLElement | null;
+      if (!target) return;
+      if (panelRef.current?.contains(target)) return;
+      if (target.closest("[data-lot-id], button, a, input, select, textarea, [role='dialog'], [role='alertdialog']")) {
+        return;
+      }
+      // Do not close when grabbing a horizontal or vertical scrollbar.
+      const rect = target.getBoundingClientRect();
+      const onHorizontalScrollbar =
+        target.scrollWidth > target.clientWidth &&
+        e.clientY >= rect.top + target.clientTop + target.clientHeight;
+      const onVerticalScrollbar =
+        target.scrollHeight > target.clientHeight &&
+        e.clientX >= rect.left + target.clientLeft + target.clientWidth;
+      if (onHorizontalScrollbar || onVerticalScrollbar) {
+        return;
+      }
+      onCancel();
+    };
+    document.addEventListener("mousedown", handleMouseDown);
     window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", handleMouseDown);
+      window.removeEventListener("keydown", handleKeyDown);
+    };
   }, [isOpen, popoverOpen, onCancel]);
-
-  const activeLot = lot || renderedLot;
 
   // Group all active SO Due Dates for the same product at the same gate so the planner can see every due date at a glance.
   const sameProductDues = useMemo(() => {
@@ -233,6 +265,7 @@ const LotDetailSidePanelView: React.FC<LotDetailSidePanelProps> = ({
     <>
       {/* Non-blocking right drawer with the details of one card */}
       <aside
+        ref={panelRef}
         role="dialog"
         aria-label="Card detail drawer"
         className={`planning-summary-gate fixed inset-y-0 right-0 z-[115] w-[440px] max-w-[94vw] h-dvh bg-base-100 border-l border-base-300 shadow-2xl flex flex-col text-base-content transition-transform duration-300 ease-out ${
@@ -347,7 +380,7 @@ const LotDetailSidePanelView: React.FC<LotDetailSidePanelProps> = ({
                     min={1}
                     max={queuePosition.total}
                     value={posInput}
-                    onChange={(e) => setPosInput(e.target.value)}
+                    onChange={(e) => setPosDraft({ key: posKey, value: e.target.value })}
                     aria-label="Queue position"
                     className="w-12 h-7.5 px-1.5 rounded-lg border border-slate-300 bg-base-100 text-center text-[13px] font-bold text-slate-900 focus:outline-none focus:border-primary"
                   />
@@ -449,7 +482,7 @@ const LotDetailSidePanelView: React.FC<LotDetailSidePanelProps> = ({
                       <button
                         key={group.dueDate}
                         type="button"
-                        onClick={() => setExpandedDue((prev) => (prev === group.dueDate ? null : group.dueDate))}
+                        onClick={() => setExpandedDue(expandedDue === group.dueDate ? null : group.dueDate)}
                         title={`${formatDate(group.dueDate)} · ${group.lotCount} lot(s)${group.isCurrentLotDue ? " (This lot)" : ""} — click to view lots`}
                         className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-[12px] font-semibold transition-colors cursor-pointer ${
                           isSelectedDue

@@ -127,6 +127,13 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
 }) => {
   const [focusedLot, setFocusedLot] = useState<{ id: string; product: string } | null>(null);
 
+  // Keep product highlight synced whenever a lot is opened in the detail drawer so closing the drawer keeps it highlighted.
+  useEffect(() => {
+    if (selectedLot) {
+      setFocusedLot({ id: selectedLot.id, product: selectedLot.product });
+    }
+  }, [selectedLot]);
+
   // Clear highlight when switching gates or entering Edit mode.
   useEffect(() => {
     setFocusedLot(null);
