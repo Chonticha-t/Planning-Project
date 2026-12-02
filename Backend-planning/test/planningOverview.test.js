@@ -32,7 +32,7 @@ test("item prefix 94 is FPC and 95 is SMT", () => {
   assert.equal(productType(null), "");
 });
 
-test("B/L FG is FG stock plus WIP minus the cumulative PO balance", () => {
+test("B/L FG is FG stock minus the cumulative PO balance; WIP is reported but not counted", () => {
   const days = [day("2026-11-23"), day("2026-11-24"), day("2026-11-25"), day("2026-11-26")];
   const [row] = buildOverviewRows({
     days,
@@ -48,9 +48,10 @@ test("B/L FG is FG stock plus WIP minus the cumulative PO balance", () => {
   assert.equal(row.fg_stock, 17594);
   assert.deepEqual(row.po_new, [0, 40500, 0, 15200]);
   assert.deepEqual(row.po_cum, [0, 40500, 40500, 55700]);
-  assert.deepEqual(row.bl, [25791, -14709, -14709, -29909]);
+  assert.deepEqual(row.bl, [17594, -22906, -22906, -38106]);
   assert.equal(row.first_short, 1);
-  assert.equal(row.end_bl, -29909);
+  assert.equal(row.end_bl, -38106);
+  assert.equal(row.wip_qty, 8197);
   assert.equal(row.wip_lots, 3);
 });
 
@@ -141,8 +142,8 @@ test("GET /table defaults to 14 days from today and returns B/L per shown day", 
     const [row] = body.data.products;
     assert.equal(row.prd_name, "Model H");
     assert.equal(row.type, "SMT");
-    assert.deepEqual(row.bl.slice(0, 3), [9503, -2897, -2897]);
-    assert.equal(body.data.updated_at, "2026-11-23 08:05:00");
+    assert.deepEqual(row.bl.slice(0, 3), [4300, -8100, -8100]);
+    assert.equal(body.data.updated_at, "2026-11-23 08:00:00");
     const poQuery = queries.find((q) => q.sql.includes("SUM(b.so_bal)"));
     assert.deepEqual(poQuery.params, ["2026-12-06"]);
   });

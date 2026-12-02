@@ -909,9 +909,11 @@ test("overview and schedule share the same established gate list in every group"
       { gate_name: "FVAC", gate_order: 2, process_group: "EFPC_AUTO" },
       { gate_name: "SMT", gate_order: 3, process_group: "SMT" },
     ]);
-    const fpc = ["FFPC", "FVAC", "FADL", "FIN", "W/H"];
+    const fpcGen = ["FFPC", "FVAC", "FADL", "FIN", "W/H"];
+    const fpcAuto = ["FFPC", "AT-FVAC", "AT-FADL", "AT-FIN", "W/H"];
+    const fpcAll = ["FFPC", "FVAC", "AT-FVAC", "FADL", "AT-FADL", "FIN", "AT-FIN", "W/H"];
     const smt = ["MFPC", "MMOT", "MBLK", "MFIN", "MW/H"];
-    for (const [group, gates] of [["EFPC_GEN", fpc], ["EFPC_AUTO", fpc], ["SMT", smt], ["ALL", [...fpc, ...smt]]]) {
+    for (const [group, gates] of [["EFPC_GEN", fpcGen], ["EFPC_AUTO", fpcAuto], ["SMT", smt], ["ALL", [...fpcAll, ...smt]]]) {
       h.render().setCategory(group);
       h.render();
       const value = h.render();
@@ -933,9 +935,11 @@ test("arrival schedule keeps the established FPC and SMT rows in every group", a
       { ...base, gate_name: "FFPC", process_group: "EFPC_AUTO", lot_no: "AUTO" },
       { ...base, prd_category: "SMT", gate_name: "MMOT", process_group: "SMT", lot_no: "SMT" },
     ]);
-    const fpc = ["FFPC", "FVAC", "FADL", "FIN", "W/H"];
+    const fpcGen = ["FFPC", "FVAC", "FADL", "FIN", "W/H"];
+    const fpcAuto = ["FFPC", "AT-FVAC", "AT-FADL", "AT-FIN", "W/H"];
+    const fpcAll = ["FFPC", "FVAC", "AT-FVAC", "FADL", "AT-FADL", "FIN", "AT-FIN", "W/H"];
     const smt = ["MFPC", "MMOT", "MBLK", "MFIN", "MW/H"];
-    for (const [group, expected] of [["EFPC_GEN", fpc], ["EFPC_AUTO", fpc], ["SMT", smt], ["ALL", [...fpc, ...smt]]]) {
+    for (const [group, expected] of [["EFPC_GEN", fpcGen], ["EFPC_AUTO", fpcAuto], ["SMT", smt], ["ALL", [...fpcAll, ...smt]]]) {
       h.render().setCategory(group);
       h.render();
       let value = h.render();
@@ -957,7 +961,7 @@ test("arrival schedule keeps the established FPC and SMT rows in every group", a
     assert.equal(h.render().filters.selectedGate, "FFPC");
     assert.equal(h.render().chartDataByUnit.piece[0].total, 0);
     h.render().setSearch("NO-MATCH");
-    assert.deepEqual(Array.from(h.render().matrixRows, row => row.gate_name), fpc);
+    assert.deepEqual(Array.from(h.render().matrixRows, row => row.gate_name), fpcGen);
     assert.ok(h.render().matrixRows.every(row => row.todayCell.quantities.total.piece === 0));
     assert.equal(h.requests.length, 2);
   } finally { h.unmount(); }

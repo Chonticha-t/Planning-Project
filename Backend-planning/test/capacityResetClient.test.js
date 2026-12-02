@@ -133,7 +133,7 @@ test("reset requires confirmation, loads the chosen gates fresh, survives reload
     h.props("LevelingHeader").onResetRequired();
     h.props("ResetRequiredModal").onConfirm(["FADL", "MMOT"]);
     assert.equal(h.requests.at(-1).args[3], true, "reset must bypass backend cache");
-    assert.deepEqual(plain(h.requests.at(-1).args[4]), { reset: ["FADL", "MMOT"], sync: [] }, "only the chosen gates load live");
+    assert.deepEqual(plain(h.requests.at(-1).args[4]), { reset: ["FADL", "MMOT"], sync: [], syncLots: {} }, "only the chosen gates load live");
     await h.resolve(data("2026-11-13"));
     assert.equal(h.saves.length, 0, "reset must never auto-save");
     const lots = h.props("LotDetailSidePanel").allLots;
@@ -154,7 +154,7 @@ test("reset requires confirmation, loads the chosen gates fresh, survives reload
     assert.deepEqual(plain(entries.map(entry => [entry.gate, entry.baseRevision, entry.mode, entry.moves.length])),
       [["FADL", 5, "reset", 0], ["MMOT", 2, "reset", 0]]);
     assert.ok(entries.every(entry => entry.boardCardOrder.length === 0), "saved ordering must be explicitly cleared");
-    assert.deepEqual(plain(h.requests.at(-1).args[4]), { reset: [], sync: [] }, "saved gates go back to their revision");
+    assert.deepEqual(plain(h.requests.at(-1).args[4]), { reset: [], sync: [], syncLots: {} }, "saved gates go back to their revision");
     const saved = data("2026-11-14", [revision("FADL", 6), revision("MMOT", 3)]);
     saved.cards.forEach(card => { card.plannedDate = card.baseDate; });
     saved.boardCardOrder = [];

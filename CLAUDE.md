@@ -84,7 +84,7 @@ Run the commands from the smartfactory root with `python manage.py <command>`. T
 | `wip_in_process` | every 5 min | `wip_in_process` | Planning Summary, Planning In Gate |
 | `so_balance` | every 30 min | `so_balance`; also upserts `so_balance_history_so_no` | SO Balance, Planning Overview |
 | `prd_routing_master` | hourly | `prd_routing_master`; seeds `gate_lead_time_master` | `routedGates.js` (Summary Gate, Capacity Leveling), Planning In Gate |
-| `planning_summary` | every 5 min | `planning_summary` (lots allocated FIFO to SO due dates, honouring `planning_lot_skip`) | Planning Summary |
+| `planning_summary` | every 5 min | `planning_summary` (lots allocated FIFO to SO due dates, honouring `planning_lot_skip` and `planning_lot_assign`) | Planning Summary |
 | `planning_summary_gate` | every 5 min | `planning_summary_gate` (`arrive_by`/`must_out` counted backward from the SO due date in working days) | Summary Gate, Capacity Leveling |
 | `gate_output_log` | every 60 s (`--interval`) | `gate_output_log` (upsert), for lots of the 20 newest revisions of each gate | Planning In Gate (`inGateFinished.js`, `inGateMonthly.js`) |
 | `forecast` | hourly | `forecast` | Forecast |
@@ -103,7 +103,7 @@ Every job above except `planning_db_sync` rebuilds its tables on **both** 10.17.
 **Logic that lives in both repos. Change both sides together:**
 - **Leveled gates:** `LEVELING_GATES` is hard-coded in Node `capacityLeveling.js` and again in Django `capacity_leveling_v2.py` and `gate_output_log.py`. The AT- gate naming lives in Django `planning_summary_gate.py` (the `line` lateral in `scored`), and the routing aliases in Node `routedGates.js` / `inGateRouting.js` and Django `gate_output_log.py` must keep the AT- names.
 - **Saved revisions:** Django `gate_output_log.py` reads the revision cards Node writes (`capacity_leveling_revision_card`: `card_kind = 'lot'`, `lot_no`, `gate_name`, `next_gate`, `process_group`, `qty_pcs`, `qty_sheets`, `pcs_per_sheet`). Renaming those columns or the revision keys silently stops Planning In Gate's actual-output evidence.
-- **WIP-to-due-date allocation:** `reallocateProductWithSkips` in `Planning Summary.js` recomputes one product straight away after Skip/Unskip/Assign. It copies the FIFO rules in `planning_summary.py`, and the next 5-minute Django run overwrites its result. `planning_lot_assign` is applied only by Node, as an overlay when the table is read; Django does not read it.
+- **WIP-to-due-date allocation:** `reallocateProductWithSkips` in `Planning Summary.js` recomputes one product straight away after Skip/Unskip/Assign. It copies the FIFO rules in `planning_summary.py`, and the next 5-minute Django run overwrites its result. Both sides apply Skip Due (`planning_lot_skip`) and Assign Due (`planning_lot_assign`) the same way: an assigned lot counts only at its target due date, where it is cut before the FIFO lots and its skip does not apply. Change the rules on both sides together; Django's `planning_summary.sql` is a companion copy of the command's SQL.
 - **Working-day calendar:** Django `working_calendar.py` (a helper module, not a command) and Node `WorkingDayCalendar/workingCalendar.js` both read MariaDB `tbl_date`, where `w_date` is `dd/mm/yyyy`. Both need to agree on what counts as a working day.
 
 ## Frontend architecture
