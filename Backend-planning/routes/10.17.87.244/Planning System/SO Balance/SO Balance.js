@@ -367,7 +367,7 @@ router.get("/last_updated", async (req, res) => {
       SELECT
         to_char(MAX(updated_at), 'YYYY-MM-DD HH24:MI:SS.US') AS updated_at,
         COUNT(*)::int                                        AS total_rows,
-        COALESCE(SUM(po_bal), 0)::float8                     AS total_po_bal,
+        COALESCE(SUM(so_bal), 0)::float8                     AS total_po_bal,
         COALESCE(SUM(unmovement), 0)::float8                 AS total_unmovement,
         COALESCE(SUM(f_g), 0)::float8                        AS total_fg,
         COALESCE(SUM(net_required_pcs), 0)::float8           AS total_net_required
@@ -650,8 +650,9 @@ router.post("/exchange_rate", verifyPlanner, async (req, res) => {
     }
   }
 
-  const client = await pool_smart.connect();
+  let client;
   try {
+    client = await pool_smart.connect();
     await client.query("BEGIN");
 
     const updatedBy = req.user?.username || "admin";
@@ -680,14 +681,14 @@ router.post("/exchange_rate", verifyPlanner, async (req, res) => {
       message: "Exchange rates saved successfully.",
     });
   } catch (err) {
-    await client.query("ROLLBACK");
+    if (client) await client.query("ROLLBACK").catch(() => {});
     console.error("Error saving exchange rates:", err);
     return res.status(500).json({
       status: "ERROR",
       message: "Internal Server Error",
     });
   } finally {
-    client.release();
+    client?.release();
   }
 });
 

@@ -1354,8 +1354,9 @@ router.post("/skip_due", verifyPlanner, async (req, res) => {
     });
   }
 
-  const client = await pool_smart.connect();
+  let client;
   try {
+    client = await pool_smart.connect();
     await client.query("BEGIN");
 
     // 1. ค้นหา Due Date ถัดไปที่ใกล้ที่สุดของสินค้านี้ (> due_date ที่กด Skip)
@@ -1433,7 +1434,7 @@ router.post("/skip_due", verifyPlanner, async (req, res) => {
         : `Skipped Lot ${lot_no} from ${due_date} (waiting for next Due Date)`,
     });
   } catch (err) {
-    await client.query("ROLLBACK");
+    if (client) await client.query("ROLLBACK").catch(() => {});
     console.error("Error in POST /planning_summary/skip_due:", err);
     return res.status(500).json({
       status: "ERROR",
@@ -1441,7 +1442,7 @@ router.post("/skip_due", verifyPlanner, async (req, res) => {
       message: err.message || "Internal server error",
     });
   } finally {
-    client.release();
+    client?.release();
   }
 });
 
@@ -1461,8 +1462,9 @@ router.post("/unskip_due", verifyPlanner, async (req, res) => {
     });
   }
 
-  const client = await pool_smart.connect();
+  let client;
   try {
+    client = await pool_smart.connect();
     await client.query("BEGIN");
 
     const restoredSnapshot = await findCachedLotSnapshot(prd_name, lot_no, client);
@@ -1495,7 +1497,7 @@ router.post("/unskip_due", verifyPlanner, async (req, res) => {
         : `Restored Lot ${lot_no}`,
     });
   } catch (err) {
-    await client.query("ROLLBACK");
+    if (client) await client.query("ROLLBACK").catch(() => {});
     console.error("Error in POST /planning_summary/unskip_due:", err);
     return res.status(500).json({
       status: "ERROR",
@@ -1503,7 +1505,7 @@ router.post("/unskip_due", verifyPlanner, async (req, res) => {
       message: err.message || "Internal server error",
     });
   } finally {
-    client.release();
+    client?.release();
   }
 });
 
@@ -1529,8 +1531,9 @@ router.post("/assign_wip_due", verifyPlanner, async (req, res) => {
     });
   }
 
-  const client = await pool_smart.connect();
+  let client;
   try {
+    client = await pool_smart.connect();
     await client.query("BEGIN");
     await ensureAssignTable(client);
 
@@ -1588,7 +1591,7 @@ router.post("/assign_wip_due", verifyPlanner, async (req, res) => {
       message: `Successfully inserted Lot ${lot_no} to Due Date ${assignedDue}`,
     });
   } catch (err) {
-    await client.query("ROLLBACK");
+    if (client) await client.query("ROLLBACK").catch(() => {});
     console.error("Error in POST /planning_summary/assign_wip_due:", err);
     return res.status(500).json({
       status: "ERROR",
@@ -1596,7 +1599,7 @@ router.post("/assign_wip_due", verifyPlanner, async (req, res) => {
       message: err.message || "Internal server error",
     });
   } finally {
-    client.release();
+    client?.release();
   }
 });
 
@@ -1616,12 +1619,13 @@ router.post("/unassign_wip_due", verifyPlanner, async (req, res) => {
     });
   }
 
-  const client = await pool_smart.connect();
+  let client;
   try {
+    client = await pool_smart.connect();
     await client.query("BEGIN");
     await ensureAssignTable(client);
 
-    const restoredSnapshot = await findCachedLotSnapshot(prd_name, lot_no);
+    const restoredSnapshot = await findCachedLotSnapshot(prd_name, lot_no, client);
 
     await client.query(
       `DELETE FROM planning.planning_lot_assign WHERE lot_no = $1`,
@@ -1651,7 +1655,7 @@ router.post("/unassign_wip_due", verifyPlanner, async (req, res) => {
         : `Restored Lot ${lot_no} to normal FIFO`,
     });
   } catch (err) {
-    await client.query("ROLLBACK");
+    if (client) await client.query("ROLLBACK").catch(() => {});
     console.error("Error in POST /planning_summary/unassign_wip_due:", err);
     return res.status(500).json({
       status: "ERROR",
@@ -1659,7 +1663,7 @@ router.post("/unassign_wip_due", verifyPlanner, async (req, res) => {
       message: err.message || "Internal server error",
     });
   } finally {
-    client.release();
+    client?.release();
   }
 });
 
