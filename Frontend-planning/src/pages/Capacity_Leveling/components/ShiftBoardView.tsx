@@ -221,6 +221,7 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
     const moved = isMoved(lot);
     const warning = warnings.get(lot.id) ?? "none";
     const isLate = warning === "late" || warning === "order";
+    const isEarly = warning === "early";
     const isDragging = Boolean(draggedLot) && movingIds.has(lot.id);
     const alloc = shiftAllocations.get(lot.sourceIds?.[0] ?? lot.id);
     const queuePos = dayPositions?.get(lot.id)?.position;
@@ -378,12 +379,12 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
             )}
             {moved && (
               <span
-                aria-label={isLate ? "Moved (Late)" : "Moved (On time)"}
+                aria-label={isLate ? "Moved (Late)" : isEarly ? "Moved (Early · Coming)" : "Moved (On time)"}
                 title={`Moved from ${dayjs(lot.baseDate).format("DD/MM/YYYY")}${
-                  isLate ? " · Late" : " · On time"
+                  isLate ? " · Late" : isEarly ? " · Early (Coming)" : " · On time"
                 }`}
                 className={`h-2 w-2 rounded-full shrink-0 ${
-                  isLate ? "bg-rose-500" : "bg-emerald-500"
+                  isLate ? "bg-rose-500" : isEarly ? "bg-amber-400" : "bg-emerald-500"
                 } ${isExactSelected || isSameProduct ? "ring-1 ring-white/85" : ""}`}
               />
             )}

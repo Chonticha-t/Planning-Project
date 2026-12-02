@@ -863,7 +863,9 @@ test("arrival warnings compare projected completion and every allocation with ne
   assert.equal(moveWarning(lots[0], "2026-11-16", plannedDateIndex(lots, source), source), "none");
   assert.equal(moveWarning(lots[0], "2026-11-17", plannedDateIndex(lots, source), source), "late");
   assert.equal(moveWarning(lots[0], "2026-11-18", plannedDateIndex(lots, source), source), "order");
-  assert.equal(moveWarning(lots[0], "2026-11-13", plannedDateIndex(lots, source), source), "order");
+  // Coming lot pulled earlier than previous gate -> "early" (yellow); once In gate -> "none" (green).
+  assert.equal(moveWarning({ ...lots[0], gateState: "coming" }, "2026-11-13", plannedDateIndex(lots, source), source), "early");
+  assert.equal(moveWarning({ ...lots[0], gateState: "in_gate" }, "2026-11-13", plannedDateIndex(lots, source), source), "none");
   const movedNext = [lots[0], { ...lots[1], plannedDate: "2026-11-20" }];
   assert.equal(moveWarning(lots[0], "2026-11-18", plannedDateIndex(movedNext, source), source), "late");
   const other = { ...rows[0], pri: 99, next_arrive_by: "2026-11-17" };

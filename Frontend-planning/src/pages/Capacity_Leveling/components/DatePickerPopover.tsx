@@ -105,11 +105,13 @@ export const DatePickerPopover: React.FC<DatePickerPopoverProps> = ({
       monthLabel: d.format("MMM"),
       dateStr,
       isDisabled,
+      isEarly: dayWarning === "early",
       isAfterMustOut: dayWarning ? dayWarning === "late" || dayWarning === "order" : dateStr > lot.mustOut,
       isCurrent: dateStr === lot.plannedDate,
       isSelected: dateStr === selectedDate,
     };
   });
+  const hasEarlyDays = calendarDays.some((day) => !day.isDisabled && day.isEarly);
   const canMove = openDates.has(selectedDate) && selectedDate !== lot.plannedDate;
 
   return createPortal(
@@ -152,6 +154,9 @@ export const DatePickerPopover: React.FC<DatePickerPopoverProps> = ({
             } else if (day.isAfterMustOut) {
               cellStyle =
                 "bg-[#fee2e2] text-[#991b1b] font-semibold hover:brightness-95 cursor-pointer";
+            } else if (day.isEarly) {
+              cellStyle =
+                "bg-[#fef3c7] text-[#92400e] font-semibold hover:brightness-95 cursor-pointer";
             } else {
               cellStyle =
                 "bg-[#d1fae5] text-[#065f46] font-semibold hover:brightness-95 cursor-pointer";
@@ -185,9 +190,15 @@ export const DatePickerPopover: React.FC<DatePickerPopoverProps> = ({
           <span className="w-2.5 h-2.5 rounded-[3px] bg-emerald-500 inline-block" />
           on time
         </span>
+        {hasEarlyDays && (
+          <span className="inline-flex items-center gap-1" title="Coming: earlier than previous gate (turns green once In gate)">
+            <span className="w-2.5 h-2.5 rounded-[3px] bg-amber-400 inline-block" />
+            early
+          </span>
+        )}
         <span className="inline-flex items-center gap-1">
           <span className="w-2.5 h-2.5 rounded-[3px] bg-rose-500 inline-block" />
-          after must-out
+          {hasEarlyDays ? "late" : "after must-out"}
         </span>
         <span className="inline-flex items-center gap-1">
           <span className="w-2.5 h-2.5 rounded-[3px] border border-slate-300 bg-slate-100 inline-block" />
