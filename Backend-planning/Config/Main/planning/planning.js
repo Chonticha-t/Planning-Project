@@ -12,6 +12,17 @@ const planning_in_gate = require("../../../routes/10.17.87.244/Planning System/P
 const forecast = require("../../../routes/10.17.87.244/Planning System/Forecast/Forecast");
 const planning_overview = require("../../../routes/10.17.87.244/Planning System/Planning Overview/Planning Overview");
 
+// Database failover (10.17.87.244 / 10.17.88.61): health endpoint, and clear process caches on a switch.
+const { failover, pools } = require("../../../routes/10.17.87.244/config");
+const { createDatabaseHealthRouter } = require("../../../routes/10.17.87.244/databaseHealth");
+const { invalidateAllGateTableCaches } = require("../../../routes/10.17.87.244/Planning System/Planning Summary Gate/gateTableCache");
+
+failover.onSwitch(({ from, to }) => {
+  const cleared = invalidateAllGateTableCaches();
+  console.warn(`[db-failover] ${from} -> ${to}: cleared ${cleared} gate table caches`);
+});
+
+app.use("/health", createDatabaseHealthRouter({ failover, pools }));
 app.use("/auth", auth_router);
 app.use("/planning_summary", planning_summary);
 app.use("/planning_summary_gate", planning_summary_gate);

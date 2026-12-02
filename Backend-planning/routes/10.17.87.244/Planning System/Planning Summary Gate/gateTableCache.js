@@ -1,4 +1,13 @@
 // Process-local cache for the read-only gate table. No database credentials or rows are logged.
+
+// Every cache's invalidate, so a database switch can clear them all (invalidateAllGateTableCaches).
+const liveInvalidators = new Set();
+
+const invalidateAllGateTableCaches = () => {
+  for (const invalidate of liveInvalidators) invalidate();
+  return liveInvalidators.size;
+};
+
 const createGateTableCache = ({
   ttlMs = 60000, maxEntries = 16, maxBytes = 64 * 1024 * 1024, now = Date.now,
 } = {}) => {
@@ -84,7 +93,8 @@ const createGateTableCache = ({
     await entry.pending;
     return reply(entry, force ? "REFRESH" : "MISS", reason, previousAgeMs);
   };
+  liveInvalidators.add(invalidate);
   return { read, invalidate, stats };
 };
 
-module.exports = { createGateTableCache };
+module.exports = { createGateTableCache, invalidateAllGateTableCaches };
