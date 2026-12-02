@@ -82,7 +82,7 @@ export const GateMatrixTable: React.FC<GateMatrixTableProps> = memo(({
             {Array.from({ length: (matrixRows[0]?.days.length ?? 0) + 1 }, (_, index) => <col key={index} />)}
           </colgroup>
           <thead><tr>
-            <th className="text-left font-bold text-[11px] text-slate-400 tracking-wider px-2 py-1 sticky left-0 bg-base-100 z-10">GATE</th>
+            <th className="text-left font-bold text-[11px] text-slate-400 tracking-wider px-2 py-1 sticky left-0 bg-base-100 z-10 whitespace-nowrap">GATE</th>
             <th className="p-[2px]">
               <div className="py-1 px-1.5 rounded-[6px] bg-[#eef2ff] text-[#4f46e5]">
                 <div className="text-[9.5px] font-extrabold uppercase leading-tight">TODAY</div>
@@ -100,9 +100,9 @@ export const GateMatrixTable: React.FC<GateMatrixTableProps> = memo(({
           </tr></thead>
           <tbody>{matrixRows.map((row) => (
             <tr key={row.gate_name}>
-              <td className="px-2 py-1 text-left text-xs sticky left-0 z-10 bg-base-100">
+              <td className="px-2 py-1 text-left text-xs sticky left-0 z-10 bg-base-100 whitespace-nowrap">
                 <button type="button" onClick={() => onSelectCell(row.gate_name, null)}
-                  className={`font-semibold cursor-pointer focus-visible:outline-primary ${selectedGate === row.gate_name ? "text-[#4f46e5]" : "text-slate-800 hover:text-[#4f46e5]"}`}
+                  className={`font-semibold whitespace-nowrap cursor-pointer focus-visible:outline-primary ${selectedGate === row.gate_name ? "text-[#4f46e5]" : "text-slate-800 hover:text-[#4f46e5]"}`}
                 >{row.gate_name}</button>
               </td>
               {renderCell(row.gate_name, row.todayCell)}
