@@ -2,7 +2,7 @@ import axios from "axios";
 import { getApiBaseUrl } from "@/utils/apiConfig";
 import type {
   BoardCardOrderGroup, CapacityResourceGroup, CurrentPlanDetail, GateHistoryPage, GateRevisionDetail, GateShiftConfig,
-  LevelingData, LotNoteEntry,
+  LevelingData, LotNoteEntry, Shift, ShiftNoteEntry,
 } from "../types";
 
 const BASE = `${getApiBaseUrl()}/capacity_leveling`;
@@ -206,6 +206,55 @@ export const saveLotNote = async (lotNo: string, note: string, baseRevision: num
       : undefined;
     if (body?.code === "NOTE_CONFLICT") {
       return { status: "conflict", latest: body.data ?? null, message: body.message || "Someone else changed this note." };
+    }
+    throw error;
+  }
+};
+
+export const shiftNoteKey = (gate: string, date: string, shift: Shift) => `${gate}|${date}|${shift}`;
+
+export const fetchShiftNotes = async (startDate?: string, stopDate?: string, signal?: AbortSignal) => {
+  const { data } = await axios.get<{ data: Record<string, ShiftNoteEntry> }>(`${BASE}/shift-notes`, {
+    params: {
+      ...(startDate ? { startdate: startDate } : {}),
+      ...(stopDate ? { stopdate: stopDate } : {}),
+    },
+    signal,
+  });
+  return data.data ?? {};
+};
+
+export type SaveShiftNoteResult =
+  | { status: "saved"; entry: ShiftNoteEntry | null }
+  | { status: "conflict"; latest: ShiftNoteEntry | null; message: string };
+
+/** Saves a per-gate/day/shift note immediately. Empty text clears it; stale baseRevision returns the latest note. */
+export const saveShiftNote = async (
+  gate: string,
+  date: string,
+  shift: Shift,
+  note: string,
+  baseRevision: number,
+): Promise<SaveShiftNoteResult> => {
+  try {
+    const { data } = await axios.put<{ data: ShiftNoteEntry | null }>(`${BASE}/shift-note`, {
+      gate,
+      date,
+      shift,
+      note,
+      baseRevision,
+    });
+    return { status: "saved", entry: data.data };
+  } catch (error) {
+    const body = axios.isAxiosError(error)
+      ? (error.response?.data as { code?: string; message?: string; data?: ShiftNoteEntry | null } | undefined)
+      : undefined;
+    if (body?.code === "NOTE_CONFLICT") {
+      return {
+        status: "conflict",
+        latest: body.data ?? null,
+        message: body.message || "Someone else changed this shift note.",
+      };
     }
     throw error;
   }

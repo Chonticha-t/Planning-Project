@@ -1,0 +1,220 @@
+import React, { useEffect, useRef, useState } from "react";
+import dayjs from "dayjs";
+import toast from "react-hot-toast";
+import { FileText, Pencil, Plus } from "lucide-react";
+import { useAuth } from "@/context/AuthContext";
+import { saveShiftNote, toApiFailure } from "../hooks/api";
+import type { Shift, ShiftNoteEntry } from "../types";
+
+// Matches the server limit and CHECK constraint on planning.capacity_leveling_shift_note.note.
+const NOTE_MAX_LENGTH = 1000;
+
+interface ShiftNoteSlotProps {
+  gate: string;
+  date: string;
+  shift: Shift;
+  entry?: ShiftNoteEntry;
+  readOnly?: boolean;
+  isEditMode?: boolean;
+  onNoteChange?: (gate: string, date: string, shift: Shift, entry: ShiftNoteEntry | null) => void;
+}
+
+const ShiftNoteSlotView: React.FC<ShiftNoteSlotProps> = ({
+  gate,
+  date,
+  shift,
+  entry,
+  readOnly = false,
+  isEditMode = false,
+  onNoteChange,
+}) => {
+  const { requirePlanner } = useAuth();
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState("");
+  const [saving, setSaving] = useState(false);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+
+  // Close inline editor if gate/date changes or edit-select mode starts.
+  useEffect(() => {
+    setEditing(false);
+  }, [gate, date, shift, isEditMode]);
+
+  useEffect(() => {
+    if (!editing) return;
+    const el = textareaRef.current;
+    if (el) {
+      el.focus();
+      el.setSelectionRange(el.value.length, el.value.length);
+    }
+  }, [editing]);
+
+  const canEdit = !readOnly && !isEditMode;
+  const trimmedDraft = draft.trim();
+  const dirty = trimmedDraft !== (entry?.note ?? "");
+  const canSave = canEdit && dirty && !saving;
+
+  const openEditor = () => {
+    if (!canEdit) return;
+    setDraft(entry?.note ?? "");
+    setEditing(true);
+  };
+
+  const commitSave = async (nextText: string) => {
+    if (!canEdit || saving) return;
+    const baseRevision = entry?.revision ?? 0;
+    await requirePlanner(async () => {
+      setSaving(true);
+      try {
+        const result = await saveShiftNote(gate, date, shift, nextText, baseRevision);
+        if (result.status === "conflict") {
+          onNoteChange?.(gate, date, shift, result.latest);
+          setDraft(result.latest?.note ?? "");
+          toast.error(result.message);
+          return;
+        }
+        onNoteChange?.(gate, date, shift, result.entry);
+        setEditing(false);
+        toast.success(result.entry ? "Shift note saved" : "Shift note cleared");
+      } catch (error) {
+        toast.error(toApiFailure(error).message);
+      } finally {
+        setSaving(false);
+      }
+    });
+  };
+
+  const handleKeyDown = (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
+      event.preventDefault();
+      if (canSave) void commitSave(draft);
+    } else if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      if (!saving) setEditing(false);
+    }
+  };
+
+  // Inline editor state — minimal crisp monochrome box (real border so overflow-y-auto never clips it)
+  if (editing) {
+    return (
+      <div
+        data-shift-note
+        onClick={(e) => e.stopPropagation()}
+        onMouseDown={(e) => e.stopPropagation()}
+        className="mt-1 rounded-lg border border-slate-500 focus-within:border-slate-800 bg-base-100 p-2 shadow-2xs flex flex-col gap-1.5 transition-colors"
+      >
+        <textarea
+          ref={textareaRef}
+          value={draft}
+          onChange={(e) => setDraft(e.target.value)}
+          onKeyDown={handleKeyDown}
+          readOnly={saving}
+          maxLength={NOTE_MAX_LENGTH}
+          rows={3}
+          aria-label={`${shift === "day" ? "Day" : "Night"} shift note for ${date}`}
+          placeholder={shift === "day" ? "Add day shift note…" : "Add night shift note…"}
+          className="w-full resize-y bg-transparent text-[13px] leading-[1.45] text-slate-900 placeholder:text-slate-400 focus:outline-none"
+        />
+        <div className="flex items-center justify-between gap-1 pt-1.5 border-t border-slate-200">
+          {entry ? (
+            <button
+              type="button"
+              disabled={saving}
+              onClick={() => void commitSave("")}
+              className="text-[11px] font-medium text-slate-500 hover:text-rose-600 disabled:opacity-40 transition-colors cursor-pointer"
+            >
+              Clear
+            </button>
+          ) : (
+            <span className="text-[10.5px] text-slate-500">Ctrl+Enter</span>
+          )}
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              disabled={saving}
+              onClick={() => setEditing(false)}
+              className="px-1.5 py-0.5 rounded text-[11px] font-medium text-slate-600 hover:text-slate-900 hover:bg-slate-100 disabled:opacity-40 transition-colors cursor-pointer"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              disabled={!canSave}
+              onClick={() => void commitSave(draft)}
+              className="px-2 py-0.5 rounded bg-slate-900 hover:bg-slate-800 disabled:bg-slate-200 disabled:text-slate-400 text-white text-[11px] font-semibold transition-colors cursor-pointer"
+            >
+              {saving ? "…" : "Save"}
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // Saved note display — minimal matte monochrome card with crisp border
+  if (entry) {
+    return (
+      <div
+        data-shift-note
+        role={canEdit ? "button" : undefined}
+        tabIndex={canEdit ? 0 : undefined}
+        onClick={(e) => {
+          e.stopPropagation();
+          if (canEdit) openEditor();
+        }}
+        onKeyDown={(e) => {
+          if (canEdit && (e.key === "Enter" || e.key === " ")) {
+            e.preventDefault();
+            openEditor();
+          }
+        }}
+        title={
+          canEdit
+            ? `${entry.note}\n— ${entry.updatedBy} · ${dayjs(entry.updatedAt).format("DD/MM/YY HH:mm")} (click to edit)`
+            : `${entry.note}\n— ${entry.updatedBy} · ${dayjs(entry.updatedAt).format("DD/MM/YY HH:mm")}`
+        }
+        className={`group/snote mt-1 rounded-lg border border-slate-400 bg-slate-50 px-2.5 py-2 text-left transition-colors ${
+          canEdit ? "hover:bg-slate-100/80 hover:border-slate-600 cursor-pointer" : ""
+        }`}
+      >
+        <div className="text-[12.5px] leading-[1.45] text-slate-900 whitespace-pre-wrap break-words">
+          {entry.note}
+        </div>
+        <div className="mt-1.5 pt-1 border-t border-slate-200 flex items-center justify-between gap-1.5 text-[11px] text-slate-500 tabular-nums">
+          <span className="inline-flex items-center gap-1 truncate">
+            <FileText size={10} className="shrink-0 text-slate-500" />
+            <span className="truncate">
+              {entry.updatedBy} · {dayjs(entry.updatedAt).format("DD/MM HH:mm")}
+            </span>
+          </span>
+          {canEdit && (
+            <Pencil
+              size={10}
+              className="shrink-0 opacity-0 group-hover/snote:opacity-100 text-slate-600 transition-opacity"
+            />
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  // Empty state — quiet borderless text trigger
+  if (!canEdit) return null;
+
+  return (
+    <button
+      type="button"
+      data-shift-note
+      onClick={(e) => {
+        e.stopPropagation();
+        openEditor();
+      }}
+      className="mt-0.5 w-full rounded-md px-1.5 py-1 text-[10.5px] font-medium text-slate-500 hover:text-slate-800 hover:bg-slate-100 inline-flex items-center gap-1 transition-colors cursor-pointer"
+    >
+      <Plus size={10} className="shrink-0" />
+      <span>Note</span>
+    </button>
+  );
+};
+
+export const ShiftNoteSlot = React.memo(ShiftNoteSlotView);

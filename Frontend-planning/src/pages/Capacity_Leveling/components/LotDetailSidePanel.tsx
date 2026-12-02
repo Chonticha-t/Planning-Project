@@ -102,7 +102,7 @@ const LotDetailSidePanelView: React.FC<LotDetailSidePanelProps> = ({
       const target = e.target as HTMLElement | null;
       if (!target) return;
       if (panelRef.current?.contains(target)) return;
-      if (target.closest("[data-lot-id], button, a, input, select, textarea, [role='dialog'], [role='alertdialog']")) {
+      if (target.closest("[data-lot-id], [data-shift-note], button, a, input, select, textarea, [role='dialog'], [role='alertdialog']")) {
         return;
       }
       // Do not close when grabbing a horizontal or vertical scrollbar.

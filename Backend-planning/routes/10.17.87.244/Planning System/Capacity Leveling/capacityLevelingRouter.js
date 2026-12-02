@@ -6,6 +6,7 @@ const { createGateTableCache } = require("../Planning Summary Gate/gateTableCach
 const { createCapacityLoadProfiler } = require("./capacityLoadPerformance");
 const { createPresenceRouter } = require("./capacityLevelingPresence");
 const { createLotNoteRouter } = require("./capacityLevelingLotNotes");
+const { createShiftNoteRouter } = require("./capacityLevelingShiftNotes");
 const { buildLevelingView } = require("./capacityLevelingView");
 const { buildSavedMoveHistory } = require("./capacityLevelingHistory");
 const { createPlanStore } = require("./capacityLevelingStore");
@@ -242,8 +243,9 @@ const createCapacityLevelingRouter = ({ pool, verifyPlanner, loadCalendar, cache
     }
     return res.status(503).json({ status: "ERROR", code: "UNAVAILABLE", message });
   };
-  // Lot notes save immediately and are read separately, so they never touch /load's cache or plan versions.
+  // Lot and shift notes save immediately and are read separately, so they never touch /load's cache or plan versions.
   router.use(createLotNoteRouter({ pool, verifyPlanner, fail }));
+  router.use(createShiftNoteRouter({ pool, verifyPlanner, fail }));
 
   const inTransaction = async (work) => {
     const client = await pool.connect();

@@ -9,6 +9,8 @@ import type {
   PlanMode,
   LotItem,
   LotNoteEntry,
+  Shift,
+  ShiftNoteEntry,
   LevelingData,
   MoveHistoryEntry,
   BoardShiftAllocation,
@@ -34,7 +36,7 @@ import { allocateBoardShifts } from "../utils/boardShiftAllocation";
 import { applyBoardCardOrder, readBoardCardOrder, reorderBoardCards, type BoardCardOrder } from "../utils/boardCardOrder";
 import { appendMoveHistory, mergeMoveHistory, reorderMoveHistory } from "../utils/moveHistory";
 import { buildGateSaveEntries, gateMode, summarizeGateDrafts } from "../utils/gateDraft";
-import { fetchAllLotNotes, fetchLevelingData, fetchSourceCheck, saveGates, toApiFailure, type ApiFailure, type PendingSourceLot, type SourceCheckLot } from "../hooks/api";
+import { fetchAllLotNotes, fetchLevelingData, fetchShiftNotes, fetchSourceCheck, saveGates, shiftNoteKey, toApiFailure, type ApiFailure, type PendingSourceLot, type SourceCheckLot } from "../hooks/api";
 
 import { LevelingHeader } from "../components/LevelingHeader";
 import { GateLoadGrid } from "../components/GateLoadGrid";
@@ -108,6 +110,7 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
   }, []);
   const [pendingNewLotsList, setPendingNewLotsList] = useState<PendingSourceLot[]>([]);
   const [lotNotes, setLotNotes] = useState<Readonly<Record<string, LotNoteEntry>>>({});
+  const [shiftNotes, setShiftNotes] = useState<Readonly<Record<string, ShiftNoteEntry>>>({});
   const [justAddedLotKeys, setJustAddedLotKeys] = useState<ReadonlySet<string>>(() => new Set());
   const [updateLotsModalOpen, setUpdateLotsModalOpen] = useState(false);
   const pendingNewLots = useMemo(
@@ -214,20 +217,34 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
     return () => requestRef.current?.abort();
   }, [load]);
 
-  // Load all lot notes once (and refresh on window focus) so cards can display the Excel-style corner note indicator.
+  // Load lot notes & per-shift notes once (and refresh on window focus).
   useEffect(() => {
-    if (typeof fetchAllLotNotes !== "function") return;
     let active = true;
     let controller: AbortController | null = null;
     const refreshNotes = async () => {
       if (!active || (typeof document !== "undefined" && document.visibilityState === "hidden")) return;
       controller?.abort();
       controller = new AbortController();
-      try {
-        const next = await fetchAllLotNotes(controller.signal);
-        if (active && !controller.signal.aborted) setLotNotes(next);
-      } catch {
-        // Best-effort; cards simply omit the indicator if unavailable.
+      const signal = controller.signal;
+      const start = dayjs().format("YYYY-MM-DD");
+      const stop = dayjs().add(RANGE_DAYS - 1, "day").format("YYYY-MM-DD");
+      if (typeof fetchAllLotNotes === "function") {
+        fetchAllLotNotes(signal)
+          .then((next) => {
+            if (active && !signal.aborted) setLotNotes(next);
+          })
+          .catch(() => {
+            // Best-effort; cards simply omit the indicator if unavailable.
+          });
+      }
+      if (typeof fetchShiftNotes === "function") {
+        fetchShiftNotes(start, stop, signal)
+          .then((next) => {
+            if (active && !signal.aborted) setShiftNotes(next);
+          })
+          .catch(() => {
+            // Best-effort; shifts simply omit notes if unavailable.
+          });
       }
     };
     void refreshNotes();
@@ -251,6 +268,21 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
       const existing = prev[lotNo];
       if (existing && existing.revision === entry.revision && existing.note === entry.note) return prev;
       return { ...prev, [lotNo]: entry };
+    });
+  }, []);
+
+  const handleShiftNoteChange = useCallback((gate: string, date: string, shift: Shift, entry: ShiftNoteEntry | null) => {
+    const key = shiftNoteKey(gate, date, shift);
+    setShiftNotes((prev) => {
+      if (!entry) {
+        if (!(key in prev)) return prev;
+        const next = { ...prev };
+        delete next[key];
+        return next;
+      }
+      const existing = prev[key];
+      if (existing && existing.revision === entry.revision && existing.note === entry.note) return prev;
+      return { ...prev, [key]: entry };
     });
   }, []);
 
@@ -1187,6 +1219,8 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
                 focusedDate={focusedBoardDate}
                 newLotKeys={justAddedLotKeys}
                 lotNotes={lotNotes}
+                shiftNotes={shiftNotes}
+                onShiftNoteChange={handleShiftNoteChange}
                 isDraftModified={isDraftModified}
                 canUndo={undoStack.length > 0}
                 canRedo={redoStack.length > 0}

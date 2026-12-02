@@ -8,6 +8,8 @@ import type {
   LotItem,
   LotNoteEntry,
   MoveWarning,
+  Shift,
+  ShiftNoteEntry,
 } from "../types";
 import {
   cellPct,
@@ -16,6 +18,8 @@ import {
   loadStatus,
   lotKind,
 } from "../utils/levelingCalculations";
+import { shiftNoteKey } from "../hooks/api";
+import { ShiftNoteSlot } from "./ShiftNoteSlot";
 
 interface ShiftBoardViewProps {
   data: LevelingData;
@@ -36,6 +40,8 @@ interface ShiftBoardViewProps {
   focusedDate: string | null;
   newLotKeys?: ReadonlySet<string>;
   lotNotes?: Readonly<Record<string, LotNoteEntry>>;
+  shiftNotes?: Readonly<Record<string, ShiftNoteEntry>>;
+  onShiftNoteChange?: (gate: string, date: string, shift: Shift, entry: ShiftNoteEntry | null) => void;
   scrollContainerRef: React.RefObject<HTMLDivElement | null>;
   draggedLot: LotItem | null;
   activeMovingLots: LotItem[];
@@ -102,6 +108,8 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
   focusedDate,
   newLotKeys,
   lotNotes,
+  shiftNotes,
+  onShiftNoteChange,
   scrollContainerRef,
   draggedLot,
   activeMovingLots,
@@ -145,7 +153,7 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
     const handleMouseDown = (e: MouseEvent) => {
       const target = e.target as HTMLElement | null;
       if (!target) return;
-      if (target.closest("[data-lot-id], button, a, input, select, textarea, [role='dialog']")) {
+      if (target.closest("[data-lot-id], [data-shift-note], button, a, input, select, textarea, [role='dialog']")) {
         return;
       }
       // Do not clear highlight when grabbing a horizontal or vertical scrollbar.
@@ -586,6 +594,15 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
                   </span>
                 </div>
                 {dayLots.map((lot) => renderLotRow(lot, "day"))}
+                <ShiftNoteSlot
+                  gate={boardGate}
+                  date={col.date}
+                  shift="day"
+                  entry={shiftNotes?.[shiftNoteKey(boardGate, col.date, "day")]}
+                  readOnly={readOnly}
+                  isEditMode={isEditMode}
+                  onNoteChange={onShiftNoteChange}
+                />
               </div>
 
               {/* Night Shift Section */}
@@ -624,6 +641,15 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
                   </span>
                 </div>
                 {nightLots.map((lot) => renderLotRow(lot, "night"))}
+                <ShiftNoteSlot
+                  gate={boardGate}
+                  date={col.date}
+                  shift="night"
+                  entry={shiftNotes?.[shiftNoteKey(boardGate, col.date, "night")]}
+                  readOnly={readOnly}
+                  isEditMode={isEditMode}
+                  onNoteChange={onShiftNoteChange}
+                />
               </div>
 
               {/* Overflow Section */}

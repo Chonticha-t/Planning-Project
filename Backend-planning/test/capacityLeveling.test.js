@@ -1848,3 +1848,91 @@ test("lot notes index returns a map of all lot notes keyed by lot_no", async () 
     });
   });
 });
+
+const shiftNoteSql = (pool, verb) =>
+  pool.log.filter(entry => entry.sql.includes("capacity_leveling_shift_note") && entry.sql.startsWith(verb));
+
+const shiftNoteRow = (overrides = {}) => ({
+  gate_name: "FVAC",
+  note_date: "2026-12-02",
+  shift_code: "day",
+  note: "PM machine 08:00-10:00",
+  revision: 1,
+  updated_by_name: "planner",
+  updated_at: new Date("2026-12-02T03:00:00.000Z"),
+  ...overrides,
+});
+
+test("shift notes create, update, detect stale revisions, clear, and list by key", async () => {
+  const pool = fakePool([
+    [/INSERT INTO planning\.capacity_leveling_shift_note/, (params) => [shiftNoteRow({ note: params[3] })]],
+    [/UPDATE planning\.capacity_leveling_shift_note/, (params) => (params[6] === 1 ? [shiftNoteRow({ note: params[3], revision: 2 })] : [])],
+    [/DELETE FROM planning\.capacity_leveling_shift_note/, (params) => (params[3] === 3 ? [{ gate_name: params[0] }] : [])],
+    [/SELECT gate_name, to_char\(note_date/, [
+      shiftNoteRow({ gate_name: "FVAC", note_date: "2026-12-02", shift_code: "day", note: "PM line 2", revision: 2 }),
+      shiftNoteRow({ gate_name: "FVAC", note_date: "2026-12-02", shift_code: "night", note: "Handover check", revision: 1, updated_by_name: "alice" }),
+    ]],
+    [/SELECT .* FROM planning\.capacity_leveling_shift_note/, [shiftNoteRow({ note: "newer", revision: 3 })]],
+  ]);
+  await withApi(pool, async api => {
+    const created = await api("/shift-note", {
+      method: "PUT",
+      body: { gate: " FVAC ", date: "2026-12-02", shift: "day", note: " PM line 2 ", baseRevision: 0 },
+    });
+    assert.equal(created.status, 200);
+    assert.deepEqual((await created.json()).data, {
+      note: "PM line 2", revision: 1, updatedBy: "planner", updatedAt: "2026-12-02T03:00:00.000Z",
+    });
+    assert.deepEqual(shiftNoteSql(pool, "INSERT")[0].params, ["FVAC", "2026-12-02", "day", "PM line 2", "planner", "planner"]);
+
+    const updated = await api("/shift-note", {
+      method: "PUT",
+      body: { gate: "FVAC", date: "2026-12-02", shift: "day", note: "PM finished", baseRevision: 1 },
+    });
+    assert.equal(updated.status, 200);
+    assert.equal((await updated.json()).data.revision, 2);
+
+    const stale = await api("/shift-note", {
+      method: "PUT",
+      body: { gate: "FVAC", date: "2026-12-02", shift: "day", note: "stale edit", baseRevision: 2 },
+    });
+    assert.equal(stale.status, 409);
+    assert.equal((await stale.json()).code, "NOTE_CONFLICT");
+
+    const cleared = await api("/shift-note", {
+      method: "PUT",
+      body: { gate: "FVAC", date: "2026-12-02", shift: "day", note: "   ", baseRevision: 3 },
+    });
+    assert.equal(cleared.status, 200);
+    assert.equal((await cleared.json()).data, null);
+    assert.deepEqual(shiftNoteSql(pool, "DELETE")[0].params, ["FVAC", "2026-12-02", "day", 3]);
+
+    const list = await api("/shift-notes?startdate=2026-12-02&stopdate=2026-12-30");
+    assert.equal(list.status, 200);
+    assert.equal(list.headers.get("cache-control"), "no-store");
+    assert.deepEqual((await list.json()).data, {
+      "FVAC|2026-12-02|day": { note: "PM line 2", revision: 2, updatedBy: "planner", updatedAt: "2026-12-02T03:00:00.000Z" },
+      "FVAC|2026-12-02|night": { note: "Handover check", revision: 1, updatedBy: "alice", updatedAt: "2026-12-02T03:00:00.000Z" },
+    });
+
+    assert.equal((await api("/shift-note", { method: "PUT", body: { gate: "FVAC", date: "2026-12-02", shift: "over", note: "x", baseRevision: 0 } })).status, 400);
+    assert.equal((await api("/shift-note", { method: "PUT", body: { gate: "FVAC", date: "bad-date", shift: "day", note: "x", baseRevision: 0 } })).status, 400);
+  });
+});
+
+test("shift note writes require planner auth and missing table returns empty map on GET", async () => {
+  const pool = fakePool([]);
+  await withApi(pool, async api => {
+    assert.equal((await api("/shift-note", {
+      method: "PUT",
+      body: { gate: "FVAC", date: "2026-12-02", shift: "day", note: "x", baseRevision: 0 },
+    })).status, 401);
+  }, { admin: false });
+
+  const missing = fakePool([[/capacity_leveling_shift_note/, Object.assign(new Error("relation does not exist"), { code: "42P01" })]]);
+  await withApi(missing, async api => {
+    const res = await api("/shift-notes");
+    assert.equal(res.status, 200);
+    assert.deepEqual((await res.json()).data, {});
+  });
+});

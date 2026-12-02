@@ -19,6 +19,8 @@ import type {
   BoardShiftAllocation,
   LotItem,
   LotNoteEntry,
+  Shift,
+  ShiftNoteEntry,
   DayGateLoad,
   GateInfo,
   LevelingData,
@@ -64,6 +66,8 @@ interface ReleaseBoardProps {
   focusedDate?: string | null;
   newLotKeys?: ReadonlySet<string>;
   lotNotes?: Readonly<Record<string, LotNoteEntry>>;
+  shiftNotes?: Readonly<Record<string, ShiftNoteEntry>>;
+  onShiftNoteChange?: (gate: string, date: string, shift: Shift, entry: ShiftNoteEntry | null) => void;
   isDraftModified?: boolean;
   canUndo?: boolean;
   canRedo?: boolean;
@@ -104,6 +108,8 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
   focusedDate = null,
   newLotKeys,
   lotNotes,
+  shiftNotes,
+  onShiftNoteChange,
   readOnly = false,
   isDraftModified = false,
   canUndo = false,
@@ -1113,6 +1119,8 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
         focusedDate={focusedDate}
         newLotKeys={newLotKeys}
         lotNotes={lotNotes}
+        shiftNotes={shiftNotes}
+        onShiftNoteChange={onShiftNoteChange}
         scrollContainerRef={scrollContainerRef}
         draggedLot={draggedLot}
         activeMovingLots={activeMovingLots}
