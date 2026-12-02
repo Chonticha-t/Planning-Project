@@ -64,7 +64,23 @@ const WORKS_SQL = `
            LEAD(g.must_out) OVER w AS next_must_out,
            LEAD(g.gate_name) OVER w AS routed_next_gate
     FROM (${ROUTED_SUMMARY_GATE_SQL}) g
-    WINDOW w AS (PARTITION BY g.prd_name, g.lot_no, g.due_date, g.status, g.pri ORDER BY g.gate_order)
+    -- Real lots can have different per-gate pri ranks (e.g. FVAC vs FADL vs FIN), so link sibling gates
+    -- by (prd_name, lot_no, due_date, status) and keep pri only for Need WIP / unidentified rows.
+    WINDOW w AS (
+      PARTITION BY g.prd_name,
+                   TRIM(COALESCE(g.lot_no, '')),
+                   g.due_date,
+                   g.status,
+                   CASE
+                     WHEN g.gate_state = 'need_wip'
+                       OR g.lot_no IS NULL
+                       OR TRIM(g.lot_no) = ''
+                       OR UPPER(TRIM(g.lot_no)) = 'NEED WIP'
+                     THEN g.pri
+                     ELSE NULL
+                   END
+      ORDER BY g.gate_order
+    )
   ), works AS (
     SELECT ROW_NUMBER() OVER (ORDER BY gate_order, pri) AS rn, *
     FROM base

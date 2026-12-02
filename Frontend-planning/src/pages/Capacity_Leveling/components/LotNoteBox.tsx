@@ -15,10 +15,12 @@ interface LotNoteBoxProps {
   readOnly?: boolean;
   /** Notify parent immediately when a note is loaded, saved, cleared, or synced so board indicators stay live. */
   onNoteChange?: (lotNo: string, entry: LotNoteEntry | null) => void;
+  /** Flat style for borderless inspector sections. */
+  flat?: boolean;
 }
 
 /** One note per lot, shared by all of its gate cards. Saves immediately, outside Save Plan. */
-export const LotNoteBox: React.FC<LotNoteBoxProps> = ({ lotNo, readOnly = false, onNoteChange }) => {
+export const LotNoteBox: React.FC<LotNoteBoxProps> = ({ lotNo, readOnly = false, onNoteChange, flat = false }) => {
   const { requirePlanner } = useAuth();
   const [entry, setEntry] = useState<LotNoteEntry | null>(null);
   const [draft, setDraft] = useState("");
@@ -86,21 +88,23 @@ export const LotNoteBox: React.FC<LotNoteBoxProps> = ({ lotNo, readOnly = false,
   };
 
   return (
-    <div className="rounded-xl border border-base-200 p-3 bg-base-100 flex flex-col gap-2">
+    <div className={flat ? "flex flex-col gap-2" : "rounded-xl border border-slate-200/90 p-3.5 bg-base-100 shadow-2xs flex flex-col gap-2"}>
       <div className="flex items-center justify-between">
-        <span className="font-bold text-base-content text-[11.5px]">Note</span>
-        {lotNo && <span className="text-base-content/50 text-[11px]">Shared across all gates</span>}
+        <span className={flat ? "text-[11px] font-semibold uppercase tracking-wider text-slate-500" : "font-bold text-base-content text-[12px]"}>
+          Note
+        </span>
+        {lotNo && <span className="text-slate-500 text-[12px] font-normal">Shared across all gates</span>}
       </div>
 
       {!lotNo ? (
-        <div className="text-base-content/50 text-[11px] py-1">Notes are available for lot cards only.</div>
+        <div className="text-slate-500 text-[12px] py-1">Notes are available for lot cards only.</div>
       ) : status === "error" ? (
-        <div className="flex items-center justify-between text-[11px] py-1">
-          <span className="text-rose-700 font-medium">Unable to load the note.</span>
+        <div className="flex items-center justify-between text-[12px] py-1">
+          <span className="text-rose-600 font-medium">Unable to load the note.</span>
           <button
             type="button"
             onClick={() => setReloadKey((key) => key + 1)}
-            className="text-primary hover:underline font-semibold cursor-pointer"
+            className="text-primary hover:underline font-medium cursor-pointer"
           >
             Retry
           </button>
@@ -114,15 +118,15 @@ export const LotNoteBox: React.FC<LotNoteBoxProps> = ({ lotNo, readOnly = false,
             disabled={readOnly || status === "loading"}
             readOnly={saving}
             maxLength={NOTE_MAX_LENGTH}
-            rows={3}
+            rows={2}
             aria-label="Lot note"
             placeholder={status === "loading" ? "Loading…" : readOnly ? "No note" : "Add a note for this lot…"}
-            className="w-full resize-y rounded-lg border border-base-300 bg-base-100 px-2.5 py-2 text-xs leading-relaxed text-base-content placeholder:text-base-content/40 focus:outline-none focus:border-primary disabled:bg-base-200/60 disabled:text-base-content/60"
+            className="w-full resize-y rounded-lg border border-slate-300/80 bg-base-100 px-3 py-2 text-[13px] leading-relaxed text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-primary disabled:bg-base-200/60 disabled:text-slate-500"
           />
-          <div className="flex items-center justify-between gap-2 text-[10.5px] text-base-content/60 tabular-nums">
+          <div className="flex items-center justify-between gap-2 text-[11.5px] text-slate-500 font-normal tabular-nums">
             <span className="truncate">
               {dirty ? (
-                <span className="font-semibold text-amber-800">Unsaved changes</span>
+                <span className="font-medium text-amber-700">Unsaved changes</span>
               ) : entry ? (
                 `Last edited by ${entry.updatedBy} · ${dayjs(entry.updatedAt).format("DD/MM/YY HH:mm")}`
               ) : status === "ready" ? (

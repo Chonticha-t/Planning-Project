@@ -8,6 +8,7 @@ import { applyBoardCardOrder, readBoardCardOrder, reorderBoardCards, serializeBo
 import { appendMoveHistory, mergeMoveHistory, reorderMoveHistory } from "./moveHistory.ts";
 import type { ApiCard, CapacityDay, GateArrivalRow, LevelingData, ShiftConfig } from "../types";
 import {
+  adjacentGateDates,
   buildGrid,
   buildBoardLots,
   boardCounts,
@@ -1044,4 +1045,39 @@ test("classifyPendingSourceLots separates brand-new lots from existing lots whos
       ["L-NEWGATE", "date_changed", "changed", null, "2026-12-05"],
     ]
   );
+});
+
+test("adjacentGateDates and moveWarning link real-lot sibling gates even when per-gate pri differs", () => {
+  const fvacCard = card({
+    id: "fvac-1", workKey: "LOT|261052832|2026-11-16", gate: "FVAC", lotNo: "261052832",
+    arriveBy: "2026-11-16", mustOut: "2026-11-18", baseDate: "2026-11-16", plannedDate: "2026-11-16",
+    nextGate: "FADL", nextDate: null, leadDays: 2,
+  });
+  const fadlCard = card({
+    id: "fadl-1", workKey: "LOT|261052832|2026-11-18", gate: "FADL", lotNo: "261052832",
+    arriveBy: "2026-11-18", mustOut: "2026-11-20", baseDate: "2026-11-18", plannedDate: "2026-11-18",
+    prevGate: "FVAC", prevDate: null, nextGate: "FIN", nextDate: null, leadDays: 2,
+  });
+  const finCard = card({
+    id: "fin-1", workKey: "LOT|261052832|2026-11-20", gate: "FIN", lotNo: "261052832",
+    arriveBy: "2026-11-20", mustOut: "2026-11-22", baseDate: "2026-11-20", plannedDate: "2026-11-20",
+    prevGate: "FADL", prevDate: null, leadDays: 2,
+  });
+  const source = data([fvacCard, fadlCard, finCard]);
+  // Give each gate a different pri, matching real planning_summary_gate rows.
+  source.arrivalRows[0] = { ...source.arrivalRows[0], pri: 548, next_gate: "FADL", next_arrive_by: null };
+  source.arrivalRows[1] = { ...source.arrivalRows[1], pri: 537, prev_gate: "FVAC", prev_must_out: null, next_gate: "FIN", next_arrive_by: null };
+  source.arrivalRows[2] = { ...source.arrivalRows[2], pri: 1030, prev_gate: "FADL", prev_must_out: null };
+  source.cards[0].allocations = [source.arrivalRows[0]];
+  source.cards[1].allocations = [source.arrivalRows[1]];
+  source.cards[2].allocations = [source.arrivalRows[2]];
+
+  const lots = source.cards.map(toLotItem);
+  const index = plannedDateIndex(lots, source);
+
+  assert.equal(adjacentGateDates(lots[0], index).next, "2026-11-18");
+  assert.equal(adjacentGateDates(lots[1], index).next, "2026-11-20");
+  assert.equal(adjacentGateDates(lots[1], index).previous, "2026-11-18");
+  // Pushing FVAC onto 2026-11-18 finishes after FADL's 2026-11-18 arrival -> order warning.
+  assert.equal(moveWarning(lots[0], "2026-11-18", index, source), "order");
 });

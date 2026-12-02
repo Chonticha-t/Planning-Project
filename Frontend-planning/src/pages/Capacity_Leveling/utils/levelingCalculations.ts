@@ -55,7 +55,16 @@ export const requiredLots = (cards: ApiCard[]): LotItem[] => cards.map((card) =>
 
 const siblingKey = (workKey: string, gate: string) => `${workKey}|${gate}`;
 
-const routeKey = (row: GateArrivalRow, gate: string) => JSON.stringify([row.prd_name, row.lot_no?.trim(), row.due_date, row.status, row.pri, gate]);
+/**
+ * Match sibling gate allocations of the same work item.
+ * Real lots have independent per-gate pri values in Summary Gate (e.g. FVAC vs FADL vs FIN),
+ * so only Need WIP / unidentified rows include pri in the sibling key.
+ */
+const routeKey = (row: GateArrivalRow, gate: string) => {
+  const lot = row.lot_no?.trim() ?? "";
+  const isRealLot = Boolean(lot) && row.gate_state !== "need_wip" && lot.toUpperCase() !== "NEED WIP";
+  return JSON.stringify([row.prd_name, lot, row.due_date, row.status, isRealLot ? null : row.pri, gate]);
+};
 
 /** Index each allocation's planned arrival and completion, including sibling gates. */
 export const plannedDateIndex = (lots: LotItem[], data?: LevelingData) => {
