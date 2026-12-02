@@ -9,6 +9,7 @@ const NAME_MAX_LENGTH = 150;
 
 const RETURNING = "note, revision, updated_by_name, updated_at";
 const SELECT_NOTE_SQL = `SELECT ${RETURNING} FROM planning.capacity_leveling_lot_note WHERE lot_no = $1`;
+const SELECT_ALL_NOTES_SQL = `SELECT lot_no, ${RETURNING} FROM planning.capacity_leveling_lot_note`;
 // revision 0 means the client saw no note: only create one if nobody else has meanwhile.
 const INSERT_NOTE_SQL = `INSERT INTO planning.capacity_leveling_lot_note (lot_no, note, revision, updated_by, updated_by_name)
   VALUES ($1, $2, 1, $3, $4)
@@ -49,6 +50,21 @@ const toNoteEntry = (row) => (row ? {
 const createLotNoteRouter = ({ pool, verifyPlanner, fail }) => {
   const router = express.Router();
   const readNote = async (lotNo) => toNoteEntry((await pool.query(SELECT_NOTE_SQL, [lotNo])).rows[0]);
+
+  router.get("/lot-notes", async (_req, res) => {
+    res.set("Cache-Control", "no-store");
+    try {
+      const { rows } = await pool.query(SELECT_ALL_NOTES_SQL);
+      const notes = {};
+      for (const row of rows) {
+        if (row?.lot_no) notes[row.lot_no] = toNoteEntry(row);
+      }
+      return res.json({ status: "OK", data: notes });
+    } catch (error) {
+      if (error?.code === "42P01") return res.json({ status: "OK", data: {} });
+      return fail(res, error, "Unable to load lot notes. Please try again.");
+    }
+  });
 
   router.get("/lot-note", async (req, res) => {
     res.set("Cache-Control", "no-store");

@@ -6,7 +6,10 @@ import type {
   DayGateLoad,
   LevelingData,
   LotItem,
+  LotNoteEntry,
   MoveWarning,
+  Shift,
+  ShiftNoteEntry,
 } from "../types";
 import {
   cellPct,
@@ -15,6 +18,8 @@ import {
   loadStatus,
   lotKind,
 } from "../utils/levelingCalculations";
+import { shiftNoteKey } from "../hooks/api";
+import { ShiftNoteSlot } from "./ShiftNoteSlot";
 
 interface ShiftBoardViewProps {
   data: LevelingData;
@@ -34,6 +39,9 @@ interface ShiftBoardViewProps {
   isFullscreen: boolean;
   focusedDate: string | null;
   newLotKeys?: ReadonlySet<string>;
+  lotNotes?: Readonly<Record<string, LotNoteEntry>>;
+  shiftNotes?: Readonly<Record<string, ShiftNoteEntry>>;
+  onShiftNoteChange?: (gate: string, date: string, shift: Shift, entry: ShiftNoteEntry | null) => void;
   scrollContainerRef: React.RefObject<HTMLDivElement | null>;
   draggedLot: LotItem | null;
   activeMovingLots: LotItem[];
@@ -99,6 +107,9 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
   isFullscreen,
   focusedDate,
   newLotKeys,
+  lotNotes,
+  shiftNotes,
+  onShiftNoteChange,
   scrollContainerRef,
   draggedLot,
   activeMovingLots,
@@ -124,6 +135,13 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
 }) => {
   const [focusedLot, setFocusedLot] = useState<{ id: string; product: string } | null>(null);
 
+  // Keep product highlight synced whenever a lot is opened in the detail drawer so closing the drawer keeps it highlighted.
+  useEffect(() => {
+    if (selectedLot) {
+      setFocusedLot({ id: selectedLot.id, product: selectedLot.product });
+    }
+  }, [selectedLot]);
+
   // Clear highlight when switching gates or entering Edit mode.
   useEffect(() => {
     setFocusedLot(null);
@@ -135,7 +153,7 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
     const handleMouseDown = (e: MouseEvent) => {
       const target = e.target as HTMLElement | null;
       if (!target) return;
-      if (target.closest("[data-lot-id], button, a, input, select, textarea, [role='dialog']")) {
+      if (target.closest("[data-lot-id], [data-shift-note], button, a, input, select, textarea, [role='dialog']")) {
         return;
       }
       // Do not clear highlight when grabbing a horizontal or vertical scrollbar.
@@ -243,6 +261,8 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
       cardStyle = `border border-slate-300 ${shiftLeftBorder} bg-base-100 text-base-content hover:border-slate-400 shadow-[0_1px_2px_rgba(15,23,42,0.04)]`;
     }
 
+    const lotNote = lotKind(lot) === "lot" ? lotNotes?.[lot.label.trim()] : undefined;
+
     const tooltipParts = [
       isNew ? "NEW (Just pulled from Summary Gate)" : null,
       `${lot.product} · ${lot.label}`,
@@ -251,6 +271,7 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
       moved
         ? `Moved from ${dayjs(lot.baseDate).format("DD/MM/YYYY")}`
         : null,
+      lotNote ? `Note (${lotNote.updatedBy}): ${lotNote.note}` : null,
       isEditMode
         ? "Click to select / deselect"
         : "Click to highlight · Double-click for details",
@@ -292,10 +313,47 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
             onSelectLot(lot);
           }}
           title={tooltipParts.join(" | ")}
-          className={`group flex items-center justify-between gap-1.5 rounded-lg px-2.5 py-1.5 text-xs transition-all select-none ${
+          className={`relative group flex items-center justify-between gap-1.5 rounded-lg px-2.5 py-1.5 text-xs transition-all select-none ${
             readOnly ? "cursor-pointer" : "cursor-grab active:cursor-grabbing"
           } ${isDragging ? "opacity-45 border-dashed" : ""} ${cardStyle}`}
         >
+          {lotNote && (
+            <span
+              aria-label={`Has note: ${lotNote.note}`}
+              title={`Note (${lotNote.updatedBy}): ${lotNote.note}`}
+              className="pointer-events-none absolute -top-1 -right-1 z-10 inline-flex items-center justify-center"
+            >
+              <svg
+                width="14"
+                height="15"
+                viewBox="0 0 14 16"
+                fill="none"
+                aria-hidden="true"
+                className="rotate-12"
+              >
+                <path
+                  d="M2.5 1.5H8.8L12.5 5.2V13.5C12.5 14.05 12.05 14.5 11.5 14.5H2.5C1.95 14.5 1.5 14.05 1.5 13.5V2.5C1.5 1.95 1.95 1.5 2.5 1.5Z"
+                  fill={isExactSelected || isSameProduct ? "#dbeafe" : "#2563eb"}
+                  stroke={isExactSelected || isSameProduct ? "#1e3a8a" : "#1d4ed8"}
+                  strokeWidth="1.2"
+                  strokeLinejoin="round"
+                />
+                <path
+                  d="M8.8 1.5V5.2H12.5"
+                  fill={isExactSelected || isSameProduct ? "#93c5fd" : "#93c5fd"}
+                  stroke={isExactSelected || isSameProduct ? "#1e3a8a" : "#1d4ed8"}
+                  strokeWidth="1.1"
+                  strokeLinejoin="round"
+                />
+                <path
+                  d="M4 7.8H10M4 10.2H10M4 12.4H7.6"
+                  stroke={isExactSelected || isSameProduct ? "#1d4ed8" : "#ffffff"}
+                  strokeWidth="1.15"
+                  strokeLinecap="round"
+                />
+              </svg>
+            </span>
+          )}
           <div className="flex items-center gap-1.5 min-w-0">
             {isEditMode && (
               <input
@@ -375,32 +433,6 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
         const colPct = cellPct(cell);
         const colCap = data.capacity?.[boardGate]?.[col.date];
         const colHasOt = Boolean(colCap?.hasOt);
-        const isOffDay = Boolean(cell?.off) && colLots.length === 0;
-
-        // Render holidays / closed days as a slim vertical strip
-        if (isOffDay) {
-          return (
-            <div
-              key={col.date}
-              data-day-col={col.date}
-              className="w-[44px] shrink-0 flex flex-col items-center py-2.5 px-1 rounded-xl border border-slate-300 bg-base-200/50 text-base-content/45 select-none"
-              title={`${col.dayLabel} ${col.displayDate} — Holiday / Off`}
-            >
-              <span className="text-[11px] font-semibold leading-tight">
-                {col.dayLabel}
-              </span>
-              <span className="text-[10.5px] font-medium tabular-nums mt-0.5">
-                {col.displayDate}
-              </span>
-              <div
-                className="mt-5 text-[11px] font-medium tracking-wider text-base-content/35"
-                style={{ writingMode: "vertical-rl" }}
-              >
-                Holiday
-              </div>
-            </div>
-          );
-        }
 
         const status = colPct !== null ? loadStatus(colPct) : null;
 
@@ -545,7 +577,7 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
             </div>
 
             {/* Scrollable Shift Sections */}
-            <div className="flex-1 flex flex-col gap-2 overflow-y-auto pr-0.5 min-h-0 thin-scrollbar">
+            <div className="flex-1 flex flex-col gap-2 overflow-y-auto pt-1.5 pr-1.5 min-h-0 thin-scrollbar">
               {/* Day Shift Section */}
               <div className="flex flex-col gap-1">
                 <div
@@ -582,6 +614,15 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
                   </span>
                 </div>
                 {dayLots.map((lot) => renderLotRow(lot, "day"))}
+                <ShiftNoteSlot
+                  gate={boardGate}
+                  date={col.date}
+                  shift="day"
+                  entry={shiftNotes?.[shiftNoteKey(boardGate, col.date, "day")]}
+                  readOnly={readOnly}
+                  isEditMode={isEditMode}
+                  onNoteChange={onShiftNoteChange}
+                />
               </div>
 
               {/* Night Shift Section */}
@@ -620,6 +661,15 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
                   </span>
                 </div>
                 {nightLots.map((lot) => renderLotRow(lot, "night"))}
+                <ShiftNoteSlot
+                  gate={boardGate}
+                  date={col.date}
+                  shift="night"
+                  entry={shiftNotes?.[shiftNoteKey(boardGate, col.date, "night")]}
+                  readOnly={readOnly}
+                  isEditMode={isEditMode}
+                  onNoteChange={onShiftNoteChange}
+                />
               </div>
 
               {/* Overflow Section */}

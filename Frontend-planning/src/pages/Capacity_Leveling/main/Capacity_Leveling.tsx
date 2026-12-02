@@ -6,10 +6,11 @@ import { AlertTriangle, RefreshCw } from "lucide-react";
 import "../../Planning_Summary_Gate/gateTheme.css";
 import type {
   ProcessCategory,
-  ViewMode,
-  Granularity,
   PlanMode,
   LotItem,
+  LotNoteEntry,
+  Shift,
+  ShiftNoteEntry,
   LevelingData,
   MoveHistoryEntry,
   BoardShiftAllocation,
@@ -35,7 +36,7 @@ import { allocateBoardShifts } from "../utils/boardShiftAllocation";
 import { applyBoardCardOrder, readBoardCardOrder, reorderBoardCards, type BoardCardOrder } from "../utils/boardCardOrder";
 import { appendMoveHistory, mergeMoveHistory, reorderMoveHistory } from "../utils/moveHistory";
 import { buildGateSaveEntries, gateMode, summarizeGateDrafts } from "../utils/gateDraft";
-import { fetchLevelingData, fetchSourceCheck, saveGates, toApiFailure, type ApiFailure, type PendingSourceLot, type SourceCheckLot } from "../hooks/api";
+import { fetchAllLotNotes, fetchLevelingData, fetchShiftNotes, fetchSourceCheck, saveGates, shiftNoteKey, toApiFailure, type ApiFailure, type PendingSourceLot, type SourceCheckLot } from "../hooks/api";
 
 import { LevelingHeader } from "../components/LevelingHeader";
 import { GateLoadGrid } from "../components/GateLoadGrid";
@@ -46,7 +47,7 @@ import { ConfirmReorderModal } from "../components/ConfirmReorderModal";
 import { CapacityModal } from "../components/CapacityModal";
 import { SavePlanModal } from "../components/SavePlanModal";
 import { ResetRequiredModal } from "../components/ResetRequiredModal";
-import { UpdateLotsModal } from "../components/UpdateLotsModal";
+import { UpdateLotsModal, type UpdateLotsSelection } from "../components/UpdateLotsModal";
 import { GateHistoryModal } from "../components/GateHistoryModal";
 import { useAuth } from "@/context/AuthContext";
 import { useEditingPresence } from "../hooks/useEditingPresence";
@@ -81,8 +82,6 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
   const [category, setCategory] = useState<ProcessCategory>(
     () => (snapshot?.gates.length === 1 && snapshot.gates[0].group === "SMT" ? "SMT" : "EFPC_GEN"));
   const [planMode, setPlanMode] = useState<PlanMode>("planned");
-  const [viewMode, setViewMode] = useState<ViewMode>("board");
-  const [granularity, setGranularity] = useState<Granularity>("days");
 
   const [data, setData] = useState<LevelingData | null>(snapshot ?? null);
   const [loading, setLoading] = useState(!snapshot);
@@ -103,13 +102,27 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
   const resetGatesRef = useRef<ReadonlySet<string>>(new Set());
   const [syncGates, setSyncGates] = useState<ReadonlySet<string>>(() => new Set());
   const syncGatesRef = useRef<ReadonlySet<string>>(new Set());
-  const setLiveGates = useCallback((reset: ReadonlySet<string>, sync: ReadonlySet<string>) => {
+  const syncLotsByGateRef = useRef<Readonly<Record<string, readonly string[]>>>({});
+  const setLiveGates = useCallback((
+    reset: ReadonlySet<string>,
+    sync: ReadonlySet<string>,
+    syncLots: Readonly<Record<string, readonly string[]>> = syncLotsByGateRef.current,
+  ) => {
+    const prunedSyncLots: Record<string, readonly string[]> = {};
+    for (const [gate, list] of Object.entries(syncLots)) {
+      if (sync.has(gate) && !reset.has(gate) && list.length > 0) {
+        prunedSyncLots[gate] = list;
+      }
+    }
     resetGatesRef.current = reset;
     syncGatesRef.current = sync;
+    syncLotsByGateRef.current = prunedSyncLots;
     setResetGates(reset);
     setSyncGates(sync);
   }, []);
   const [pendingNewLotsList, setPendingNewLotsList] = useState<PendingSourceLot[]>([]);
+  const [lotNotes, setLotNotes] = useState<Readonly<Record<string, LotNoteEntry>>>({});
+  const [shiftNotes, setShiftNotes] = useState<Readonly<Record<string, ShiftNoteEntry>>>({});
   const [justAddedLotKeys, setJustAddedLotKeys] = useState<ReadonlySet<string>>(() => new Set());
   const [updateLotsModalOpen, setUpdateLotsModalOpen] = useState(false);
   const pendingNewLots = useMemo(
@@ -175,10 +188,15 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
     try {
       const start = dayjs().format("YYYY-MM-DD");
       const stop = dayjs().add(RANGE_DAYS - 1, "day").format("YYYY-MM-DD");
-      if (mode === "saved") setLiveGates(new Set(), new Set());
+      if (mode === "saved") setLiveGates(new Set(), new Set(), {});
       const reset = resetGatesRef.current;
       const sync = syncGatesRef.current;
-      const next = await fetchLevelingData(start, stop, controller.signal, refresh, { reset: [...reset], sync: [...sync] });
+      const syncLots = syncLotsByGateRef.current;
+      const next = await fetchLevelingData(start, stop, controller.signal, refresh, {
+        reset: [...reset],
+        sync: [...sync],
+        syncLots,
+      });
       if (controller.signal.aborted || requestRef.current !== controller) return false;
       const keepDraft = mode === "keep";
       const draft = keepDraft ? draftRef.current : new Map<string, string>();
@@ -215,6 +233,75 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
     void load();
     return () => requestRef.current?.abort();
   }, [load]);
+
+  // Load lot notes & per-shift notes once (and refresh on window focus).
+  useEffect(() => {
+    let active = true;
+    let controller: AbortController | null = null;
+    const refreshNotes = async () => {
+      if (!active || (typeof document !== "undefined" && document.visibilityState === "hidden")) return;
+      controller?.abort();
+      controller = new AbortController();
+      const signal = controller.signal;
+      const start = dayjs().format("YYYY-MM-DD");
+      const stop = dayjs().add(RANGE_DAYS - 1, "day").format("YYYY-MM-DD");
+      if (typeof fetchAllLotNotes === "function") {
+        fetchAllLotNotes(signal)
+          .then((next) => {
+            if (active && !signal.aborted) setLotNotes(next);
+          })
+          .catch(() => {
+            // Best-effort; cards simply omit the indicator if unavailable.
+          });
+      }
+      if (typeof fetchShiftNotes === "function") {
+        fetchShiftNotes(start, stop, signal)
+          .then((next) => {
+            if (active && !signal.aborted) setShiftNotes(next);
+          })
+          .catch(() => {
+            // Best-effort; shifts simply omit notes if unavailable.
+          });
+      }
+    };
+    void refreshNotes();
+    const onFocus = () => void refreshNotes();
+    if (typeof window !== "undefined") window.addEventListener("focus", onFocus);
+    return () => {
+      active = false;
+      controller?.abort();
+      if (typeof window !== "undefined") window.removeEventListener("focus", onFocus);
+    };
+  }, [data?.plan?.planId]);
+
+  const handleLotNoteChange = useCallback((lotNo: string, entry: LotNoteEntry | null) => {
+    setLotNotes((prev) => {
+      if (!entry) {
+        if (!(lotNo in prev)) return prev;
+        const next = { ...prev };
+        delete next[lotNo];
+        return next;
+      }
+      const existing = prev[lotNo];
+      if (existing && existing.revision === entry.revision && existing.note === entry.note) return prev;
+      return { ...prev, [lotNo]: entry };
+    });
+  }, []);
+
+  const handleShiftNoteChange = useCallback((gate: string, date: string, shift: Shift, entry: ShiftNoteEntry | null) => {
+    const key = shiftNoteKey(gate, date, shift);
+    setShiftNotes((prev) => {
+      if (!entry) {
+        if (!(key in prev)) return prev;
+        const next = { ...prev };
+        delete next[key];
+        return next;
+      }
+      const existing = prev[key];
+      if (existing && existing.revision === entry.revision && existing.note === entry.note) return prev;
+      return { ...prev, [key]: entry };
+    });
+  }, []);
 
   // Quietly check Summary Gate in the background while editing; notify via "Update Lots (+N)" without jumping the board.
   useEffect(() => {
@@ -262,14 +349,37 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
     setUpdateLotsModalOpen(true);
   }, []);
 
-  // Update Lots: the chosen gates load their lot list live from Summary Gate; moved dates are kept.
-  const handleConfirmUpdateLots = useCallback((chosen: string[]) => {
+  // Update Lots: pull either the selected lot numbers (selective sync) or full gates from Summary Gate; moved dates are kept.
+  const handleConfirmUpdateLots = useCallback((selection: UpdateLotsSelection) => {
+    const chosen = selection.gates;
+    if (chosen.length === 0) return;
     const chosenSet = new Set(chosen);
-    const incoming = pendingNewLotsList.filter((item) => chosenSet.has(item.gate));
+    const previous = {
+      reset: resetGatesRef.current,
+      sync: syncGatesRef.current,
+      syncLots: syncLotsByGateRef.current,
+    };
+    const nextSyncLots: Record<string, readonly string[]> = { ...previous.syncLots };
+    for (const gate of chosen) {
+      const wasFullSync = previous.sync.has(gate) && !previous.syncLots[gate]?.length;
+      const incomingForGate = selection.syncLotsByGate[gate];
+      if (wasFullSync) {
+        delete nextSyncLots[gate];
+      } else if (incomingForGate && incomingForGate.length > 0) {
+        nextSyncLots[gate] = [...new Set([...(previous.syncLots[gate] ?? []), ...incomingForGate])];
+      } else {
+        delete nextSyncLots[gate];
+      }
+    }
+    const incoming = pendingNewLotsList.filter((item) => {
+      if (!chosenSet.has(item.gate)) return false;
+      const selectedOnGate = selection.syncLotsByGate[item.gate];
+      if (!selectedOnGate) return true;
+      return selectedOnGate.includes(item.lotNo.trim());
+    });
     const count = new Set(incoming.map((item) => item.lotNo.trim()).filter(Boolean)).size;
     const incomingKeys = incoming.map((item) => `${item.gate}|${item.lotNo.trim()}|${item.arriveBy}`);
-    const previous = { reset: resetGatesRef.current, sync: syncGatesRef.current };
-    setLiveGates(previous.reset, new Set([...previous.sync, ...chosen]));
+    setLiveGates(previous.reset, new Set([...previous.sync, ...chosen]), nextSyncLots);
     void load(true, "keep").then((ok) => {
       if (ok) {
         setJustAddedLotKeys((prev) => new Set([...prev, ...incomingKeys]));
@@ -279,11 +389,11 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
         setRedoStack([]);
         toast.success(
           count > 0
-            ? `Pulled +${count} new lot(s) into ${chosen.join(", ")} as draft. Review % Load and click Save.`
+            ? `Pulled ${count} selected lot(s) into ${chosen.join(", ")} as draft. Review % Load and click Save.`
             : `Updated the lots of ${chosen.join(", ")} from Summary Gate.`
         );
       } else if (ok === false) {
-        setLiveGates(previous.reset, previous.sync);
+        setLiveGates(previous.reset, previous.sync, previous.syncLots);
       }
     });
   }, [load, pendingNewLotsList, setLiveGates]);
@@ -749,8 +859,6 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
       }
       // Grid and board use the same arrival date and process filter.
       setFocusedBoardDate(dateStr);
-      setViewMode("board");
-      setGranularity("days");
     },
     []
   );
@@ -859,8 +967,16 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
           const chosen = new Set(selectedGates);
           const revisionOf = (gate: string) => data.revisions.find((item) => item.gate === gate)?.revision ?? 0;
           // Only moved cards are stored; unmoved cards keep following the gate's saved source rows.
-          const entries = buildGateSaveEntries(lots, buildBoardLots(data, lots), effectiveBoardCardOrder, today,
-            [...chosen], revisionOf, (gate) => gateMode(gate, resetGatesRef.current, syncGatesRef.current));
+          const entries = buildGateSaveEntries(
+            lots,
+            buildBoardLots(data, lots),
+            effectiveBoardCardOrder,
+            today,
+            [...chosen],
+            revisionOf,
+            (gate) => gateMode(gate, resetGatesRef.current, syncGatesRef.current),
+            (gate) => syncLotsByGateRef.current[gate],
+          );
           const result = await saveGates(entries, reason);
           setSaveModalOpen(false);
           for (const lot of lots) {
@@ -1116,7 +1232,7 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
             onSelectCell={handleSelectGridCell}
           />
 
-          {/* 3. Gate Arrival Board / List — Planned mode only; Required mode is a read-only comparison */}
+          {/* 3. Gate Arrival Board — Planned mode only; Required mode is a read-only comparison */}
           {planMode === "planned" && (
             <div className="w-full min-w-0">
               <ReleaseBoard
@@ -1133,19 +1249,14 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
                 gridData={grid}
                 today={today}
                 plannedIndex={plannedIndex}
-                viewMode={viewMode}
-                onViewModeChange={setViewMode}
-                granularity={granularity}
                 selectedLot={selectedLot}
                 onSelectLot={handleSelectLot}
-                onMoveLot={handleStageMoveLot}
                 selectedLotIds={selectedLotIds}
                 onSelectionChange={handleSelectionChange}
                 onToggleSelection={handleToggleSelection}
                 onMoveLots={handleStageMoveLots}
                 onReorderLots={handleStageReorder}
                 dayPositions={dayPositions}
-                onReorderToPosition={handleStageReorderToPosition}
                 draggedLot={draggedLot}
                 onDragStart={setDraggedLot}
                 onDragEnd={handleDragEnd}
@@ -1155,6 +1266,9 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
                 activePreviewTargetDate={activePreviewTargetDate}
                 focusedDate={focusedBoardDate}
                 newLotKeys={justAddedLotKeys}
+                lotNotes={lotNotes}
+                shiftNotes={shiftNotes}
+                onShiftNoteChange={handleShiftNoteChange}
                 isDraftModified={isDraftModified}
                 canUndo={undoStack.length > 0}
                 canRedo={redoStack.length > 0}
@@ -1183,6 +1297,7 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
             queuePosition={selectedLot ? dayPositions.get(selectedLot.id) : undefined}
             onReorderToPosition={handleStageReorderToPosition}
             isDraggingCard={Boolean(draggedLot)}
+            onLotNoteChange={handleLotNoteChange}
           />
 
           {/* Confirm popup when a card is dropped on another date */}

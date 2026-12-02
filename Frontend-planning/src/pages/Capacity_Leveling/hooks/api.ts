@@ -2,7 +2,7 @@ import axios from "axios";
 import { getApiBaseUrl } from "@/utils/apiConfig";
 import type {
   BoardCardOrderGroup, CapacityResourceGroup, CurrentPlanDetail, GateHistoryPage, GateRevisionDetail, GateShiftConfig,
-  LevelingData, LotNoteEntry,
+  LevelingData, LotNoteEntry, Shift, ShiftNoteEntry,
 } from "../types";
 
 const BASE = `${getApiBaseUrl()}/capacity_leveling`;
@@ -62,6 +62,8 @@ export const fetchSourceCheck = async (signal?: AbortSignal) => {
 /** Gates loaded on live Summary Gate rows instead of their saved revision: after Update Lots or Reset to Required. */
 export interface LiveGates {
   sync?: readonly string[];
+  /** Optional per-gate list of trimmed lot numbers to pull selectively instead of syncing the entire gate. */
+  syncLots?: Readonly<Record<string, readonly string[]>>;
   reset?: readonly string[];
 }
 
@@ -72,12 +74,19 @@ export const fetchLevelingData = async (
   refresh = false,
   live: LiveGates = {}
 ) => {
+  const syncLotsEntries = Object.entries(live.syncLots ?? {})
+    .map(([gate, lots]) => [gate, [...new Set(lots.map((l) => l.trim()).filter(Boolean))].sort()] as const)
+    .filter(([, lots]) => lots.length > 0)
+    .sort(([a], [b]) => a.localeCompare(b));
+  const syncLotsParam = syncLotsEntries.length ? JSON.stringify(Object.fromEntries(syncLotsEntries)) : undefined;
+  const fullSyncGates = (live.sync ?? []).filter((gate) => !live.syncLots?.[gate]?.length);
   const { data } = await axios.get<{ data: LevelingData }>(`${BASE}/load`, {
     params: {
       startdate,
       stopdate,
       refresh,
-      ...(live.sync?.length ? { sync: [...live.sync].sort().join(",") } : {}),
+      ...(fullSyncGates.length ? { sync: [...fullSyncGates].sort().join(",") } : {}),
+      ...(syncLotsParam ? { syncLots: syncLotsParam } : {}),
       ...(live.reset?.length ? { reset: [...live.reset].sort().join(",") } : {}),
     },
     signal,
@@ -129,6 +138,8 @@ export interface GateSaveEntry {
   /** The gate revision this board was edited from (0 = never saved). */
   baseRevision: number;
   mode: GateSaveModeInput;
+  /** Optional trimmed lot numbers synced selectively when mode === "sync". */
+  syncLots?: string[];
   moves: PlanMove[];
   boardCardOrder: BoardCardOrderGroup[];
 }
@@ -181,6 +192,11 @@ export const fetchCurrentPlan = async (signal?: AbortSignal, refresh = false, co
   return data.data;
 };
 
+export const fetchAllLotNotes = async (signal?: AbortSignal) => {
+  const { data } = await axios.get<{ data: Record<string, LotNoteEntry> }>(`${BASE}/lot-notes`, { signal });
+  return data.data ?? {};
+};
+
 export const fetchLotNote = async (lotNo: string, signal?: AbortSignal) => {
   const { data } = await axios.get<{ data: LotNoteEntry | null }>(`${BASE}/lot-note`, { params: { lotNo }, signal });
   return data.data;
@@ -201,6 +217,55 @@ export const saveLotNote = async (lotNo: string, note: string, baseRevision: num
       : undefined;
     if (body?.code === "NOTE_CONFLICT") {
       return { status: "conflict", latest: body.data ?? null, message: body.message || "Someone else changed this note." };
+    }
+    throw error;
+  }
+};
+
+export const shiftNoteKey = (gate: string, date: string, shift: Shift) => `${gate}|${date}|${shift}`;
+
+export const fetchShiftNotes = async (startDate?: string, stopDate?: string, signal?: AbortSignal) => {
+  const { data } = await axios.get<{ data: Record<string, ShiftNoteEntry> }>(`${BASE}/shift-notes`, {
+    params: {
+      ...(startDate ? { startdate: startDate } : {}),
+      ...(stopDate ? { stopdate: stopDate } : {}),
+    },
+    signal,
+  });
+  return data.data ?? {};
+};
+
+export type SaveShiftNoteResult =
+  | { status: "saved"; entry: ShiftNoteEntry | null }
+  | { status: "conflict"; latest: ShiftNoteEntry | null; message: string };
+
+/** Saves a per-gate/day/shift note immediately. Empty text clears it; stale baseRevision returns the latest note. */
+export const saveShiftNote = async (
+  gate: string,
+  date: string,
+  shift: Shift,
+  note: string,
+  baseRevision: number,
+): Promise<SaveShiftNoteResult> => {
+  try {
+    const { data } = await axios.put<{ data: ShiftNoteEntry | null }>(`${BASE}/shift-note`, {
+      gate,
+      date,
+      shift,
+      note,
+      baseRevision,
+    });
+    return { status: "saved", entry: data.data };
+  } catch (error) {
+    const body = axios.isAxiosError(error)
+      ? (error.response?.data as { code?: string; message?: string; data?: ShiftNoteEntry | null } | undefined)
+      : undefined;
+    if (body?.code === "NOTE_CONFLICT") {
+      return {
+        status: "conflict",
+        latest: body.data ?? null,
+        message: body.message || "Someone else changed this shift note.",
+      };
     }
     throw error;
   }

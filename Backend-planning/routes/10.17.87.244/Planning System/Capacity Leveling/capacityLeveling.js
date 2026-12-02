@@ -800,10 +800,27 @@ const parsePlanPayload = (body, today) => {
 
 const GATE_SAVE_MODES = ["normal", "sync", "reset"];
 
+const parseSyncLotList = (raw) => {
+  if (raw === undefined || raw === null) return undefined;
+  if (!Array.isArray(raw) || raw.length > 2000) throw new ValidationError("Selected lots to update are invalid.");
+  const seen = new Set();
+  const list = [];
+  for (const item of raw) {
+    if (typeof item !== "string") throw new ValidationError("Selected lots to update are invalid.");
+    const trimmed = item.trim();
+    if (!trimmed || trimmed.length > 100) throw new ValidationError("Selected lots to update are invalid.");
+    if (!seen.has(trimmed)) {
+      seen.add(trimmed);
+      list.push(trimmed);
+    }
+  }
+  return list.length ? list : undefined;
+};
+
 /**
  * One save request may save several gates; each gate is checked and written on its own.
  * Every entry names the revision it was edited from (0 = never saved) and how it was edited:
- * normal (on its saved baseline), sync (after Update Lots) or reset (after Reset to Required).
+ * normal (on its saved baseline), sync (after Update Lots, optionally scoped to syncLots) or reset (after Reset to Required).
  */
 const parseGateSavePayload = (body, today) => {
   if (!Array.isArray(body?.gates) || body.gates.length === 0 || body.gates.length > LEVELING_GATES.length) {
@@ -821,13 +838,14 @@ const parseGateSavePayload = (body, today) => {
     if (!Number.isSafeInteger(baseRevision) || baseRevision < 0) throw new ValidationError("The gate revision is invalid.");
     const mode = entry.mode ?? "normal";
     if (!GATE_SAVE_MODES.includes(mode)) throw new ValidationError("The save mode is invalid.");
+    const syncLots = mode === "sync" ? parseSyncLotList(entry.syncLots) : undefined;
     const { moves, boardCardOrder } = parsePlanPayload({ moves: entry.moves ?? [], boardCardOrder: entry.boardCardOrder ?? [] }, today);
     if (moves.some((move) => move.gate !== entry.gate) || boardCardOrder.some((group) => group.gate !== entry.gate)) {
       throw new ValidationError("A moved card or ordered day belongs to another gate.");
     }
     total += moves.length + boardCardOrder.length;
     if (total > 5000) throw new ValidationError("Too many changes in one save.");
-    return { gate: entry.gate, baseRevision, mode, moves, boardCardOrder };
+    return { gate: entry.gate, baseRevision, mode, ...(syncLots ? { syncLots } : {}), moves, boardCardOrder };
   });
   return { note, gates };
 };

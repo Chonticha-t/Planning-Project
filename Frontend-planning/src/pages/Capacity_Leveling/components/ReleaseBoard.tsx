@@ -1,36 +1,35 @@
 import React, { useCallback, useMemo, useRef, useEffect, useState } from "react";
 import dayjs from "dayjs";
 import {
-  ArrowUpDown,
-  CalendarOff,
+  Calendar,
   Check,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
-  ChevronDown,
-  ChevronsDown,
-  ChevronsUp,
-  Calendar,
-  Clock3,
-  GripVertical,
-  LayoutGrid,
-  Moon,
+  FileText,
+  Maximize2,
+  Minimize2,
   PackagePlus,
   Pencil,
   Redo2,
   Search,
-  Sun,
-  Table,
   Undo2,
-  Maximize2,
-  Minimize2,
   X,
 } from "lucide-react";
-import type { BoardShiftAllocation, LotItem, DayGateLoad, GateInfo, ViewMode, Granularity, LevelingData, BoardGateStateFilter } from "../types";
-import { formatGateQuantity } from "../../Planning_Summary_Gate/gateUnits";
-import { boardCountLabel, lotKind, cellPct, isMoved, loadStatus, moveWarning } from "../utils/levelingCalculations";
+import type {
+  BoardShiftAllocation,
+  LotItem,
+  LotNoteEntry,
+  Shift,
+  ShiftNoteEntry,
+  DayGateLoad,
+  GateInfo,
+  LevelingData,
+  BoardGateStateFilter,
+} from "../types";
+import { boardCountLabel, lotKind, moveWarning } from "../utils/levelingCalculations";
+import { shiftNoteKey } from "../hooks/api";
 import { ShiftBoardView } from "./ShiftBoardView";
-import { DatePickerPopover } from "./DatePickerPopover";
-import { MovePositionModal } from "./MovePositionModal";
 
 interface ReleaseBoardProps {
   readOnly?: boolean;
@@ -50,12 +49,8 @@ interface ReleaseBoardProps {
   gridData: DayGateLoad[];
   today: string;
   plannedIndex: Map<string, string>;
-  viewMode: ViewMode;
-  onViewModeChange?: (mode: ViewMode) => void;
-  granularity: Granularity;
   selectedLot: LotItem | null;
   onSelectLot: (lot: LotItem) => void;
-  onMoveLot: (lot: LotItem, targetDate: string) => void;
   selectedLotIds: ReadonlySet<string>;
   onSelectionChange: (ids: string[]) => void;
   /** Adds or removes one card from the batch selection; must be stable for memoized cards. */
@@ -63,7 +58,6 @@ interface ReleaseBoardProps {
   onMoveLots: (lots: LotItem[], targetDate: string) => void;
   onReorderLots: (movingIds: string[], targetId: string, position: "before" | "after") => void;
   dayPositions?: ReadonlyMap<string, { position: number; total: number }>;
-  onReorderToPosition?: (lot: LotItem, targetPosition: number) => void;
   draggedLot: LotItem | null;
   onDragStart: (lot: LotItem) => void;
   onDragEnd: () => void;
@@ -73,6 +67,9 @@ interface ReleaseBoardProps {
   activePreviewTargetDate: string | null;
   focusedDate?: string | null;
   newLotKeys?: ReadonlySet<string>;
+  lotNotes?: Readonly<Record<string, LotNoteEntry>>;
+  shiftNotes?: Readonly<Record<string, ShiftNoteEntry>>;
+  onShiftNoteChange?: (gate: string, date: string, shift: Shift, entry: ShiftNoteEntry | null) => void;
   isDraftModified?: boolean;
   canUndo?: boolean;
   canRedo?: boolean;
@@ -81,63 +78,6 @@ interface ReleaseBoardProps {
   onUndo?: () => void;
   onRedo?: () => void;
 }
-
-interface WeekGroup {
-  id: string;
-  title: string;
-  rangeLabel: string;
-  defaultTargetDate: string;
-  days: DayGateLoad[];
-  avgWorkPct: number | null;
-  gateStatusDots: DayGateLoad["gateStatusDots"];
-}
-
-const SHIFT_THEMES = {
-  day: {
-    label: "Day Shift",
-    shortLabel: "D/S",
-    Icon: Sun,
-    badge: "bg-yellow-100 text-yellow-950 border-yellow-300",
-    background: undefined,
-  },
-  night: {
-    label: "Night Shift",
-    shortLabel: "N/S",
-    Icon: Moon,
-    badge: "bg-indigo-100 text-indigo-950 border-indigo-200",
-    background: undefined,
-  },
-  over: {
-    label: "Overflow",
-    shortLabel: "Over",
-    Icon: Clock3,
-    badge: "bg-rose-100 text-rose-950 border-rose-300",
-    background: undefined,
-  },
-  unassigned: {
-    label: "Shift pending",
-    shortLabel: "Pending",
-    Icon: Clock3,
-    badge: "bg-base-200 text-base-content/70 border-base-300",
-    background: undefined,
-  },
-  no_load: {
-    label: "No load",
-    shortLabel: "No load",
-    Icon: Clock3,
-    badge: "bg-base-200 text-base-content/50 border-base-300",
-    background: undefined,
-  },
-  none: {
-    label: "No shift",
-    shortLabel: "None",
-    Icon: Clock3,
-    badge: "",
-    background: undefined,
-  },
-} as const;
-
-const EMPTY_LOTS: LotItem[] = [];
 
 const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
   data,
@@ -152,19 +92,14 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
   gridData,
   today,
   plannedIndex,
-  viewMode,
-  onViewModeChange,
-  granularity,
   selectedLot,
   onSelectLot,
-  onMoveLot,
   selectedLotIds,
   onSelectionChange,
   onToggleSelection,
   onMoveLots,
   onReorderLots,
   dayPositions,
-  onReorderToPosition,
   draggedLot,
   onDragStart,
   onDragEnd,
@@ -174,6 +109,9 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
   activePreviewTargetDate,
   focusedDate = null,
   newLotKeys,
+  lotNotes,
+  shiftNotes,
+  onShiftNoteChange,
   readOnly = false,
   isDraftModified = false,
   canUndo = false,
@@ -189,7 +127,26 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
   const searchDropdownRef = useRef<HTMLDivElement>(null);
   const [gateStateFilter, setGateStateFilter] = useState<BoardGateStateFilter>("ALL");
   const [shiftFilter, setShiftFilter] = useState<"ALL" | BoardShiftAllocation["status"]>("ALL");
+  const [notesOnlyFilter, setNotesOnlyFilter] = useState(false);
   const [newOnlyFilter, setNewOnlyFilter] = useState(false);
+
+  const hasLotNote = useCallback(
+    (lot: LotItem) => lotKind(lot) === "lot" && Boolean(lotNotes?.[lot.label.trim()]),
+    [lotNotes]
+  );
+
+  const dayHasShiftNote = useCallback(
+    (date: string) => {
+      if (!shiftNotes) return false;
+      const hasDay = Boolean(shiftNotes[shiftNoteKey(boardGate, date, "day")]);
+      const hasNight = Boolean(shiftNotes[shiftNoteKey(boardGate, date, "night")]);
+      if (shiftFilter === "day") return hasDay;
+      if (shiftFilter === "night") return hasNight;
+      if (shiftFilter === "ALL") return hasDay || hasNight;
+      return false;
+    },
+    [shiftNotes, boardGate, shiftFilter]
+  );
 
   const isNewLot = useCallback(
     (lot: LotItem) =>
@@ -287,20 +244,23 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
         if (shiftStatus !== shiftFilter) return false;
       }
 
+      if (notesOnlyFilter && !hasLotNote(lot)) {
+        return false;
+      }
+
       if (newOnlyFilter && !isNewLot(lot)) {
         return false;
       }
 
       return true;
     });
-  }, [lots, searchQuery, gateStateFilter, shiftFilter, shiftAllocations, newOnlyFilter, isNewLot]);
+  }, [lots, searchQuery, gateStateFilter, shiftFilter, shiftAllocations, notesOnlyFilter, hasLotNote, newOnlyFilter, isNewLot]);
 
-  const isFiltered = searchQuery.trim() !== "" || gateStateFilter !== "ALL" || shiftFilter !== "ALL" || newOnlyFilter;
+  const isFiltered = searchQuery.trim() !== "" || gateStateFilter !== "ALL" || shiftFilter !== "ALL" || notesOnlyFilter || newOnlyFilter;
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const [isEditMode, setIsEditMode] = useState(false);
   const [hasFocusedLot, setHasFocusedLot] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
-  const [hideOffDays, setHideOffDays] = useState(true);
   const [batchTargetDate, setBatchTargetDate] = useState("");
   const [dateDropdownOpen, setDateDropdownOpen] = useState(false);
   const dateDropdownRef = useRef<HTMLDivElement>(null);
@@ -349,28 +309,11 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
       document.removeEventListener("keydown", handleKeyDown);
     };
   }, [dateDropdownOpen]);
-  const [internalViewMode, setInternalViewMode] = useState<ViewMode>(viewMode);
-  useEffect(() => {
-    setInternalViewMode(viewMode);
-  }, [viewMode]);
-  const activeViewMode = onViewModeChange ? viewMode : internalViewMode;
-  const handleViewModeChange = (mode: ViewMode) => {
-    setInternalViewMode(mode);
-    onViewModeChange?.(mode);
-  };
-  const [collapsedDays, setCollapsedDays] = useState<Record<string, boolean>>({});
-  const toggleDayCollapse = (date: string) => {
-    setCollapsedDays((prev) => ({ ...prev, [date]: !prev[date] }));
-  };
+
   const [reorderTarget, setReorderTarget] = useState<{
     lotId: string;
     position: "before" | "after";
   } | null>(null);
-  const [listDatePicker, setListDatePicker] = useState<{
-    lot: LotItem;
-    anchorEl: HTMLElement;
-  } | null>(null);
-  const [listPositionLot, setListPositionLot] = useState<LotItem | null>(null);
 
   // Scroll the day column into view when a cell/day is clicked in Gate Load by Day
   useEffect(() => {
@@ -389,70 +332,38 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
 
   const visibleDays = useMemo(() => gridData.filter((day) => day.date >= today), [gridData, today]);
 
+  const noteItemsCount = useMemo(() => {
+    const lotCount = lots.filter(hasLotNote).length;
+    let shiftCount = 0;
+    if (shiftNotes) {
+      for (const day of visibleDays) {
+        if (shiftNotes[shiftNoteKey(boardGate, day.date, "day")]) shiftCount++;
+        if (shiftNotes[shiftNoteKey(boardGate, day.date, "night")]) shiftCount++;
+      }
+    }
+    return lotCount + shiftCount;
+  }, [lots, hasLotNote, shiftNotes, visibleDays, boardGate]);
+
   // Days on which this gate is open; a card cannot be planned on a closed day.
   const planningDays = useMemo(
     () => gridData.filter((d) => d.date >= today && !d.gates[boardGate]?.off),
     [gridData, today, boardGate]
   );
 
-  // Columns shown on the daily board: optionally hide off days / holidays (unless lots are planned on them)
+  // Columns shown on the board: always hide holidays / off days (unless lots or shift notes exist on them);
+  // when Notes filter is active, show only days that have a shift note or at least one matching lot with a note.
   const boardDays = useMemo(() => {
-    if (!hideOffDays) return visibleDays;
     const plannedDates = new Set(filteredLots.map((lot) => lot.plannedDate));
-    return visibleDays.filter(
-      (col) => !col.gates[boardGate]?.off || plannedDates.has(col.date)
-    );
-  }, [visibleDays, hideOffDays, boardGate, filteredLots]);
-
-  const expandAllDays = () => setCollapsedDays({});
-  const collapseAllDays = () => {
-    const all: Record<string, boolean> = {};
-    for (const d of boardDays) all[d.date] = true;
-    setCollapsedDays(all);
-  };
-  const areAllDaysCollapsed =
-    boardDays.length > 0 &&
-    boardDays.every((d) => Boolean(collapsedDays[d.date]));
-  const toggleAllDays = () => {
-    if (areAllDaysCollapsed) {
-      expandAllDays();
-    } else {
-      collapseAllDays();
-    }
-  };
-
-  // Calendar weeks (Monday start) across the visible range, for the Weeks view.
-  const weekGroups = useMemo<WeekGroup[]>(() => {
-    const groups = new Map<string, DayGateLoad[]>();
-    for (const day of visibleDays) {
-      const d = dayjs(day.date);
-      const monday = d.subtract((d.day() + 6) % 7, "day").format("YYYY-MM-DD");
-      groups.set(monday, [...(groups.get(monday) ?? []), day]);
-    }
-    return [...groups.entries()].map(([monday, days], index) => {
-      const pcts = days.map((d) => cellPct(d.gates[boardGate])).filter((pct): pct is number => pct !== null);
-      const gateStatusDots: WeekGroup["gateStatusDots"] = {};
-      for (const { gate } of gates) {
-        const statuses = days.map((d) => d.gateStatusDots[gate]);
-        gateStatusDots[gate] = statuses.includes("red") ? "red"
-          : statuses.includes("yellow") ? "yellow"
-          : statuses.includes("green") ? "green"
-          : statuses.includes("unset") ? "unset" : "off";
+    return visibleDays.filter((col) => {
+      const hasNoteOnDay = dayHasShiftNote(col.date);
+      if (notesOnlyFilter) {
+        return plannedDates.has(col.date) || hasNoteOnDay;
       }
-      return {
-        id: monday,
-        title: `WEEK ${index + 1}`,
-        rangeLabel: `${dayjs(days[0].date).format("DD/MM")} – ${dayjs(days[days.length - 1].date).format("DD/MM")}`,
-        // A card dropped on a week lands on its first open day.
-        defaultTargetDate: days.find((day) => !day.gates[boardGate]?.off)?.date ?? "",
-        days,
-        avgWorkPct: pcts.length ? Math.round(pcts.reduce((sum, pct) => sum + pct, 0) / pcts.length) : null,
-        gateStatusDots,
-      };
+      return !col.gates[boardGate]?.off || plannedDates.has(col.date) || hasNoteOnDay;
     });
-  }, [visibleDays, boardGate, gates]);
+  }, [visibleDays, boardGate, filteredLots, notesOnlyFilter, dayHasShiftNote]);
 
-  // Cards per day and per week, built once instead of filtering every column on each render.
+  // Cards per day, built once instead of filtering every column on each render.
   const lotsByDate = useMemo(() => {
     const byDate = new Map<string, LotItem[]>();
     for (const lot of filteredLots) {
@@ -462,33 +373,32 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
     }
     return byDate;
   }, [filteredLots]);
-  const lotsByWeek = useMemo(() => {
-    const weekOfDate = new Map(weekGroups.flatMap((wg) => wg.days.map((day) => [day.date, wg.id] as const)));
-    const byWeek = new Map<string, LotItem[]>();
-    for (const lot of filteredLots) {
-      const week = weekOfDate.get(lot.plannedDate);
-      if (!week) continue;
-      const list = byWeek.get(week);
-      if (list) list.push(lot);
-      else byWeek.set(week, [lot]);
-    }
-    return byWeek;
-  }, [filteredLots, weekGroups]);
+
   const warnings = useMemo(
     () => new Map(filteredLots.map((lot) => [lot.id, moveWarning(lot, lot.plannedDate, plannedIndex, data)])),
     [filteredLots, plannedIndex, data]
   );
   // Days on which a moving card would finish after must-out or overlap another gate.
-  const afterMustStartDates = useMemo(() => new Set(activeMovingLots.length ? boardDays.filter((col) =>
-    activeMovingLots.some((lot) => ["late", "order"].includes(moveWarning(lot, col.date, plannedIndex, data)))
-  ).map((col) => col.date) : []), [activeMovingLots, boardDays, plannedIndex, data]);
+  const afterMustStartDates = useMemo(
+    () =>
+      new Set(
+        activeMovingLots.length
+          ? boardDays
+              .filter((col) =>
+                activeMovingLots.some((lot) =>
+                  ["late", "order"].includes(moveWarning(lot, col.date, plannedIndex, data))
+                )
+              )
+              .map((col) => col.date)
+          : []
+      ),
+    [activeMovingLots, boardDays, plannedIndex, data]
+  );
 
   const selectedLots = useMemo(() => filteredLots.filter((lot) => selectedLotIds.has(lot.id)), [filteredLots, selectedLotIds]);
   const movingIds = useMemo(() => new Set(activeMovingLots.map((lot) => lot.id)), [activeMovingLots]);
   const planningDates = useMemo(() => new Set(planningDays.map((day) => day.date)), [planningDays]);
   const selectableLots = filteredLots;
-  // Stable across selection changes so memoized cards re-render only when their own state changes.
-  const toggleLotSelection = useCallback((lot: LotItem) => onToggleSelection(lot.id), [onToggleSelection]);
   const currentTargetDate = hoverTargetDate || activePreviewTargetDate;
 
   const scrollBoard = (dir: "left" | "right") => {
@@ -497,85 +407,88 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
     scrollContainerRef.current.scrollBy({ left: offset, behavior: "smooth" });
   };
 
-  const handleCardDragStart = useCallback((
-    e: React.DragEvent<HTMLElement>,
-    lot: LotItem
-  ) => {
-    if (readOnly) { e.preventDefault(); return; }
-    e.dataTransfer.setData("text/plain", lot.id);
-    e.dataTransfer.effectAllowed = "move";
+  const handleCardDragStart = useCallback(
+    (e: React.DragEvent<HTMLElement>, lot: LotItem) => {
+      if (readOnly) {
+        e.preventDefault();
+        return;
+      }
+      e.dataTransfer.setData("text/plain", lot.id);
+      e.dataTransfer.effectAllowed = "move";
 
-    const dragCount = selectedLotIds.has(lot.id) ? selectedLots.length : 1;
-    if (dragCount > 1 && typeof document !== "undefined") {
-      const wrapper = document.createElement("div");
-      wrapper.style.position = "fixed";
-      wrapper.style.top = "-9999px";
-      wrapper.style.left = "-9999px";
-      wrapper.style.padding = "12px";
-      wrapper.style.pointerEvents = "none";
+      const dragCount = selectedLotIds.has(lot.id) ? selectedLots.length : 1;
+      if (dragCount > 1 && typeof document !== "undefined") {
+        const wrapper = document.createElement("div");
+        wrapper.style.position = "fixed";
+        wrapper.style.top = "-9999px";
+        wrapper.style.left = "-9999px";
+        wrapper.style.padding = "12px";
+        wrapper.style.pointerEvents = "none";
 
-      const card = document.createElement("div");
-      card.style.position = "relative";
-      card.style.display = "flex";
-      card.style.alignItems = "center";
-      card.style.justifyContent = "space-between";
-      card.style.gap = "10px";
-      card.style.minWidth = "190px";
-      card.style.maxWidth = "240px";
-      card.style.padding = "6px 10px";
-      card.style.borderRadius = "8px";
-      card.style.border = "1.5px solid #4f46e5";
-      card.style.background = "#eef2ff";
-      card.style.color = "#0f172a";
-      card.style.fontFamily = "system-ui, -apple-system, sans-serif";
-      card.style.fontSize = "11.5px";
-      card.style.fontWeight = "600";
-      card.style.boxShadow = "0 6px 16px rgba(79, 70, 229, 0.22)";
+        const card = document.createElement("div");
+        card.style.position = "relative";
+        card.style.display = "flex";
+        card.style.alignItems = "center";
+        card.style.justifyContent = "space-between";
+        card.style.gap = "10px";
+        card.style.minWidth = "190px";
+        card.style.maxWidth = "240px";
+        card.style.padding = "6px 10px";
+        card.style.borderRadius = "8px";
+        card.style.border = "1.5px solid #4f46e5";
+        card.style.background = "#eef2ff";
+        card.style.color = "#0f172a";
+        card.style.fontFamily = "system-ui, -apple-system, sans-serif";
+        card.style.fontSize = "11.5px";
+        card.style.fontWeight = "600";
+        card.style.boxShadow = "0 6px 16px rgba(79, 70, 229, 0.22)";
 
-      const prdSpan = document.createElement("span");
-      prdSpan.textContent = lot.product;
-      prdSpan.style.overflow = "hidden";
-      prdSpan.style.textOverflow = "ellipsis";
-      prdSpan.style.whiteSpace = "nowrap";
+        const prdSpan = document.createElement("span");
+        prdSpan.textContent = lot.product;
+        prdSpan.style.overflow = "hidden";
+        prdSpan.style.textOverflow = "ellipsis";
+        prdSpan.style.whiteSpace = "nowrap";
 
-      const lotSpan = document.createElement("span");
-      lotSpan.textContent = lot.label;
-      lotSpan.style.fontFamily = "ui-monospace, SFMono-Regular, Menlo, monospace";
-      lotSpan.style.fontSize = "10.5px";
-      lotSpan.style.color = "#475569";
-      lotSpan.style.flexShrink = "0";
+        const lotSpan = document.createElement("span");
+        lotSpan.textContent = lot.label;
+        lotSpan.style.fontFamily = "ui-monospace, SFMono-Regular, Menlo, monospace";
+        lotSpan.style.fontSize = "10.5px";
+        lotSpan.style.color = "#475569";
+        lotSpan.style.flexShrink = "0";
 
-      const badge = document.createElement("div");
-      badge.textContent = String(dragCount);
-      badge.style.position = "absolute";
-      badge.style.top = "-10px";
-      badge.style.right = "-10px";
-      badge.style.minWidth = "22px";
-      badge.style.height = "22px";
-      badge.style.padding = "0 6px";
-      badge.style.borderRadius = "9999px";
-      badge.style.background = "#4f46e5";
-      badge.style.color = "#ffffff";
-      badge.style.fontSize = "11px";
-      badge.style.fontWeight = "700";
-      badge.style.display = "flex";
-      badge.style.alignItems = "center";
-      badge.style.justifyContent = "center";
-      badge.style.border = "2px solid #ffffff";
-      badge.style.boxShadow = "0 2px 6px rgba(79, 70, 229, 0.45)";
+        const badge = document.createElement("div");
+        badge.textContent = String(dragCount);
+        badge.style.position = "absolute";
+        badge.style.top = "-10px";
+        badge.style.right = "-10px";
+        badge.style.minWidth = "22px";
+        badge.style.height = "22px";
+        badge.style.padding = "0 6px";
+        badge.style.borderRadius = "9999px";
+        badge.style.background = "#4f46e5";
+        badge.style.color = "#ffffff";
+        badge.style.fontSize = "11px";
+        badge.style.fontWeight = "700";
+        badge.style.display = "flex";
+        badge.style.alignItems = "center";
+        badge.style.justifyContent = "center";
+        badge.style.border = "2px solid #ffffff";
+        badge.style.boxShadow = "0 2px 6px rgba(79, 70, 229, 0.45)";
 
-      card.appendChild(prdSpan);
-      card.appendChild(lotSpan);
-      card.appendChild(badge);
-      wrapper.appendChild(card);
-      document.body.appendChild(wrapper);
+        card.appendChild(prdSpan);
+        card.appendChild(lotSpan);
+        card.appendChild(badge);
+        wrapper.appendChild(card);
+        document.body.appendChild(wrapper);
 
-      e.dataTransfer.setDragImage(wrapper, 28, 24);
-      requestAnimationFrame(() => wrapper.remove());
-    }
+        e.dataTransfer.setDragImage(wrapper, 28, 24);
+        requestAnimationFrame(() => wrapper.remove());
+      }
 
-    onDragStart(lot);
-  }, [readOnly, onDragStart, selectedLotIds, selectedLots.length]);
+      onDragStart(lot);
+    },
+    [readOnly, onDragStart, selectedLotIds, selectedLots.length]
+  );
 
   const handleCardDragEnd = useCallback(() => {
     setReorderTarget(null);
@@ -587,7 +500,8 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
     if (!draggedLot) return [];
     const moving = selectedLotIds.has(draggedLot.id) ? selectedLots : [draggedLot];
     return moving.length > 0 && moving.every((lot) => lot.gate === target.gate && lot.plannedDate === target.plannedDate)
-      ? moving : [];
+      ? moving
+      : [];
   };
 
   const getDropPosition = (e: React.DragEvent<HTMLElement>): "before" | "after" => {
@@ -608,8 +522,9 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
     }
     e.dataTransfer.dropEffect = "move";
     const position = getDropPosition(e);
-    setReorderTarget((current) => current?.lotId === target.id && current.position === position
-      ? current : { lotId: target.id, position });
+    setReorderTarget((current) =>
+      current?.lotId === target.id && current.position === position ? current : { lotId: target.id, position }
+    );
   };
 
   const handleCardDrop = (e: React.DragEvent<HTMLElement>, target: LotItem) => {
@@ -621,15 +536,18 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
     handleCardDragEnd();
   };
 
-  const renderReorderIndicator = (lot: LotItem) => reorderTarget?.lotId === lot.id ? (
-    <div aria-hidden="true" data-reorder-position={reorderTarget.position}
-      className={`pointer-events-none absolute inset-x-0 z-10 h-0.5 rounded-full bg-primary ${reorderTarget.position === "before" ? "-top-1" : "-bottom-1"}`} />
-  ) : null;
+  const renderReorderIndicator = (lot: LotItem) =>
+    reorderTarget?.lotId === lot.id ? (
+      <div
+        aria-hidden="true"
+        data-reorder-position={reorderTarget.position}
+        className={`pointer-events-none absolute inset-x-0 z-10 h-0.5 rounded-full bg-primary ${
+          reorderTarget.position === "before" ? "-top-1" : "-bottom-1"
+        }`}
+      />
+    ) : null;
 
-  const handleColDragOver = (
-    e: React.DragEvent<HTMLElement>,
-    dayDate: string
-  ) => {
+  const handleColDragOver = (e: React.DragEvent<HTMLElement>, dayDate: string) => {
     setReorderTarget(null);
     if (!planningDates.has(dayDate)) return;
     e.preventDefault();
@@ -639,39 +557,10 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
     }
   };
 
-  const handleColDrop = (
-    e: React.DragEvent<HTMLElement>,
-    dayDate: string
-  ) => {
+  const handleColDrop = (e: React.DragEvent<HTMLElement>, dayDate: string) => {
     e.preventDefault();
     if (draggedLot && planningDates.has(dayDate)) {
       onMoveLots(selectedLotIds.has(draggedLot.id) ? selectedLots : [draggedLot], dayDate);
-    }
-    handleCardDragEnd();
-  };
-
-  const handleRowDragOver = (e: React.DragEvent<HTMLElement>, target: LotItem) => {
-    if (!draggedLot) return;
-    if (draggedLot.plannedDate === target.plannedDate) {
-      handleCardDragOver(e, target);
-    } else {
-      handleColDragOver(e, target.plannedDate);
-    }
-  };
-
-  const handleRowDrop = (e: React.DragEvent<HTMLElement>, target: LotItem) => {
-    if (!draggedLot) return;
-    e.preventDefault();
-    e.stopPropagation();
-    if (draggedLot.plannedDate === target.plannedDate) {
-      const moving = getSameDayMovingLots(target);
-      if (moving.length) {
-        onReorderLots(moving.map((lot) => lot.id), target.id, getDropPosition(e));
-      }
-    } else {
-      if (planningDates.has(target.plannedDate)) {
-        onMoveLots(selectedLotIds.has(draggedLot.id) ? selectedLots : [draggedLot], target.plannedDate);
-      }
     }
     handleCardDragEnd();
   };
@@ -847,6 +736,37 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
         <option value="over">Over</option>
       </select>
 
+      {/* Notes Filter Toggle (shows days with Shift Notes or pinned Lot Notes) */}
+      <button
+        type="button"
+        aria-pressed={notesOnlyFilter}
+        onClick={() => setNotesOnlyFilter((prev) => !prev)}
+        title={
+          notesOnlyFilter
+            ? "Showing only shift notes & pinned lot notes (click to show all)"
+            : `Filter board to items with notes at ${boardGate} (${noteItemsCount})`
+        }
+        className={`inline-flex h-7 shrink-0 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-semibold transition-colors cursor-pointer tabular-nums ${
+          notesOnlyFilter
+            ? "bg-slate-900 border-slate-900 text-white"
+            : "bg-base-200/40 border-base-content/9 text-base-content/75 hover:bg-base-200"
+        }`}
+      >
+        <FileText size={12} className="shrink-0" />
+        <span>Notes</span>
+        {noteItemsCount > 0 && (
+          <span
+            className={`inline-flex items-center rounded px-1.5 py-0.5 text-[10px] font-bold leading-none ${
+              notesOnlyFilter
+                ? "bg-white/20 text-white"
+                : "bg-slate-200 text-slate-700"
+            }`}
+          >
+            {noteItemsCount}
+          </span>
+        )}
+      </button>
+
       {/* Solid New Only Filter Toggle (only visible right after Update Lots until Save/Discard) */}
       {hasNewLots && (
         <button
@@ -892,46 +812,23 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
   );
 
   const displayControls = (
-    <div className="flex items-center gap-2 shrink-0">
-      {/* Scroll Board Left/Right */}
-      {activeViewMode === "board" && (
-        <div className="inline-flex items-center gap-1 shrink-0">
-          <button
-            type="button"
-            onClick={() => scrollBoard("left")}
-            className="btn btn-xs btn-square h-7 w-7 rounded-lg bg-base-100 border border-base-300 hover:bg-base-200 text-base-content/70 cursor-pointer"
-            title="Scroll board left"
-          >
-            <ChevronLeft size={14} />
-          </button>
-          <button
-            type="button"
-            onClick={() => scrollBoard("right")}
-            className="btn btn-xs btn-square h-7 w-7 rounded-lg bg-base-100 border border-base-300 hover:bg-base-200 text-base-content/70 cursor-pointer"
-            title="Scroll board right"
-          >
-            <ChevronRight size={14} />
-          </button>
-        </div>
-      )}
-
-      {/* Hide / Show Holidays */}
-      {granularity === "days" && (
-        <button
-          type="button"
-          aria-pressed={hideOffDays}
-          onClick={() => setHideOffDays((prev) => !prev)}
-          className={`inline-flex h-7 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-semibold transition-colors cursor-pointer shrink-0 ${
-            hideOffDays
-              ? "border-primary/40 bg-primary/10 text-primary hover:bg-primary/20"
-              : "border-base-content/9 bg-base-100 text-base-content/70 hover:bg-base-200"
-          }`}
-          title={hideOffDays ? "Hiding holidays (click to show all days)" : "Showing all days (click to hide holidays)"}
-        >
-          <CalendarOff size={13} />
-          <span>{hideOffDays ? "Hide Holidays" : "Show All Days"}</span>
-        </button>
-      )}
+    <div className="inline-flex items-center gap-1 shrink-0">
+      <button
+        type="button"
+        onClick={() => scrollBoard("left")}
+        className="btn btn-xs btn-square h-7 w-7 rounded-lg bg-base-100 border border-base-300 hover:bg-base-200 text-base-content/70 cursor-pointer"
+        title="Scroll board left"
+      >
+        <ChevronLeft size={14} />
+      </button>
+      <button
+        type="button"
+        onClick={() => scrollBoard("right")}
+        className="btn btn-xs btn-square h-7 w-7 rounded-lg bg-base-100 border border-base-300 hover:bg-base-200 text-base-content/70 cursor-pointer"
+        title="Scroll board right"
+      >
+        <ChevronRight size={14} />
+      </button>
     </div>
   );
 
@@ -988,6 +885,7 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
                 setSearchQuery("");
                 setGateStateFilter("ALL");
                 setShiftFilter("ALL");
+                setNotesOnlyFilter(false);
                 setNewOnlyFilter(false);
               }}
               className="badge badge-sm bg-primary/10 text-primary border-primary/20 hover:bg-primary/20 text-[11px] font-semibold gap-1 cursor-pointer shrink-0"
@@ -1013,7 +911,7 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
           )}
         </div>
 
-        {/* Right: (Display Controls when Fullscreen) + View Mode (Board/Table) + Edit Mode + Maximize */}
+        {/* Right: (Scroll Controls when Fullscreen) + Edit Mode + Maximize */}
         <div className="flex items-center gap-2 shrink-0 flex-wrap xl:flex-nowrap">
           {isFullscreen && (
             <>
@@ -1021,42 +919,6 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
               <div className="hidden xl:block h-5 w-px bg-base-300/80 shrink-0" />
             </>
           )}
-
-          {/* View Mode Switcher: Board vs Table */}
-          <div
-            role="group"
-            aria-label="View mode"
-            className="inline-flex shrink-0 items-center gap-0.5 rounded-lg border border-base-content/9 bg-base-200/70 p-0.5"
-          >
-            <button
-              type="button"
-              aria-pressed={activeViewMode === "board"}
-              onClick={() => handleViewModeChange("board")}
-              className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-semibold transition-colors cursor-pointer shrink-0 ${
-                activeViewMode === "board"
-                  ? "bg-primary text-primary-content shadow-xs"
-                  : "text-base-content/70 hover:text-base-content hover:bg-base-100"
-              }`}
-              title="Board View (Day / Night / Overflow by day)"
-            >
-              <LayoutGrid size={13} />
-              <span>Board</span>
-            </button>
-            <button
-              type="button"
-              aria-pressed={activeViewMode === "list"}
-              onClick={() => handleViewModeChange("list")}
-              className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-semibold transition-colors cursor-pointer shrink-0 ${
-                activeViewMode === "list"
-                  ? "bg-primary text-primary-content shadow-xs"
-                  : "text-base-content/70 hover:text-base-content hover:bg-base-100"
-              }`}
-              title="Table View (Grouped by day)"
-            >
-              <Table size={13} />
-              <span>Table</span>
-            </button>
-          </div>
 
           <button
             type="button"
@@ -1097,7 +959,7 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
         </div>
       </div>
 
-      {/* ── ROW 2: Search, Filters & Display Controls (merged into Row 1 when Fullscreen) ── */}
+      {/* ── ROW 2: Search, Filters & Scroll Controls (merged into Row 1 when Fullscreen) ── */}
       {!isFullscreen && (
         <div className="flex items-center justify-between gap-3 flex-wrap sm:flex-nowrap">
           {filterControls}
@@ -1311,10 +1173,22 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
         </div>
       )}
 
-      {/* =========================================================
-          VIEW 1: BOARD VIEW (Day / Night / Overflow per day)
-         ========================================================= */}
-      {activeViewMode === "board" && (
+      {/* Board View (Day / Night / Overflow per day) */}
+      {notesOnlyFilter && boardDays.length === 0 ? (
+        <div className="flex flex-col items-center justify-center gap-2 rounded-xl border border-slate-200 bg-slate-50/60 py-14 text-center">
+          <FileText size={20} className="text-slate-400" />
+          <div className="text-xs font-semibold text-slate-700">
+            No lot or shift notes at {boardGate}
+          </div>
+          <button
+            type="button"
+            onClick={() => setNotesOnlyFilter(false)}
+            className="mt-0.5 rounded-lg border border-slate-300 bg-base-100 px-3 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100 transition-colors cursor-pointer"
+          >
+            Show all days
+          </button>
+        </div>
+      ) : (
         <ShiftBoardView
           data={data}
           boardGate={boardGate}
@@ -1333,6 +1207,9 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
           isFullscreen={isFullscreen}
           focusedDate={focusedDate}
           newLotKeys={newLotKeys}
+          lotNotes={lotNotes}
+          shiftNotes={shiftNotes}
+          onShiftNoteChange={onShiftNoteChange}
           scrollContainerRef={scrollContainerRef}
           draggedLot={draggedLot}
           activeMovingLots={activeMovingLots}
@@ -1356,680 +1233,6 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
           onRedo={onRedo}
           onFocusedLotChange={setHasFocusedLot}
         />
-      )}
-
-      {/* =========================================================
-          VIEW 3: LIST / TABLE VIEW (Grouped by Date or Weeks)
-         ========================================================= */}
-      {activeViewMode === "list" && (
-        <div className={`overflow-x-auto rounded-xl border border-base-content/9 ${isFullscreen ? "flex-1 overflow-y-auto" : ""}`}>
-          <table className="table table-sm table-fixed w-full min-w-[980px] text-center border-collapse [&_th]:text-center [&_td]:text-center [&_td:nth-child(2)]:text-left [&_th:nth-child(2)]:text-left [&_th]:px-2.5 [&_th]:py-2.5 [&_th]:whitespace-nowrap [&_td]:px-2.5 [&_td]:py-2 [&_td]:align-middle [&_th:not(:last-child)]:border-r [&_th:not(:last-child)]:border-base-content/9 [&_td:not(:last-child)]:border-r [&_td:not(:last-child)]:border-base-content/9">
-            <colgroup>
-              <col style={{ width: "42px" }} />
-              <col style={{ width: "160px" }} />
-              <col style={{ width: "120px" }} />
-              <col style={{ width: "105px" }} />
-              <col style={{ width: "95px" }} />
-              <col style={{ width: "105px" }} />
-              <col style={{ width: "115px" }} />
-              <col style={{ width: "110px" }} />
-              <col style={{ width: "135px" }} />
-              <col style={{ width: "110px" }} />
-              <col style={{ width: "72px" }} />
-            </colgroup>
-            <thead>
-              <tr className="bg-base-200/80 border-b border-base-content/9 text-[11.5px] font-bold tracking-[0.03em] text-base-content">
-                <th className="text-center px-1 py-1">
-                  {granularity === "days" ? (
-                    <button
-                      type="button"
-                      onClick={toggleAllDays}
-                      className="inline-flex items-center justify-center h-6 w-6 rounded-md hover:bg-base-300/80 text-base-content/65 hover:text-primary transition-colors cursor-pointer"
-                      title={areAllDaysCollapsed ? "Expand all days" : "Collapse all days"}
-                      aria-label={areAllDaysCollapsed ? "Expand all days" : "Collapse all days"}
-                    >
-                      {areAllDaysCollapsed ? (
-                        <ChevronsDown size={15} className="text-primary" />
-                      ) : (
-                        <ChevronsUp size={15} />
-                      )}
-                    </button>
-                  ) : isEditMode ? (
-                    "SEL"
-                  ) : null}
-                </th>
-                <th>PRODUCT NAME</th>
-                <th>LOT</th>
-                <th>PCS</th>
-                <th>SHEET</th>
-                <th>STATUS</th>
-                <th>SHIFT</th>
-                <th>MUST OUT</th>
-                <th>{boardGate} DATE</th>
-                <th>SO DUE</th>
-                <th className="text-center">ORDER</th>
-              </tr>
-            </thead>
-            <tbody className="tabular-nums">
-              {(granularity === "weeks"
-                ? weekGroups.flatMap((wg) => {
-                    const weekLots = lotsByWeek.get(wg.id) ?? EMPTY_LOTS;
-                    if (weekLots.length === 0) return [];
-                    const totalPcs = weekLots.some((lot) => lot.qty === null)
-                      ? null
-                      : weekLots.reduce((sum, lot) => sum + (lot.qty ?? 0), 0);
-                    return [
-                      {
-                        type: "week-header" as const,
-                        wg,
-                        count: boardCountLabel(weekLots),
-                        totalPcs,
-                      },
-                      ...weekLots.map((lot, idx) => ({
-                        type: "row" as const,
-                        lot,
-                        priority: idx + 1,
-                        alloc: shiftAllocations.get(lot.sourceIds?.[0] ?? lot.id),
-                      })),
-                    ];
-                  })
-                : boardDays.flatMap((col) => {
-                    const colLots = lotsByDate.get(col.date) ?? EMPTY_LOTS;
-                    const colPct = cellPct(col.gates[boardGate]);
-                    const totalPcs = colLots.some((lot) => lot.qty === null)
-                      ? null
-                      : colLots.reduce((sum, lot) => sum + (lot.qty ?? 0), 0);
-                    const isCollapsed = Boolean(collapsedDays[col.date]);
-
-                    const colCap = data.capacity?.[boardGate]?.[col.date];
-                    const colReqCap = data.requiredCapacity?.[boardGate]?.[col.date];
-                    const hasOt = Boolean(colCap?.hasOt);
-                    const totalOtMin = hasOt && colCap && colReqCap
-                      ? Math.max(0, (colCap.capacityMin ?? 0) - (colReqCap.capacityMin ?? 0))
-                      : 0;
-
-                    const dayShiftHasOt = Boolean(colCap?.shifts?.day?.otOn);
-                    const dayShiftOtMin = dayShiftHasOt && colCap && colReqCap
-                      ? Math.max(0, (colCap.shifts?.day?.capacityMin ?? 0) - (colReqCap.shifts?.day?.capacityMin ?? 0))
-                      : 0;
-
-                    const nightShiftHasOt = Boolean(colCap?.shifts?.night?.otOn);
-                    const nightShiftOtMin = nightShiftHasOt && colCap && colReqCap
-                      ? Math.max(0, (colCap.shifts?.night?.capacityMin ?? 0) - (colReqCap.shifts?.night?.capacityMin ?? 0))
-                      : 0;
-
-                    const headerItem = {
-                      type: "day-header" as const,
-                      col,
-                      colLots,
-                      colPct,
-                      totalPcs,
-                      isCollapsed,
-                      hasOt,
-                      totalOtMin,
-                      dayShiftHasOt,
-                      dayShiftOtMin,
-                      nightShiftHasOt,
-                      nightShiftOtMin,
-                    };
-
-                    if (isCollapsed) {
-                      return [headerItem];
-                    }
-
-                    if (colLots.length === 0) {
-                      return [headerItem, { type: "empty-day" as const, col }];
-                    }
-
-                    // colLots is already ordered by Board Priority sequence!
-                    const mappedLots = colLots.map((lot, idx) => {
-                      const alloc = shiftAllocations.get(lot.sourceIds?.[0] ?? lot.id);
-                      const status = alloc?.status ?? "unassigned";
-                      return {
-                        lot,
-                        col,
-                        priority: idx + 1,
-                        alloc,
-                        status,
-                      };
-                    });
-
-                    // Segment into Day Shift, Night Shift, and Others (Overflow / Unassigned)
-                    const dayLots = mappedLots.filter((m) => m.status === "day");
-                    const nightLots = mappedLots.filter((m) => m.status === "night");
-                    const otherLots = mappedLots.filter(
-                      (m) => m.status !== "day" && m.status !== "night"
-                    );
-
-                    const dayPcs = dayLots.some((m) => m.lot.qty === null)
-                      ? null
-                      : dayLots.reduce((sum, m) => sum + (m.lot.qty ?? 0), 0);
-                    const nightPcs = nightLots.some((m) => m.lot.qty === null)
-                      ? null
-                      : nightLots.reduce((sum, m) => sum + (m.lot.qty ?? 0), 0);
-                    const otherPcs = otherLots.some((m) => m.lot.qty === null)
-                      ? null
-                      : otherLots.reduce((sum, m) => sum + (m.lot.qty ?? 0), 0);
-
-                    const rows: Array<
-                      | typeof headerItem
-                      | { type: "empty-day"; col: typeof col }
-                      | {
-                          type: "shift-header";
-                          col: typeof col;
-                          shiftKey: string;
-                          theme: (typeof SHIFT_THEMES)[keyof typeof SHIFT_THEMES];
-                          lotsCount: number;
-                          totalPcs: number | null;
-                          shiftHasOt: boolean;
-                          shiftOtMin: number;
-                        }
-                      | {
-                          type: "row";
-                          lot: LotItem;
-                          col: typeof col;
-                          priority: number;
-                          alloc?: BoardShiftAllocation;
-                        }
-                    > = [headerItem];
-
-                    if (dayLots.length > 0) {
-                      rows.push({
-                        type: "shift-header",
-                        col,
-                        shiftKey: "day",
-                        theme: SHIFT_THEMES.day,
-                        lotsCount: dayLots.length,
-                        totalPcs: dayPcs,
-                        shiftHasOt: dayShiftHasOt,
-                        shiftOtMin: dayShiftOtMin,
-                      });
-                      for (const item of dayLots) {
-                        rows.push({
-                          type: "row",
-                          lot: item.lot,
-                          col: item.col,
-                          priority: item.priority,
-                          alloc: item.alloc,
-                        });
-                      }
-                    }
-
-                    if (nightLots.length > 0) {
-                      rows.push({
-                        type: "shift-header",
-                        col,
-                        shiftKey: "night",
-                        theme: SHIFT_THEMES.night,
-                        lotsCount: nightLots.length,
-                        totalPcs: nightPcs,
-                        shiftHasOt: nightShiftHasOt,
-                        shiftOtMin: nightShiftOtMin,
-                      });
-                      for (const item of nightLots) {
-                        rows.push({
-                          type: "row",
-                          lot: item.lot,
-                          col: item.col,
-                          priority: item.priority,
-                          alloc: item.alloc,
-                        });
-                      }
-                    }
-
-                    if (otherLots.length > 0) {
-                      const isOver = otherLots.some((m) => m.status === "over");
-                      rows.push({
-                        type: "shift-header",
-                        col,
-                        shiftKey: isOver ? "over" : "unassigned",
-                        theme: isOver ? SHIFT_THEMES.over : SHIFT_THEMES.unassigned,
-                        lotsCount: otherLots.length,
-                        totalPcs: otherPcs,
-                        shiftHasOt: false,
-                        shiftOtMin: 0,
-                      });
-                      for (const item of otherLots) {
-                        rows.push({
-                          type: "row",
-                          lot: item.lot,
-                          col: item.col,
-                          priority: item.priority,
-                          alloc: item.alloc,
-                        });
-                      }
-                    }
-
-                    return rows;
-                  })
-              ).map((item) => {
-                if (item.type === "week-header") {
-                  return (
-                    <tr
-                      key={`hdr-${item.wg.id}`}
-                      className="bg-base-200/50 border-b border-base-300"
-                    >
-                      <td colSpan={11} className="!text-left px-3 py-2">
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <div className="flex items-center gap-2">
-                            <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-primary/10 text-primary font-bold text-xs tracking-wide">
-                              {item.wg.title}
-                            </span>
-                            <span className="font-bold text-xs text-base-content tabular-nums">
-                              {item.wg.rangeLabel}
-                            </span>
-                          </div>
-                          <div className="flex items-center gap-2 text-xs text-base-content/70 font-medium tabular-nums">
-                            <span>
-                              <strong className="font-bold text-base-content">
-                                {item.count}
-                              </strong>{" "}
-                              arrivals
-                            </span>
-                            <span className="text-base-content/30">·</span>
-                            <span>
-                              <strong className="font-bold text-base-content">
-                                {formatGateQuantity(item.totalPcs, "piece")}
-                              </strong>{" "}
-                              pcs
-                            </span>
-                            <span className="text-base-content/30">·</span>
-                            <span>
-                              Avg load{" "}
-                              <strong className="font-bold text-base-content">
-                                {item.wg.avgWorkPct === null ? "—" : `${item.wg.avgWorkPct}%`}
-                              </strong>
-                            </span>
-                          </div>
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                }
-
-                if (item.type === "day-header") {
-                  const isTargetDay = currentTargetDate === item.col.date;
-                  return (
-                    <tr
-                      key={`day-hdr-${item.col.date}`}
-                      onDragOver={(e) => handleColDragOver(e, item.col.date)}
-                      onDrop={(e) => handleColDrop(e, item.col.date)}
-                      onClick={() => toggleDayCollapse(item.col.date)}
-                      className={`border-b-2 border-base-300 cursor-pointer select-none transition-colors ${
-                        isTargetDay
-                          ? "bg-[#eef2ff] border-primary"
-                          : item.col.isToday
-                          ? "bg-primary/5 hover:bg-primary/10"
-                          : "bg-base-200/70 hover:bg-base-200"
-                      }`}
-                    >
-                      <td colSpan={11} className="!text-left px-3 py-2">
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <div className="flex items-center gap-2.5">
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                toggleDayCollapse(item.col.date);
-                              }}
-                              className="text-base-content/60 hover:text-base-content cursor-pointer"
-                              title={item.isCollapsed ? "Expand day" : "Collapse day"}
-                            >
-                              {item.isCollapsed ? <ChevronRight size={14} /> : <ChevronDown size={14} />}
-                            </button>
-                            <span className={`inline-flex items-center px-2 py-0.5 rounded-md font-bold text-xs tracking-wide uppercase ${
-                              item.col.isToday ? "bg-primary text-primary-content" : "bg-base-300 text-base-content"
-                            }`}>
-                              {item.col.dayLabel} {item.col.displayDate}
-                            </span>
-                            {item.col.isToday && (
-                              <span className="badge badge-xs badge-primary font-semibold">Today</span>
-                            )}
-                            {item.hasOt && (
-                              <span
-                                className="px-1.5 py-0.5 rounded border border-base-300 bg-base-200/90 text-[10.5px] font-bold text-base-content/75 leading-none"
-                                title="Overtime active"
-                              >
-                                OT
-                              </span>
-                            )}
-                            <span className="text-xs font-semibold text-base-content/75 tabular-nums">
-                              {item.colLots.length > 0 ? boardCountLabel(item.colLots) : "0 lots"}
-                            </span>
-                            {item.totalPcs !== null && item.colLots.length > 0 && (
-                              <>
-                                <span className="text-base-content/30">·</span>
-                                <span className="text-xs font-medium text-base-content/70 tabular-nums">
-                                  {formatGateQuantity(item.totalPcs, "piece")} pcs
-                                </span>
-                              </>
-                            )}
-                          </div>
-
-                          <div className="flex items-center gap-3">
-                            <div className="flex items-center gap-2">
-                              <span className="text-[11px] font-medium text-base-content/60">Load:</span>
-                              <span className={`text-xs font-bold tabular-nums ${
-                                item.colPct === null
-                                  ? "text-base-content/40"
-                                  : loadStatus(item.colPct) === "red"
-                                  ? "text-rose-600"
-                                  : loadStatus(item.colPct) === "yellow"
-                                  ? "text-amber-600"
-                                  : "text-emerald-600"
-                              }`}>
-                                {item.colPct === null ? "—" : `${item.colPct}%`}
-                              </span>
-                            </div>
-
-                            {isTargetDay && (
-                              <span className="badge badge-sm badge-primary text-[10px] font-semibold animate-pulse">
-                                Drop here to schedule
-                              </span>
-                            )}
-                          </div>
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                }
-
-                if (item.type === "shift-header") {
-                  const ShiftIcon = item.theme.Icon;
-                  return (
-                    <tr
-                      key={`shift-hdr-${item.col.date}-${item.shiftKey}`}
-                      onDragOver={(e) => handleColDragOver(e, item.col.date)}
-                      onDrop={(e) => handleColDrop(e, item.col.date)}
-                      className="bg-base-200/40 border-b border-base-300/80"
-                    >
-                      <td colSpan={11} className="!text-left px-4 py-1.5">
-                        <div className="flex items-center justify-between">
-                          <div className="flex items-center gap-2">
-                            <span
-                              className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md border text-xs font-bold leading-none ${item.theme.badge}`}
-                            >
-                              <ShiftIcon size={12} className="shrink-0" />
-                              <span>{item.theme.label}</span>
-                            </span>
-                            {item.shiftHasOt && (
-                              <span
-                                className="px-1.5 py-0.5 rounded border border-base-300 bg-base-200/90 text-[10px] font-bold text-base-content/70 leading-none"
-                                title="Overtime active for this shift"
-                              >
-                                OT
-                              </span>
-                            )}
-                            <span className="text-xs font-semibold text-base-content/75 tabular-nums">
-                              {item.lotsCount} {item.lotsCount === 1 ? "lot" : "lots"}
-                            </span>
-                            {item.totalPcs !== null && (
-                              <>
-                                <span className="text-base-content/30">·</span>
-                                <span className="text-xs font-medium text-base-content/65 tabular-nums">
-                                  {formatGateQuantity(item.totalPcs, "piece")} pcs
-                                </span>
-                              </>
-                            )}
-                          </div>
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                }
-
-                if (item.type === "empty-day") {
-                  const isTargetDay = currentTargetDate === item.col.date;
-                  return (
-                    <tr
-                      key={`empty-${item.col.date}`}
-                      onDragOver={(e) => handleColDragOver(e, item.col.date)}
-                      onDrop={(e) => handleColDrop(e, item.col.date)}
-                      className={`transition-colors ${isTargetDay ? "bg-[#eef2ff]/50" : ""}`}
-                    >
-                      <td colSpan={11} className="py-2.5 px-4 text-center">
-                        <div className={`py-2 px-3 rounded-lg border-2 border-dashed text-xs text-base-content/50 transition-colors ${
-                          isTargetDay ? "border-primary bg-primary/10 text-primary font-semibold" : "border-base-300/80 bg-base-100/40"
-                        }`}>
-                          {isTargetDay ? `Drop here to move to ${item.col.dayLabel} ${item.col.displayDate}` : `No lots planned on ${item.col.dayLabel} ${item.col.displayDate} · Drag lots here to schedule`}
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                }
-
-                const { lot } = item;
-                const isSelected = selectedLot?.id === lot.id;
-                const isPickerOpen = listDatePicker?.lot.id === lot.id;
-                const isDragging = draggedLot?.id === lot.id;
-                const alloc = item.alloc ?? shiftAllocations.get(lot.sourceIds?.[0] ?? lot.id);
-                const shiftTheme = SHIFT_THEMES[alloc?.status ?? "unassigned"] ?? SHIFT_THEMES.unassigned;
-                const ShiftIcon = shiftTheme.Icon;
-                const isReorderTargetBefore = reorderTarget?.lotId === lot.id && reorderTarget.position === "before";
-                const isReorderTargetAfter = reorderTarget?.lotId === lot.id && reorderTarget.position === "after";
-
-                const moved = isMoved(lot);
-                const isNew = isNewLot(lot);
-                const originalDateDisplay = lot.baseDate ? dayjs(lot.baseDate).format("DD/MM/YYYY") : null;
-                const originalDateShort = lot.baseDate ? dayjs(lot.baseDate).format("DD/MM") : null;
-                const moveDiffDays = lot.baseDate ? dayjs(lot.plannedDate).diff(dayjs(lot.baseDate), "day") : 0;
-
-                return (
-                  <tr
-                    key={lot.id}
-                    draggable={!readOnly}
-                    onDragStart={(e) => handleCardDragStart(e, lot)}
-                    onDragEnd={handleCardDragEnd}
-                    onDragOver={(e) => handleRowDragOver(e, lot)}
-                    onDrop={(e) => handleRowDrop(e, lot)}
-                    onClick={() => onSelectLot(lot)}
-                    className={`group border-b border-base-content/9 hover:bg-base-200/40 text-[13px] leading-5 cursor-pointer transition-colors relative ${
-                      isSelected ? "bg-[#eef2ff]/80 ring-1 ring-inset ring-[#4f46e5]/40" : ""
-                    } ${isDragging ? "opacity-35" : ""} ${
-                      isReorderTargetBefore ? "!border-t-2 !border-t-primary" : ""
-                    } ${isReorderTargetAfter ? "!border-b-2 !border-b-primary" : ""}`}
-                  >
-                    {/* Drag Grip + Selection Checkbox */}
-                    <td
-                      className={`px-2 relative transition-all ${
-                        moved
-                          ? "border-l-[3.5px] !border-l-indigo-600 bg-indigo-50/20"
-                          : isNew
-                          ? "border-l-[3.5px] !border-l-sky-600"
-                          : ""
-                      }`}
-                      title={
-                        moved
-                          ? `Moved from ${originalDateDisplay} (${moveDiffDays > 0 ? `+${moveDiffDays}d` : `${moveDiffDays}d`})`
-                          : undefined
-                      }
-                      onClick={(e) => e.stopPropagation()}
-                    >
-                      <div className="flex items-center justify-center gap-1.5">
-                        {!readOnly && (
-                          <GripVertical
-                            size={13}
-                            className="cursor-grab text-base-content/40 hover:text-primary active:cursor-grabbing shrink-0"
-                            title="Drag to reorder or move to another day"
-                          />
-                        )}
-                        {isEditMode && (
-                          <input
-                            type="checkbox"
-                            className="w-3.5 h-3.5 rounded border border-base-300 text-[#4f46e5] accent-[#4f46e5] cursor-pointer"
-                            aria-label={`Select ${lot.product} ${lot.label}`}
-                            checked={selectedLotIds.has(lot.id)}
-                            onChange={() => toggleLotSelection(lot)}
-                          />
-                        )}
-                      </div>
-                    </td>
-
-                    {/* PRODUCT NAME */}
-                    <td>
-                      <span className="font-semibold text-[13.5px] text-base-content">
-                        {lot.product}
-                      </span>
-                    </td>
-
-                    {/* LOT */}
-                    <td>
-                      <div className="inline-flex items-center justify-center gap-1.5">
-                        {isNew && (
-                          <span className="inline-flex shrink-0 items-center rounded bg-sky-600 px-1.5 py-0.5 text-[10px] font-extrabold uppercase tracking-wide leading-none text-white">
-                            NEW
-                          </span>
-                        )}
-                        <span className="font-mono font-bold text-[12.5px] tracking-wide tabular-nums text-base-content select-all">
-                          {lot.label}
-                        </span>
-                      </div>
-                    </td>
-
-                    {/* PCS */}
-                    <td className="font-bold text-[13px] text-base-content tabular-nums">
-                      {formatGateQuantity(lot.qty, "piece")}
-                    </td>
-
-                    {/* SHEET */}
-                    <td className="font-medium text-[12.5px] text-base-content/80 tabular-nums">
-                      {lot.sheets !== null ? formatGateQuantity(lot.sheets, "sheet") : "-"}
-                    </td>
-
-                    {/* STATUS (In Gate / Coming / Need WIP) */}
-                    <td>
-                      {lot.gateState === "in_gate" ? (
-                        <span className="font-semibold text-xs text-emerald-600">
-                          In Gate
-                        </span>
-                      ) : lot.gateState === "coming" ? (
-                        <span className="font-semibold text-xs text-sky-600">
-                          Coming
-                        </span>
-                      ) : lot.gateState === "need_wip" ? (
-                        <span className="font-semibold text-xs text-amber-600">
-                          Need WIP
-                        </span>
-                      ) : (
-                        <span className="text-xs text-base-content/40">-</span>
-                      )}
-                    </td>
-
-                    {/* SHIFT */}
-                    <td>
-                      <span
-                        className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-semibold leading-none ${shiftTheme.badge}`}
-                      >
-                        <ShiftIcon size={11} className="shrink-0" />
-                        <span>{shiftTheme.shortLabel}</span>
-                      </span>
-                    </td>
-
-                    {/* MUST OUT */}
-                    <td className="font-medium text-[12.5px] text-base-content/80">
-                      {dayjs(lot.mustOut).format("DD/MM/YYYY")}
-                    </td>
-
-                    {/* DATE AT THIS GATE (opens the date picker) */}
-                    <td onClick={(e) => e.stopPropagation()}>
-                      <div className="flex flex-col items-center justify-center">
-                        <button
-                          type="button"
-                          disabled={readOnly}
-                          onClick={(e) => {
-                            if (readOnly) return;
-                            if (isPickerOpen) {
-                              setListDatePicker(null);
-                            } else {
-                              setListDatePicker({
-                                lot,
-                                anchorEl: e.currentTarget,
-                              });
-                            }
-                          }}
-                          className={`inline-flex items-center justify-between gap-1.5 h-7 px-2 rounded-lg border text-xs font-semibold tabular-nums transition-colors cursor-pointer ${
-                            isPickerOpen
-                              ? "border-[#4f46e5] bg-[#eef2ff] text-[#4f46e5]"
-                              : moved
-                              ? "border-indigo-300 bg-indigo-50/50 hover:bg-indigo-100/60 text-indigo-950 shadow-2xs"
-                              : "border-base-300 bg-base-100 hover:border-primary/50 hover:bg-base-200/40 text-base-content"
-                          }`}
-                        >
-                          <span>
-                            {dayjs(lot.plannedDate).format("DD/MM/YYYY")}
-                          </span>
-                          <Calendar
-                            size={12}
-                            className="text-base-content/45 shrink-0"
-                          />
-                        </button>
-                        {moved && (
-                          <span
-                            className="mt-0.5 text-[10.5px] font-semibold text-indigo-700/90 tabular-nums leading-tight cursor-default"
-                            title={`Moved from ${originalDateDisplay} (${moveDiffDays > 0 ? `+${moveDiffDays}d` : `${moveDiffDays}d`})`}
-                          >
-                            <span className="text-base-content/40 font-normal">Orig </span>
-                            <span>{originalDateShort}</span>
-                            <span className="font-bold text-indigo-600 ml-0.5">
-                              ({moveDiffDays > 0 ? `+${moveDiffDays}d` : `${moveDiffDays}d`})
-                            </span>
-                          </span>
-                        )}
-                      </div>
-                    </td>
-
-                    {/* SO DUE */}
-                    <td className="font-medium text-[12.5px] text-base-content/80">
-                      {dayjs(lot.dueDate).format("DD/MM/YYYY")}
-                    </td>
-
-                    {/* ORDER */}
-                    <td className="text-center" onClick={(e) => e.stopPropagation()}>
-                      {!readOnly && onReorderToPosition && (dayPositions?.get(lot.id)?.total ?? 0) > 1 ? (
-                        <button
-                          type="button"
-                          title={`Move position (${dayPositions?.get(lot.id)?.position}/${dayPositions?.get(lot.id)?.total})`}
-                          aria-label={`Change queue position for ${lot.label}`}
-                          onClick={() => setListPositionLot(lot)}
-                          className="inline-flex items-center justify-center w-6 h-6 rounded-md border border-base-300 bg-base-100 text-base-content shadow-2xs hover:border-[#4f46e5] hover:bg-[#eef2ff] hover:text-[#4f46e5] transition-colors cursor-pointer"
-                        >
-                          <ArrowUpDown size={12} strokeWidth={2.25} />
-                        </button>
-                      ) : (
-                        <span className="text-xs text-base-content/35">-</span>
-                      )}
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-
-          {listDatePicker && (
-            <DatePickerPopover
-              lot={listDatePicker.lot}
-              days={planningDays}
-              data={data}
-              plannedIndex={plannedIndex}
-              anchorEl={listDatePicker.anchorEl}
-              onSelectDate={(newDate) => {
-                onMoveLot(listDatePicker.lot, newDate);
-                setListDatePicker(null);
-              }}
-              onClose={() => setListDatePicker(null)}
-            />
-          )}
-
-          {listPositionLot && onReorderToPosition && dayPositions?.get(listPositionLot.id) && (
-            <MovePositionModal
-              lot={listPositionLot}
-              position={dayPositions.get(listPositionLot.id)!.position}
-              total={dayPositions.get(listPositionLot.id)!.total}
-              onMove={onReorderToPosition}
-              onClose={() => setListPositionLot(null)}
-            />
-          )}
-        </div>
       )}
     </div>
   );

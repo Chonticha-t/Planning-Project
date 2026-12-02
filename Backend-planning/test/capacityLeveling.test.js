@@ -1825,5 +1825,187 @@ test("lot note writes need a planner and report a missing table as schema not re
     assert.equal((await read.json()).code, "SCHEMA_NOT_READY");
     const write = await api("/lot-note", { method: "PUT", body: { lotNo: "L001", note: "x", baseRevision: 0 } });
     assert.equal(write.status, 503);
+    const listMissing = await api("/lot-notes");
+    assert.equal(listMissing.status, 200);
+    assert.deepEqual((await listMissing.json()).data, {});
+  });
+});
+
+test("lot notes index returns a map of all lot notes keyed by lot_no", async () => {
+  const pool = fakePool([
+    [/SELECT lot_no, .* FROM planning\.capacity_leveling_lot_note/, [
+      noteRow({ lot_no: "L001", note: "hold for QA", revision: 2 }),
+      noteRow({ lot_no: "L002", note: "rush customer", revision: 1, updated_by_name: "alice" }),
+    ]],
+  ]);
+  await withApi(pool, async api => {
+    const res = await api("/lot-notes");
+    assert.equal(res.status, 200);
+    assert.equal(res.headers.get("cache-control"), "no-store");
+    assert.deepEqual((await res.json()).data, {
+      L001: { note: "hold for QA", revision: 2, updatedBy: "planner", updatedAt: "2026-11-30T03:00:00.000Z" },
+      L002: { note: "rush customer", revision: 1, updatedBy: "alice", updatedAt: "2026-11-30T03:00:00.000Z" },
+    });
+  });
+});
+
+const shiftNoteSql = (pool, verb) =>
+  pool.log.filter(entry => entry.sql.includes("capacity_leveling_shift_note") && entry.sql.startsWith(verb));
+
+const shiftNoteRow = (overrides = {}) => ({
+  gate_name: "FVAC",
+  note_date: "2026-12-02",
+  shift_code: "day",
+  note: "PM machine 08:00-10:00",
+  revision: 1,
+  updated_by_name: "planner",
+  updated_at: new Date("2026-12-02T03:00:00.000Z"),
+  ...overrides,
+});
+
+test("shift notes create, update, detect stale revisions, clear, and list by key", async () => {
+  const pool = fakePool([
+    [/INSERT INTO planning\.capacity_leveling_shift_note/, (params) => [shiftNoteRow({ note: params[3] })]],
+    [/UPDATE planning\.capacity_leveling_shift_note/, (params) => (params[6] === 1 ? [shiftNoteRow({ note: params[3], revision: 2 })] : [])],
+    [/DELETE FROM planning\.capacity_leveling_shift_note/, (params) => (params[3] === 3 ? [{ gate_name: params[0] }] : [])],
+    [/SELECT gate_name, to_char\(note_date/, [
+      shiftNoteRow({ gate_name: "FVAC", note_date: "2026-12-02", shift_code: "day", note: "PM line 2", revision: 2 }),
+      shiftNoteRow({ gate_name: "FVAC", note_date: "2026-12-02", shift_code: "night", note: "Handover check", revision: 1, updated_by_name: "alice" }),
+    ]],
+    [/SELECT .* FROM planning\.capacity_leveling_shift_note/, [shiftNoteRow({ note: "newer", revision: 3 })]],
+  ]);
+  await withApi(pool, async api => {
+    const created = await api("/shift-note", {
+      method: "PUT",
+      body: { gate: " FVAC ", date: "2026-12-02", shift: "day", note: " PM line 2 ", baseRevision: 0 },
+    });
+    assert.equal(created.status, 200);
+    assert.deepEqual((await created.json()).data, {
+      note: "PM line 2", revision: 1, updatedBy: "planner", updatedAt: "2026-12-02T03:00:00.000Z",
+    });
+    assert.deepEqual(shiftNoteSql(pool, "INSERT")[0].params, ["FVAC", "2026-12-02", "day", "PM line 2", "planner", "planner"]);
+
+    const updated = await api("/shift-note", {
+      method: "PUT",
+      body: { gate: "FVAC", date: "2026-12-02", shift: "day", note: "PM finished", baseRevision: 1 },
+    });
+    assert.equal(updated.status, 200);
+    assert.equal((await updated.json()).data.revision, 2);
+
+    const stale = await api("/shift-note", {
+      method: "PUT",
+      body: { gate: "FVAC", date: "2026-12-02", shift: "day", note: "stale edit", baseRevision: 2 },
+    });
+    assert.equal(stale.status, 409);
+    assert.equal((await stale.json()).code, "NOTE_CONFLICT");
+
+    const cleared = await api("/shift-note", {
+      method: "PUT",
+      body: { gate: "FVAC", date: "2026-12-02", shift: "day", note: "   ", baseRevision: 3 },
+    });
+    assert.equal(cleared.status, 200);
+    assert.equal((await cleared.json()).data, null);
+    assert.deepEqual(shiftNoteSql(pool, "DELETE")[0].params, ["FVAC", "2026-12-02", "day", 3]);
+
+    const list = await api("/shift-notes?startdate=2026-12-02&stopdate=2026-12-30");
+    assert.equal(list.status, 200);
+    assert.equal(list.headers.get("cache-control"), "no-store");
+    assert.deepEqual((await list.json()).data, {
+      "FVAC|2026-12-02|day": { note: "PM line 2", revision: 2, updatedBy: "planner", updatedAt: "2026-12-02T03:00:00.000Z" },
+      "FVAC|2026-12-02|night": { note: "Handover check", revision: 1, updatedBy: "alice", updatedAt: "2026-12-02T03:00:00.000Z" },
+    });
+
+    assert.equal((await api("/shift-note", { method: "PUT", body: { gate: "FVAC", date: "2026-12-02", shift: "over", note: "x", baseRevision: 0 } })).status, 400);
+    assert.equal((await api("/shift-note", { method: "PUT", body: { gate: "FVAC", date: "bad-date", shift: "day", note: "x", baseRevision: 0 } })).status, 400);
+  });
+});
+
+test("shift note writes require planner auth and missing table returns empty map on GET", async () => {
+  const pool = fakePool([]);
+  await withApi(pool, async api => {
+    assert.equal((await api("/shift-note", {
+      method: "PUT",
+      body: { gate: "FVAC", date: "2026-12-02", shift: "day", note: "x", baseRevision: 0 },
+    })).status, 401);
+  }, { admin: false });
+
+  const missing = fakePool([[/capacity_leveling_shift_note/, Object.assign(new Error("relation does not exist"), { code: "42P01" })]]);
+  await withApi(missing, async api => {
+    const res = await api("/shift-notes");
+    assert.equal(res.status, 200);
+    assert.deepEqual((await res.json()).data, {});
+  });
+});
+
+test("selective syncLots pulls and saves only the chosen lots while leaving other pending lots untouched", async () => {
+  let liveRows = [
+    work({ gate_name: "FVAC", lot_no: "L001", arrive_by: "2026-11-16", must_out: "2026-11-17", due_date: "2026-11-20", pri: 1 }),
+  ];
+  const pool = fakePool([
+    [/CURRENT_DATE::text/, () => [{ today: "2026-11-12" }]],
+    [/planning_summary_gate/, () => liveRows],
+  ]);
+
+  await withApi(pool, async api => {
+    const firstSave = await api("/save", {
+      method: "POST",
+      body: { calculationMethod: "gate_arrival_max_target_v1", note: "init", gates: [{ gate: "FVAC", baseRevision: 0, mode: "normal", moves: [], boardCardOrder: [] }] },
+    });
+    assert.equal(firstSave.status, 200);
+
+    // Summary Gate changes L001's date AND adds two new lots (L002, L003).
+    liveRows = [
+      work({ gate_name: "FVAC", lot_no: "L001", arrive_by: "2026-11-18", must_out: "2026-11-19", due_date: "2026-11-22", pri: 1 }),
+      work({ gate_name: "FVAC", lot_no: "L002", arrive_by: "2026-11-17", must_out: "2026-11-18", due_date: "2026-11-21", pri: 2 }),
+      work({ gate_name: "FVAC", lot_no: "L003", arrive_by: "2026-11-19", must_out: "2026-11-20", due_date: "2026-11-23", pri: 3 }),
+    ];
+
+    // 1. Selective /load pulls ONLY L002: L001 keeps its locked 11-16 date, L003 stays out.
+    const selectiveLoad = await api(`/load?startdate=2026-11-12&stopdate=2026-11-25&syncLots=${encodeURIComponent(JSON.stringify({ FVAC: ["L002"] }))}`);
+    assert.equal(selectiveLoad.status, 200);
+    const loadData = (await selectiveLoad.json()).data;
+    const fvacCards = loadData.cards.filter(c => c.gate === "FVAC");
+    assert.deepEqual(fvacCards.map(c => [c.lotNo, c.baseDate]).sort((a, b) => a[0].localeCompare(b[0])), [
+      ["L001", "2026-11-16"],
+      ["L002", "2026-11-17"],
+    ]);
+
+    // 2. Selective /save persists only L001 (locked 11-16) + L002 (newly pulled); L003 remains excluded.
+    const selectiveSave = await api("/save", {
+      method: "POST",
+      body: {
+        calculationMethod: "gate_arrival_max_target_v1",
+        note: "pull L002 only",
+        gates: [{ gate: "FVAC", baseRevision: 1, mode: "sync", syncLots: ["L002"], moves: [], boardCardOrder: [] }],
+      },
+    });
+    assert.equal(selectiveSave.status, 200);
+    assert.equal((await selectiveSave.json()).data.saved[0].revision, 2);
+
+    const afterSave = (await (await api("/load?startdate=2026-11-12&stopdate=2026-11-25")).json()).data;
+    assert.deepEqual(afterSave.cards.filter(c => c.gate === "FVAC").map(c => [c.lotNo, c.baseDate]).sort((a, b) => a[0].localeCompare(b[0])), [
+      ["L001", "2026-11-16"],
+      ["L002", "2026-11-17"],
+    ]);
+
+    // 3. Selective date-changed update for L001 updates L001 to 11-18 while still keeping L002 and excluding L003.
+    const dateUpdateSave = await api("/save", {
+      method: "POST",
+      body: {
+        calculationMethod: "gate_arrival_max_target_v1",
+        note: "update L001 date",
+        gates: [{ gate: "FVAC", baseRevision: 2, mode: "sync", syncLots: ["L001"], moves: [], boardCardOrder: [] }],
+      },
+    });
+    assert.equal(dateUpdateSave.status, 200);
+
+    const afterDateUpdate = (await (await api("/load?startdate=2026-11-12&stopdate=2026-11-25")).json()).data;
+    assert.deepEqual(afterDateUpdate.cards.filter(c => c.gate === "FVAC").map(c => [c.lotNo, c.baseDate]).sort((a, b) => a[0].localeCompare(b[0])), [
+      ["L001", "2026-11-18"],
+      ["L002", "2026-11-17"],
+    ]);
+
+    // 4. Reject malformed syncLots query.
+    assert.equal((await api("/load?startdate=2026-11-12&stopdate=2026-11-25&syncLots=not-json")).status, 400);
   });
 });

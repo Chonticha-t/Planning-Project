@@ -1,10 +1,17 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import dayjs from "dayjs";
-import { ArrowRight, PackagePlus, Search, X } from "lucide-react";
+import { ArrowRight, Search, X } from "lucide-react";
 import type { DateShiftDirection, PendingLotChangeType, PendingSourceLot } from "../hooks/api";
 import type { ProcessCategory } from "../types";
-import { GatePicker } from "./GatePicker";
+
+export interface UpdateLotsSelection {
+  gates: string[];
+  /** Per-gate selected lot numbers; omitted for gates with 0 pending lots (full gate refresh). */
+  syncLotsByGate: Record<string, string[]>;
+  /** Total unique physical lots selected across the chosen gates. */
+  selectedLotCount: number;
+}
 
 interface UpdateLotsModalProps {
   isOpen: boolean;
@@ -16,8 +23,8 @@ interface UpdateLotsModalProps {
   gates: readonly string[];
   currentGate: string;
   onCancel: () => void;
-  /** The gates whose lot list is pulled from Summary Gate. */
-  onConfirm: (gates: string[]) => void;
+  /** The chosen gates and per-gate lot numbers to pull from Summary Gate. */
+  onConfirm: (selection: UpdateLotsSelection) => void;
 }
 
 type ChangeFilter = "all" | PendingLotChangeType;
@@ -31,6 +38,7 @@ interface GroupedPendingLot {
   earliestArriveBy: string;
   hasFpcGate: boolean;
   hasSmtGate: boolean;
+  gates: string[];
   changeType: PendingLotChangeType;
   shiftDirection: DateShiftDirection | null;
   oldArriveBy: string | null;
@@ -39,8 +47,8 @@ interface GroupedPendingLot {
 
 const SMT_GATES = new Set(["MMOT", "MBLK", "MFIN"]);
 
-const GROUP_TABS: { value: ProcessCategory; label: string }[] = [
-  { value: "ALL", label: "ALL" },
+const GROUP_OPTIONS: { value: ProcessCategory; label: string }[] = [
+  { value: "ALL", label: "All groups" },
   { value: "EFPC_GEN", label: "FPC-GEN" },
   { value: "EFPC_AUTO", label: "FPC-AUTO" },
   { value: "SMT", label: "SMT" },
@@ -53,14 +61,6 @@ const formatTypeLabel = (processGroup: string | null, prdCategory: string | null
   if (processGroup) return processGroup;
   if (prdCategory) return prdCategory;
   return "—";
-};
-
-const typeBadgeClass = (processGroup: string | null, prdCategory: string | null): string => {
-  const key = processGroup || prdCategory || "";
-  if (key === "EFPC_GEN") return "bg-indigo-600 text-white";
-  if (key === "EFPC_AUTO") return "bg-violet-600 text-white";
-  if (key === "SMT" || key === "FULL") return "bg-teal-600 text-white";
-  return "bg-slate-600 text-white";
 };
 
 const formatDateFull = (value: string) => {
@@ -111,7 +111,6 @@ export const UpdateLotsModal: React.FC<UpdateLotsModalProps> = ({
   onConfirm,
 }) => {
   const [search, setSearch] = useState("");
-  // Gates with waiting lots start selected; any gate can be updated (for example to drop finished lots).
   const lotsByGate = useMemo(() => {
     const counts = new Map<string, Set<string>>();
     for (const item of lots) {
@@ -121,21 +120,34 @@ export const UpdateLotsModal: React.FC<UpdateLotsModalProps> = ({
     }
     return counts;
   }, [lots]);
+
   const [selectedGates, setSelectedGates] = useState<ReadonlySet<string>>(new Set());
+  const [selectedLotNos, setSelectedLotNos] = useState<ReadonlySet<string>>(new Set());
   const pendingGateKey = gates.filter((gate) => lotsByGate.has(gate)).join("|");
-  useEffect(() => {
-    if (isOpen) setSelectedGates(new Set(pendingGateKey ? pendingGateKey.split("|") : [currentGate]));
-  }, [isOpen, pendingGateKey, currentGate]);
-  const chosenGates = gates.filter((gate) => selectedGates.has(gate));
-  const [groupTab, setGroupTab] = useState<ProcessCategory>("ALL");
-  const [changeTab, setChangeTab] = useState<ChangeFilter>("all");
+  const allPendingLotNos = useMemo(() => {
+    const set = new Set<string>();
+    for (const item of lots) {
+      const lotNo = item.lotNo.trim();
+      if (lotNo) set.add(lotNo);
+    }
+    return set;
+  }, [lots]);
 
   useEffect(() => {
     if (!isOpen) return;
+    setSelectedGates(new Set(pendingGateKey ? pendingGateKey.split("|") : [currentGate]));
+    setSelectedLotNos(new Set(allPendingLotNos));
     setSearch("");
     setGroupTab("ALL");
     setChangeTab("all");
+    // Only reset selection & filters when the modal opens.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen]);
+
+  const chosenGates = gates.filter((gate) => selectedGates.has(gate));
+  const [groupTab, setGroupTab] = useState<ProcessCategory>("ALL");
+  const [changeTab, setChangeTab] = useState<ChangeFilter>("all");
+  const headerCheckboxRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -146,10 +158,20 @@ export const UpdateLotsModal: React.FC<UpdateLotsModalProps> = ({
     return () => document.removeEventListener("keydown", onKeyDown);
   }, [isOpen, busy, onCancel]);
 
-  // Collapse per-gate arrivals into 1 row per physical Lot.
+  const toggleGate = (gate: string) => {
+    setSelectedGates((prev) => {
+      const next = new Set(prev);
+      if (next.has(gate)) next.delete(gate);
+      else next.add(gate);
+      return next;
+    });
+  };
+
+  // Collapse per-gate arrivals on the currently chosen gates into 1 row per physical Lot.
   const groupedLots = useMemo<GroupedPendingLot[]>(() => {
     const map = new Map<string, GroupedPendingLot>();
     for (const item of lots) {
+      if (!selectedGates.has(item.gate)) continue;
       const lotNo = item.lotNo.trim();
       if (!lotNo) continue;
       let entry = map.get(lotNo);
@@ -163,6 +185,7 @@ export const UpdateLotsModal: React.FC<UpdateLotsModalProps> = ({
           earliestArriveBy: item.arriveBy || "",
           hasFpcGate: false,
           hasSmtGate: false,
+          gates: [],
           changeType: item.changeType,
           shiftDirection: item.shiftDirection,
           oldArriveBy: item.oldArriveBy,
@@ -170,6 +193,7 @@ export const UpdateLotsModal: React.FC<UpdateLotsModalProps> = ({
         };
         map.set(lotNo, entry);
       }
+      if (!entry.gates.includes(item.gate)) entry.gates.push(item.gate);
       if (!entry.prdName && item.prdName) entry.prdName = item.prdName;
       if (item.dueDate && (!entry.dueDate || item.dueDate < entry.dueDate)) {
         entry.dueDate = item.dueDate;
@@ -180,7 +204,6 @@ export const UpdateLotsModal: React.FC<UpdateLotsModalProps> = ({
       if (SMT_GATES.has(item.gate)) entry.hasSmtGate = true;
       else entry.hasFpcGate = true;
 
-      // For date_changed lots, keep the highest-priority representative shift (earlier > later > changed, then earliest new date).
       if (item.changeType === "date_changed") {
         entry.changeType = "date_changed";
         const curPrio = shiftPriority(entry.shiftDirection);
@@ -201,7 +224,7 @@ export const UpdateLotsModal: React.FC<UpdateLotsModalProps> = ({
         a.earliestArriveBy.localeCompare(b.earliestArriveBy) ||
         a.lotNo.localeCompare(b.lotNo)
     );
-  }, [lots]);
+  }, [lots, selectedGates]);
 
   const changeCounts = useMemo(() => {
     let newLot = 0;
@@ -221,7 +244,7 @@ export const UpdateLotsModal: React.FC<UpdateLotsModalProps> = ({
   const tabCounts = useMemo(
     () =>
       Object.fromEntries(
-        GROUP_TABS.map(({ value }) => [
+        GROUP_OPTIONS.map(({ value }) => [
           value,
           changeFiltered.filter((item) => matchesGroupTab(item, value)).length,
         ])
@@ -252,202 +275,379 @@ export const UpdateLotsModal: React.FC<UpdateLotsModalProps> = ({
     });
   }, [changeFiltered, groupTab, search]);
 
+  const visibleSelectedCount = useMemo(
+    () => filtered.filter((item) => selectedLotNos.has(item.lotNo)).length,
+    [filtered, selectedLotNos]
+  );
+  const allVisibleSelected = filtered.length > 0 && visibleSelectedCount === filtered.length;
+  const someVisibleSelected = visibleSelectedCount > 0 && visibleSelectedCount < filtered.length;
+
+  useEffect(() => {
+    if (headerCheckboxRef.current) {
+      headerCheckboxRef.current.indeterminate = someVisibleSelected;
+    }
+  }, [someVisibleSelected]);
+
+  const toggleLot = (lotNo: string) => {
+    setSelectedLotNos((prev) => {
+      const next = new Set(prev);
+      if (next.has(lotNo)) next.delete(lotNo);
+      else next.add(lotNo);
+      return next;
+    });
+  };
+
+  const toggleAllVisible = () => {
+    setSelectedLotNos((prev) => {
+      const next = new Set(prev);
+      if (allVisibleSelected) {
+        for (const item of filtered) next.delete(item.lotNo);
+      } else {
+        for (const item of filtered) next.add(item.lotNo);
+      }
+      return next;
+    });
+  };
+
+  // Compute the exact gates + per-gate lot lists that will be sent on Confirm.
+  const selection = useMemo<UpdateLotsSelection>(() => {
+    const syncLotsByGate: Record<string, string[]> = {};
+    const effectiveGates: string[] = [];
+    const uniqueLots = new Set<string>();
+
+    for (const gate of chosenGates) {
+      const pendingOnGate = lotsByGate.get(gate);
+      if (!pendingOnGate || pendingOnGate.size === 0) {
+        effectiveGates.push(gate);
+        continue;
+      }
+      const checkedOnGate = [...pendingOnGate].filter((lotNo) => selectedLotNos.has(lotNo)).sort();
+      if (checkedOnGate.length > 0) {
+        effectiveGates.push(gate);
+        syncLotsByGate[gate] = checkedOnGate;
+        for (const lotNo of checkedOnGate) uniqueLots.add(lotNo);
+      }
+    }
+
+    return {
+      gates: effectiveGates,
+      syncLotsByGate,
+      selectedLotCount: uniqueLots.size,
+    };
+  }, [chosenGates, lotsByGate, selectedLotNos]);
+
   if (!isOpen || typeof document === "undefined") return null;
 
+  const unselectedCount = Math.max(0, groupedLots.length - selection.selectedLotCount);
+  const confirmLabel = busy
+    ? "Updating…"
+    : selection.selectedLotCount > 0
+      ? `Update ${selection.selectedLotCount} ${selection.selectedLotCount === 1 ? "Lot" : "Lots"}`
+      : selection.gates.length === 1
+        ? `Refresh ${selection.gates[0]}`
+        : `Refresh ${selection.gates.length} Gates`;
+
   return createPortal(
-    <div className="planning-summary-gate fixed inset-0 z-[120] flex items-center justify-center bg-slate-900/45 p-4">
+    <div className="planning-summary-gate fixed inset-0 z-[120] flex items-center justify-center bg-slate-900/40 p-4">
       <div
         role="dialog"
         aria-modal="true"
         aria-labelledby="update-lots-title"
         aria-busy={busy}
-        className="flex max-h-[85vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-base-300 bg-base-100 text-base-content shadow-2xl"
+        className="flex max-h-[86vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-base-100 text-slate-900 shadow-2xl"
       >
-        {/* Header */}
-        <div className="flex items-center justify-between gap-3 border-b border-base-300 bg-base-200/40 px-6 py-4">
-          <div className="flex items-center gap-2.5">
-            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-sky-600 text-white shadow-xs">
-              <PackagePlus size={18} />
-            </div>
-            <div>
-              <h3 id="update-lots-title" className="text-base font-bold leading-tight text-base-content">
-                Update Lots from Summary Gate (+{groupedLots.length})
+        {/* 1. Clean Header */}
+        <div className="flex items-start justify-between gap-3 border-b border-slate-200 bg-base-100 px-6 py-4">
+          <div>
+            <div className="flex items-center gap-2">
+              <h3 id="update-lots-title" className="text-[15px] font-bold tracking-tight text-slate-900">
+                Update Lots from Summary Gate
               </h3>
-              <p className="mt-0.5 text-xs text-base-content/65">
-                <span className="font-semibold text-sky-700">{changeCounts.new_lot} new lot(s)</span>
-                {" · "}
-                <span className="font-semibold text-amber-700">{changeCounts.date_changed} date changed</span>
-                {dateRangeText ? ` (${dateRangeText})` : ""}
-              </p>
+              {groupedLots.length > 0 && (
+                <span className="rounded-md bg-sky-50 px-2 py-0.5 text-xs font-semibold text-sky-700 tabular-nums">
+                  +{groupedLots.length}
+                </span>
+              )}
             </div>
+            <p className="mt-1 text-xs text-slate-500 tabular-nums">
+              {changeCounts.new_lot} new · {changeCounts.date_changed} date changed
+              {dateRangeText ? ` · ${dateRangeText}` : ""}
+              {draftChangesCount > 0 ? ` · ${draftChangesCount} draft change(s) kept` : ""}
+            </p>
           </div>
           <button
             type="button"
             disabled={busy}
             onClick={onCancel}
             aria-label="Close update lots modal"
-            className="btn btn-sm btn-ghost btn-square h-8 w-8 rounded-lg text-base-content/60 hover:text-base-content cursor-pointer"
+            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-700 transition-colors cursor-pointer"
           >
-            <X size={18} />
+            <X size={16} />
           </button>
         </div>
 
-        {/* Body */}
-        <div className="flex min-h-0 flex-1 flex-col gap-3 p-5">
-          {draftChangesCount > 0 && (
-            <p className="text-xs text-base-content/75">
-              Your {draftChangesCount} unsaved draft change(s) will be kept.
-            </p>
-          )}
-          <GatePicker label="Gates to update" gates={gates} selected={selectedGates} onChange={setSelectedGates}
-            currentGate={currentGate} disabled={busy}
-            detail={(gate) => (lotsByGate.get(gate)?.size ? `+${lotsByGate.get(gate)!.size}` : null)} />
-
-          {/* Change Type Tabs (New Lot vs Date Changed) + Search */}
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div
-              role="group"
-              aria-label="Filter by change type"
-              className="inline-flex h-8 items-center gap-0.5 rounded-lg border border-base-content/9 bg-base-200/80 p-0.5 tabular-nums"
-            >
-              {(
-                [
-                  { value: "all" as ChangeFilter, label: "All", count: changeCounts.all, activeClass: "bg-slate-800 text-white" },
-                  { value: "new_lot" as ChangeFilter, label: "New Lot", count: changeCounts.new_lot, activeClass: "bg-sky-600 text-white" },
-                  { value: "date_changed" as ChangeFilter, label: "Date Changed", count: changeCounts.date_changed, activeClass: "bg-amber-600 text-white" },
-                ]
-              ).map(({ value, label, count, activeClass }) => {
-                const active = changeTab === value;
-                return (
-                  <button
-                    key={value}
-                    type="button"
-                    aria-pressed={active}
-                    onClick={() => setChangeTab(value)}
-                    className={`inline-flex h-full items-center gap-1 rounded-md px-2.5 text-xs font-bold transition-colors cursor-pointer ${
-                      active ? `${activeClass} shadow-xs` : "text-base-content/75 hover:bg-base-300/60"
-                    }`}
-                  >
-                    <span>{label}</span>
-                    <span className={`text-[10.5px] ${active ? "text-white/90" : "text-base-content/50"}`}>
-                      ({count})
+        {/* 2. Compact Monochrome Gate Strip */}
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200/80 bg-slate-50/70 px-6 py-2.5">
+          <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Gates to update">
+            <span className="mr-1 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+              Gates
+            </span>
+            {gates.map((gate) => {
+              const active = selectedGates.has(gate);
+              const count = lotsByGate.get(gate)?.size ?? 0;
+              return (
+                <button
+                  key={gate}
+                  type="button"
+                  disabled={busy}
+                  aria-pressed={active}
+                  onClick={() => toggleGate(gate)}
+                  className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-xs font-semibold tabular-nums transition-colors cursor-pointer ${
+                    active
+                      ? "border-sky-600 bg-sky-600 text-white"
+                      : "border-slate-200 bg-base-100 text-slate-600 hover:border-slate-300 hover:text-slate-900"
+                  }`}
+                >
+                  <span>{gate}</span>
+                  {count > 0 && (
+                    <span className={`text-[10.5px] font-medium ${active ? "text-white/75" : "text-slate-400"}`}>
+                      {count}
                     </span>
-                  </button>
-                );
-              })}
+                  )}
+                </button>
+              );
+            })}
+          </div>
+          {gates.length > 1 && (
+            <div className="flex items-center gap-2.5 text-[11.5px] font-medium text-slate-500">
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => setSelectedGates(new Set(gates))}
+                className="hover:text-slate-900 transition-colors cursor-pointer"
+              >
+                All gates
+              </button>
+              {currentGate && gates.includes(currentGate) && (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => setSelectedGates(new Set([currentGate]))}
+                  className="hover:text-slate-900 transition-colors cursor-pointer"
+                >
+                  Only {currentGate}
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+
+        {/* 3. Body: Unified Filter Row + Table */}
+        <div className="flex min-h-0 flex-1 flex-col gap-3 px-6 py-4">
+          {/* Unified Filter & Search Row */}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              {/* Calm monochrome segmented control for Change Type */}
+              <div
+                role="group"
+                aria-label="Filter by change type"
+                className="inline-flex h-8 items-center rounded-lg bg-slate-100 p-0.5 tabular-nums"
+              >
+                {(
+                  [
+                    { value: "all" as ChangeFilter, label: "All", count: changeCounts.all },
+                    { value: "new_lot" as ChangeFilter, label: "New", count: changeCounts.new_lot },
+                    { value: "date_changed" as ChangeFilter, label: "Date changed", count: changeCounts.date_changed },
+                  ]
+                ).map(({ value, label, count }) => {
+                  const active = changeTab === value;
+                  return (
+                    <button
+                      key={value}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => setChangeTab(value)}
+                      className={`inline-flex h-full items-center gap-1.5 rounded-md px-2.5 text-xs font-semibold transition-all cursor-pointer ${
+                        active
+                          ? "bg-base-100 text-slate-900 shadow-2xs"
+                          : "text-slate-600 hover:text-slate-900"
+                      }`}
+                    >
+                      <span>{label}</span>
+                      <span className={`text-[11px] font-medium ${active ? "text-slate-500" : "text-slate-400"}`}>
+                        {count}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Compact Process Group selector */}
+              <select
+                aria-label="Filter by process group"
+                value={groupTab}
+                onChange={(e) => setGroupTab(e.target.value as ProcessCategory)}
+                className="h-8 rounded-lg border border-slate-200 bg-base-100 px-2.5 text-xs font-medium text-slate-700 focus:border-slate-400 focus:outline-none cursor-pointer tabular-nums"
+              >
+                {GROUP_OPTIONS.map(({ value, label }) => (
+                  <option key={value} value={value}>
+                    {label} ({tabCounts[value]})
+                  </option>
+                ))}
+              </select>
             </div>
 
             {groupedLots.length > 5 && (
               <label className="relative flex items-center">
-                <Search size={13} className="pointer-events-none absolute left-2.5 text-base-content/45" />
+                <Search size={13} className="pointer-events-none absolute left-2.5 text-slate-400" />
                 <input
                   type="text"
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
-                  placeholder="Filter prd, lot, due, type..."
-                  className="input input-xs h-8 w-52 rounded-lg border-base-300 bg-base-100 pl-8 pr-2.5 text-xs"
+                  placeholder="Search PRD, lot, due…"
+                  className="h-8 w-48 rounded-lg border border-slate-200 bg-base-100 pl-8 pr-2.5 text-xs text-slate-800 placeholder:text-slate-400 focus:border-slate-400 focus:outline-none"
                 />
               </label>
             )}
           </div>
 
-          {/* Process Group Filter Tabs */}
-          <div className="flex flex-wrap items-center gap-2">
-            <div
-              role="group"
-              aria-label="Filter lots by process group"
-              className="inline-flex h-8 items-center gap-0.5 rounded-lg border border-base-content/9 bg-base-200/80 p-0.5 tabular-nums"
-            >
-              {GROUP_TABS.map(({ value, label }) => {
-                const count = tabCounts[value];
-                const active = groupTab === value;
-                return (
+          {/* Selection summary & quiet quick actions */}
+          {groupedLots.length > 0 && (
+            <div className="flex items-center justify-between text-xs tabular-nums">
+              <span className="font-medium text-slate-600">
+                <span className="font-semibold text-slate-900">{selection.selectedLotCount}</span> of {groupedLots.length} lots selected
+              </span>
+              <div className="flex items-center gap-3 font-medium text-slate-500">
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => setSelectedLotNos(new Set(groupedLots.map((item) => item.lotNo)))}
+                  className="hover:text-slate-900 transition-colors cursor-pointer"
+                >
+                  Select all
+                </button>
+                {changeCounts.new_lot > 0 && changeCounts.date_changed > 0 && (
                   <button
-                    key={value}
                     type="button"
-                    aria-pressed={active}
-                    onClick={() => setGroupTab(value)}
-                    className={`inline-flex h-full items-center gap-1 rounded-md px-2.5 text-xs font-bold transition-colors cursor-pointer ${
-                      active
-                        ? "bg-sky-600 text-white shadow-xs"
-                        : "text-base-content/70 hover:bg-base-300/60"
-                    }`}
+                    disabled={busy}
+                    onClick={() =>
+                      setSelectedLotNos(
+                        new Set(groupedLots.filter((item) => item.changeType === "new_lot").map((item) => item.lotNo))
+                      )
+                    }
+                    className="hover:text-slate-900 transition-colors cursor-pointer"
                   >
-                    <span>{label}</span>
-                    <span className={`text-[10.5px] ${active ? "text-white/90" : "text-base-content/50"}`}>
-                      ({count})
-                    </span>
+                    New only ({changeCounts.new_lot})
                   </button>
-                );
-              })}
+                )}
+                <button
+                  type="button"
+                  disabled={busy || selection.selectedLotCount === 0}
+                  onClick={() => setSelectedLotNos(new Set())}
+                  className="hover:text-slate-900 disabled:opacity-40 transition-colors cursor-pointer"
+                >
+                  Clear
+                </button>
+              </div>
             </div>
-          </div>
+          )}
 
-          {/* 1 Row = 1 Physical Lot */}
-          <div className="min-h-0 flex-1 overflow-auto rounded-xl border border-base-300">
-            <table className="table table-xs table-pin-rows w-full tabular-nums">
-              <thead>
-                <tr className="bg-base-200/70 text-[11px] font-bold text-base-content/75">
-                  <th>Product (PRD)</th>
-                  <th>Lot No.</th>
-                  <th>SO Due</th>
-                  <th>Type</th>
-                  <th>Change</th>
+          {/* Clean Bordered Table */}
+          <div className="min-h-0 flex-1 overflow-auto rounded-xl border border-slate-200 bg-base-100">
+            <table className="w-full border-collapse text-left tabular-nums">
+              <thead className="sticky top-0 z-10 bg-slate-50 text-[11px] font-semibold uppercase tracking-wider text-slate-500 border-b border-slate-200">
+                <tr>
+                  <th className="w-10 px-3 py-2.5 text-center">
+                    <input
+                      ref={headerCheckboxRef}
+                      type="checkbox"
+                      aria-label="Select all visible lots"
+                      disabled={busy || filtered.length === 0}
+                      checked={allVisibleSelected}
+                      onChange={toggleAllVisible}
+                      className="h-3.5 w-3.5 rounded border-slate-300 accent-sky-600 cursor-pointer align-middle"
+                    />
+                  </th>
+                  <th className="px-3 py-2.5">Product</th>
+                  <th className="px-3 py-2.5">Lot No.</th>
+                  <th className="px-3 py-2.5">SO Due</th>
+                  <th className="px-3 py-2.5">Group</th>
+                  <th className="px-3 py-2.5">Change</th>
                 </tr>
               </thead>
-              <tbody>
-                {filtered.map((item) => (
-                  <tr key={item.lotNo} className="hover:bg-base-200/40">
-                    <td className="font-semibold text-base-content whitespace-nowrap">{item.prdName || "—"}</td>
-                    <td className="font-mono text-xs font-bold text-primary whitespace-nowrap">{item.lotNo}</td>
-                    <td className="whitespace-nowrap">{formatDateFull(item.dueDate)}</td>
-                    <td className="whitespace-nowrap">
-                      <span className={`inline-flex items-center rounded-md px-2 py-0.5 text-[10.5px] font-bold ${typeBadgeClass(item.processGroup, item.prdCategory)}`}>
+              <tbody className="divide-y divide-slate-100 text-[12.5px]">
+                {filtered.map((item) => {
+                  const checked = selectedLotNos.has(item.lotNo);
+                  return (
+                    <tr
+                      key={item.lotNo}
+                      onClick={() => {
+                        if (!busy) toggleLot(item.lotNo);
+                      }}
+                      className={`cursor-pointer transition-colors ${
+                        checked ? "bg-slate-50/90 hover:bg-slate-100/70" : "bg-base-100 hover:bg-slate-50/60"
+                      }`}
+                    >
+                      <td className="px-3 py-2.5 text-center" onClick={(e) => e.stopPropagation()}>
+                        <input
+                          type="checkbox"
+                          aria-label={`Select lot ${item.lotNo}`}
+                          disabled={busy}
+                          checked={checked}
+                          onChange={() => toggleLot(item.lotNo)}
+                          className="h-3.5 w-3.5 rounded border-slate-300 accent-sky-600 cursor-pointer align-middle"
+                        />
+                      </td>
+                      <td className="px-3 py-2.5 font-semibold text-slate-900 whitespace-nowrap">
+                        {item.prdName || "—"}
+                      </td>
+                      <td className="px-3 py-2.5 font-mono text-[12.5px] font-semibold text-slate-800 whitespace-nowrap">
+                        {item.lotNo}
+                      </td>
+                      <td className="px-3 py-2.5 text-slate-600 whitespace-nowrap">
+                        {formatDateFull(item.dueDate)}
+                      </td>
+                      <td className="px-3 py-2.5 text-[11.5px] font-medium text-slate-500 whitespace-nowrap">
                         {formatTypeLabel(item.processGroup, item.prdCategory)}
-                      </span>
-                    </td>
-                    <td className="whitespace-nowrap">
-                      {item.changeType === "new_lot" ? (
-                        <span className="inline-flex items-center rounded-md bg-sky-600 px-2 py-0.5 text-[10.5px] font-bold text-white">
-                          NEW
-                        </span>
-                      ) : item.shiftDirection === "earlier" ? (
-                        <div className="inline-flex items-center gap-1.5">
-                          <span className="inline-flex items-center rounded-md bg-rose-600 px-2 py-0.5 text-[10.5px] font-bold text-white">
-                            Earlier
+                      </td>
+                      <td className="px-3 py-2.5 whitespace-nowrap">
+                        {item.changeType === "new_lot" ? (
+                          <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-sky-700">
+                            <span className="h-1.5 w-1.5 rounded-full bg-sky-600" />
+                            <span>New</span>
                           </span>
-                          {item.oldArriveBy && item.newArriveBy && (
-                            <span className="inline-flex items-center gap-1 font-mono text-[11px] font-semibold text-rose-700">
-                              <span>{formatDateShort(item.oldArriveBy)}</span>
-                              <ArrowRight size={11} />
-                              <span>{formatDateShort(item.newArriveBy)}</span>
-                            </span>
-                          )}
-                        </div>
-                      ) : item.shiftDirection === "later" ? (
-                        <div className="inline-flex items-center gap-1.5">
-                          <span className="inline-flex items-center rounded-md bg-amber-600 px-2 py-0.5 text-[10.5px] font-bold text-white">
-                            Later
+                        ) : item.shiftDirection === "earlier" ? (
+                          <span className="inline-flex items-center gap-1.5 text-xs">
+                            <span className="font-semibold text-rose-600">Earlier</span>
+                            {item.oldArriveBy && item.newArriveBy && (
+                              <span className="inline-flex items-center gap-1 font-mono text-[11.5px] text-slate-500">
+                                <span>{formatDateShort(item.oldArriveBy)}</span>
+                                <ArrowRight size={10} className="text-slate-400" />
+                                <span className="font-semibold text-rose-600">{formatDateShort(item.newArriveBy)}</span>
+                              </span>
+                            )}
                           </span>
-                          {item.oldArriveBy && item.newArriveBy && (
-                            <span className="inline-flex items-center gap-1 font-mono text-[11px] font-semibold text-base-content/75">
-                              <span>{formatDateShort(item.oldArriveBy)}</span>
-                              <ArrowRight size={11} />
-                              <span>{formatDateShort(item.newArriveBy)}</span>
-                            </span>
-                          )}
-                        </div>
-                      ) : (
-                        <span className="inline-flex items-center rounded-md bg-amber-600 px-2 py-0.5 text-[10.5px] font-bold text-white">
-                          Changed
-                        </span>
-                      )}
-                    </td>
-                  </tr>
-                ))}
+                        ) : item.shiftDirection === "later" ? (
+                          <span className="inline-flex items-center gap-1.5 text-xs">
+                            <span className="font-semibold text-amber-700">Later</span>
+                            {item.oldArriveBy && item.newArriveBy && (
+                              <span className="inline-flex items-center gap-1 font-mono text-[11.5px] text-slate-500">
+                                <span>{formatDateShort(item.oldArriveBy)}</span>
+                                <ArrowRight size={10} className="text-slate-400" />
+                                <span className="font-semibold text-slate-700">{formatDateShort(item.newArriveBy)}</span>
+                              </span>
+                            )}
+                          </span>
+                        ) : (
+                          <span className="text-xs font-semibold text-amber-700">Date changed</span>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
                 {filtered.length === 0 && (
                   <tr>
-                    <td colSpan={5} className="py-8 text-center text-xs text-base-content/55">
+                    <td colSpan={6} className="py-10 text-center text-xs text-slate-500">
                       No matching lots found.
                     </td>
                   </tr>
@@ -457,25 +657,33 @@ export const UpdateLotsModal: React.FC<UpdateLotsModalProps> = ({
           </div>
         </div>
 
-        {/* Footer */}
-        <div className="flex items-center justify-end gap-2.5 border-t border-base-300 bg-base-200/30 px-6 py-4">
-          <button
-            type="button"
-            disabled={busy}
-            onClick={onCancel}
-            className="btn btn-sm h-9 px-4 rounded-xl border border-base-300 bg-base-100 hover:bg-base-200 text-xs font-semibold text-base-content cursor-pointer"
-          >
-            Cancel
-          </button>
-          <button
-            type="button"
-            disabled={busy || chosenGates.length === 0}
-            onClick={() => onConfirm(chosenGates)}
-            className="btn btn-sm h-9 px-5 rounded-xl border-0 bg-sky-600 hover:bg-sky-700 text-xs font-bold text-white shadow-xs flex items-center gap-1.5 cursor-pointer"
-          >
-            <PackagePlus size={14} />
-            <span>{busy ? "Updating…" : chosenGates.length === 1 ? `Update Lots · ${chosenGates[0]}` : `Update Lots · ${chosenGates.length} gates`}</span>
-          </button>
+        {/* 4. Clean Footer */}
+        <div className="flex items-center justify-between gap-3 border-t border-slate-200 bg-base-100 px-6 py-3.5">
+          <span className="text-xs text-slate-500">
+            {unselectedCount > 0
+              ? `${unselectedCount} unselected lot(s) will stay pending.`
+              : selection.gates.length > 0
+                ? `Applying to ${selection.gates.join(", ")}`
+                : "Select at least one lot or gate to update."}
+          </span>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              disabled={busy}
+              onClick={onCancel}
+              className="h-9 rounded-lg border border-slate-300 bg-base-100 px-4 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-colors cursor-pointer"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              disabled={busy || selection.gates.length === 0}
+              onClick={() => onConfirm(selection)}
+              className="h-9 rounded-lg bg-sky-600 px-4 text-xs font-semibold text-white hover:bg-sky-700 disabled:bg-slate-200 disabled:text-slate-400 transition-colors cursor-pointer"
+            >
+              {confirmLabel}
+            </button>
+          </div>
         </div>
       </div>
     </div>,

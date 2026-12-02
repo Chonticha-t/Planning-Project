@@ -3,8 +3,6 @@ import type { GateQuantitySummary, PlanningSummaryGateRow } from "../Planning_Su
 export type ProcessCategory = "ALL" | "EFPC_GEN" | "EFPC_AUTO" | "SMT";
 export type CapacityResourceGroup = "EFPC_GEN" | "EFPC_AUTO" | "SMT";
 
-export type ViewMode = "board" | "list";
-export type Granularity = "days" | "weeks";
 export type PlanMode = "required" | "planned";
 export type BoardGateStateFilter = "ALL" | "in_gate" | "coming" | "need_wip";
 export type Shift = "day" | "night";
@@ -37,6 +35,15 @@ export interface MoveHistoryEntry {
 
 /** The planner's current note for one lot, shared by all of its gate cards and not tied to a plan version. */
 export interface LotNoteEntry {
+  note: string;
+  /** Sent back on save so the server can reject an edit made over someone else's newer note. */
+  revision: number;
+  updatedBy: string;
+  updatedAt: string;
+}
+
+/** A planner note attached to one gate, day, and shift (day / night), saved immediately. */
+export interface ShiftNoteEntry {
   note: string;
   /** Sent back on save so the server can reject an edit made over someone else's newer note. */
   revision: number;
