@@ -99,8 +99,14 @@ export function savedPlanRows(snapshot: LevelingData, category: ProcessCategory)
   );
 }
 
-export function savedPlanGates(snapshot: LevelingData, category: ProcessCategory) {
-  return snapshot.gates.filter(gate => category === "ALL" || gate.group === (category === "SMT" ? "SMT" : "FPC"));
+/**
+ * Gates of the category that have been saved in Capacity Leveling. A gate that was never saved follows
+ * Summary Gate live, and gate_output_log only collects lots of saved revisions, so it is not shown.
+ */
+export function savedPlanGates(saved: SavedGatePlan, category: ProcessCategory) {
+  const savedGates = new Set(saved.revisions.map(revision => revision.gate));
+  return saved.snapshot.gates.filter(gate => savedGates.has(gate.gate)
+    && (category === "ALL" || gate.group === (category === "SMT" ? "SMT" : "FPC")));
 }
 
 /** Day work lists exclude lots that have already passed the gate; monthly summaries keep the full plan baseline. */

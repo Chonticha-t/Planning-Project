@@ -151,7 +151,7 @@ export default function usePlanningInGate() {
     [saved, savedPlanLots],
   );
   const gates = useMemo(() => {
-    if (saved) return savedPlanGates(saved.snapshot, category);
+    if (saved) return savedPlanGates(saved, category);
     const list = category === "ALL" ? [...DEFAULT_FPC_GATES, ...DEFAULT_SMT_GATES] : category === "SMT" ? DEFAULT_SMT_GATES : DEFAULT_FPC_GATES;
     return list.map(gate => ({ gate }));
   }, [saved, category]);

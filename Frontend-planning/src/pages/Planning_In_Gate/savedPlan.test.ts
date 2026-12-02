@@ -65,8 +65,16 @@ test("category filters retain correct order and gates without using mock gate na
   assert.deepEqual(savedPlanRows(data, "EFPC_AUTO").map(row => row.label), ["LOT-A", "LOT-B"]);
   assert.deepEqual(savedPlanRows(data, "EFPC_GEN").map(row => row.label), ["LOT-C"]);
   assert.deepEqual(savedPlanRows(data, "SMT"), []);
-  assert.deepEqual(savedPlanGates(data, "SMT").map(gate => gate.gate), ["GATE_B"]);
-  assert.deepEqual(savedPlanGates(data, "ALL").map(gate => gate.gate), ["GATE_A", "GATE_B"]);
+  const saved = { revisions: [revision("GATE_A"), revision("GATE_B")], snapshot: data };
+  assert.deepEqual(savedPlanGates(saved, "SMT").map(gate => gate.gate), ["GATE_B"]);
+  assert.deepEqual(savedPlanGates(saved, "ALL").map(gate => gate.gate), ["GATE_A", "GATE_B"]);
+});
+
+test("only gates saved in Capacity Leveling are listed; unsaved gates that follow Summary Gate live are hidden", () => {
+  const saved = { revisions: [revision("GATE_A", 3)], snapshot: snapshot() };
+  assert.deepEqual(savedPlanGates(saved, "ALL").map(gate => gate.gate), ["GATE_A"]);
+  assert.deepEqual(savedPlanGates(saved, "EFPC_GEN").map(gate => gate.gate), ["GATE_A"]);
+  assert.deepEqual(savedPlanGates(saved, "SMT"), []);
 });
 
 test("Need WIP retains its identity and invalid conversion remains unknown", () => {

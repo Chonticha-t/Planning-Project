@@ -92,14 +92,21 @@ const Planning_In_Gate = () => {
           {error && <button type="button" className="btn btn-xs ml-2" onClick={reload}>Retry plan</button>}
         </div>}
         <div className="rounded-2xl bg-base-100 border border-base-300 shadow-xs overflow-visible">
-          <div role="group" aria-label="Gate" className="flex overflow-x-auto gap-1 px-4 pt-3 rounded-t-2xl bg-[#316be8]">
+          {gates.length > 0 && <div role="group" aria-label="Gate" className="flex overflow-x-auto gap-1 px-4 pt-3 rounded-t-2xl bg-[#316be8]">
             {gates.map(item => <button key={item.gate} type="button" aria-pressed={gate === item.gate}
               onClick={() => setSelectedGate(item.gate)}
               className={`shrink-0 rounded-t-lg px-5 py-2 text-left ${gate === item.gate ? "bg-base-100 text-[#316be8]" : "text-white hover:bg-white/10"}`}>
               <div className="text-sm font-bold">{item.gate}</div><div className="text-xs">{countText(item.gate)}</div>
             </button>)}
+          </div>}
+          {/* Only gates saved in Capacity Leveling are listed; this category has none yet. */}
+          {saved && !gate ? <div role="status" className="p-8 text-center text-sm">
+            No gate in this category has been saved in Capacity Leveling yet. Save the gate there, then refresh this page.
+            <div className="mt-2 text-xs text-base-content/60">
+              Saved gates: {saved.revisions.map(revision => `${revision.gate} r${revision.revision}`).join(", ")}
+            </div>
           </div>
-          {view === "month" ? <ApiMonthlySummary key={JSON.stringify([gateRevision?.revision ?? 0, category, gate, month])} rows={gateRows} snapshot={saved?.snapshot} month={month} today={today} unit={unit} search={tableSearch} planName={gateRevision ? planLabel : undefined} planScope={saved ? planAsOf || "current" : undefined} planAsOf={planAsOf} onPlanAsOfChange={setPlanAsOf} gate={gate} category={category} output={monthly} outputScope={outputScope} onOutputScopeChange={setOutputScope} allocations={monthAllocations} tvMode={tvMode} /> : saved ?
+          : view === "month" ?<ApiMonthlySummary key={JSON.stringify([gateRevision?.revision ?? 0, category, gate, month])} rows={gateRows} snapshot={saved?.snapshot} month={month} today={today} unit={unit} search={tableSearch} planName={gateRevision ? planLabel : undefined} planScope={saved ? planAsOf || "current" : undefined} planAsOf={planAsOf} onPlanAsOfChange={setPlanAsOf} gate={gate} category={category} output={monthly} outputScope={outputScope} onOutputScopeChange={setOutputScope} allocations={monthAllocations} tvMode={tvMode} /> : saved ?
             <div className="p-4 sm:p-5 flex flex-col gap-3">
               {/* Clean Unified Queue Header */}
               <div className="flex flex-wrap items-center justify-between gap-3 pb-2 border-b border-base-200">
