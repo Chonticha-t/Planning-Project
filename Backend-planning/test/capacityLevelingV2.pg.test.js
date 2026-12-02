@@ -50,7 +50,7 @@ const splitPool = (pg) => {
 };
 
 const V2_TABLES = [
-  "in_gate_order_move", "in_gate_order_history_lot", "in_gate_order_history_card", "in_gate_order_history",
+  "in_gate_order_history_lot", "in_gate_order_history_card", "in_gate_order_history",
   "in_gate_order_card", "in_gate_order", "capacity_leveling_change",
   "capacity_leveling_revision_card", "capacity_leveling_revision",
   "capacity_leveling_baseline_row",

@@ -280,21 +280,13 @@ const SELECT_HISTORY_SQL = `
   LIMIT $3
 `;
 
+// Moves are not stored: the view derives them from the before/after history cards, counting
+// only active cards when any active card moved (the same rule as computePositionMoves).
 const SELECT_HISTORY_MOVES_SQL = `
   SELECT history_id, card_id, lot_no, prd_name, card_kind AS item_kind, from_position, to_position
-  FROM planning.in_gate_order_move
+  FROM planning.v_in_gate_order_move
   WHERE history_id = ANY($1::uuid[])
   ORDER BY to_position ASC, card_id ASC
-`;
-
-const INSERT_MOVES_SQL = `
-  INSERT INTO planning.in_gate_order_move (
-    history_id, card_id, lot_no, prd_name, card_kind, from_position, to_position
-  )
-  SELECT $1::uuid, u.card_id, u.lot_no, u.prd_name, u.card_kind, u.from_position, u.to_position
-  FROM UNNEST(
-    $2::text[], $3::varchar[], $4::varchar[], $5::varchar[], $6::integer[], $7::integer[]
-  ) AS u(card_id, lot_no, prd_name, card_kind, from_position, to_position)
 `;
 
 const INSERT_ORDER_CARDS_SQL = `
@@ -305,10 +297,12 @@ const INSERT_ORDER_CARDS_SQL = `
 `;
 
 const INSERT_HISTORY_CARDS_SQL = `
-  INSERT INTO planning.in_gate_order_history_card (history_id, list_type, queue_position, card_id, card_kind, lot_no)
-  SELECT $1::uuid, u.list_type, u.queue_position, u.card_id, u.card_kind, u.lot_no
-  FROM UNNEST($2::varchar[], $3::integer[], $4::text[], $5::varchar[], $6::varchar[])
-    AS u(list_type, queue_position, card_id, card_kind, lot_no)
+  INSERT INTO planning.in_gate_order_history_card (
+    history_id, list_type, queue_position, card_id, card_kind, lot_no, prd_name, is_active
+  )
+  SELECT $1::uuid, u.list_type, u.queue_position, u.card_id, u.card_kind, u.lot_no, u.prd_name, u.is_active
+  FROM UNNEST($2::varchar[], $3::integer[], $4::text[], $5::varchar[], $6::varchar[], $7::varchar[], $8::boolean[])
+    AS u(list_type, queue_position, card_id, card_kind, lot_no, prd_name, is_active)
 `;
 
 const INSERT_HISTORY_LOTS_SQL = `
@@ -317,13 +311,18 @@ const INSERT_HISTORY_LOTS_SQL = `
   FROM UNNEST($2::varchar[], $3::integer[], $4::varchar[]) AS u(capacity_effect, list_order, lot_label)
 `;
 
-// Column arrays for one ordered card list, with the kind and lot read from the submitted items.
-const cardColumns = (cardIds, itemMetaMap) => {
+// Column arrays for one ordered card list, with the kind, lot and product read from the submitted
+// items. A card listed in inactiveCardIds is stored with is_active = false.
+const cardColumns = (cardIds, itemMetaMap, inactiveCardIds = []) => {
   const metas = cardIds.map((cardId) => itemMetaMap.get(cardId) ?? inferItemMeta(cardId));
+  const inactive = new Set(inactiveCardIds);
   return {
     positions: cardIds.map((_id, index) => index + 1),
     kinds: metas.map((meta) => meta.itemKind),
     lotNos: metas.map((meta) => meta.lotNo ?? null),
+    // The column rejects blank text, so an empty product is stored as NULL.
+    prdNames: metas.map((meta) => (meta.prdName && meta.prdName.trim() ? meta.prdName : null)),
+    actives: cardIds.map((cardId) => !inactive.has(cardId)),
   };
 };
 
@@ -598,8 +597,8 @@ function createInGateOrderRouter({ pool, verifyPlanner }) {
           [historyId, orderId, payload.gate, payload.date, planRevision, nextRevision, storedReason, actor, actorName]
         )
       ).rows[0];
-      const before = cardColumns(beforeOrder, payload.items);
-      const after = cardColumns(payload.cardIds, payload.items);
+      const before = cardColumns(beforeOrder, payload.items, payload.inactiveCardIds);
+      const after = cardColumns(payload.cardIds, payload.items, payload.inactiveCardIds);
       if (beforeOrder.length + payload.cardIds.length > 0) {
         await client.query(INSERT_HISTORY_CARDS_SQL, [
           historyId,
@@ -608,6 +607,8 @@ function createInGateOrderRouter({ pool, verifyPlanner }) {
           [...beforeOrder, ...payload.cardIds],
           [...before.kinds, ...after.kinds],
           [...before.lotNos, ...after.lotNos],
+          [...before.prdNames, ...after.prdNames],
+          [...before.actives, ...after.actives],
         ]);
       }
       const lots = [
@@ -620,18 +621,6 @@ function createInGateOrderRouter({ pool, verifyPlanner }) {
       }
       const historyRow = { ...historyHeader,
         pushed_out_lots: payload.pushedOutLots, now_fit_lots: payload.nowFitLots };
-
-      if (moves.length > 0) {
-        await client.query(INSERT_MOVES_SQL, [
-          historyId,
-          moves.map((m) => m.cardId),
-          moves.map((m) => m.lotNo),
-          moves.map((m) => m.prdName),
-          moves.map((m) => m.itemKind),
-          moves.map((m) => m.fromPosition),
-          moves.map((m) => m.toPosition),
-        ]);
-      }
 
       await client.query("COMMIT");
 

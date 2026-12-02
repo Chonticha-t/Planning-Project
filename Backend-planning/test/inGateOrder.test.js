@@ -92,11 +92,30 @@ test("inferItemMeta extracts lot and need metadata from board card IDs safely", 
   assert.deepEqual(inferItemMeta("plain-id"), { cardId: "plain-id", lotNo: null, prdName: null, itemKind: "lot" });
 });
 
-// In-memory stand-in for the v2 tables: in_gate_order (+ _card, _history, _history_card, _history_lot, _move)
+// Same rule as the view planning.v_in_gate_order_move: pair each card's before/after position,
+// count only active cards when any active card moved, otherwise count every card.
+function viewMoves(state, historyId) {
+  const ranked = (listType) => {
+    const cards = state.historyCards.filter((c) => c.history_id === historyId && c.list_type === listType)
+      .sort((a, b) => a.queue_position - b.queue_position);
+    let activeRank = 0;
+    return new Map(cards.map((c) => [c.card_id, { ...c, all: c.queue_position, active: c.is_active ? ++activeRank : null }]));
+  };
+  const before = ranked("before");
+  const pairs = [...ranked("after").values()].filter((a) => before.has(a.card_id))
+    .map((a) => ({ a, b: before.get(a.card_id) }));
+  const activeMoved = pairs.some(({ a, b }) => a.active !== null && b.active !== null && a.active !== b.active);
+  return pairs.map(({ a, b }) => ({
+    history_id: historyId, card_id: a.card_id, card_kind: a.card_kind, lot_no: a.lot_no, prd_name: a.prd_name,
+    from_position: activeMoved ? b.active : b.all, to_position: activeMoved ? a.active : a.all,
+  })).filter((m) => m.from_position !== null && m.to_position !== null && m.from_position !== m.to_position);
+}
+
+// In-memory stand-in for the v2 tables: in_gate_order (+ _card, _history, _history_card, _history_lot; moves come from the view)
 // and capacity_leveling_revision. Writes inside BEGIN are applied on COMMIT and discarded on ROLLBACK.
 function createFakeDb({ schemaMissing = false, failOnQuery = false } = {}) {
   const revisions = new Set([`FVAC|${PLAN_R10}`, `FVAC|${PLAN_R11}`]);
-  const committed = { orders: new Map(), orderCards: new Map(), histories: [], historyCards: [], historyLots: [], moves: [] };
+  const committed = { orders: new Map(), orderCards: new Map(), histories: [], historyCards: [], historyLots: [] };
   const log = [];
   const copy = (state) => ({
     orders: new Map([...state.orders].map(([key, value]) => [key, { ...value }])),
@@ -104,7 +123,6 @@ function createFakeDb({ schemaMissing = false, failOnQuery = false } = {}) {
     histories: state.histories.map((row) => ({ ...row })),
     historyCards: state.historyCards.map((row) => ({ ...row })),
     historyLots: state.historyLots.map((row) => ({ ...row })),
-    moves: state.moves.map((row) => ({ ...row })),
   });
   const lotsOf = (state, historyId, effect) => state.historyLots
     .filter((lot) => lot.history_id === historyId && lot.capacity_effect === effect)
@@ -159,10 +177,8 @@ function createFakeDb({ schemaMissing = false, failOnQuery = false } = {}) {
                 now_fit_lots: lotsOf(state, h.history_id, "now_fit") }));
             return { rows };
           }
-          if (sql.includes("FROM planning.in_gate_order_move")) {
-            const idSet = new Set(params[0]);
-            const rows = state.moves
-              .filter((m) => idSet.has(m.history_id))
+          if (sql.includes("FROM planning.v_in_gate_order_move")) {
+            const rows = params[0].flatMap((historyId) => viewMoves(state, historyId))
               .sort((a, b) => a.to_position - b.to_position || a.card_id.localeCompare(b.card_id))
               .map((m) => ({ ...m, item_kind: m.card_kind }));
             return { rows };
@@ -210,9 +226,10 @@ function createFakeDb({ schemaMissing = false, failOnQuery = false } = {}) {
             return { rows: [] };
           }
           if (sql.includes("INSERT INTO planning.in_gate_order_history_card")) {
-            const [historyId, listTypes, positions, cardIds, kinds, lotNos] = params;
+            const [historyId, listTypes, positions, cardIds, kinds, lotNos, prdNames, actives] = params;
             listTypes.forEach((listType, index) => state.historyCards.push({ history_id: historyId, list_type: listType,
-              queue_position: positions[index], card_id: cardIds[index], card_kind: kinds[index], lot_no: lotNos[index] }));
+              queue_position: positions[index], card_id: cardIds[index], card_kind: kinds[index], lot_no: lotNos[index],
+              prd_name: prdNames[index], is_active: actives[index] }));
             return { rows: [] };
           }
           if (sql.includes("INSERT INTO planning.in_gate_order_history_lot")) {
@@ -229,14 +246,6 @@ function createFakeDb({ schemaMissing = false, failOnQuery = false } = {}) {
             state.histories.push(row);
             return { rows: [row] };
           }
-          if (sql.includes("INSERT INTO planning.in_gate_order_move")) {
-            const [historyId, cardIds, lotNos, prdNames, kinds, froms, tos] = params;
-            for (let i = 0; i < cardIds.length; i++) {
-              state.moves.push({ history_id: historyId, card_id: cardIds[i], lot_no: lotNos[i], prd_name: prdNames[i],
-                card_kind: kinds[i], from_position: froms[i], to_position: tos[i] });
-            }
-            return { rows: [] };
-          }
           throw new Error(`Unexpected SQL in test: ${sql}`);
         },
       };
@@ -250,7 +259,7 @@ function createFakeDb({ schemaMissing = false, failOnQuery = false } = {}) {
     get histories() { return committed.histories; },
     get historyCards() { return committed.historyCards; },
     get historyLots() { return committed.historyLots; },
-    get moves() { return committed.moves; },
+    moves: (historyId) => viewMoves(committed, historyId),
   };
 }
 
