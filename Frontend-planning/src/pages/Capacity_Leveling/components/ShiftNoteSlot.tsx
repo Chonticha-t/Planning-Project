@@ -32,6 +32,7 @@ const ShiftNoteSlotView: React.FC<ShiftNoteSlotProps> = ({
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState("");
   const [saving, setSaving] = useState(false);
+  const editorRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
   // Close inline editor if gate/date changes or edit-select mode starts.
@@ -52,6 +53,18 @@ const ShiftNoteSlotView: React.FC<ShiftNoteSlotProps> = ({
   const trimmedDraft = draft.trim();
   const dirty = trimmedDraft !== (entry?.note ?? "");
   const canSave = canEdit && dirty && !saving;
+
+  // Auto-close the editor on outside click when nothing has been typed/changed.
+  useEffect(() => {
+    if (!editing || saving || dirty) return;
+    const handleMouseDown = (event: MouseEvent) => {
+      const target = event.target as Node | null;
+      if (target && editorRef.current?.contains(target)) return;
+      setEditing(false);
+    };
+    document.addEventListener("mousedown", handleMouseDown);
+    return () => document.removeEventListener("mousedown", handleMouseDown);
+  }, [editing, saving, dirty]);
 
   const openEditor = () => {
     if (!canEdit) return;
@@ -98,6 +111,7 @@ const ShiftNoteSlotView: React.FC<ShiftNoteSlotProps> = ({
   if (editing) {
     return (
       <div
+        ref={editorRef}
         data-shift-note
         onClick={(e) => e.stopPropagation()}
         onMouseDown={(e) => e.stopPropagation()}

@@ -6,6 +6,7 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  FileText,
   Maximize2,
   Minimize2,
   PackagePlus,
@@ -27,6 +28,7 @@ import type {
   BoardGateStateFilter,
 } from "../types";
 import { boardCountLabel, lotKind, moveWarning } from "../utils/levelingCalculations";
+import { shiftNoteKey } from "../hooks/api";
 import { ShiftBoardView } from "./ShiftBoardView";
 
 interface ReleaseBoardProps {
@@ -125,7 +127,26 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
   const searchDropdownRef = useRef<HTMLDivElement>(null);
   const [gateStateFilter, setGateStateFilter] = useState<BoardGateStateFilter>("ALL");
   const [shiftFilter, setShiftFilter] = useState<"ALL" | BoardShiftAllocation["status"]>("ALL");
+  const [notesOnlyFilter, setNotesOnlyFilter] = useState(false);
   const [newOnlyFilter, setNewOnlyFilter] = useState(false);
+
+  const hasLotNote = useCallback(
+    (lot: LotItem) => lotKind(lot) === "lot" && Boolean(lotNotes?.[lot.label.trim()]),
+    [lotNotes]
+  );
+
+  const dayHasShiftNote = useCallback(
+    (date: string) => {
+      if (!shiftNotes) return false;
+      const hasDay = Boolean(shiftNotes[shiftNoteKey(boardGate, date, "day")]);
+      const hasNight = Boolean(shiftNotes[shiftNoteKey(boardGate, date, "night")]);
+      if (shiftFilter === "day") return hasDay;
+      if (shiftFilter === "night") return hasNight;
+      if (shiftFilter === "ALL") return hasDay || hasNight;
+      return false;
+    },
+    [shiftNotes, boardGate, shiftFilter]
+  );
 
   const isNewLot = useCallback(
     (lot: LotItem) =>
@@ -223,15 +244,19 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
         if (shiftStatus !== shiftFilter) return false;
       }
 
+      if (notesOnlyFilter && !hasLotNote(lot)) {
+        return false;
+      }
+
       if (newOnlyFilter && !isNewLot(lot)) {
         return false;
       }
 
       return true;
     });
-  }, [lots, searchQuery, gateStateFilter, shiftFilter, shiftAllocations, newOnlyFilter, isNewLot]);
+  }, [lots, searchQuery, gateStateFilter, shiftFilter, shiftAllocations, notesOnlyFilter, hasLotNote, newOnlyFilter, isNewLot]);
 
-  const isFiltered = searchQuery.trim() !== "" || gateStateFilter !== "ALL" || shiftFilter !== "ALL" || newOnlyFilter;
+  const isFiltered = searchQuery.trim() !== "" || gateStateFilter !== "ALL" || shiftFilter !== "ALL" || notesOnlyFilter || newOnlyFilter;
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const [isEditMode, setIsEditMode] = useState(false);
   const [hasFocusedLot, setHasFocusedLot] = useState(false);
@@ -307,19 +332,36 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
 
   const visibleDays = useMemo(() => gridData.filter((day) => day.date >= today), [gridData, today]);
 
+  const noteItemsCount = useMemo(() => {
+    const lotCount = lots.filter(hasLotNote).length;
+    let shiftCount = 0;
+    if (shiftNotes) {
+      for (const day of visibleDays) {
+        if (shiftNotes[shiftNoteKey(boardGate, day.date, "day")]) shiftCount++;
+        if (shiftNotes[shiftNoteKey(boardGate, day.date, "night")]) shiftCount++;
+      }
+    }
+    return lotCount + shiftCount;
+  }, [lots, hasLotNote, shiftNotes, visibleDays, boardGate]);
+
   // Days on which this gate is open; a card cannot be planned on a closed day.
   const planningDays = useMemo(
     () => gridData.filter((d) => d.date >= today && !d.gates[boardGate]?.off),
     [gridData, today, boardGate]
   );
 
-  // Columns shown on the board: always hide holidays / off days (unless lots are planned on them)
+  // Columns shown on the board: always hide holidays / off days (unless lots or shift notes exist on them);
+  // when Notes filter is active, show only days that have a shift note or at least one matching lot with a note.
   const boardDays = useMemo(() => {
     const plannedDates = new Set(filteredLots.map((lot) => lot.plannedDate));
-    return visibleDays.filter(
-      (col) => !col.gates[boardGate]?.off || plannedDates.has(col.date)
-    );
-  }, [visibleDays, boardGate, filteredLots]);
+    return visibleDays.filter((col) => {
+      const hasNoteOnDay = dayHasShiftNote(col.date);
+      if (notesOnlyFilter) {
+        return plannedDates.has(col.date) || hasNoteOnDay;
+      }
+      return !col.gates[boardGate]?.off || plannedDates.has(col.date) || hasNoteOnDay;
+    });
+  }, [visibleDays, boardGate, filteredLots, notesOnlyFilter, dayHasShiftNote]);
 
   // Cards per day, built once instead of filtering every column on each render.
   const lotsByDate = useMemo(() => {
@@ -694,6 +736,37 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
         <option value="over">Over</option>
       </select>
 
+      {/* Notes Filter Toggle (shows days with Shift Notes or pinned Lot Notes) */}
+      <button
+        type="button"
+        aria-pressed={notesOnlyFilter}
+        onClick={() => setNotesOnlyFilter((prev) => !prev)}
+        title={
+          notesOnlyFilter
+            ? "Showing only shift notes & pinned lot notes (click to show all)"
+            : `Filter board to items with notes at ${boardGate} (${noteItemsCount})`
+        }
+        className={`inline-flex h-7 shrink-0 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-semibold transition-colors cursor-pointer tabular-nums ${
+          notesOnlyFilter
+            ? "bg-slate-900 border-slate-900 text-white"
+            : "bg-base-200/40 border-base-content/9 text-base-content/75 hover:bg-base-200"
+        }`}
+      >
+        <FileText size={12} className="shrink-0" />
+        <span>Notes</span>
+        {noteItemsCount > 0 && (
+          <span
+            className={`inline-flex items-center rounded px-1.5 py-0.5 text-[10px] font-bold leading-none ${
+              notesOnlyFilter
+                ? "bg-white/20 text-white"
+                : "bg-slate-200 text-slate-700"
+            }`}
+          >
+            {noteItemsCount}
+          </span>
+        )}
+      </button>
+
       {/* Solid New Only Filter Toggle (only visible right after Update Lots until Save/Discard) */}
       {hasNewLots && (
         <button
@@ -812,6 +885,7 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
                 setSearchQuery("");
                 setGateStateFilter("ALL");
                 setShiftFilter("ALL");
+                setNotesOnlyFilter(false);
                 setNewOnlyFilter(false);
               }}
               className="badge badge-sm bg-primary/10 text-primary border-primary/20 hover:bg-primary/20 text-[11px] font-semibold gap-1 cursor-pointer shrink-0"
@@ -1100,50 +1174,66 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
       )}
 
       {/* Board View (Day / Night / Overflow per day) */}
-      <ShiftBoardView
-        data={data}
-        boardGate={boardGate}
-        boardDays={boardDays}
-        lotsByDate={lotsByDate}
-        shiftAllocations={shiftAllocations}
-        warnings={warnings}
-        selectedLot={selectedLot}
-        onSelectLot={onSelectLot}
-        isEditMode={isEditMode}
-        selectedLotIds={selectedLotIds}
-        onToggleSelection={onToggleSelection}
-        onSelectionChange={onSelectionChange}
-        dayPositions={dayPositions}
-        readOnly={readOnly}
-        isFullscreen={isFullscreen}
-        focusedDate={focusedDate}
-        newLotKeys={newLotKeys}
-        lotNotes={lotNotes}
-        shiftNotes={shiftNotes}
-        onShiftNoteChange={onShiftNoteChange}
-        scrollContainerRef={scrollContainerRef}
-        draggedLot={draggedLot}
-        activeMovingLots={activeMovingLots}
-        movingIds={movingIds}
-        currentTargetDate={currentTargetDate}
-        afterMustStartDates={afterMustStartDates}
-        onDragStart={handleCardDragStart}
-        onDragEnd={handleCardDragEnd}
-        onCardDragOver={handleCardDragOver}
-        onCardDrop={handleCardDrop}
-        renderReorderIndicator={renderReorderIndicator}
-        onColDragOver={handleColDragOver}
-        onColDrop={handleColDrop}
-        onMoveLots={onMoveLots}
-        isDraftModified={isDraftModified}
-        canUndo={canUndo}
-        canRedo={canRedo}
-        undoLabel={undoLabel}
-        redoLabel={redoLabel}
-        onUndo={onUndo}
-        onRedo={onRedo}
-        onFocusedLotChange={setHasFocusedLot}
-      />
+      {notesOnlyFilter && boardDays.length === 0 ? (
+        <div className="flex flex-col items-center justify-center gap-2 rounded-xl border border-slate-200 bg-slate-50/60 py-14 text-center">
+          <FileText size={20} className="text-slate-400" />
+          <div className="text-xs font-semibold text-slate-700">
+            No lot or shift notes at {boardGate}
+          </div>
+          <button
+            type="button"
+            onClick={() => setNotesOnlyFilter(false)}
+            className="mt-0.5 rounded-lg border border-slate-300 bg-base-100 px-3 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100 transition-colors cursor-pointer"
+          >
+            Show all days
+          </button>
+        </div>
+      ) : (
+        <ShiftBoardView
+          data={data}
+          boardGate={boardGate}
+          boardDays={boardDays}
+          lotsByDate={lotsByDate}
+          shiftAllocations={shiftAllocations}
+          warnings={warnings}
+          selectedLot={selectedLot}
+          onSelectLot={onSelectLot}
+          isEditMode={isEditMode}
+          selectedLotIds={selectedLotIds}
+          onToggleSelection={onToggleSelection}
+          onSelectionChange={onSelectionChange}
+          dayPositions={dayPositions}
+          readOnly={readOnly}
+          isFullscreen={isFullscreen}
+          focusedDate={focusedDate}
+          newLotKeys={newLotKeys}
+          lotNotes={lotNotes}
+          shiftNotes={shiftNotes}
+          onShiftNoteChange={onShiftNoteChange}
+          scrollContainerRef={scrollContainerRef}
+          draggedLot={draggedLot}
+          activeMovingLots={activeMovingLots}
+          movingIds={movingIds}
+          currentTargetDate={currentTargetDate}
+          afterMustStartDates={afterMustStartDates}
+          onDragStart={handleCardDragStart}
+          onDragEnd={handleCardDragEnd}
+          onCardDragOver={handleCardDragOver}
+          onCardDrop={handleCardDrop}
+          renderReorderIndicator={renderReorderIndicator}
+          onColDragOver={handleColDragOver}
+          onColDrop={handleColDrop}
+          onMoveLots={onMoveLots}
+          isDraftModified={isDraftModified}
+          canUndo={canUndo}
+          canRedo={canRedo}
+          undoLabel={undoLabel}
+          redoLabel={redoLabel}
+          onUndo={onUndo}
+          onRedo={onRedo}
+          onFocusedLotChange={setHasFocusedLot}
+        />
+      )}
     </div>
   );
 };
