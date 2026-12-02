@@ -6,8 +6,6 @@ import { AlertTriangle, RefreshCw } from "lucide-react";
 import "../../Planning_Summary_Gate/gateTheme.css";
 import type {
   ProcessCategory,
-  ViewMode,
-  Granularity,
   PlanMode,
   LotItem,
   LotNoteEntry,
@@ -82,8 +80,6 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
   const [category, setCategory] = useState<ProcessCategory>(
     () => (snapshot?.gates.length === 1 && snapshot.gates[0].group === "SMT" ? "SMT" : "EFPC_GEN"));
   const [planMode, setPlanMode] = useState<PlanMode>("planned");
-  const [viewMode, setViewMode] = useState<ViewMode>("board");
-  const [granularity, setGranularity] = useState<Granularity>("days");
 
   const [data, setData] = useState<LevelingData | null>(snapshot ?? null);
   const [loading, setLoading] = useState(!snapshot);
@@ -791,8 +787,6 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
       }
       // Grid and board use the same arrival date and process filter.
       setFocusedBoardDate(dateStr);
-      setViewMode("board");
-      setGranularity("days");
     },
     []
   );
@@ -1158,7 +1152,7 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
             onSelectCell={handleSelectGridCell}
           />
 
-          {/* 3. Gate Arrival Board / List — Planned mode only; Required mode is a read-only comparison */}
+          {/* 3. Gate Arrival Board — Planned mode only; Required mode is a read-only comparison */}
           {planMode === "planned" && (
             <div className="w-full min-w-0">
               <ReleaseBoard
@@ -1175,19 +1169,14 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
                 gridData={grid}
                 today={today}
                 plannedIndex={plannedIndex}
-                viewMode={viewMode}
-                onViewModeChange={setViewMode}
-                granularity={granularity}
                 selectedLot={selectedLot}
                 onSelectLot={handleSelectLot}
-                onMoveLot={handleStageMoveLot}
                 selectedLotIds={selectedLotIds}
                 onSelectionChange={handleSelectionChange}
                 onToggleSelection={handleToggleSelection}
                 onMoveLots={handleStageMoveLots}
                 onReorderLots={handleStageReorder}
                 dayPositions={dayPositions}
-                onReorderToPosition={handleStageReorderToPosition}
                 draggedLot={draggedLot}
                 onDragStart={setDraggedLot}
                 onDragEnd={handleDragEnd}

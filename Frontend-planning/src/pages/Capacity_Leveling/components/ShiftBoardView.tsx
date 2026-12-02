@@ -398,32 +398,6 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
         const colPct = cellPct(cell);
         const colCap = data.capacity?.[boardGate]?.[col.date];
         const colHasOt = Boolean(colCap?.hasOt);
-        const isOffDay = Boolean(cell?.off) && colLots.length === 0;
-
-        // Render holidays / closed days as a slim vertical strip
-        if (isOffDay) {
-          return (
-            <div
-              key={col.date}
-              data-day-col={col.date}
-              className="w-[44px] shrink-0 flex flex-col items-center py-2.5 px-1 rounded-xl border border-slate-300 bg-base-200/50 text-base-content/45 select-none"
-              title={`${col.dayLabel} ${col.displayDate} — Holiday / Off`}
-            >
-              <span className="text-[11px] font-semibold leading-tight">
-                {col.dayLabel}
-              </span>
-              <span className="text-[10.5px] font-medium tabular-nums mt-0.5">
-                {col.displayDate}
-              </span>
-              <div
-                className="mt-5 text-[11px] font-medium tracking-wider text-base-content/35"
-                style={{ writingMode: "vertical-rl" }}
-              >
-                Holiday
-              </div>
-            </div>
-          );
-        }
 
         const status = colPct !== null ? loadStatus(colPct) : null;
 
