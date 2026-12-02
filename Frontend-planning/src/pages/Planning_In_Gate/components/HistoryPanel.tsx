@@ -224,7 +224,7 @@ export const HistoryPanel: React.FC<HistoryPanelProps> = ({
               </li>
             )}
 
-            {/* Planning In Gate Order History Entries (from in_gate_queue_order_history) */}
+            {/* Planning In Gate Order History Entries (from in_gate_order_history) */}
             {visible.map((e) => (
               <li key={e.id} className="relative">
                 <span className="absolute -left-[27px] top-1.5 h-3.5 w-3.5 rounded-full border-2 border-base-100 bg-[#316be8] shadow-xs" />
@@ -271,7 +271,7 @@ export const HistoryPanel: React.FC<HistoryPanelProps> = ({
               </li>
             ))}
 
-            {/* Capacity Leveling Snapshot Moves (historical reorders saved in work_plan) */}
+            {/* Capacity Leveling Snapshot Moves (reorders saved in capacity_leveling_change) */}
             {savedMoveGroups.map((group) => (
               <li key={group.key} className="relative">
                 {/* Timeline node */}
