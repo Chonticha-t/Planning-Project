@@ -111,8 +111,16 @@ const GateLoadGridView: React.FC<GateLoadGridProps> = ({
     }
   };
 
+  // Gate column width follows what it shows: 72px fits FVAC/FADL/MMOT, AT- names need a little more,
+  // and the "default" badge adds its own width, so no gate name wraps.
+  const gateColumnPx = (data: DayGateLoad[]) => {
+    const longName = gates.some((g) => g.gate.length > 5);
+    const anyDefault = gates.some((g) => data.some((col) => Boolean(col.gates[g.gate]?.isDefaultMc)));
+    return (longName ? 88 : 72) + (anyDefault ? 52 : 0);
+  };
+
   // One Gate Load table (used once in Planned mode, twice in Required mode)
-  const renderTable = (data: DayGateLoad[], idx: number, allowPreview: boolean) => (
+  const renderTable = (data: DayGateLoad[], idx: number, allowPreview: boolean, gateColumn = gateColumnPx(data)) => (
       <div
         ref={(el) => {
           scrollRefs.current[idx] = el;
@@ -122,10 +130,10 @@ const GateLoadGridView: React.FC<GateLoadGridProps> = ({
       >
         <table
           className="w-full table-fixed text-center border-collapse select-none"
-          style={{ minWidth: `${72 + data.length * 88}px` }}
+          style={{ minWidth: `${gateColumn + data.length * 88}px` }}
         >
           <colgroup>
-            <col style={{ width: "72px" }} />
+            <col style={{ width: `${gateColumn}px` }} />
             {data.map((col) => (
               <col key={col.date} style={{ width: "88px" }} />
             ))}
@@ -196,7 +204,7 @@ const GateLoadGridView: React.FC<GateLoadGridProps> = ({
                       type="button"
                       onClick={() => handleCellClick(gate.id, null)}
                       title={`Show ${gate.name} on the Gate Arrival Board`}
-                      className={`font-bold cursor-pointer transition-colors inline-flex items-center ${
+                      className={`font-bold cursor-pointer transition-colors inline-flex items-center whitespace-nowrap ${
                         selectedGate === gate.id || boardGate === gate.id
                           ? "text-[#4f46e5]"
                           : "text-base-content hover:text-[#4f46e5]"
@@ -204,7 +212,7 @@ const GateLoadGridView: React.FC<GateLoadGridProps> = ({
                     >
                       <span>{gate.name}</span>
                       {isGateDefaultMc && (
-                        <span className="ml-1.5 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-amber-100 text-amber-800 border border-amber-300">
+                        <span className="ml-1.5 shrink-0 px-1.5 py-0.5 rounded text-[10px] leading-none font-semibold bg-amber-100 text-amber-800 border border-amber-300">
                           default
                         </span>
                       )}
@@ -634,7 +642,8 @@ const GateLoadGridView: React.FC<GateLoadGridProps> = ({
               REQUIRED
               <span className="font-normal text-base-content/50">· arrival dates from Summary Gate · before OT</span>
             </div>
-            {renderTable(requiredGridData ?? [], 0, false)}
+            {/* Both tables scroll together, so they share one gate column width. */}
+            {renderTable(requiredGridData ?? [], 0, false, gateColumnPx([...(requiredGridData ?? []), ...gridData]))}
           </div>
           <div>
             <div className="mb-1 flex items-center gap-2 text-xs font-bold tracking-wide text-[#4f46e5]">
@@ -642,7 +651,7 @@ const GateLoadGridView: React.FC<GateLoadGridProps> = ({
               PLANNED
               <span className="font-normal text-base-content/50">· after leveling</span>
             </div>
-            {renderTable(gridData, 1, false)}
+            {renderTable(gridData, 1, false, gateColumnPx([...(requiredGridData ?? []), ...gridData]))}
           </div>
         </div>
       ) : (

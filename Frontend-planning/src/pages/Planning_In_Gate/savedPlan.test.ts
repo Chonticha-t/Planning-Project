@@ -3,6 +3,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import type { ApiCard, CurrentPlanDetail, GateRevisionInfo, LevelingData } from "../Capacity_Leveling/types";
 import { allocateBoardShifts } from "../Capacity_Leveling/utils/boardShiftAllocation.ts";
+import { gateInCategory } from "../Planning_Summary_Gate/gateUnits.ts";
 import { gateRevisionLabel, gateRevisionOf, planQuantity, planShiftBadge, planShiftTotals, planStatus, readLatestSavedPlan, savedMonth, savedPlanGates, savedPlanRows, savedViewRows, summarizeActivePlan, validateSnapshot } from "./savedPlan.ts";
 
 const day = "2026-11-16";
@@ -65,8 +66,38 @@ test("category filters retain correct order and gates without using mock gate na
   assert.deepEqual(savedPlanRows(data, "EFPC_AUTO").map(row => row.label), ["LOT-A", "LOT-B"]);
   assert.deepEqual(savedPlanRows(data, "EFPC_GEN").map(row => row.label), ["LOT-C"]);
   assert.deepEqual(savedPlanRows(data, "SMT"), []);
-  assert.deepEqual(savedPlanGates(data, "SMT").map(gate => gate.gate), ["GATE_B"]);
-  assert.deepEqual(savedPlanGates(data, "ALL").map(gate => gate.gate), ["GATE_A", "GATE_B"]);
+  const saved = { revisions: [revision("GATE_A"), revision("GATE_B")], snapshot: data };
+  assert.deepEqual(savedPlanGates(saved, "SMT").map(gate => gate.gate), ["GATE_B"]);
+  assert.deepEqual(savedPlanGates(saved, "ALL").map(gate => gate.gate), ["GATE_A", "GATE_B"]);
+});
+
+test("only gates saved in Capacity Leveling are listed; unsaved gates that follow Summary Gate live are hidden", () => {
+  const saved = { revisions: [revision("GATE_A", 3)], snapshot: snapshot() };
+  assert.deepEqual(savedPlanGates(saved, "ALL").map(gate => gate.gate), ["GATE_A"]);
+  assert.deepEqual(savedPlanGates(saved, "EFPC_GEN").map(gate => gate.gate), ["GATE_A"]);
+  assert.deepEqual(savedPlanGates(saved, "SMT"), []);
+});
+
+test("FPC-GEN lists FVAC/FADL/FIN and FPC-AUTO lists the AT- gates; FFPC and W/H serve both", () => {
+  const data = snapshot();
+  const standardShiftMin = { day: 450, night: 450 };
+  data.gates = [
+    { gate: "FVAC", group: "FPC", standardShiftMin }, { gate: "AT-FVAC", group: "FPC", standardShiftMin },
+    { gate: "FIN", group: "FPC", standardShiftMin }, { gate: "AT-FIN", group: "FPC", standardShiftMin },
+    { gate: "MMOT", group: "SMT", standardShiftMin },
+  ];
+  const saved = { revisions: ["FVAC", "AT-FVAC", "AT-FIN", "MMOT"].map(gate => revision(gate)), snapshot: data };
+  assert.deepEqual(savedPlanGates(saved, "EFPC_GEN").map(gate => gate.gate), ["FVAC"]);
+  assert.deepEqual(savedPlanGates(saved, "EFPC_AUTO").map(gate => gate.gate), ["AT-FVAC", "AT-FIN"]);
+  assert.deepEqual(savedPlanGates(saved, "SMT").map(gate => gate.gate), ["MMOT"]);
+  assert.deepEqual(savedPlanGates(saved, "ALL").map(gate => gate.gate), ["FVAC", "AT-FVAC", "AT-FIN", "MMOT"]);
+  for (const gate of ["FFPC", "W/H"]) {
+    assert.equal(gateInCategory(gate, "FPC", "EFPC_GEN"), true);
+    assert.equal(gateInCategory(gate, "FPC", "EFPC_AUTO"), true);
+  }
+  assert.equal(gateInCategory("AT-FADL", "FPC", "EFPC_GEN"), false);
+  assert.equal(gateInCategory("FADL", "FPC", "EFPC_AUTO"), false);
+  assert.equal(gateInCategory("MFIN", "SMT", "EFPC_AUTO"), false);
 });
 
 test("Need WIP retains its identity and invalid conversion remains unknown", () => {

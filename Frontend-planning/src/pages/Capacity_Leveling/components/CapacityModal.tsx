@@ -20,6 +20,7 @@ import type { CapacityResourceGroup, GateShiftConfig, ProcessCategory, Shift, Sh
 import { fetchCapacity, saveCapacity, toApiFailure } from "../hooks/api";
 import { formatMinutes, shiftCapacityMin } from "../utils/levelingCalculations";
 import type { EditingScope } from "../utils/editingPresence";
+import { FPC_AUTO_GATES, gateInCategory, SMT_GATES } from "../../Planning_Summary_Gate/gateUnits";
 
 interface CapacityModalProps {
   isOpen: boolean;
@@ -33,14 +34,21 @@ interface CapacityModalProps {
   initialDate?: string | null;
 }
 
+/**
+ * The lines shown in the gate list. Each gate is one line (FVAC/FADL/FIN = FPC-GEN, the AT- gates =
+ * FPC-AUTO), so every gate is listed once and all settings are stored as resource group 'ALL'.
+ */
 const RESOURCE_GROUP_OPTIONS: { id: CapacityResourceGroup; label: string; gateGroup: "FPC" | "SMT" }[] = [
   { id: "EFPC_GEN", label: "FPC-GEN", gateGroup: "FPC" },
   { id: "EFPC_AUTO", label: "FPC-AUTO", gateGroup: "FPC" },
   { id: "SMT", label: "SMT", gateGroup: "SMT" },
 ];
 
-const toResourceGroup = (category?: ProcessCategory): CapacityResourceGroup =>
-  category === "EFPC_AUTO" || category === "SMT" ? category : "EFPC_GEN";
+/** The line to open on: the line of the requested gate, otherwise the page's process group. */
+const toResourceGroup = (category?: ProcessCategory, gate?: string | null): CapacityResourceGroup => {
+  if (gate) return FPC_AUTO_GATES.has(gate) ? "EFPC_AUTO" : SMT_GATES.has(gate) ? "SMT" : "EFPC_GEN";
+  return category === "EFPC_AUTO" || category === "SMT" ? category : "EFPC_GEN";
+};
 
 const SHIFTS = [
   { id: "day", label: "Day Shift", Icon: Sun },
@@ -69,7 +77,13 @@ const OVERRIDE_TARGETS: { id: OverrideTarget; label: string }[] = [
 type GateScope = "gate" | "EFPC_GEN" | "EFPC_AUTO" | "SMT" | "all";
 type GateEntry = { resourceGroup: CapacityResourceGroup; gate: string };
 type ConfigsByGroup = Record<CapacityResourceGroup, Record<string, GateShiftConfig>>;
-type RevisionsByGroup = Record<CapacityResourceGroup, string>;
+
+/** Gate settings grouped by the line each gate belongs to; a gate of no line is left out. */
+const splitByLine = (gates: GateShiftConfig[]): Record<CapacityResourceGroup, GateShiftConfig[]> => ({
+  EFPC_GEN: gates.filter((g) => gateInCategory(g.gate, g.group, "EFPC_GEN")),
+  EFPC_AUTO: gates.filter((g) => gateInCategory(g.gate, g.group, "EFPC_AUTO")),
+  SMT: gates.filter((g) => gateInCategory(g.gate, g.group, "SMT")),
+});
 
 const RESOURCE_GROUP_LABEL: Record<CapacityResourceGroup, string> = {
   EFPC_GEN: "FPC-GEN",
@@ -92,7 +106,7 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
   initialDate,
 }) => {
   const { requirePlanner } = useAuth();
-  const [resourceGroup, setResourceGroup] = useState<CapacityResourceGroup>(() => toResourceGroup(initialCategory));
+  const [resourceGroup, setResourceGroup] = useState<CapacityResourceGroup>(() => toResourceGroup(initialCategory, initialGate));
   const [selectedGate, setSelectedGate] = useState(initialGate || "FADL");
   const [activeTab, setActiveTab] = useState<"standard" | "special" | "table">(initialTab || "standard");
   const [selectedShift, setSelectedShift] = useState<Shift>("day");
@@ -117,7 +131,8 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
   const [isDirty, setIsDirty] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [originalByGroup, setOriginalByGroup] = useState<Record<CapacityResourceGroup, GateShiftConfig[]> | null>(null);
-  const [revisionsByGroup, setRevisionsByGroup] = useState<RevisionsByGroup | null>(null);
+  // Revision of the stored 'ALL' settings the edits are based on.
+  const [revision, setRevision] = useState<string | null>(null);
   const [conflict, setConflict] = useState(false);
 
   useEffect(() => {
@@ -143,28 +158,16 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
   const loadAllConfigs = useCallback(async (signal?: AbortSignal) => {
     setLoadError(null);
     try {
-      const [gen, auto, smt] = await Promise.all([
-        fetchCapacity(signal, "EFPC_GEN"),
-        fetchCapacity(signal, "EFPC_AUTO"),
-        fetchCapacity(signal, "SMT"),
-      ]);
+      const all = await fetchCapacity(signal, "ALL");
       if (signal?.aborted) return;
-      const orig: Record<CapacityResourceGroup, GateShiftConfig[]> = {
-        EFPC_GEN: gen.gates,
-        EFPC_AUTO: auto.gates,
-        SMT: smt.gates,
-      };
+      const orig = splitByLine(all.gates);
       const mapByGroup: ConfigsByGroup = {
-        EFPC_GEN: Object.fromEntries(gen.gates.map((g) => [g.gate, g])),
-        EFPC_AUTO: Object.fromEntries(auto.gates.map((g) => [g.gate, g])),
-        SMT: Object.fromEntries(smt.gates.map((g) => [g.gate, g])),
+        EFPC_GEN: Object.fromEntries(orig.EFPC_GEN.map((g) => [g.gate, g])),
+        EFPC_AUTO: Object.fromEntries(orig.EFPC_AUTO.map((g) => [g.gate, g])),
+        SMT: Object.fromEntries(orig.SMT.map((g) => [g.gate, g])),
       };
       setOriginalByGroup(orig);
-      setRevisionsByGroup({
-        EFPC_GEN: gen.revision,
-        EFPC_AUTO: auto.revision,
-        SMT: smt.revision,
-      });
+      setRevision(all.revision);
       setConflict(false);
       setConfigsByGroup(mapByGroup);
       setIsDirty(false);
@@ -184,7 +187,7 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
   // Reset to stored settings and refresh in the background whenever the modal opens.
   useEffect(() => {
     if (!isOpen) return;
-    const nextGroup = toResourceGroup(initialCategory);
+    const nextGroup = toResourceGroup(initialCategory, initialGate);
     setResourceGroup(nextGroup);
     const controller = new AbortController();
     setOriginalByGroup((stored) => {
@@ -387,19 +390,14 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
       .map((s) => (isMultiGate ? `${g} (${RESOURCE_GROUP_LABEL[rg]}) ${s === "day" ? "Day" : "Night"}` : s === "day" ? "Day Shift" : "Night Shift"))
   );
 
-  // Save only modified resource groups.
+  // One save of every gate as 'ALL'; the backend stores only the shifts and dates that changed.
   const handleSave = async () => {
-    if (isSaving || !revisionsByGroup || !originalByGroup) return;
+    if (isSaving || !revision || !originalByGroup) return;
     await requirePlanner(async () => {
       setIsSaving(true);
       try {
-        const dirtyGroups = RESOURCE_GROUP_OPTIONS.map((o) => o.id).filter((rg) =>
-          originalByGroup[rg].some((gate) => JSON.stringify(gate) !== JSON.stringify(configsByGroup[rg][gate.gate]))
-        );
-        const groupsToSave = dirtyGroups.length > 0 ? dirtyGroups : [resourceGroup];
-        for (const rg of groupsToSave) {
-          await saveCapacity(Object.values(configsByGroup[rg]), revisionsByGroup[rg], rg);
-        }
+        const gates = RESOURCE_GROUP_OPTIONS.flatMap((opt) => Object.values(configsByGroup[opt.id]));
+        await saveCapacity(gates, revision, "ALL");
         toast.success("Capacity settings saved.");
         onSaved();
         onClose();

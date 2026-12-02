@@ -1,8 +1,13 @@
 // Pure capacity and gate-load rules for Capacity Leveling. No database access here.
 
-// FFPC, MFPC, W/H and MW/H are intentionally not leveled.
-const LEVELING_GATES = ["FVAC", "FADL", "FIN", "MMOT", "MBLK", "MFIN"];
-const GATE_GROUP = { FVAC: "FPC", FADL: "FPC", FIN: "FPC", MMOT: "SMT", MBLK: "SMT", MFIN: "SMT" };
+// FFPC, MFPC, W/H and MW/H are intentionally not leveled. AT-FVAC, AT-FADL and AT-FIN are the
+// FPC-AUTO line: Summary Gate names EFPC_AUTO work there, so GEN and AUTO are planned and saved apart.
+// Also hard-coded in Django capacity_leveling_v2.py and gate_output_log.py: change them together.
+const LEVELING_GATES = ["FVAC", "AT-FVAC", "FADL", "AT-FADL", "FIN", "AT-FIN", "MMOT", "MBLK", "MFIN"];
+const GATE_GROUP = {
+  FVAC: "FPC", "AT-FVAC": "FPC", FADL: "FPC", "AT-FADL": "FPC", FIN: "FPC", "AT-FIN": "FPC",
+  MMOT: "SMT", MBLK: "SMT", MFIN: "SMT",
+};
 const CAPACITY_RESOURCE_GROUPS = ["EFPC_GEN", "EFPC_AUTO", "SMT"];
 const VALID_RESOURCE_GROUPS = ["ALL", ...CAPACITY_RESOURCE_GROUPS];
 const SHIFTS = ["day", "night"];

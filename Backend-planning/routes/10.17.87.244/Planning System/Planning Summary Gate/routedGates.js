@@ -1,7 +1,8 @@
 // Product routing gates, shared by Planning Summary Gate and Capacity Leveling.
 
-// The routing master names some gates differently from Summary Gate.
-const ROUTE_GATE_ALIASES = Object.freeze({ "AT-FVAC": "FVAC", "AT-FADL": "FADL", "AT-FIN": "FIN", MMOT1: "MMOT", MBLK1: "MBLK" });
+// The routing master names some gates differently from Summary Gate. AT-FVAC, AT-FADL and AT-FIN
+// keep their names: Summary Gate uses them for FPC-AUTO work.
+const ROUTE_GATE_ALIASES = Object.freeze({ MMOT1: "MMOT", MBLK1: "MBLK" });
 
 // SQL that maps a routing gate column to its Summary Gate name (constants only, no user input).
 const routedGateSql = (column) => `CASE ${column} ${Object.entries(ROUTE_GATE_ALIASES)

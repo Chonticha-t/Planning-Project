@@ -112,7 +112,8 @@ test("cards sit on must_out, a saved move changes that gate only, overdue work l
 
 test("routing lead into the gate ÷ its processes drives load; first gate and gates outside routing add none", () => {
   const routeRows = [
-    // CAD-170S-1A style route: FFPC -5d-> FADL(6 procs) -2d-> FIN(8 procs); routing names FIN as AT-FIN.
+    // CAD-170S-1A style route: FFPC -5d-> FADL(6 procs) -2d-> AT-FIN(8 procs). AT-FIN is a leveled gate of its
+    // own (FPC-AUTO): its routing row is matched by name, never folded into FIN.
     { prd_name: "PRD-A", gate_name: "FFPC", gate_lead_days: 0, total_proc_in_gate: 1 },
     { prd_name: "PRD-A", gate_name: "FADL", gate_lead_days: 5, total_proc_in_gate: 6 },
     { prd_name: "PRD-A", gate_name: "AT-FIN", gate_lead_days: 2, total_proc_in_gate: 8 },
@@ -120,7 +121,9 @@ test("routing lead into the gate ÷ its processes drives load; first gate and ga
   ];
   const rows = attachRouteLeads([
     work(),
-    work({ lot_no: "L002", gate_name: "FIN" }),
+    work({ lot_no: "L002", gate_name: "AT-FIN" }),
+    // FIN is not AT-FIN: PRD-A never visits the GEN line FIN.
+    work({ lot_no: "L006", gate_name: "FIN" }),
     // PRD-A is routed but never visits FVAC: Summary Gate's category route row has no card, lot or Need WIP.
     work({ lot_no: "L003", gate_name: "FVAC" }),
     work({ lot_no: null, status: "need wip", gate_state: "need_wip", gate_name: "FVAC" }),
@@ -130,13 +133,13 @@ test("routing lead into the gate ÷ its processes drives load; first gate and ga
     work({ lot_no: "L005", prd_name: "PRD-X", gate_name: "FVAC" }),
   ], routeRows);
   assert.deepEqual(rows.map((row) => [row.prd_name, row.gate_name, row.route_lead_days, row.route_total_proc]), [
-    ["PRD-A", "FADL", 5, 6], ["PRD-A", "FIN", 2, 8], ["PRD-S", "MMOT", 0, 2], ["PRD-A", "FADL", 5, 6], ["PRD-X", "FVAC", null, null],
+    ["PRD-A", "FADL", 5, 6], ["PRD-A", "AT-FIN", 2, 8], ["PRD-S", "MMOT", 0, 2], ["PRD-A", "FADL", 5, 6], ["PRD-X", "FVAC", null, null],
   ]);
   const { cards } = buildArrivalCards(rows, [], "2026-11-12");
   // Summary Gate lead_days is still 2 (the arrow out of FADL) and only sets the occupancy window.
   assert.deepEqual(cards.map((card) => [card.gate, card.leadDays, card.loadMin, card.loadReason]), [
     ["FADL", 2, 791.67, "routing"],
-    ["FIN", 2, 237.5, "routing"],
+    ["AT-FIN", 2, 237.5, "routing"],
     ["MMOT", 2, 0, "first_gate"],
     ["FADL", 2, 0, null],
     ["FVAC", 2, 0, "not_in_routing"],
@@ -438,7 +441,9 @@ test("load reads routing for the shown products, drops never-visited gates and l
   // Summary Gate neighbours skip gates outside the product routing, and the next gate follows them too.
   const works = pool.log.find((entry) => /planning_summary_gate/.test(entry.sql));
   assert.match(works.sql, /rt ON rt\.prd_name = g\.prd_name WHERE rt\.prd_name IS NULL OR g\.gate_name = ANY\(rt\.gates\)/);
-  assert.match(works.sql, /WHEN 'AT-FIN' THEN 'FIN'/);
+  // AT-FVAC, AT-FADL and AT-FIN are leveled gates of their own; only the SMT aliases remain.
+  assert.match(works.sql, /WHEN 'MMOT1' THEN 'MMOT'/);
+  assert.doesNotMatch(works.sql, /WHEN 'AT-/);
   assert.match(works.sql, /COALESCE\(w\.routed_next_gate, w\.next_gate\) AS next_gate/);
 });
 

@@ -1,7 +1,7 @@
 const express = require("express");
 
 const CATEGORIES = new Set(["ALL", "EFPC_GEN", "EFPC_AUTO", "SMT"]);
-const FPC_GATES_SQL = "ARRAY['FFPC','FVAC','FADL','FIN','W/H']";
+const FPC_GATES_SQL = "ARRAY['FFPC','FVAC','AT-FVAC','FADL','AT-FADL','FIN','AT-FIN','W/H']";
 const SMT_GATES_SQL = "ARRAY['MFPC','MMOT','MBLK','MFIN','MW/H']";
 const MAX_GROUPS = 20000;
 const PAGE_SIZE = 100;
