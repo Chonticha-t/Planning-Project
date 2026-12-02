@@ -994,7 +994,8 @@ test("table API returns the stored process group including null values", async (
   // Gates outside the product routing (e.g. FVAC for an FFPC -> FIN product) are left out.
   assert.match(queryText, /FROM \(\s+SELECT g\.\*\s+FROM planning\.planning_summary_gate g\s+LEFT JOIN \(/);
   assert.match(queryText, /WHERE rt\.prd_name IS NULL OR g\.gate_name = ANY\(rt\.gates\)\) planning_summary_gate/);
-  assert.match(queryText, /WHEN 'AT-FVAC' THEN 'FVAC'/);
+  assert.match(queryText, /WHEN 'MBLK1' THEN 'MBLK'/);
+  assert.doesNotMatch(queryText, /WHEN 'AT-/);
   assert.equal(res.body.status, "OK");
   assert.deepEqual(res.body.data, expectedRows);
 });

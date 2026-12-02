@@ -1,9 +1,10 @@
 const GATE_LABELS: Record<string, string> = {
   FVAC: "VAC",
-  "AT-FVAC": "VAC",
+  // AT- gates are the FPC-AUTO line, shown next to the GEN gates of the same name.
+  "AT-FVAC": "VAC (AUTO)",
   FADL: "LAM",
-  "AT-FADL": "LAM",
-  "AT-FIN": "FIN",
+  "AT-FADL": "LAM (AUTO)",
+  "AT-FIN": "FIN (AUTO)",
   MMOT: "MOT",
   MMOT1: "MOT",
   MBLK1: "MBLK",

@@ -3,7 +3,7 @@ import { useSearchParams } from "react-router-dom";
 import dayjs from "dayjs";
 import toast from "react-hot-toast";
 import { exportToExcel } from "@/utility/Service/xlxs/exportToExcel";
-import { buildGateGroupMap, formatGateQuantity, matchesGateCategory } from "../../Planning_Summary_Gate/gateUnits";
+import { buildGateGroupMap, formatGateQuantity, gateInCategory, matchesGateCategory } from "../../Planning_Summary_Gate/gateUnits";
 import { allocateBoardShifts } from "../../Capacity_Leveling/utils/boardShiftAllocation";
 import { applyBoardCardOrder, readBoardCardOrder, reorderBoardCards, type BoardCardOrder } from "../../Capacity_Leveling/utils/boardCardOrder";
 import { buildBoardLots, toLotItem } from "../../Capacity_Leveling/utils/levelingCalculations";
@@ -26,7 +26,7 @@ import { useFinishedToday } from "./useFinishedToday";
 import { useMonthlyOutput } from "./useMonthlyOutput";
 
 const CATEGORIES: InGateCategory[] = ["ALL", "EFPC_GEN", "EFPC_AUTO", "SMT"];
-const DEFAULT_FPC_GATES = ["FVAC", "FADL", "FIN"];
+const DEFAULT_FPC_GATES = ["FVAC", "AT-FVAC", "FADL", "AT-FADL", "FIN", "AT-FIN"];
 const DEFAULT_SMT_GATES = ["MMOT", "MBLK", "MFIN"];
 const TV_REFRESH_MS = 60000;
 
@@ -152,7 +152,8 @@ export default function usePlanningInGate() {
   );
   const gates = useMemo(() => {
     if (saved) return savedPlanGates(saved, category);
-    const list = category === "ALL" ? [...DEFAULT_FPC_GATES, ...DEFAULT_SMT_GATES] : category === "SMT" ? DEFAULT_SMT_GATES : DEFAULT_FPC_GATES;
+    const list = category === "ALL" ? [...DEFAULT_FPC_GATES, ...DEFAULT_SMT_GATES] : category === "SMT" ? DEFAULT_SMT_GATES
+      : DEFAULT_FPC_GATES.filter(gate => gateInCategory(gate, "FPC", category));
     return list.map(gate => ({ gate }));
   }, [saved, category]);
   const gate = gates.find(item => item.gate === selectedGate)?.gate ?? gates[0]?.gate ?? "";

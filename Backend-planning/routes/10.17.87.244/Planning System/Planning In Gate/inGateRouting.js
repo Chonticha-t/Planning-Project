@@ -3,7 +3,8 @@ const { createFinishedHandler } = require("./inGateFinished");
 const { createMonthlyOutputRouter } = require("./inGateMonthly");
 
 const clean = value => typeof value === "string" ? value.replace(/\u00a0/g, " ").trim() : "";
-const canonicalGate = name => ({ "AT-FVAC": "FVAC", "AT-FADL": "FADL", "AT-FIN": "FIN", MMOT1: "MMOT", MBLK1: "MBLK" }[name] || name);
+// AT-FVAC, AT-FADL and AT-FIN are leveled gates of their own (FPC-AUTO), so they keep their names.
+const canonicalGate = name => ({ MMOT1: "MMOT", MBLK1: "MBLK" }[name] || name);
 const ROUTING_SQL = `SELECT prd_name, factory_desc, seq, proc_id, proc_disp, gate_name,
   step_in_gate, total_proc_in_gate, updated_at::text AS updated_at
   FROM planning.prd_routing_master WHERE prd_name = ANY($1::text[]) ORDER BY prd_name, seq LIMIT 10001`;

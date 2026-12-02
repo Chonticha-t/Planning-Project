@@ -3,9 +3,29 @@ import type { GateQuantitySummary, GateUnit, GateUnitValues, PlanningSummaryGate
 export const GATE_UNIT_LABELS: Record<GateUnit, string> = { piece: "pcs", sheet: "sheets", lot: "lots" };
 export const GATE_UNIT_TITLES: Record<GateUnit, string> = { piece: "Piece", sheet: "Sheet", lot: "Lot" };
 
-export const FPC_GATES: ReadonlySet<string> = new Set(["FFPC", "FVAC", "FADL", "FIN", "W/H"]);
+export const FPC_GATES: ReadonlySet<string> = new Set(["FFPC", "FVAC", "AT-FVAC", "FADL", "AT-FADL", "FIN", "AT-FIN", "W/H"]);
 export const SMT_GATES: ReadonlySet<string> = new Set(["MFPC", "MMOT", "MBLK", "MFIN", "MW/H"]);
+/** The FPC-AUTO line: Summary Gate names EFPC_AUTO work at these gates instead of FVAC, FADL and FIN. */
+export const FPC_AUTO_GATES: ReadonlySet<string> = new Set(["AT-FVAC", "AT-FADL", "AT-FIN"]);
+/** Gates FPC-GEN and FPC-AUTO share (they are not split into two lines). */
+const FPC_SHARED_GATES: ReadonlySet<string> = new Set(["FFPC", "W/H"]);
 export type GateGroupSide = "FPC" | "SMT";
+
+/**
+ * Whether a gate belongs on screen for a Process Group filter: SMT shows SMT gates, FPC-AUTO the AT-
+ * gates, FPC-GEN the other FPC gates; FFPC and W/H serve both FPC groups.
+ */
+export const gateInCategory = (
+  gate: string,
+  side: GateGroupSide | null | undefined,
+  category: "ALL" | "EFPC_GEN" | "EFPC_AUTO" | "SMT",
+): boolean => {
+  if (category === "ALL") return true;
+  if (category === "SMT") return side === "SMT";
+  if (side !== "FPC") return false;
+  if (FPC_SHARED_GATES.has(gate)) return true;
+  return FPC_AUTO_GATES.has(gate) === (category === "EFPC_AUTO");
+};
 
 export const buildGateGroupMap = (
   gates?: readonly { gate: string; group: GateGroupSide }[],

@@ -2,6 +2,7 @@ import type { BoardShiftAllocation, CurrentPlanDetail, GateRevisionInfo, Levelin
 import type { CountUnit } from "./types";
 import { buildBoardLots, toLotItem } from "../Capacity_Leveling/utils/levelingCalculations.ts";
 import { applyBoardCardOrder, readBoardCardOrder } from "../Capacity_Leveling/utils/boardCardOrder.ts";
+import { gateInCategory } from "../Planning_Summary_Gate/gateUnits.ts";
 
 /** Every gate's current Capacity Leveling plan (its newest revision) on one live board. */
 export interface SavedGatePlan {
@@ -105,8 +106,7 @@ export function savedPlanRows(snapshot: LevelingData, category: ProcessCategory)
  */
 export function savedPlanGates(saved: SavedGatePlan, category: ProcessCategory) {
   const savedGates = new Set(saved.revisions.map(revision => revision.gate));
-  return saved.snapshot.gates.filter(gate => savedGates.has(gate.gate)
-    && (category === "ALL" || gate.group === (category === "SMT" ? "SMT" : "FPC")));
+  return saved.snapshot.gates.filter(gate => savedGates.has(gate.gate) && gateInCategory(gate.gate, gate.group, category));
 }
 
 /** Day work lists exclude lots that have already passed the gate; monthly summaries keep the full plan baseline. */

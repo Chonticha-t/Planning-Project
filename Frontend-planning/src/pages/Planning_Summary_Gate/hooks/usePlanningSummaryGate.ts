@@ -3,7 +3,7 @@ import axios from "axios";
 import dayjs from "dayjs";
 import { useGateToday } from "./useGateToday";
 import { formatGateName, formatGateTransition } from "../gatePresentation";
-import { matchesGateCategory, summarizeGateQuantities } from "../gateUnits";
+import { gateInCategory, matchesGateCategory, summarizeGateQuantities } from "../gateUnits";
 import {
   PLANNING_SUMMARY_GATE_TABLE_API,
   PLANNING_SUMMARY_GATE_CALENDAR_API,
@@ -23,7 +23,8 @@ import type {
   GateUnitMode,
 } from "../types";
 
-const DEFAULT_GATES_FPC = ["FFPC", "FVAC", "FADL", "FIN", "W/H"];
+// FPC-AUTO work runs on the AT- gates, shown next to the GEN gate of the same step.
+const DEFAULT_GATES_FPC = ["FFPC", "FVAC", "AT-FVAC", "FADL", "AT-FADL", "FIN", "AT-FIN", "W/H"];
 const DEFAULT_GATES_SMT = ["MFPC", "MMOT", "MBLK", "MFIN", "MW/H"];
 
 const CALENDAR_TTL_MS = 60000;
@@ -259,7 +260,8 @@ export const usePlanningSummaryGate = () => {
   // Overview and schedule share the established gate sequence, including empty gates.
   const availableGates = useMemo(() => filters.category === "ALL"
     ? [...DEFAULT_GATES_FPC, ...DEFAULT_GATES_SMT]
-    : filters.category === "SMT" ? DEFAULT_GATES_SMT : DEFAULT_GATES_FPC,
+    : filters.category === "SMT" ? DEFAULT_GATES_SMT
+      : DEFAULT_GATES_FPC.filter((gate) => gateInCategory(gate, "FPC", filters.category)),
   [filters.category]);
 
   // Select the source schedule without inventing dates when one variant is missing.

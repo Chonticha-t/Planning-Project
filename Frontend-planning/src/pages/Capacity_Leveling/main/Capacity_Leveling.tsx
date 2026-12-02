@@ -4,6 +4,7 @@ import toast from "react-hot-toast";
 import { AlertTriangle, RefreshCw } from "lucide-react";
 
 import "../../Planning_Summary_Gate/gateTheme.css";
+import { FPC_AUTO_GATES, gateInCategory } from "../../Planning_Summary_Gate/gateUnits";
 import type {
   ProcessCategory,
   PlanMode,
@@ -80,7 +81,9 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
   const { user, canEditPlanning, requirePlanner } = useAuth();
   // A gate's history view holds that gate only: open it on the gate's own process group.
   const [category, setCategory] = useState<ProcessCategory>(
-    () => (snapshot?.gates.length === 1 && snapshot.gates[0].group === "SMT" ? "SMT" : "EFPC_GEN"));
+    () => (snapshot?.gates.length !== 1 ? "EFPC_GEN"
+      : snapshot.gates[0].group === "SMT" ? "SMT"
+        : FPC_AUTO_GATES.has(snapshot.gates[0].gate) ? "EFPC_AUTO" : "EFPC_GEN"));
   const [planMode, setPlanMode] = useState<PlanMode>("planned");
 
   const [data, setData] = useState<LevelingData | null>(snapshot ?? null);
@@ -456,18 +459,17 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
   const gates = useMemo(() => data?.gates ?? [], [data]);
   const gateNames = useMemo(() => gates.map((item) => item.gate), [gates]);
   const visibleGridGates = useMemo(
-    () => category === "ALL" ? gates : gates.filter((gate) => gate.group === (category === "SMT" ? "SMT" : "FPC")),
+    () => gates.filter((gate) => gateInCategory(gate.gate, gate.group, category)),
     [gates, category]
   );
 
-  // Follow the process group: SMT works on the SMT gates, the FPC groups on the FPC gates.
+  // Follow the process group: SMT works on the SMT gates, FPC-GEN on FVAC/FADL/FIN, FPC-AUTO on the AT- gates.
   useEffect(() => {
     if (!gates.length) return;
-    const wanted = category === "SMT" ? "SMT" : "FPC";
     setBoardGate((current) => {
       const info = gates.find((gate) => gate.gate === current);
-      if (info && (category === "ALL" || info.group === wanted)) return current;
-      return (gates.find((gate) => gate.group === wanted) ?? gates[0]).gate;
+      if (info && gateInCategory(info.gate, info.group, category)) return current;
+      return (gates.find((gate) => gateInCategory(gate.gate, gate.group, category)) ?? gates[0]).gate;
     });
   }, [category, gates]);
 
