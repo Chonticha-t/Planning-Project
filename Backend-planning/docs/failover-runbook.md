@@ -5,12 +5,12 @@
 | **primary** | `10.17.87.244:5432` | ตัวหลัก (Windows) |
 | **mirror** | `10.17.88.61:9999` | ตัวสำรอง (Ubuntu) ใช้ร่วมกับระบบอื่น |
 
-**ตัวตัดสินว่าใช้เครื่องไหนมีที่เดียว** คือแถว `planning.db_failover_state` บน 88.61 และเปลี่ยนได้ด้วย `planning_failover --activate` เท่านั้น
+**ตัวตัดสินว่าใช้เครื่องไหนมีที่เดียว** คือแถว `planning.db_failover_state` บน 88.61 และเปลี่ยนได้ด้วย `planning_db_switch --activate` เท่านั้น
 
 | ส่วนประกอบ | ทำงานอย่างไร |
 |---|---|
 | Node backend | อ่าน marker ทุก 5 วินาที แล้วส่งทุก request ไปเครื่องที่ active และล้าง cache ตอนสลับ ถ้าอ่าน marker ไม่ได้จะใช้เครื่องเดิมต่อ |
-| `planning_mirror` | ทุก 30 วินาที คัดลอกข้อมูลที่ planner เขียน (setting, note, users, lot skip/assign, revision, คิว In Gate) **จากเครื่องที่ active ไปอีกเครื่อง** กลับทิศเองเมื่อสลับ |
+| `planning_db_sync` | ทุก 30 วินาที คัดลอกข้อมูลที่ planner เขียน (setting, note, users, lot skip/assign, revision, คิว In Gate) **จากเครื่องที่ active ไปอีกเครื่อง** กลับทิศเองเมื่อสลับ |
 | job planning 9 ตัว | สร้างตารางที่คำนวณได้ (WIP, SO, summary, routing, forecast, output log) **ลงทั้งสองเครื่องเสมอ** ไม่สนใจ marker |
 
 > **ข้อมูลที่อาจหาย:** สิ่งที่ planner บันทึกบนเครื่องที่ล่มในช่วง **≤ 30 วินาที** ก่อนล่ม (mirror ยังคัดลอกไม่ทัน)
@@ -25,18 +25,18 @@
 ```powershell
 cd "C:\Users\Fujikura\Desktop\New folder\smartfactory"
 .venv\Scripts\activate
-python manage.py planning_failover --status
+python manage.py planning_db_switch --status
 #   หรือผ่าน container:
-docker compose -f docker-compose.planning.yml run --rm planning_mirror python manage.py planning_failover --status
+docker compose -f docker-compose.planning.yml run --rm planning_db_sync python manage.py planning_db_switch --status
 ```
 
 | ใช้ทำอะไร | คำสั่ง |
 |---|---|
-| ดูสถานะ | `python manage.py planning_failover --status` |
-| สลับไป 88.61 | `python manage.py planning_failover --activate mirror --reason "..."` |
-| สลับกลับ 244 | `python manage.py planning_failover --activate primary --reason "..."` |
+| ดูสถานะ | `python manage.py planning_db_switch --status` |
+| สลับไป 88.61 | `python manage.py planning_db_switch --activate mirror --reason "..."` |
+| สลับกลับ 244 | `python manage.py planning_db_switch --activate primary --reason "..."` |
 | สถานะจาก backend | `http://<backend-host>:3001/api_p1/planning/health/db` |
-| log ของ mirror | `docker compose -f docker-compose.planning.yml logs --tail 30 planning_mirror` |
+| log ของ mirror | `docker compose -f docker-compose.planning.yml logs --tail 30 planning_db_sync` |
 
 **`--status` ปกติต้องได้:**
 ```
@@ -54,7 +54,7 @@ Not yet copied primary -> mirror: nothing (in sync)
 ทำช่วงที่ไม่มีคนใช้งาน
 
 1. `--status` ต้อง **in sync** ถ้ายังไม่ sync ให้รอ 30 วินาทีแล้วดูใหม่
-2. `python manage.py planning_failover --activate mirror --reason "maintenance 244 <วันที่>"`
+2. `python manage.py planning_db_switch --activate mirror --reason "maintenance 244 <วันที่>"`
 3. ภายใน 5 วินาที `/health/db` ต้องได้ `"active":"mirror"`
 4. log ของ mirror ต้องเปลี่ยนทิศเป็น `10.17.88.61:9999 -> 10.17.87.244:5432`
 5. ปิด 244 ได้ ระหว่างนั้น job และ mirror จะ log error ส่วนของ 244 ซึ่งเป็นเรื่องปกติ
@@ -65,7 +65,7 @@ Not yet copied primary -> mirror: nothing (in sync)
 1. **ยืนยันว่าล่มจริง:**
    - `/health/db` ได้ **503** และ `databases.primary.ok:false`
    - `--status` ได้ `primary ... NOT reachable`
-2. `python manage.py planning_failover --activate mirror --reason "244 down <เวลา>"`
+2. `python manage.py planning_db_switch --activate mirror --reason "244 down <เวลา>"`
    - ระบบยอมให้สลับได้ทันทีเพราะ 244 ไม่ตอบ
    - ข้อความเตือน `old active database unreachable` เป็นเรื่องปกติ
 3. ตรวจ `/health/db` ต้องได้ `"active":"mirror"` และ `mirror.ok:true` แล้วให้ผู้ใช้ลองใช้งาน
@@ -82,7 +82,7 @@ Not yet copied primary -> mirror: nothing (in sync)
 1. **อย่าสลับทันทีที่ 244 กลับมา** ให้ mirror คัดลอกข้อมูลจาก 88.61 ไป 244 ก่อน (ทำเองทุก 30 วินาที)
 2. ดู `--status` จนได้ `Not yet copied mirror -> primary: nothing (in sync)`
    - ถ้ามีบรรทัด **`conflict <GATE>: rN ...`** ให้ทำ [ภาคผนวก](#ภาคผนวก-แก้-revision-conflict) ก่อน
-3. ช่วงที่ไม่มีคนใช้งาน รัน `python manage.py planning_failover --activate primary --reason "244 back <วันที่>"`
+3. ช่วงที่ไม่มีคนใช้งาน รัน `python manage.py planning_db_switch --activate primary --reason "244 back <วันที่>"`
    - ถ้าข้อมูลยังไม่ทัน คำสั่งจะไม่ยอมสลับและบอกว่าค้างอะไร ให้รอแล้วรันใหม่
 4. ตรวจ `/health/db` ต้องได้ `"active":"primary"` และ log ของ mirror ต้องกลับเป็น `10.17.87.244:5432 -> 10.17.88.61:9999`
 
@@ -91,15 +91,15 @@ marker อยู่บน 88.61 จึงสลับด้วยคำสั่
 
 - **ถ้า 88.61 จะกลับมาเร็ว:** รอ
 - **ถ้าต้องกลับไปใช้ 244 ทันที:**
-  1. **หยุด mirror ก่อน** `docker compose -f docker-compose.planning.yml stop planning_mirror`
+  1. **หยุด mirror ก่อน** `docker compose -f docker-compose.planning.yml stop planning_db_sync`
      - ไม่อย่างนั้นตอน 88.61 กลับมา mirror จะเห็น marker ที่ยังเป็น mirror แล้วคัดลอก 88.61 มาทับงานใหม่บน 244
   2. เอา `POSTGRES_HOST_NAME_10_17_88_61` ออกจาก `Backend-planning/.env` (comment ไว้) แล้วรีสตาร์ท backend
      - backend จะใช้ 244 อย่างเดียว ตรวจด้วย `/health/db` ต้องได้ `mirrorConfigured:false`
   3. สิ่งที่บันทึกบน 88.61 ในประมาณ 30 วินาทีก่อนล่มจะไม่อยู่บน 244
 - **เมื่อ 88.61 กลับมา** (mirror ยังหยุดอยู่):
-  1. `python manage.py planning_failover --activate primary --force --reason "88.61 back, 244 kept"`
+  1. `python manage.py planning_db_switch --activate primary --force --reason "88.61 back, 244 kept"`
   2. ตรวจ `--status` ต้องได้ `Active: primary`
-  3. `docker compose -f docker-compose.planning.yml start planning_mirror` mirror จะคัดลอก 244 → 88.61 และทับข้อมูลค้างบน 88.61
+  3. `docker compose -f docker-compose.planning.yml start planning_db_sync` mirror จะคัดลอก 244 → 88.61 และทับข้อมูลค้างบน 88.61
   4. ใส่ `POSTGRES_HOST_NAME_10_17_88_61` กลับใน `.env` แล้วรีสตาร์ท backend
 - ถ้ามี revision conflict ใน log ของ mirror ให้ใช้ภาคผนวกโดย**รันบน 88.61** (เปลี่ยนเครื่องในบล็อกกันรันผิดเครื่อง)
 

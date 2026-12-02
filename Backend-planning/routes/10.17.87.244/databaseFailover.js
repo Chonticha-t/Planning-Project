@@ -1,7 +1,7 @@
 // Chooses which planning database every request uses: 10.17.87.244 ("primary") or the failover copy
 // on 10.17.88.61 ("mirror"). The choice is the marker row planning.db_failover_state on 10.17.88.61,
-// changed only by `python manage.py planning_failover --activate ...` in smartfactory, so every backend
-// process (and planning_mirror) follows the same database.
+// changed only by `python manage.py planning_db_switch --activate ...` in smartfactory, so every backend
+// process (and planning_db_sync) follows the same database.
 //
 // Rules:
 // - Until the marker has been read once, requests wait (bounded by the marker read timeout).
