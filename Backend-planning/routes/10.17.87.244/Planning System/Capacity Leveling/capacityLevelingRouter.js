@@ -222,7 +222,7 @@ const createCapacityLevelingRouter = ({ pool, verifyPlanner, loadCalendar, cache
     // 42P01 / 42703: the capacity tables have not been created or upgraded yet.
     if (error?.code === "42P01" || error?.code === "42703") {
       return res.status(503).json({ status: "ERROR", code: "SCHEMA_NOT_READY",
-        message: "Capacity tables are not set up yet. Run python manage.py Capacity_Leveling and python manage.py capacity_leveling_v2 in smartfactory first." });
+        message: "Capacity tables are not set up yet. Run python manage.py capacity_leveling_v2 in smartfactory first." });
     }
     return res.status(503).json({ status: "ERROR", code: "UNAVAILABLE", message });
   };

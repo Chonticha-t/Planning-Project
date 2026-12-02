@@ -650,7 +650,7 @@ function createInGateOrderRouter({ pool, verifyPlanner }) {
         return res.status(503).json({
           status: "ERROR",
           code: "SCHEMA_NOT_READY",
-          message: "Planning In Gate queue order tables are not set up yet. Run python manage.py planning_in_gate_order first.",
+          message: "Planning In Gate queue order tables are not set up yet. Run python manage.py capacity_leveling_v2 in smartfactory first.",
         });
       }
       return res.status(503).json({

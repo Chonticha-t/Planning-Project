@@ -242,8 +242,7 @@ Backend ฝั่ง Node **ไม่สร้างตารางเอง** �
 
 รันจาก root ของโปรเจกต์ smartfactory:
 ```powershell
-python manage.py Capacity_Leveling        # capacity_setting, work_plan (+ Plan History), work_plan_gate_item, work_plan_lot_card, presence, lot note
-python manage.py planning_in_gate_order   # in_gate_queue_order, in_gate_queue_order_history, in_gate_queue_order_move
+python manage.py capacity_leveling_v2   # capacity_setting, presence, lot/shift note, revision ของแต่ละ gate, in_gate_order* และ view
 ```
 * ระบุฐานข้อมูลอื่นได้ด้วย `--database <alias>` (ค่าเริ่มต้นใช้ connection ของ planning)
 * ถ้ายังไม่ได้รัน API จะตอบ `503 SCHEMA_NOT_READY` หรือ `503 HISTORY_SCHEMA_NOT_READY` พร้อมบอกคำสั่งที่ต้องรัน

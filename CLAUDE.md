@@ -89,14 +89,12 @@ Run the commands from the smartfactory root with `python manage.py <command>`. T
 | `machines_smt` | weekly | `machines_smt` (from MariaDB) | nothing yet (Machine Loading) |
 
 **Setup commands.** These run once and are safe to re-run: they hold the DDL, and existing rows are kept. To add a table or column, edit the matching command using `IF NOT EXISTS` / `ADD COLUMN IF NOT EXISTS`, then run it.
-- `Capacity_Leveling`: `capacity_setting` (seeds defaults for each gate and shift), the old `work_plan*` tables (no longer read), `capacity_leveling_presence`, `capacity_leveling_lot_note`.
-- `capacity_leveling_v2`: the per-gate revision tables, their views and the `in_gate_order*` queue tables. It stops with a DROP list when it finds an earlier v2 layout.
-- `planning_in_gate_order`: `in_gate_queue_order`, `in_gate_queue_order_history`, `in_gate_queue_order_move`.
+- `capacity_leveling_v2`: `capacity_setting` (seeds defaults for each gate and shift), `capacity_leveling_presence`, the lot and shift notes, the per-gate revision tables, their views and the `in_gate_order*` queue tables (queue moves are the view `v_in_gate_order_move`). It stops with a DROP list when it finds an earlier v2 layout.
 - `planning_lot_skip`, `currency_exchange` (`exchange_rate_monthly`), `prd_category_lead_time` (config table that planners edit with UPDATE), and `so_amount` (view `v_so_amount`).
-- The old `planning_in_gate_test` setup command no longer exists. If you see it mentioned anywhere, the replacement is `Capacity_Leveling`.
+- The old setup commands `Capacity_Leveling`, `planning_in_gate_order` and `planning_in_gate_test` no longer exist, and the tables they made (`work_plan*`, `in_gate_queue_order*`) are no longer read. If you see them mentioned anywhere, the replacement is `capacity_leveling_v2`.
 
 **Logic that lives in both repos. Change both sides together:**
-- **Leveled gates:** `LEVELING_GATES` is hard-coded in Node `capacityLeveling.js` and again in Django `Capacity_Leveling.py` and `gate_output_log.py`.
+- **Leveled gates:** `LEVELING_GATES` is hard-coded in Node `capacityLeveling.js` and again in Django `capacity_leveling_v2.py` and `gate_output_log.py`.
 - **Saved revisions:** Django `gate_output_log.py` reads the revision cards Node writes (`capacity_leveling_revision_card`: `card_kind = 'lot'`, `lot_no`, `gate_name`, `next_gate`, `process_group`, `qty_pcs`, `qty_sheets`, `pcs_per_sheet`). Renaming those columns or the revision keys silently stops Planning In Gate's actual-output evidence.
 - **WIP-to-due-date allocation:** `reallocateProductWithSkips` in `Planning Summary.js` recomputes one product straight away after Skip/Unskip/Assign. It copies the FIFO rules in `planning_summary.py`, and the next 5-minute Django run overwrites its result. `planning_lot_assign` is applied only by Node, as an overlay when the table is read; Django does not read it.
 - **Working-day calendar:** Django `working_calendar.py` (a helper module, not a command) and Node `WorkingDayCalendar/workingCalendar.js` both read MariaDB `tbl_date`, where `w_date` is `dd/mm/yyyy`. Both need to agree on what counts as a working day.
