@@ -85,14 +85,20 @@ export const buildGateSaveEntries = (
   gates: readonly string[],
   baseRevision: (gate: string) => number,
   mode: (gate: string) => GateSaveModeInput,
+  syncLots?: (gate: string) => readonly string[] | undefined,
 ): GateSaveEntry[] => {
   const order = serializeBoardCardOrder(boardLots, effectiveOrder, today);
-  return gates.map((gate) => ({
-    gate,
-    baseRevision: baseRevision(gate),
-    mode: mode(gate),
-    moves: lots.flatMap((lot) => lot.gate === gate && lot.plannedDate !== lot.baseDate && lot.plannedDate >= today
-      ? [{ workKey: lot.workKey, gate: lot.gate, plannedDate: lot.plannedDate }] : []),
-    boardCardOrder: order.filter((group) => group.gate === gate),
-  }));
+  return gates.map((gate) => {
+    const gateSaveMode = mode(gate);
+    const chosenSyncLots = gateSaveMode === "sync" ? syncLots?.(gate) : undefined;
+    return {
+      gate,
+      baseRevision: baseRevision(gate),
+      mode: gateSaveMode,
+      ...(chosenSyncLots && chosenSyncLots.length > 0 ? { syncLots: [...chosenSyncLots] } : {}),
+      moves: lots.flatMap((lot) => lot.gate === gate && lot.plannedDate !== lot.baseDate && lot.plannedDate >= today
+        ? [{ workKey: lot.workKey, gate: lot.gate, plannedDate: lot.plannedDate }] : []),
+      boardCardOrder: order.filter((group) => group.gate === gate),
+    };
+  });
 };

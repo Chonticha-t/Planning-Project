@@ -161,14 +161,71 @@ const publicMoves = (moves) => moves.map((move) => ({ workKey: move.work_key, ga
   originalDate: move.original_date, plannedDate: move.planned_date }));
 
 // Saved gates read their locked baseline rows, merged with live Summary Gate status. A gate that has
-// never been saved, or is listed in liveGates (Reset to Required / Update Lots), reads live rows.
-const composeSourceRows = (state, liveRows, liveGates = new Set()) => {
+// never been saved, or is listed in liveGates (Reset to Required / full Update Lots), reads live rows.
+// A gate listed in syncLotsByGate keeps its locked baseline rows except for the chosen lot numbers,
+// which are replaced/added from live Summary Gate rows (selective per-lot Update Lots).
+const composeSourceRows = (state, liveRows, liveGates = new Set(), syncLotsByGate = new Map()) => {
   if (!state || state.gates.size === 0) return liveRows;
-  const lockedRows = liveGates.size ? state.lockedRows.filter((row) => !liveGates.has(row.gate_name)) : state.lockedRows;
+  const trimmedLotOf = (row) => String(row?.lot_no ?? "").trim();
+  const lockedRows = state.lockedRows.filter((row) => {
+    if (liveGates.has(row.gate_name)) return false;
+    const selected = syncLotsByGate.get(row.gate_name);
+    if (selected && selected.size > 0) {
+      const lotNo = trimmedLotOf(row);
+      if (lotNo && selected.has(lotNo)) return false;
+    }
+    return true;
+  });
   const locked = mergeLiveStatusIntoLockedRows(lockedRows, liveRows);
-  const unlocked = liveRows.filter((row) => !state.gates.has(row.gate_name) || liveGates.has(row.gate_name));
+  const unlocked = liveRows.filter((row) => {
+    if (!state.gates.has(row.gate_name) || liveGates.has(row.gate_name)) return true;
+    const selected = syncLotsByGate.get(row.gate_name);
+    if (selected && selected.size > 0) {
+      const lotNo = trimmedLotOf(row);
+      return Boolean(lotNo && selected.has(lotNo));
+    }
+    return false;
+  });
   return unlocked.length ? [...locked, ...unlocked] : locked;
 };
+
+// ?syncLots=<json>: optional selective per-gate lot list, e.g. {"FVAC":["L001","L002"]}.
+const parseSyncLotsQuery = (value) => {
+  const result = new Map();
+  if (value === undefined || value === null || value === "") return result;
+  if (typeof value !== "string" || value.length > 50000) throw new ValidationError("The selected lots list is invalid.");
+  let parsed;
+  try {
+    parsed = JSON.parse(value);
+  } catch {
+    throw new ValidationError("The selected lots list is invalid.");
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new ValidationError("The selected lots list is invalid.");
+  }
+  let total = 0;
+  for (const [gate, rawLots] of Object.entries(parsed)) {
+    if (!LEVELING_GATES.includes(gate) || !Array.isArray(rawLots)) {
+      throw new ValidationError("The selected lots list contains an invalid gate.");
+    }
+    const set = new Set();
+    for (const item of rawLots) {
+      if (typeof item !== "string") throw new ValidationError("The selected lots list is invalid.");
+      const trimmed = item.trim();
+      if (!trimmed || trimmed.length > 100) throw new ValidationError("The selected lots list is invalid.");
+      set.add(trimmed);
+    }
+    total += set.size;
+    if (total > 5000) throw new ValidationError("Too many selected lots in one request.");
+    if (set.size > 0) result.set(gate, set);
+  }
+  return result;
+};
+
+const serializeSyncLotsKey = (syncLotsByGate) =>
+  [...syncLotsByGate.entries()]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([gate, set]) => [gate, [...set].sort()]);
 
 // ?sync= / ?reset=: "true" for every gate, or a comma-separated list of leveled gates.
 const parseLiveGates = (value) => {
@@ -484,7 +541,11 @@ const createCapacityLevelingRouter = ({ pool, verifyPlanner, loadCalendar, cache
         Date.parse(`${end}T00:00:00Z`) - Date.parse(`${start}T00:00:00Z`) > (MAX_RANGE_DAYS - 1) * 86400000) {
         throw new ValidationError(`A valid date range of up to ${MAX_RANGE_DAYS} days is required.`);
       }
-      const liveGates = new Set([...parseLiveGates(req.query.reset), ...parseLiveGates(req.query.sync)]);
+      const resetGates = new Set(parseLiveGates(req.query.reset));
+      const syncLotsByGate = parseSyncLotsQuery(req.query.syncLots);
+      for (const gate of resetGates) syncLotsByGate.delete(gate);
+      const fullSyncGates = parseLiveGates(req.query.sync).filter((gate) => !syncLotsByGate.has(gate));
+      const liveGates = new Set([...resetGates, ...fullSyncGates]);
       // Small dependency reads stay fresh, including changes made by another backend process.
       const [{ config, configByGroup }, current] = await Promise.all([
         readConfigBundle(db),
@@ -492,7 +553,7 @@ const createCapacityLevelingRouter = ({ pool, verifyPlanner, loadCalendar, cache
       ]);
       const force = req.query.refresh === "true";
       const key = JSON.stringify([today, start, end, capacityRevision({ config, configByGroup }),
-        revisionFingerprint(current), [...liveGates].sort()]);
+        revisionFingerprint(current), [...liveGates].sort(), serializeSyncLotsKey(syncLotsByGate)]);
       const reading = performance.now();
       const cached = await loadCache.read(key, async () => {
         // Saved moves, order and history still apply after Update Lots; only the source rows go live.
@@ -500,7 +561,7 @@ const createCapacityLevelingRouter = ({ pool, verifyPlanner, loadCalendar, cache
           db.query(WORKS_SQL, [LEVELING_GATES]),
           current.length ? store.readBoardState(db, current) : null,
         ]);
-        const sourceRows = await withRouteLeads(db, composeSourceRows(state, works.rows, liveGates));
+        const sourceRows = await withRouteLeads(db, composeSourceRows(state, works.rows, liveGates, syncLotsByGate));
         return buildLevelingView({ sourceRows, moves: state?.moves ?? [], config, configByGroup, today, start, end,
           loadCalendar: force ? (from, to) => loadCalendar(from, to, { force: true }) : loadCalendar,
           history: state?.moveHistory, order: state?.boardCardOrder,
@@ -538,10 +599,19 @@ const createCapacityLevelingRouter = ({ pool, verifyPlanner, loadCalendar, cache
         if (stale.length) return { conflict: "GATE_REVISION_CONFLICT", gates: stale.map((entry) => entry.gate) };
         const state = currentRows.length ? await store.readBoardState(client, currentRows) : null;
         const modes = new Map(entries.map((entry) => [entry.gate, entry.mode]));
-        const liveGates = new Set(entries.filter((entry) => entry.mode !== "normal").map((entry) => entry.gate));
+        const liveGates = new Set();
+        const syncLotsByGate = new Map();
+        for (const entry of entries) {
+          if (entry.mode === "reset") {
+            liveGates.add(entry.gate);
+          } else if (entry.mode === "sync") {
+            if (entry.syncLots?.length) syncLotsByGate.set(entry.gate, new Set(entry.syncLots));
+            else liveGates.add(entry.gate);
+          }
+        }
 
         const liveRows = (await client.query(WORKS_SQL, [LEVELING_GATES])).rows;
-        const sourceRows = await withRouteLeads(client, composeSourceRows(state, liveRows, liveGates));
+        const sourceRows = await withRouteLeads(client, composeSourceRows(state, liveRows, liveGates, syncLotsByGate));
         const { config, configByGroup } = await readConfigBundle(client);
         const { cards } = buildArrivalCards(sourceRows, [], today, config);
         const source = new Map(cards.map((card) => [`${card.workKey}|${card.gate}`, card]));

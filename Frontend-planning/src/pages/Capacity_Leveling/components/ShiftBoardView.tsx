@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from "react";
 import dayjs from "dayjs";
-import { Info, Moon, Pin, Redo2, Sun, Undo2, X } from "lucide-react";
+import { Info, Moon, Redo2, Sun, Undo2, X } from "lucide-react";
 import type {
   BoardShiftAllocation,
   DayGateLoad,
@@ -321,17 +321,37 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
             <span
               aria-label={`Has note: ${lotNote.note}`}
               title={`Note (${lotNote.updatedBy}): ${lotNote.note}`}
-              className="pointer-events-none absolute -top-1.5 -right-1 z-10 inline-flex items-center justify-center"
+              className="pointer-events-none absolute -top-1 -right-1 z-10 inline-flex items-center justify-center"
             >
-              <Pin
-                size={12}
-                strokeWidth={2}
-                className={`rotate-45 ${
-                  isExactSelected || isSameProduct
-                    ? "fill-sky-300 text-blue-900"
-                    : "fill-blue-600 text-blue-700"
-                }`}
-              />
+              <svg
+                width="14"
+                height="15"
+                viewBox="0 0 14 16"
+                fill="none"
+                aria-hidden="true"
+                className="rotate-12"
+              >
+                <path
+                  d="M2.5 1.5H8.8L12.5 5.2V13.5C12.5 14.05 12.05 14.5 11.5 14.5H2.5C1.95 14.5 1.5 14.05 1.5 13.5V2.5C1.5 1.95 1.95 1.5 2.5 1.5Z"
+                  fill={isExactSelected || isSameProduct ? "#dbeafe" : "#2563eb"}
+                  stroke={isExactSelected || isSameProduct ? "#1e3a8a" : "#1d4ed8"}
+                  strokeWidth="1.2"
+                  strokeLinejoin="round"
+                />
+                <path
+                  d="M8.8 1.5V5.2H12.5"
+                  fill={isExactSelected || isSameProduct ? "#93c5fd" : "#93c5fd"}
+                  stroke={isExactSelected || isSameProduct ? "#1e3a8a" : "#1d4ed8"}
+                  strokeWidth="1.1"
+                  strokeLinejoin="round"
+                />
+                <path
+                  d="M4 7.8H10M4 10.2H10M4 12.4H7.6"
+                  stroke={isExactSelected || isSameProduct ? "#1d4ed8" : "#ffffff"}
+                  strokeWidth="1.15"
+                  strokeLinecap="round"
+                />
+              </svg>
             </span>
           )}
           <div className="flex items-center gap-1.5 min-w-0">

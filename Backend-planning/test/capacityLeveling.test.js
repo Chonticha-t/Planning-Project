@@ -1936,3 +1936,76 @@ test("shift note writes require planner auth and missing table returns empty map
     assert.deepEqual((await res.json()).data, {});
   });
 });
+
+test("selective syncLots pulls and saves only the chosen lots while leaving other pending lots untouched", async () => {
+  let liveRows = [
+    work({ gate_name: "FVAC", lot_no: "L001", arrive_by: "2026-11-16", must_out: "2026-11-17", due_date: "2026-11-20", pri: 1 }),
+  ];
+  const pool = fakePool([
+    [/CURRENT_DATE::text/, () => [{ today: "2026-11-12" }]],
+    [/planning_summary_gate/, () => liveRows],
+  ]);
+
+  await withApi(pool, async api => {
+    const firstSave = await api("/save", {
+      method: "POST",
+      body: { calculationMethod: "gate_arrival_max_target_v1", note: "init", gates: [{ gate: "FVAC", baseRevision: 0, mode: "normal", moves: [], boardCardOrder: [] }] },
+    });
+    assert.equal(firstSave.status, 200);
+
+    // Summary Gate changes L001's date AND adds two new lots (L002, L003).
+    liveRows = [
+      work({ gate_name: "FVAC", lot_no: "L001", arrive_by: "2026-11-18", must_out: "2026-11-19", due_date: "2026-11-22", pri: 1 }),
+      work({ gate_name: "FVAC", lot_no: "L002", arrive_by: "2026-11-17", must_out: "2026-11-18", due_date: "2026-11-21", pri: 2 }),
+      work({ gate_name: "FVAC", lot_no: "L003", arrive_by: "2026-11-19", must_out: "2026-11-20", due_date: "2026-11-23", pri: 3 }),
+    ];
+
+    // 1. Selective /load pulls ONLY L002: L001 keeps its locked 11-16 date, L003 stays out.
+    const selectiveLoad = await api(`/load?startdate=2026-11-12&stopdate=2026-11-25&syncLots=${encodeURIComponent(JSON.stringify({ FVAC: ["L002"] }))}`);
+    assert.equal(selectiveLoad.status, 200);
+    const loadData = (await selectiveLoad.json()).data;
+    const fvacCards = loadData.cards.filter(c => c.gate === "FVAC");
+    assert.deepEqual(fvacCards.map(c => [c.lotNo, c.baseDate]).sort((a, b) => a[0].localeCompare(b[0])), [
+      ["L001", "2026-11-16"],
+      ["L002", "2026-11-17"],
+    ]);
+
+    // 2. Selective /save persists only L001 (locked 11-16) + L002 (newly pulled); L003 remains excluded.
+    const selectiveSave = await api("/save", {
+      method: "POST",
+      body: {
+        calculationMethod: "gate_arrival_max_target_v1",
+        note: "pull L002 only",
+        gates: [{ gate: "FVAC", baseRevision: 1, mode: "sync", syncLots: ["L002"], moves: [], boardCardOrder: [] }],
+      },
+    });
+    assert.equal(selectiveSave.status, 200);
+    assert.equal((await selectiveSave.json()).data.saved[0].revision, 2);
+
+    const afterSave = (await (await api("/load?startdate=2026-11-12&stopdate=2026-11-25")).json()).data;
+    assert.deepEqual(afterSave.cards.filter(c => c.gate === "FVAC").map(c => [c.lotNo, c.baseDate]).sort((a, b) => a[0].localeCompare(b[0])), [
+      ["L001", "2026-11-16"],
+      ["L002", "2026-11-17"],
+    ]);
+
+    // 3. Selective date-changed update for L001 updates L001 to 11-18 while still keeping L002 and excluding L003.
+    const dateUpdateSave = await api("/save", {
+      method: "POST",
+      body: {
+        calculationMethod: "gate_arrival_max_target_v1",
+        note: "update L001 date",
+        gates: [{ gate: "FVAC", baseRevision: 2, mode: "sync", syncLots: ["L001"], moves: [], boardCardOrder: [] }],
+      },
+    });
+    assert.equal(dateUpdateSave.status, 200);
+
+    const afterDateUpdate = (await (await api("/load?startdate=2026-11-12&stopdate=2026-11-25")).json()).data;
+    assert.deepEqual(afterDateUpdate.cards.filter(c => c.gate === "FVAC").map(c => [c.lotNo, c.baseDate]).sort((a, b) => a[0].localeCompare(b[0])), [
+      ["L001", "2026-11-18"],
+      ["L002", "2026-11-17"],
+    ]);
+
+    // 4. Reject malformed syncLots query.
+    assert.equal((await api("/load?startdate=2026-11-12&stopdate=2026-11-25&syncLots=not-json")).status, 400);
+  });
+});
