@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import dayjs from "dayjs";
-import { AlertTriangle, CheckCircle2, Info, X } from "lucide-react";
+import { AlertTriangle, Check, CheckCircle2, Info, X } from "lucide-react";
 import type { GateRevisionInfo, LevelingKpiData, ProcessCategory } from "../types";
 import type { GateDraftSummary } from "../utils/gateDraft";
 
@@ -97,6 +97,9 @@ export const SavePlanModal: React.FC<SavePlanModalProps> = ({
     };
   });
   const chosen = rows.filter((row) => row.selectable && selectedGates.has(row.gate));
+  const changedRows = rows.filter((row) => row.draft);
+  const newRows = rows.filter((row) => !row.draft && row.current === 0);
+  const upToDateRows = rows.filter((row) => !row.selectable);
   const unsavedDrafts = gateDrafts.filter((item) => !selectedGates.has(item.gate)).length;
   const toggleGate = (gate: string) => setSelectedGates((previous) => {
     const next = new Set(previous);
@@ -138,8 +141,7 @@ export const SavePlanModal: React.FC<SavePlanModalProps> = ({
               Save Gates · {dayjs().format("DD MMM · HH:mm")}
             </h3>
             <p className="text-xs text-base-content/60 mt-0.5">
-              Each chosen gate is saved as its own new revision. Other gates are not touched.
-              {activeCategory !== "ALL" ? ` Totals include all groups, not only ${CATEGORY_LABELS[activeCategory]}.` : ""}
+              Each chosen gate gets its own new revision; other gates are not touched.
             </p>
           </div>
           <button
@@ -163,74 +165,108 @@ export const SavePlanModal: React.FC<SavePlanModalProps> = ({
               </span>
             </div>
           )}
-          {/* Gates to save */}
-          <div className="rounded-xl border border-base-300 p-3 space-y-2" role="group" aria-label="Gates to save">
+          {/* Gates to save: changed gates, gates never saved (saved as they are), gates already up to date */}
+          <div className="rounded-xl border border-base-300 p-3 space-y-3" role="group" aria-label="Gates to save">
             <div className="flex items-center justify-between gap-2">
               <span className="text-xs font-bold text-base-content">Gates to save</span>
-              {rows.filter((row) => row.selectable).length > 1 && (
+              {changedRows.length > 1 && (
                 <div className="flex items-center gap-1.5 text-[11px]">
-                  {gateDrafts.length > 0 && (
-                    <button type="button" className="px-2 py-0.5 rounded-md border border-base-300 hover:bg-base-200 cursor-pointer"
-                      onClick={() => setSelectedGates(new Set(gateDrafts.map((item) => item.gate)))}>All changed</button>
-                  )}
-                  {currentGate && rows.some((row) => row.gate === currentGate && row.selectable) && (
+                  <button type="button" className="px-2 py-0.5 rounded-md border border-base-300 hover:bg-base-200 cursor-pointer"
+                    onClick={() => setSelectedGates(new Set(changedRows.map((row) => row.gate)))}>All changed</button>
+                  {currentGate && changedRows.some((row) => row.gate === currentGate) && (
                     <button type="button" className="px-2 py-0.5 rounded-md border border-base-300 hover:bg-base-200 cursor-pointer"
                       onClick={() => setSelectedGates(new Set([currentGate]))}>Only {currentGate}</button>
                   )}
                 </div>
               )}
             </div>
-            {rows.length === 0 ? (
-              <p className="text-xs text-base-content/70">
-                No unsaved changes. Every gate is already on its saved revision.
-              </p>
-            ) : (
-              <>
-                <ul className="space-y-0.5 max-h-60 overflow-y-auto">
-                  {rows.map(({ gate, current, selectable, detail }) => (
-                    <li key={gate}>
-                      <label
-                        className={`flex items-center gap-2.5 rounded-lg px-2 py-1 ${
-                          selectable ? "hover:bg-base-200/60 cursor-pointer" : "opacity-50 cursor-not-allowed"
+
+            {changedRows.length > 0 && (
+              <ul className="space-y-0.5">
+                {changedRows.map(({ gate, current, detail }) => (
+                  <li key={gate}>
+                    <label className="flex items-center gap-2.5 rounded-lg px-2 py-1 hover:bg-base-200/60 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        className="checkbox checkbox-sm"
+                        checked={selectedGates.has(gate)}
+                        onChange={() => {
+                          toggleGate(gate);
+                          if (errorMsg) setErrorMsg("");
+                        }}
+                      />
+                      <span className="text-sm font-bold w-20 shrink-0 whitespace-nowrap">{gate}</span>
+                      <span className="flex-1 min-w-0 truncate text-xs text-base-content/65" title={detail}>{detail}</span>
+                      <span className="text-[11px] font-semibold text-base-content/50 whitespace-nowrap"
+                        title={current ? `${gate} is on r${current}; saving creates r${current + 1}` : `${gate} has never been saved`}>
+                        {current ? `r${current} → r${current + 1}` : "first save"}
+                      </span>
+                    </label>
+                  </li>
+                ))}
+              </ul>
+            )}
+
+            {newRows.length > 0 && (
+              <div className="space-y-1.5">
+                <div className="text-[11px] font-semibold text-base-content/60">
+                  Never saved · first save keeps the current Summary Gate lots as they are
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {newRows.map(({ gate }) => {
+                    const active = selectedGates.has(gate);
+                    return (
+                      <button
+                        key={gate}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => {
+                          toggleGate(gate);
+                          if (errorMsg) setErrorMsg("");
+                        }}
+                        className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-bold whitespace-nowrap transition-colors cursor-pointer ${
+                          active
+                            ? "border-[#4f46e5] bg-[#4f46e5] text-white"
+                            : "border-base-300 bg-base-100 text-base-content/75 hover:border-base-content/30 hover:text-base-content"
                         }`}
-                        title={selectable ? undefined : `${gate} is already saved as r${current} and nothing changed since`}
                       >
-                        <input
-                          type="checkbox"
-                          className="checkbox checkbox-sm"
-                          disabled={!selectable}
-                          checked={selectable && selectedGates.has(gate)}
-                          onChange={() => {
-                            toggleGate(gate);
-                            if (errorMsg) setErrorMsg("");
-                          }}
-                        />
-                        <span className="text-sm font-bold w-20 shrink-0 whitespace-nowrap">{gate}</span>
-                        <span className="flex-1 min-w-0 truncate text-xs text-base-content/65"
-                          title={!current && detail === "No changes" ? "Saves the current Summary Gate lots as they are" : detail}>
-                          {detail}
-                        </span>
-                        <span className="text-[11px] font-semibold text-base-content/50 whitespace-nowrap"
-                          title={current ? `${gate} is on r${current}${selectable ? `; saving creates r${current + 1}` : ""}` : `${gate} has never been saved`}>
-                          {!current ? "first save" : selectable ? `r${current} → r${current + 1}` : `r${current}`}
-                        </span>
-                      </label>
-                    </li>
-                  ))}
-                </ul>
-                {unsavedDrafts > 0 && chosen.length > 0 && (
-                  <p className="text-[11px] text-base-content/60">
-                    Unselected gates are not saved; their changes stay on this board as draft.
-                    The summary below covers the whole board.
-                  </p>
-                )}
-              </>
+                        {active && <Check size={12} />}
+                        {gate}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {upToDateRows.length > 0 && (
+              <div className="text-[11px] text-base-content/50">
+                Up to date (nothing to save):{" "}
+                {upToDateRows.map(({ gate, current }) => `${gate} r${current}`).join(" · ")}
+              </div>
+            )}
+
+            {unsavedDrafts > 0 && chosen.length > 0 && (
+              <p className="text-[11px] text-base-content/60">
+                Unselected gates are not saved; their changes stay on this board as draft.
+              </p>
             )}
             {chosen.length === 0 && errorMsg && (
               <span className="text-xs font-semibold text-rose-600 block">{errorMsg}</span>
             )}
           </div>
 
+          {chosen.length === 0 ? (
+            <p className="rounded-xl border border-dashed border-base-300 px-4 py-3 text-center text-xs text-base-content/60">
+              Pick a gate above to see its totals and save it.
+            </p>
+          ) : (
+          <>
+          {activeCategory !== "ALL" && (
+            <p className="-mb-2 text-[11px] text-base-content/55">
+              Totals below cover the whole board, every group (not only {CATEGORY_LABELS[activeCategory]}).
+            </p>
+          )}
           {/* Summary 3-Card Row */}
           <div className="grid grid-cols-3 gap-2.5">
             <div className="p-3 rounded-xl bg-base-200/50 border border-base-300 text-center">
@@ -365,6 +401,8 @@ export const SavePlanModal: React.FC<SavePlanModalProps> = ({
               </span>
             )}
           </div>
+          </>
+          )}
         </div>
 
         {/* 3. Footer with Clear, Large Action Buttons */}
@@ -382,7 +420,7 @@ export const SavePlanModal: React.FC<SavePlanModalProps> = ({
             disabled={isSaving || chosen.length === 0}
             className="btn btn-sm h-10 px-6 bg-[#4f46e5] hover:bg-[#4338ca] text-white text-sm font-bold rounded-xl border-0 shadow-xs cursor-pointer"
           >
-            {isSaving ? "Saving..." : chosen.length === 1 ? `Save ${chosen[0].gate}` : `Save ${chosen.length} gates`}
+            {isSaving ? "Saving..." : chosen.length === 0 ? "Select a gate" : chosen.length === 1 ? `Save ${chosen[0].gate}` : `Save ${chosen.length} gates`}
           </button>
         </div>
       </div>
