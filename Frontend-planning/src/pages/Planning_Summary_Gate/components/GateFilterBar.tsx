@@ -234,7 +234,7 @@ export const GateFilterBar: React.FC<GateFilterBarProps> = ({
 
         {/* Search Input (Product / Lot No / SO) */}
         <div className="relative min-w-[210px] sm:min-w-[250px]">
-          <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-base-content/40" />
+          <Search size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 z-10 text-base-content/40" />
           <input
             type="text"
             placeholder="Search Product / Lot No / SO"
@@ -246,7 +246,7 @@ export const GateFilterBar: React.FC<GateFilterBarProps> = ({
             <button
               type="button"
               onClick={() => onSearchChange("")}
-              className="absolute right-2 top-1/2 -translate-y-1/2 text-base-content/40 hover:text-base-content cursor-pointer"
+              className="absolute right-2 top-1/2 -translate-y-1/2 z-10 text-base-content/40 hover:text-base-content cursor-pointer"
               title="Clear search"
             >
               <X size={13} />

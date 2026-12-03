@@ -574,7 +574,7 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
       >
         <Search
           size={13}
-          className="absolute left-2.5 top-1/2 -translate-y-1/2 text-base-content/40 pointer-events-none"
+          className="absolute left-2.5 top-1/2 -translate-y-1/2 z-10 text-base-content/40 pointer-events-none"
         />
         <input
           type="text"
@@ -599,7 +599,7 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
               setSearchQuery("");
               setSearchDropdownOpen(false);
             }}
-            className="absolute right-1.5 top-1/2 -translate-y-1/2 text-base-content/45 hover:text-base-content cursor-pointer"
+            className="absolute right-1.5 top-1/2 -translate-y-1/2 z-10 text-base-content/45 hover:text-base-content cursor-pointer"
             title="Clear search"
           >
             <X size={12} />
@@ -609,7 +609,7 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
             type="button"
             tabIndex={-1}
             onClick={() => setSearchDropdownOpen((prev) => !prev)}
-            className="absolute right-1.5 top-1/2 -translate-y-1/2 text-base-content/40 hover:text-base-content cursor-pointer"
+            className="absolute right-1.5 top-1/2 -translate-y-1/2 z-10 text-base-content/40 hover:text-base-content cursor-pointer"
             aria-label="Toggle product and lot list"
           >
             <ChevronDown

@@ -85,7 +85,11 @@ export const adjacentGateDates = (lot: LotItem, planned?: Map<string, string>) =
   return { previous: previous[previous.length - 1] ?? lot.prevDate, next: next[0] ?? lot.nextDate };
 };
 
-/** Arrival moves must leave time to complete this gate before the next gate starts. */
+/**
+ * Arrival moves must leave time to complete this gate before must-out / next gate.
+ * Pulling earlier than the previous gate is "early" (amber) while Coming / Need WIP,
+ * and "none" (green) once the lot is already In gate at this gate.
+ */
 export const moveWarning = (
   lot: LotItem,
   date: string,
@@ -93,22 +97,32 @@ export const moveWarning = (
   data?: LevelingData
 ): MoveWarning => {
   const end = data ? occupancyWindow(data, lot, date)?.endDate : date;
+  const isInGate = lot.gateState === "in_gate";
   let late = Boolean(end && lot.mustOut && end > lot.mustOut);
+  let early = false;
   for (const row of lot.allocations || []) {
     const next = row.next_gate ? planned?.get(routeKey(row, row.next_gate)) ?? row.next_arrive_by : null;
     const previous = row.prev_gate ? planned?.get(`${routeKey(row, row.prev_gate)}|end`) ?? row.prev_must_out : null;
     if (next && end && end > next) return "order";
-    if (previous && date < previous) return "order";
+    if (!isInGate) {
+      const earliestReady = previous ?? row.arrive_by;
+      if (earliestReady && date < earliestReady) early = true;
+    }
     if (row.must_out && end && end > row.must_out) late = true;
   }
+  if (!isInGate && !lot.allocations?.length) {
+    const earliestReady = lot.prevDate ?? lot.arriveBy;
+    if (earliestReady && date < earliestReady) early = true;
+  }
   if (late) return "late";
+  if (early) return "early";
   return "none";
 };
 
 export const WARNING_TEXT: Record<Exclude<MoveWarning, "none">, string> = {
-  early: "Earlier than arrive-by date",
+  early: "Coming · Earlier than previous gate (turns green once In gate)",
   late: "Finishes after must-out",
-  order: "Overlaps adjacent gate",
+  order: "Finishes after next gate arrival",
 };
 
 const round2 = (value: number) => Math.round(value * 100) / 100;

@@ -246,7 +246,7 @@ export const InGateHeader: React.FC<InGateHeaderProps> = ({
         <div className="relative w-36 sm:w-44 lg:w-48 shrink-0">
           <Search
             size={13}
-            className="absolute left-2.5 top-1/2 -translate-y-1/2 text-base-content/40"
+            className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 z-10 text-base-content/40"
           />
           <input
             type="text"
@@ -259,7 +259,7 @@ export const InGateHeader: React.FC<InGateHeaderProps> = ({
             <button
               type="button"
               onClick={() => onSearchChange("")}
-              className="absolute right-2 top-1/2 -translate-y-1/2 text-base-content/40 hover:text-base-content cursor-pointer"
+              className="absolute right-2 top-1/2 -translate-y-1/2 z-10 text-base-content/40 hover:text-base-content cursor-pointer"
               title="Clear search"
             >
               <X size={12} />
