@@ -19,6 +19,8 @@ interface SavePlanModalProps {
   /** Each saved gate's current revision. */
   revisions?: GateRevisionInfo[];
   currentGate?: string;
+  /** Every leveled gate, in board order. A gate never saved can be saved without changes (first save). */
+  gates?: readonly string[];
 }
 
 const MODE_LABEL: Record<GateDraftSummary["mode"], string | null> = {
@@ -57,6 +59,7 @@ export const SavePlanModal: React.FC<SavePlanModalProps> = ({
   gateDrafts = [],
   revisions = [],
   currentGate,
+  gates = [],
 }) => {
   const [reason, setReason] = useState("");
   const [errorMsg, setErrorMsg] = useState("");
@@ -68,17 +71,33 @@ export const SavePlanModal: React.FC<SavePlanModalProps> = ({
       setErrorMsg("");
     }
   }, [isOpen, hasReset]);
-  // Every gate with changes starts selected each time the dialog opens.
+  const revisionOf = (gate: string) => revisions.find((item) => item.gate === gate)?.revision ?? 0;
+  // Every gate with changes starts selected each time the dialog opens. Without any change, the
+  // board gate starts selected when it has never been saved, so it can be saved as it is.
   const draftGateKey = gateDrafts.map((item) => item.gate).join("|");
+  const currentNeverSaved = Boolean(currentGate) && !revisions.some((item) => item.gate === currentGate);
   useEffect(() => {
-    if (isOpen) setSelectedGates(new Set(draftGateKey ? draftGateKey.split("|") : []));
-  }, [isOpen, draftGateKey]);
+    if (!isOpen) return;
+    if (draftGateKey) setSelectedGates(new Set(draftGateKey.split("|")));
+    else setSelectedGates(new Set(currentGate && currentNeverSaved ? [currentGate] : []));
+  }, [isOpen, draftGateKey, currentGate, currentNeverSaved]);
 
   if (!isOpen || typeof document === "undefined") return null;
 
-  const chosen = gateDrafts.filter((item) => selectedGates.has(item.gate));
-  const savesAll = chosen.length === gateDrafts.length;
-  const revisionOf = (gate: string) => revisions.find((item) => item.gate === gate)?.revision ?? 0;
+  // One row per gate: changed gates and never-saved gates can be saved. A saved gate without
+  // changes would get no new revision, so it is shown but cannot be selected.
+  const rowGates = [...gates, ...gateDrafts.map((item) => item.gate).filter((gate) => !gates.includes(gate))];
+  const rows = rowGates.map((gate) => {
+    const draft = gateDrafts.find((item) => item.gate === gate) ?? null;
+    const current = revisionOf(gate);
+    return {
+      gate, draft, current, selectable: Boolean(draft) || current === 0,
+      detail: draft ? describeDraft(draft)
+        : "No changes",
+    };
+  });
+  const chosen = rows.filter((row) => row.selectable && selectedGates.has(row.gate));
+  const unsavedDrafts = gateDrafts.filter((item) => !selectedGates.has(item.gate)).length;
   const toggleGate = (gate: string) => setSelectedGates((previous) => {
     const next = new Set(previous);
     if (next.has(gate)) next.delete(gate);
@@ -148,50 +167,58 @@ export const SavePlanModal: React.FC<SavePlanModalProps> = ({
           <div className="rounded-xl border border-base-300 p-3 space-y-2" role="group" aria-label="Gates to save">
             <div className="flex items-center justify-between gap-2">
               <span className="text-xs font-bold text-base-content">Gates to save</span>
-              {gateDrafts.length > 1 && (
+              {rows.filter((row) => row.selectable).length > 1 && (
                 <div className="flex items-center gap-1.5 text-[11px]">
-                  <button type="button" className="px-2 py-0.5 rounded-md border border-base-300 hover:bg-base-200 cursor-pointer"
-                    onClick={() => setSelectedGates(new Set(gateDrafts.map((item) => item.gate)))}>All</button>
-                  {currentGate && gateDrafts.some((item) => item.gate === currentGate) && (
+                  {gateDrafts.length > 0 && (
+                    <button type="button" className="px-2 py-0.5 rounded-md border border-base-300 hover:bg-base-200 cursor-pointer"
+                      onClick={() => setSelectedGates(new Set(gateDrafts.map((item) => item.gate)))}>All changed</button>
+                  )}
+                  {currentGate && rows.some((row) => row.gate === currentGate && row.selectable) && (
                     <button type="button" className="px-2 py-0.5 rounded-md border border-base-300 hover:bg-base-200 cursor-pointer"
                       onClick={() => setSelectedGates(new Set([currentGate]))}>Only {currentGate}</button>
                   )}
                 </div>
               )}
             </div>
-            {gateDrafts.length === 0 ? (
+            {rows.length === 0 ? (
               <p className="text-xs text-base-content/70">
                 No unsaved changes. Every gate is already on its saved revision.
               </p>
             ) : (
               <>
-                <ul className="space-y-1">
-                  {gateDrafts.map((item) => {
-                    const current = revisionOf(item.gate);
-                    return (
-                      <li key={item.gate}>
-                        <label className="flex items-center gap-2.5 rounded-lg px-2 py-1.5 hover:bg-base-200/60 cursor-pointer">
-                          <input
-                            type="checkbox"
-                            className="checkbox checkbox-sm"
-                            checked={selectedGates.has(item.gate)}
-                            onChange={() => {
-                              toggleGate(item.gate);
-                              if (errorMsg) setErrorMsg("");
-                            }}
-                          />
-                          <span className="text-sm font-bold w-14">{item.gate}</span>
-                          <span className="flex-1 text-xs text-base-content/65">{describeDraft(item)}</span>
-                          <span className="text-[11px] font-semibold text-base-content/50 whitespace-nowrap"
-                            title={current ? `${item.gate} is on r${current}; saving creates r${current + 1}` : `${item.gate} has never been saved`}>
-                            {current ? `r${current} → r${current + 1}` : "first save"}
-                          </span>
-                        </label>
-                      </li>
-                    );
-                  })}
+                <ul className="space-y-0.5 max-h-60 overflow-y-auto">
+                  {rows.map(({ gate, current, selectable, detail }) => (
+                    <li key={gate}>
+                      <label
+                        className={`flex items-center gap-2.5 rounded-lg px-2 py-1 ${
+                          selectable ? "hover:bg-base-200/60 cursor-pointer" : "opacity-50 cursor-not-allowed"
+                        }`}
+                        title={selectable ? undefined : `${gate} is already saved as r${current} and nothing changed since`}
+                      >
+                        <input
+                          type="checkbox"
+                          className="checkbox checkbox-sm"
+                          disabled={!selectable}
+                          checked={selectable && selectedGates.has(gate)}
+                          onChange={() => {
+                            toggleGate(gate);
+                            if (errorMsg) setErrorMsg("");
+                          }}
+                        />
+                        <span className="text-sm font-bold w-20 shrink-0 whitespace-nowrap">{gate}</span>
+                        <span className="flex-1 min-w-0 truncate text-xs text-base-content/65"
+                          title={!current && detail === "No changes" ? "Saves the current Summary Gate lots as they are" : detail}>
+                          {detail}
+                        </span>
+                        <span className="text-[11px] font-semibold text-base-content/50 whitespace-nowrap"
+                          title={current ? `${gate} is on r${current}${selectable ? `; saving creates r${current + 1}` : ""}` : `${gate} has never been saved`}>
+                          {!current ? "first save" : selectable ? `r${current} → r${current + 1}` : `r${current}`}
+                        </span>
+                      </label>
+                    </li>
+                  ))}
                 </ul>
-                {!savesAll && chosen.length > 0 && (
+                {unsavedDrafts > 0 && chosen.length > 0 && (
                   <p className="text-[11px] text-base-content/60">
                     Unselected gates are not saved; their changes stay on this board as draft.
                     The summary below covers the whole board.

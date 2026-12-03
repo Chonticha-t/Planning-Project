@@ -1346,6 +1346,7 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
             gateDrafts={gateDrafts}
             revisions={data.revisions}
             currentGate={boardGate}
+            gates={gateNames}
             activeCategory={category}
             pendingNewLots={pendingNewLots}
           />
