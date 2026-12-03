@@ -531,6 +531,67 @@ const buildArrivalCards = (rows, moves, today, config = buildCapacityConfig([]))
   return { cards, orphanMoves, undated, duplicates: rows.filter((row) => row.gate_state !== "passed" && isDate(row.arrive_by)).length - cards.length };
 };
 
+// Update Lots can change a lot's arrive_by, and with it the card key (LOT:<lot>@<arrive_by>), so the
+// planner's saved date would no longer find its card. On the given gates, a move whose card is gone
+// follows the lot to its new card when the lot had exactly one card on that gate before, has exactly
+// one now, and the new card has no move of its own. A move that lands on the new arrive date is
+// dropped, because the card already sits there. original_date stays the old source date, so the card
+// reports sourceChanged. Returns the moves and the renamed card ids ([oldId, newId]).
+const carryLotMovesToNewArrival = (moves, previousCards, rows, gates) => {
+  const lotOf = (value) => {
+    const lot = typeof value === "string" ? value.trim() : "";
+    return lot && lot.toUpperCase() !== "NEED WIP" ? lot : "";
+  };
+  const previousCount = new Map();
+  for (const card of previousCards) {
+    const lot = card.card_kind === "lot" ? lotOf(card.lot_no) : "";
+    if (!lot || !gates.has(card.gate_name)) continue;
+    const id = `${card.gate_name}|${lot}`;
+    previousCount.set(id, (previousCount.get(id) ?? 0) + 1);
+  }
+  const current = new Map();
+  const currentIds = new Set();
+  rows.forEach((row, index) => {
+    if (row.gate_state === "passed" || !isDate(row.arrive_by)) return;
+    const key = arrivalWorkKey(row, index);
+    currentIds.add(`${key}|${row.gate_name}`);
+    const lot = row.gate_state === "need_wip" ? "" : lotOf(row.lot_no);
+    if (!lot || !gates.has(row.gate_name)) return;
+    const id = `${row.gate_name}|${lot}`;
+    const targets = current.get(id) ?? new Map();
+    targets.set(key, row.arrive_by);
+    current.set(id, targets);
+  });
+  const taken = new Set(moves.map((move) => `${move.work_key}|${move.gate_name}`).filter((id) => currentIds.has(id)));
+  const renamed = [];
+  const carried = moves.flatMap((move) => {
+    const oldId = `${move.work_key}|${move.gate_name}`;
+    if (currentIds.has(oldId) || !gates.has(move.gate_name)) return [move];
+    const lot = lotOf(move.lot_no);
+    const targets = lot ? current.get(`${move.gate_name}|${lot}`) : null;
+    if (!targets || targets.size !== 1 || previousCount.get(`${move.gate_name}|${lot}`) !== 1) return [move];
+    const [[key, arriveBy]] = targets;
+    const newId = `${key}|${move.gate_name}`;
+    if (taken.has(newId)) return [move];
+    taken.add(newId);
+    renamed.push([oldId, newId]);
+    return move.planned_date === arriveBy ? [] : [{ ...move, work_key: key }];
+  });
+  return { moves: carried, renamed };
+};
+
+// The card's saved history follows it to the renamed card id.
+const renameMoveHistory = (history, renamed) => {
+  if (!history || !renamed.length) return history;
+  const next = Object.assign(Object.create(null), history);
+  for (const [oldId, newId] of renamed) {
+    if (!next[oldId] || next[newId]) continue;
+    next[newId] = next[oldId];
+    delete next[oldId];
+  }
+  return next;
+};
+
 const enrichSnapshotWithLiveStatus = (snapshotData, liveRows) => {
   if (!snapshotData || !Array.isArray(snapshotData.arrivalRows) || !Array.isArray(snapshotData.cards)) {
     return snapshotData;
@@ -881,6 +942,7 @@ module.exports = {
   ValidationError, isDate, dateRange, shiftMinutesPerMachine, effectiveShift, dayCapacity, capacityGrid, capacityGridsByGroup,
   loadStatus, buildCapacityConfig, buildCapacityConfigByGroup, parseSettingsPayload, sameShift,
   workKey, buildCards, occupancyCalendarRange, parsePlanPayload, parseGateSavePayload, arrivalWorkKey, buildArrivalCards, arrivalEndDate, resolveBoardCardOrder,
+  carryLotMovesToNewArrival, renameMoveHistory,
   mergeLiveStatusIntoLockedRows, enrichSnapshotWithLiveStatus, applyCapacityConfigToSnapshot,
   ROUTE_GATE_ALIASES, attachRouteLeads, routeLoadBasis, dropUnroutedFromSnapshot,
 };

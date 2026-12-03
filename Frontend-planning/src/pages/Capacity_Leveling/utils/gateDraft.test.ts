@@ -3,7 +3,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import type { LotItem } from "../types";
-import { buildGateSaveEntries, gateMode, summarizeGateDrafts } from "./gateDraft.ts";
+import { buildGateSaveEntries, carryDraftToNewCards, gateMode, summarizeGateDrafts } from "./gateDraft.ts";
 
 const lot = (gate: string, lotNo: string, dates: { base?: string; saved?: string; planned?: string } = {}): LotItem => {
   const base = dates.base ?? "2026-12-05";
@@ -64,4 +64,26 @@ test("save entries carry only the chosen gates, each with its base revision, mod
       boardCardOrder: [{ gate: "FADL", date: "2026-12-07", cardIds: [id("FADL", "2026-12-07", "A")] }] },
     { gate: "FIN", baseRevision: 1, mode: "reset", moves: [], boardCardOrder: [] },
   ]);
+});
+
+test("an unsaved draft follows its lot to the new card when Update Lots changes the arrive date", () => {
+  const card = (lotNo: string, arriveBy: string, gate = "FVAC", kind = "lot") =>
+    ({ id: `LOT:${lotNo}@${arriveBy}|${gate}`, gate, kind, lotNo: kind === "lot" ? lotNo : "" });
+  const sync = new Set(["FVAC"]);
+  const before = [card("L001", "2026-12-07"), card("L003", "2026-12-08")];
+  const oldL003 = card("L003", "2026-12-08").id;
+  const newL003 = card("L003", "2026-12-09").id;
+
+  // L003 arrives 08 -> 09: its draft (and only its draft) moves to the new card id.
+  assert.deepEqual([...carryDraftToNewCards([oldL003, card("L001", "2026-12-07").id], before,
+    [card("L001", "2026-12-07"), card("L003", "2026-12-09")], sync)], [[newL003, oldL003]]);
+
+  // Not carried: gate not synced, lot split into two cards, lot had two cards, new card already has a draft, Need WIP.
+  const none = (...args: Parameters<typeof carryDraftToNewCards>) => carryDraftToNewCards(...args).size;
+  assert.equal(none([oldL003], before, [card("L003", "2026-12-09")], new Set(["FADL"])), 0);
+  assert.equal(none([oldL003], before, [card("L003", "2026-12-09"), card("L003", "2026-12-11")], sync), 0);
+  assert.equal(none([oldL003], [...before, card("L003", "2026-12-12")], [card("L003", "2026-12-09")], sync), 0);
+  assert.equal(none([oldL003, newL003], before, [card("L003", "2026-12-09")], sync), 0);
+  const need = card("NEED", "2026-12-08", "FVAC", "need");
+  assert.equal(none([need.id], [need], [card("NEED", "2026-12-09", "FVAC", "need")], sync), 0);
 });

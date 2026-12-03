@@ -17,7 +17,7 @@ const {
   LEVELING_GATES, VALID_RESOURCE_GROUPS, SHIFTS, NORMAL_VALID_FROM, NORMAL_VALID_TO, ValidationError,
   isDate, dayCapacity, buildCapacityConfig, buildCapacityConfigByGroup, parseSettingsPayload, sameShift,
   arrivalWorkKey, buildArrivalCards, arrivalEndDate, parseGateSavePayload, resolveBoardCardOrder,
-  mergeLiveStatusIntoLockedRows, attachRouteLeads, dropUnroutedFromSnapshot,
+  mergeLiveStatusIntoLockedRows, attachRouteLeads, dropUnroutedFromSnapshot, carryLotMovesToNewArrival, renameMoveHistory,
 } = require("./capacityLeveling");
 const { ROUTED_SUMMARY_GATE_SQL } = require("../Planning Summary Gate/routedGates");
 
@@ -187,6 +187,15 @@ const composeSourceRows = (state, liveRows, liveGates = new Set(), syncLotsByGat
     return false;
   });
   return unlocked.length ? [...locked, ...unlocked] : locked;
+};
+
+// Saved moves and history on the synced gates, with a lot whose arrive date changed keeping the
+// planner's date on its new card (see carryLotMovesToNewArrival).
+const carrySyncedMoves = (state, sourceRows, syncGates) => {
+  if (!state) return { moves: [], history: undefined };
+  if (!syncGates.size) return { moves: state.moves, history: state.moveHistory };
+  const { moves, renamed } = carryLotMovesToNewArrival(state.moves, [...state.gateCards.values()].flat(), sourceRows, syncGates);
+  return { moves, history: renameMoveHistory(state.moveHistory, renamed) };
 };
 
 // ?syncLots=<json>: optional selective per-gate lot list, e.g. {"FVAC":["L001","L002"]}.
@@ -562,9 +571,10 @@ const createCapacityLevelingRouter = ({ pool, verifyPlanner, loadCalendar, cache
           current.length ? store.readBoardState(db, current) : null,
         ]);
         const sourceRows = await withRouteLeads(db, composeSourceRows(state, works.rows, liveGates, syncLotsByGate));
-        return buildLevelingView({ sourceRows, moves: state?.moves ?? [], config, configByGroup, today, start, end,
+        const { moves, history } = carrySyncedMoves(state, sourceRows, new Set([...fullSyncGates, ...syncLotsByGate.keys()]));
+        return buildLevelingView({ sourceRows, moves, config, configByGroup, today, start, end,
           loadCalendar: force ? (from, to) => loadCalendar(from, to, { force: true }) : loadCalendar,
-          history: state?.moveHistory, order: state?.boardCardOrder,
+          history, order: state?.boardCardOrder,
           revisions: current.map(revisionInfo), legacy: false, calculationMethod: PLAN_METHOD });
       }, { force });
       profile.cache(cached, performance.now() - reading);
@@ -618,7 +628,8 @@ const createCapacityLevelingRouter = ({ pool, verifyPlanner, loadCalendar, cache
         const moves = entries.flatMap((entry) => entry.moves);
         const missing = moves.filter((move) => !source.has(`${move.workKey}|${move.gate}`));
         if (missing.length) return { conflict: "WORK_NOT_FOUND", missing: missing.length };
-        const previousMoves = state?.moves ?? [];
+        const { moves: previousMoves, history: previousHistory } = carrySyncedMoves(state, sourceRows,
+          new Set(entries.filter((entry) => entry.mode === "sync").map((entry) => entry.gate)));
         const submittedKeys = new Set(moves.map((move) => `${move.workKey}|${move.gate}`));
         // Gates not saved now keep every saved move; saved gates keep past moves unless reset.
         const keptMoves = previousMoves.filter((move) => {
@@ -664,7 +675,7 @@ const createCapacityLevelingRouter = ({ pool, verifyPlanner, loadCalendar, cache
         const previousCards = buildArrivalCards(sourceRows, previousMoves, today, config).cards;
         const changedAt = new Date().toISOString();
         const rowsByCard = cardRowsById(sourceRows);
-        const history = Object.assign(Object.create(null), state?.moveHistory ?? {});
+        const history = Object.assign(Object.create(null), previousHistory ?? {});
         const planned = [];
         const unchanged = [];
         for (const entry of entries) {
@@ -681,7 +692,7 @@ const createCapacityLevelingRouter = ({ pool, verifyPlanner, loadCalendar, cache
             continue;
           }
           const gateHistory = buildSavedMoveHistory(previousCards.filter(onGate), gateCards,
-            (state?.boardCardOrder ?? []).filter(onGate), order.filter(onGate), state?.moveHistory,
+            (state?.boardCardOrder ?? []).filter(onGate), order.filter(onGate), previousHistory,
             { eventId, revision: revisionNo, changedBy: actor, changedAt, note });
           Object.assign(history, gateHistory);
           planned.push({ entry, cur, revisionNo, cards: revisionCards, changes: newChanges(gateCards, gateHistory, eventId) });

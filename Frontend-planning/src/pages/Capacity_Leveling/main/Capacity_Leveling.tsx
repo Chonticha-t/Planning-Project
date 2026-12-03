@@ -36,7 +36,7 @@ import {
 import { allocateBoardShifts } from "../utils/boardShiftAllocation";
 import { applyBoardCardOrder, readBoardCardOrder, reorderBoardCards, type BoardCardOrder } from "../utils/boardCardOrder";
 import { appendMoveHistory, mergeMoveHistory, reorderMoveHistory } from "../utils/moveHistory";
-import { buildGateSaveEntries, gateMode, summarizeGateDrafts } from "../utils/gateDraft";
+import { buildGateSaveEntries, carryDraftToNewCards, gateMode, summarizeGateDrafts } from "../utils/gateDraft";
 import { fetchAllLotNotes, fetchLevelingData, fetchShiftNotes, fetchSourceCheck, saveGates, shiftNoteKey, toApiFailure, type ApiFailure, type PendingSourceLot, type SourceCheckLot } from "../hooks/api";
 
 import { LevelingHeader } from "../components/LevelingHeader";
@@ -90,6 +90,9 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
   const [loading, setLoading] = useState(!snapshot);
   const [failure, setFailure] = useState<ApiFailure | null>(null);
   const [lots, setLots] = useState<LotItem[]>(() => snapshot?.cards.map(toLotItem) ?? []);
+  // The board before a reload, so an unsaved draft can follow a lot whose card id changed.
+  const lotsRef = useRef<LotItem[]>(lots);
+  lotsRef.current = lots;
   const [boardCardOrder, setBoardCardOrder] = useState<BoardCardOrder>(new Map());
   const [undoStack, setUndoStack] = useState<UndoEntry[]>([]);
   const [redoStack, setRedoStack] = useState<UndoEntry[]>([]);
@@ -203,15 +206,25 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
       if (controller.signal.aborted || requestRef.current !== controller) return false;
       const keepDraft = mode === "keep";
       const draft = keepDraft ? draftRef.current : new Map<string, string>();
+      // Update Lots: a lot whose arrive date changed gets a new card id; its unsaved draft follows it.
+      const carried = keepDraft
+        ? carryDraftToNewCards(
+          [...draft.keys(), ...draftHistoryRef.current.keys()],
+          lotsRef.current.map((lot) => ({ id: lot.id, gate: lot.gate, kind: lot.kind, lotNo: lot.kind === "lot" ? lot.label : "" })),
+          next.cards.map((card) => ({ id: card.id, gate: card.gate, kind: card.kind, lotNo: card.lotNo?.trim() ?? "" })),
+          new Set([...sync].filter((gate) => !reset.has(gate))),
+        )
+        : new Map<string, string>();
       setData(next);
       setPendingNewLotsList([]);
       setLots(next.cards.map((card) => {
         const item = toLotItem(card);
         // Reset to Required: the gate starts again from the source arrival dates.
         const lot = reset.has(item.gate) ? { ...item, plannedDate: item.baseDate } : item;
-        const draftDate = draft.get(lot.id);
+        const draftId = carried.get(lot.id) ?? lot.id;
+        const draftDate = draft.get(draftId);
         const restored = draftDate && draftDate >= next.today ? { ...lot, plannedDate: draftDate } : lot;
-        return { ...restored, moveHistory: mergeMoveHistory(keepDraft ? draftHistoryRef.current.get(lot.id) : undefined, lot.moveHistory) };
+        return { ...restored, moveHistory: mergeMoveHistory(keepDraft ? draftHistoryRef.current.get(draftId) : undefined, lot.moveHistory) };
       }));
       if (mode === "saved") {
         setJustAddedLotKeys(new Set());

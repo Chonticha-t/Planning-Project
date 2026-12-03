@@ -72,6 +72,57 @@ export const summarizeGateDrafts = (
     .sort((a, b) => (rank.get(a.gate) ?? 99) - (rank.get(b.gate) ?? 99) || a.gate.localeCompare(b.gate));
 };
 
+/** What a board card needs for its unsaved draft to follow it to a new card id. */
+export interface DraftCardIdentity {
+  id: string;
+  gate: string;
+  kind?: string;
+  /** Trimmed lot number; empty for Need WIP and unidentified work. */
+  lotNo: string;
+}
+
+/**
+ * Update Lots can change a lot's arrive date, which gives its card a new id. On the given gates, an
+ * unsaved draft on a card that is gone follows the lot to its new card when the lot had exactly one
+ * card on that gate before and has exactly one now, and the new card has no draft of its own. The
+ * server applies the same rule to saved moves. Returns new card id -> old card id.
+ */
+export const carryDraftToNewCards = (
+  draftIds: Iterable<string>,
+  previous: readonly DraftCardIdentity[],
+  next: readonly DraftCardIdentity[],
+  gates: ReadonlySet<string>,
+): Map<string, string> => {
+  const lotKey = (card: DraftCardIdentity) =>
+    card.kind === "lot" && card.lotNo && gates.has(card.gate) ? `${card.gate}|${card.lotNo}` : null;
+  const previousById = new Map(previous.map((card) => [card.id, card]));
+  const previousCount = new Map<string, number>();
+  for (const card of previous) {
+    const key = lotKey(card);
+    if (key) previousCount.set(key, (previousCount.get(key) ?? 0) + 1);
+  }
+  const nextIds = new Set(next.map((card) => card.id));
+  const nextByLot = new Map<string, string[]>();
+  for (const card of next) {
+    const key = lotKey(card);
+    if (key) nextByLot.set(key, [...(nextByLot.get(key) ?? []), card.id]);
+  }
+  const drafts = new Set(draftIds);
+  const carried = new Map<string, string>();
+  for (const oldId of drafts) {
+    if (nextIds.has(oldId)) continue;
+    const card = previousById.get(oldId);
+    const key = card ? lotKey(card) : null;
+    if (!key || previousCount.get(key) !== 1) continue;
+    const targets = nextByLot.get(key);
+    if (!targets || targets.length !== 1) continue;
+    const [newId] = targets;
+    if (drafts.has(newId) || carried.has(newId)) continue;
+    carried.set(newId, oldId);
+  }
+  return carried;
+};
+
 /**
  * One save entry per chosen gate: its moved cards (planned date differs from the source date, from
  * today on) and its board order from today on. Gates that are not chosen are not sent at all, so
