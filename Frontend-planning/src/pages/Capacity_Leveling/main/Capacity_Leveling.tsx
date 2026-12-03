@@ -184,7 +184,9 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
   const handleCancelReorder = useCallback(() => setPendingReorder(null), []);
 
   // keep: reload and keep every draft (the live gates stay live). saved: drop every draft and live gate.
-  const load = useCallback(async (refresh = false, mode: "keep" | "saved" = "keep") => {
+  // dropDraftGates: gates whose draft is thrown away on this load (Reset to Required starts them from
+  // the source dates, so dates moved earlier, saved or not, must not come back).
+  const load = useCallback(async (refresh = false, mode: "keep" | "saved" = "keep", dropDraftGates: ReadonlySet<string> = new Set()) => {
     if (snapshot) return;
     requestRef.current?.abort();
     const controller = new AbortController();
@@ -221,6 +223,7 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
         const item = toLotItem(card);
         // Reset to Required: the gate starts again from the source arrival dates.
         const lot = reset.has(item.gate) ? { ...item, plannedDate: item.baseDate } : item;
+        if (dropDraftGates.has(lot.gate)) return lot;
         const draftId = carried.get(lot.id) ?? lot.id;
         const draftDate = draft.get(draftId);
         const restored = draftDate && draftDate >= next.today ? { ...lot, plannedDate: draftDate } : lot;
@@ -425,7 +428,7 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
     }
     setBoardCardOrder((current) => new Map([...current].filter(([key]) => !chosenSet.has((JSON.parse(key) as [string, string])[0]))));
     setLiveGates(new Set([...previous.reset, ...chosen]), new Set([...previous.sync].filter((gate) => !chosenSet.has(gate))));
-    void load(true, "keep").then((ok) => {
+    void load(true, "keep", chosenSet).then((ok) => {
       if (ok) {
         setResetModalOpen(false);
         setUndoStack([]);
