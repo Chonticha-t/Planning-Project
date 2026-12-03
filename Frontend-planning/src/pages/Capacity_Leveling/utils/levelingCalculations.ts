@@ -746,8 +746,10 @@ export interface ClassifiedPendingLot extends SourceLotInput {
 
 /**
  * Compares live Summary Gate arrivals against currently loaded plan cards inside [firstDay, lastDay]
- * and classifies each missing arrival as either a brand-new physical lot ("new_lot") or an existing
- * lot whose arrive_by date shifted ("date_changed" with earlier/later direction).
+ * and classifies each missing arrival per gate: a lot with no card at that gate is new there
+ * ("new_lot"), even when other gates show it (a gate that was never saved follows Summary Gate, so
+ * it always shows new lots); a lot whose card at that gate has another date shifted ("date_changed"
+ * with earlier/later direction).
  */
 export const classifyPendingSourceLots = (
   cards: ReadonlyArray<Pick<ApiCard, "kind" | "passedGate" | "gate" | "lotNo" | "baseDate">>,
@@ -756,7 +758,6 @@ export const classifyPendingSourceLots = (
   lastDay: string
 ): ClassifiedPendingLot[] => {
   const exactKeys = new Set<string>();
-  const loadedLotNos = new Set<string>();
   const oldDatesByLotGate = new Map<string, string[]>();
 
   for (const card of cards) {
@@ -764,7 +765,6 @@ export const classifyPendingSourceLots = (
     const lotNo = card.lotNo?.trim();
     if (!lotNo) continue;
     exactKeys.add(`${card.gate}|${lotNo}|${card.baseDate}`);
-    loadedLotNos.add(lotNo);
     const lgKey = `${card.gate}|${lotNo}`;
     const list = oldDatesByLotGate.get(lgKey);
     if (list) {
@@ -783,7 +783,8 @@ export const classifyPendingSourceLots = (
     const normalizedKey = `${item.gate}|${lotNo}|${item.arriveBy}`;
     if (exactKeys.has(normalizedKey)) continue;
 
-    if (!loadedLotNos.has(lotNo)) {
+    const oldDates = oldDatesByLotGate.get(`${item.gate}|${lotNo}`);
+    if (!oldDates || oldDates.length === 0) {
       result.push({
         ...item,
         lotNo,
@@ -793,8 +794,7 @@ export const classifyPendingSourceLots = (
         shiftDirection: null,
       });
     } else {
-      const oldDates = oldDatesByLotGate.get(`${item.gate}|${lotNo}`);
-      const oldArriveBy = oldDates && oldDates.length > 0 ? oldDates[0] : null;
+      const oldArriveBy = oldDates[0];
       const shiftDirection: DateShiftDirection =
         oldArriveBy && item.arriveBy < oldArriveBy
           ? "earlier"

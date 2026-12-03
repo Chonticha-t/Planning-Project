@@ -1012,7 +1012,7 @@ test("move preview recomputes only changed cells and equals a full rebuild of th
   assert.deepEqual(previewGrid, fullPreview(other, ["c"], "2026-11-18", "ALL"));
 });
 
-test("classifyPendingSourceLots separates brand-new lots from existing lots whose arrive_by shifted earlier or later", () => {
+test("classifyPendingSourceLots separates lots new at a gate from lots whose arrive_by at that gate shifted earlier or later", () => {
   const loadedCards: Array<Pick<ApiCard, "kind" | "passedGate" | "gate" | "lotNo" | "baseDate">> = [
     { kind: "lot", passedGate: false, gate: "FADL", lotNo: "L-SAME", baseDate: "2026-12-02" },
     { kind: "lot", passedGate: false, gate: "MFIN", lotNo: "L-EARLIER", baseDate: "2026-12-09" },
@@ -1031,7 +1031,7 @@ test("classifyPendingSourceLots separates brand-new lots from existing lots whos
     { key: "MFIN|L-EARLIER|2026-12-01", gate: "MFIN", lotNo: "L-EARLIER", prdName: "P3", dueDate: "2026-12-04", processGroup: "EFPC_GEN", prdCategory: "FULL", arriveBy: "2026-12-01", gateState: "coming" },
     // Existing lot shifted later (30 Nov -> 08 Dec)
     { key: "FIN|L-LATER|2026-12-08", gate: "FIN", lotNo: "L-LATER", prdName: "P4", dueDate: "2026-12-21", processGroup: "EFPC_GEN", prdCategory: "FULL", arriveBy: "2026-12-08", gateState: "coming" },
-    // Existing lot on a new gate (no old date at FIN) -> date_changed / changed
+    // Lot shown at FADL but with no card at FIN -> new at FIN (e.g. FADL follows Summary Gate live)
     { key: "FIN|L-NEWGATE|2026-12-05", gate: "FIN", lotNo: "L-NEWGATE", prdName: "P5", dueDate: "2026-12-12", processGroup: "EFPC_GEN", prdCategory: "FULL", arriveBy: "2026-12-05", gateState: "coming" },
   ];
 
@@ -1042,7 +1042,7 @@ test("classifyPendingSourceLots separates brand-new lots from existing lots whos
       ["L-NEW", "new_lot", null, null, "2026-12-03"],
       ["L-EARLIER", "date_changed", "earlier", "2026-12-09", "2026-12-01"],
       ["L-LATER", "date_changed", "later", "2026-11-30", "2026-12-08"],
-      ["L-NEWGATE", "date_changed", "changed", null, "2026-12-05"],
+      ["L-NEWGATE", "new_lot", null, null, "2026-12-05"],
     ]
   );
 });

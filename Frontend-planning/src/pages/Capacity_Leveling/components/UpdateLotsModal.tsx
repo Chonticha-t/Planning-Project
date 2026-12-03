@@ -639,6 +639,11 @@ export const UpdateLotsModal: React.FC<UpdateLotsModalProps> = ({
                           <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-sky-700">
                             <span className="h-1.5 w-1.5 rounded-full bg-sky-600" />
                             <span>New</span>
+                            {item.earliestArriveBy && (
+                              <span className="font-mono text-[11.5px] font-medium text-slate-500">
+                                {formatDateShort(item.earliestArriveBy)}
+                              </span>
+                            )}
                           </span>
                         ) : item.shiftDirection === "earlier" ? (
                           <span className="inline-flex items-center gap-1.5 text-xs">
