@@ -79,42 +79,55 @@ export interface DraftCardIdentity {
   kind?: string;
   /** Trimmed lot number; empty for Need WIP and unidentified work. */
   lotNo: string;
+  product?: string | null;
+  item?: string | null;
+  dueDate?: string | null;
 }
 
+// What does not change when Summary Gate recomputes: the lot number, or for Need WIP the product,
+// item and SO due date. Unidentified work has none, so its draft is not carried.
+const cardIdentity = (card: DraftCardIdentity) => {
+  if (card.kind === "lot") return card.lotNo ? `lot|${card.lotNo}` : "";
+  if (card.kind === "need") return `need|${(card.product ?? "").trim()}|${(card.item ?? "").trim()}|${(card.dueDate ?? "").trim()}`;
+  return "";
+};
+
 /**
- * Update Lots can change a lot's arrive date, which gives its card a new id. On the given gates, an
- * unsaved draft on a card that is gone follows the lot to its new card when the lot had exactly one
- * card on that gate before and has exactly one now, and the new card has no draft of its own. The
- * server applies the same rule to saved moves. Returns new card id -> old card id.
+ * A card's id holds values Summary Gate recomputes every few minutes (a lot's arrive date, a Need
+ * WIP card's pri), so a reload can give the card a new id. An unsaved draft on a card that is gone
+ * follows it to its new card when they share an identity (see cardIdentity) that had exactly one card
+ * on that gate before and has exactly one now, and the new card has no draft of its own. The server
+ * applies the same rule to saved moves. Returns new card id -> old card id.
  */
 export const carryDraftToNewCards = (
   draftIds: Iterable<string>,
   previous: readonly DraftCardIdentity[],
   next: readonly DraftCardIdentity[],
-  gates: ReadonlySet<string>,
 ): Map<string, string> => {
-  const lotKey = (card: DraftCardIdentity) =>
-    card.kind === "lot" && card.lotNo && gates.has(card.gate) ? `${card.gate}|${card.lotNo}` : null;
+  const keyOf = (card: DraftCardIdentity) => {
+    const identity = cardIdentity(card);
+    return identity ? `${card.gate}|${identity}` : null;
+  };
   const previousById = new Map(previous.map((card) => [card.id, card]));
   const previousCount = new Map<string, number>();
   for (const card of previous) {
-    const key = lotKey(card);
+    const key = keyOf(card);
     if (key) previousCount.set(key, (previousCount.get(key) ?? 0) + 1);
   }
   const nextIds = new Set(next.map((card) => card.id));
-  const nextByLot = new Map<string, string[]>();
+  const nextByKey = new Map<string, string[]>();
   for (const card of next) {
-    const key = lotKey(card);
-    if (key) nextByLot.set(key, [...(nextByLot.get(key) ?? []), card.id]);
+    const key = keyOf(card);
+    if (key) nextByKey.set(key, [...(nextByKey.get(key) ?? []), card.id]);
   }
   const drafts = new Set(draftIds);
   const carried = new Map<string, string>();
   for (const oldId of drafts) {
     if (nextIds.has(oldId)) continue;
     const card = previousById.get(oldId);
-    const key = card ? lotKey(card) : null;
+    const key = card ? keyOf(card) : null;
     if (!key || previousCount.get(key) !== 1) continue;
-    const targets = nextByLot.get(key);
+    const targets = nextByKey.get(key);
     if (!targets || targets.length !== 1) continue;
     const [newId] = targets;
     if (drafts.has(newId) || carried.has(newId)) continue;

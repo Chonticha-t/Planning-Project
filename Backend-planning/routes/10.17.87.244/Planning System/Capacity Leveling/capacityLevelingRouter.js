@@ -17,7 +17,7 @@ const {
   LEVELING_GATES, VALID_RESOURCE_GROUPS, SHIFTS, NORMAL_VALID_FROM, NORMAL_VALID_TO, ValidationError,
   isDate, dayCapacity, buildCapacityConfig, buildCapacityConfigByGroup, parseSettingsPayload, sameShift,
   arrivalWorkKey, buildArrivalCards, arrivalEndDate, parseGateSavePayload, resolveBoardCardOrder,
-  mergeLiveStatusIntoLockedRows, attachRouteLeads, dropUnroutedFromSnapshot, carryLotMovesToNewArrival, renameMoveHistory,
+  mergeLiveStatusIntoLockedRows, attachRouteLeads, dropUnroutedFromSnapshot, carryMovesToNewCards, renameMoveHistory,
 } = require("./capacityLeveling");
 const { ROUTED_SUMMARY_GATE_SQL } = require("../Planning Summary Gate/routedGates");
 
@@ -189,12 +189,12 @@ const composeSourceRows = (state, liveRows, liveGates = new Set(), syncLotsByGat
   return unlocked.length ? [...locked, ...unlocked] : locked;
 };
 
-// Saved moves and history on the synced gates, with a lot whose arrive date changed keeping the
-// planner's date on its new card (see carryLotMovesToNewArrival).
+// Saved moves and history on the synced gates, with a card whose key changed (a lot's arrive date, a
+// Need WIP card's pri) keeping the planner's date on its new card (see carryMovesToNewCards).
 const carrySyncedMoves = (state, sourceRows, syncGates) => {
   if (!state) return { moves: [], history: undefined };
   if (!syncGates.size) return { moves: state.moves, history: state.moveHistory };
-  const { moves, renamed } = carryLotMovesToNewArrival(state.moves, [...state.gateCards.values()].flat(), sourceRows, syncGates);
+  const { moves, renamed } = carryMovesToNewCards(state.moves, [...state.gateCards.values()].flat(), sourceRows, syncGates);
   return { moves, history: renameMoveHistory(state.moveHistory, renamed) };
 };
 
@@ -732,11 +732,11 @@ const createCapacityLevelingRouter = ({ pool, verifyPlanner, loadCalendar, cache
       });
       if (outcome.conflict === "GATE_REVISION_CONFLICT") {
         return res.status(409).json({ status: "ERROR", code: outcome.conflict, gates: outcome.gates,
-          message: `Someone saved ${outcome.gates.join(", ")} after you loaded the board. Reload the page before saving again.` });
+          message: `Someone saved ${outcome.gates.join(", ")} after you loaded the board. Refresh the board (your draft is kept) and save again.` });
       }
       if (outcome.conflict) {
         return res.status(409).json({ status: "ERROR", code: outcome.conflict,
-          message: `${outcome.missing} moved card(s) are no longer in Summary Gate. Reload the page before saving again.` });
+          message: `Summary Gate changed while you were editing: ${outcome.missing} moved card(s) no longer match it. Refresh the board (your draft is kept) and save again.` });
       }
       if (outcome.saved.length) invalidatePlanCaches();
       return res.json({ status: "OK", data: { saved: outcome.saved, unchanged: outcome.unchanged },

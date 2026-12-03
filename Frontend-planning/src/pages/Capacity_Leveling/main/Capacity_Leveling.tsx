@@ -208,13 +208,15 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
       if (controller.signal.aborted || requestRef.current !== controller) return false;
       const keepDraft = mode === "keep";
       const draft = keepDraft ? draftRef.current : new Map<string, string>();
-      // Update Lots: a lot whose arrive date changed gets a new card id; its unsaved draft follows it.
+      // A card whose id changed (a lot's arrive date or a Need WIP card's pri was recomputed, on any
+      // gate) keeps its unsaved draft.
       const carried = keepDraft
         ? carryDraftToNewCards(
           [...draft.keys(), ...draftHistoryRef.current.keys()],
-          lotsRef.current.map((lot) => ({ id: lot.id, gate: lot.gate, kind: lot.kind, lotNo: lot.kind === "lot" ? lot.label : "" })),
-          next.cards.map((card) => ({ id: card.id, gate: card.gate, kind: card.kind, lotNo: card.lotNo?.trim() ?? "" })),
-          new Set([...sync].filter((gate) => !reset.has(gate))),
+          lotsRef.current.map((lot) => ({ id: lot.id, gate: lot.gate, kind: lot.kind, lotNo: lot.kind === "lot" ? lot.label : "",
+            product: lot.product, item: lot.item, dueDate: lot.dueDate })),
+          next.cards.map((card) => ({ id: card.id, gate: card.gate, kind: card.kind, lotNo: card.lotNo?.trim() ?? "",
+            product: card.prdName, item: card.item, dueDate: card.dueDate })),
         )
         : new Map<string, string>();
       setData(next);
@@ -1019,11 +1021,17 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
           setRedoStack([]);
         } catch (error) {
           const failed = toApiFailure(error);
-          toast.error(failed.message, { duration: 6000 });
-          // Another planner saved one of these gates first, or Summary Gate changed: reload, keep the draft.
+          // Another planner saved one of these gates first, or Summary Gate changed: the board reloads by
+          // itself and keeps the draft. Reloading the browser page would lose the draft, so do not ask for it.
           if (failed.code === "GATE_REVISION_CONFLICT" || failed.code === "WORK_NOT_FOUND") {
+            toast.error(failed.code === "WORK_NOT_FOUND"
+              ? "Nothing was saved: Summary Gate changed while you were editing. The board has been refreshed and your draft kept. Check it and click Save again."
+              : "Nothing was saved: someone else saved one of these gates first. The board has been refreshed with their plan and your draft kept. Check it and click Save again.",
+            { duration: 8000 });
             setSaveModalOpen(false);
             void load(true);
+          } else {
+            toast.error(failed.message, { duration: 6000 });
           }
         } finally {
           setSaving(false);

@@ -531,22 +531,34 @@ const buildArrivalCards = (rows, moves, today, config = buildCapacityConfig([]))
   return { cards, orphanMoves, undated, duplicates: rows.filter((row) => row.gate_state !== "passed" && isDate(row.arrive_by)).length - cards.length };
 };
 
-// Update Lots can change a lot's arrive_by, and with it the card key (LOT:<lot>@<arrive_by>), so the
-// planner's saved date would no longer find its card. On the given gates, a move whose card is gone
-// follows the lot to its new card when the lot had exactly one card on that gate before, has exactly
-// one now, and the new card has no move of its own. A move that lands on the new arrive date is
-// dropped, because the card already sits there. original_date stays the old source date, so the card
-// reports sourceChanged. Returns the moves and the renamed card ids ([oldId, newId]).
-const carryLotMovesToNewArrival = (moves, previousCards, rows, gates) => {
-  const lotOf = (value) => {
-    const lot = typeof value === "string" ? value.trim() : "";
-    return lot && lot.toUpperCase() !== "NEED WIP" ? lot : "";
-  };
+// A card's key holds values Summary Gate recomputes every few minutes: a lot card's arrive_by
+// (LOT:<lot>@<arrive_by>) and a Need WIP card's pri. When the key changes, the planner's saved date
+// would no longer find its card. On the given gates, a move whose card is gone follows the card to its
+// new key when they share an identity that does not change (the lot number; for Need WIP the product,
+// item and SO due date), that identity had exactly one card on the gate before and has exactly one
+// now, and the new card has no move of its own. A move that lands on the new arrive date is dropped,
+// because the card already sits there. original_date stays the old source date, so the card reports
+// sourceChanged. Returns the moves and the renamed card ids ([oldId, newId]).
+const text = (value) => (value === null || value === undefined ? "" : String(value).trim());
+const cardIdentity = (kind, lot, prdName, item, dueDate) => {
+  if (kind === "lot") return text(lot) ? `lot|${text(lot)}` : "";
+  if (kind === "need") return `need|${text(prdName)}|${text(item)}|${text(dueDate)}`;
+  return "";
+};
+const rowKind = (row) => {
+  const lot = text(row.lot_no);
+  if (row.gate_state === "need_wip" || lot.toUpperCase() === "NEED WIP") return "need";
+  return lot ? "lot" : "unidentified";
+};
+const carryMovesToNewCards = (moves, previousCards, rows, gates) => {
+  const previousById = new Map();
   const previousCount = new Map();
   for (const card of previousCards) {
-    const lot = card.card_kind === "lot" ? lotOf(card.lot_no) : "";
-    if (!lot || !gates.has(card.gate_name)) continue;
-    const id = `${card.gate_name}|${lot}`;
+    if (!gates.has(card.gate_name)) continue;
+    const identity = cardIdentity(card.card_kind, card.lot_no, card.prd_name, card.item, card.due_date);
+    previousById.set(`${card.card_key}|${card.gate_name}`, identity);
+    if (!identity) continue;
+    const id = `${card.gate_name}|${identity}`;
     previousCount.set(id, (previousCount.get(id) ?? 0) + 1);
   }
   const current = new Map();
@@ -555,9 +567,9 @@ const carryLotMovesToNewArrival = (moves, previousCards, rows, gates) => {
     if (row.gate_state === "passed" || !isDate(row.arrive_by)) return;
     const key = arrivalWorkKey(row, index);
     currentIds.add(`${key}|${row.gate_name}`);
-    const lot = row.gate_state === "need_wip" ? "" : lotOf(row.lot_no);
-    if (!lot || !gates.has(row.gate_name)) return;
-    const id = `${row.gate_name}|${lot}`;
+    const identity = cardIdentity(rowKind(row), row.lot_no, row.prd_name, row.item, row.due_date);
+    if (!identity || !gates.has(row.gate_name)) return;
+    const id = `${row.gate_name}|${identity}`;
     const targets = current.get(id) ?? new Map();
     targets.set(key, row.arrive_by);
     current.set(id, targets);
@@ -567,9 +579,11 @@ const carryLotMovesToNewArrival = (moves, previousCards, rows, gates) => {
   const carried = moves.flatMap((move) => {
     const oldId = `${move.work_key}|${move.gate_name}`;
     if (currentIds.has(oldId) || !gates.has(move.gate_name)) return [move];
-    const lot = lotOf(move.lot_no);
-    const targets = lot ? current.get(`${move.gate_name}|${lot}`) : null;
-    if (!targets || targets.size !== 1 || previousCount.get(`${move.gate_name}|${lot}`) !== 1) return [move];
+    // A saved move names its card; a move without one is a lot move by its lot number.
+    const identity = previousById.get(oldId) ?? cardIdentity("lot", move.lot_no);
+    const id = `${move.gate_name}|${identity}`;
+    const targets = identity ? current.get(id) : null;
+    if (!targets || targets.size !== 1 || previousCount.get(id) !== 1) return [move];
     const [[key, arriveBy]] = targets;
     const newId = `${key}|${move.gate_name}`;
     if (taken.has(newId)) return [move];
@@ -942,7 +956,7 @@ module.exports = {
   ValidationError, isDate, dateRange, shiftMinutesPerMachine, effectiveShift, dayCapacity, capacityGrid, capacityGridsByGroup,
   loadStatus, buildCapacityConfig, buildCapacityConfigByGroup, parseSettingsPayload, sameShift,
   workKey, buildCards, occupancyCalendarRange, parsePlanPayload, parseGateSavePayload, arrivalWorkKey, buildArrivalCards, arrivalEndDate, resolveBoardCardOrder,
-  carryLotMovesToNewArrival, renameMoveHistory,
+  carryMovesToNewCards, renameMoveHistory,
   mergeLiveStatusIntoLockedRows, enrichSnapshotWithLiveStatus, applyCapacityConfigToSnapshot,
   ROUTE_GATE_ALIASES, attachRouteLeads, routeLoadBasis, dropUnroutedFromSnapshot,
 };

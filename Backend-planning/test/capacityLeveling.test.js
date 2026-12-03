@@ -4,7 +4,7 @@ const express = require("express");
 const {
   LEVELING_GATES, DEFAULT_SHIFT, ValidationError, shiftMinutesPerMachine, effectiveShift, dayCapacity,
   loadStatus, buildCapacityConfig, parseSettingsPayload, buildCards, occupancyCalendarRange, parsePlanPayload, isDate, arrivalWorkKey, buildArrivalCards, arrivalEndDate,
-  attachRouteLeads, routeLoadBasis, carryLotMovesToNewArrival, renameMoveHistory,
+  attachRouteLeads, routeLoadBasis, carryMovesToNewCards, renameMoveHistory,
 } = require("../routes/10.17.87.244/Planning System/Capacity Leveling/capacityLeveling");
 const { createCapacityLevelingRouter, PLAN_METHOD } = require("../routes/10.17.87.244/Planning System/Capacity Leveling/capacityLevelingRouter");
 const { buildSavedMoveHistory, HISTORY_LIMIT } = require("../routes/10.17.87.244/Planning System/Capacity Leveling/capacityLevelingHistory");
@@ -2015,7 +2015,7 @@ test("selective syncLots pulls and saves only the chosen lots while leaving othe
   });
 });
 
-test("a saved move follows its lot to the new card when Update Lots changes the arrive date", () => {
+test("a saved move follows its card to the new key when Update Lots changes the arrive date or a Need WIP pri", () => {
   const fvac = (lot, arriveBy, extra = {}) => work({ gate_name: "FVAC", lot_no: lot, arrive_by: arriveBy, ...extra });
   const card = (lot, arriveBy) => ({ card_kind: "lot", lot_no: lot, gate_name: "FVAC", card_key: `LOT:${lot}@${arriveBy}` });
   const move = (lot, from, to) => ({ work_key: `LOT:${lot}@${from}`, gate_name: "FVAC", lot_no: lot, original_date: from, planned_date: to });
@@ -2024,7 +2024,7 @@ test("a saved move follows its lot to the new card when Update Lots changes the 
   const kept = move("L001", "2026-11-16", "2026-11-17");
 
   // L003 moved 18 -> 20 and Summary Gate now says 19: the planner's 20 stays, with the old source date.
-  const carried = carryLotMovesToNewArrival([kept, moved], [card("L001", "2026-11-16"), card("L003", "2026-11-18")],
+  const carried = carryMovesToNewCards([kept, moved], [card("L001", "2026-11-16"), card("L003", "2026-11-18")],
     [fvac("L001", "2026-11-16"), fvac("L003", "2026-11-19")], sync);
   assert.deepEqual(carried.moves.map((item) => [item.work_key, item.original_date, item.planned_date]), [
     ["LOT:L001@2026-11-16", "2026-11-16", "2026-11-17"],
@@ -2033,12 +2033,12 @@ test("a saved move follows its lot to the new card when Update Lots changes the 
   assert.deepEqual(carried.renamed, [["LOT:L003@2026-11-18|FVAC", "LOT:L003@2026-11-19|FVAC"]]);
 
   // The new arrive date is the planned date: the card already sits there, so no move is needed.
-  const landed = carryLotMovesToNewArrival([move("L003", "2026-11-18", "2026-11-19")], [card("L003", "2026-11-18")],
+  const landed = carryMovesToNewCards([move("L003", "2026-11-18", "2026-11-19")], [card("L003", "2026-11-18")],
     [fvac("L003", "2026-11-19")], sync);
   assert.deepEqual(landed.moves, []);
 
   // Ambiguous or out of scope: the move stays on its old key (an orphan, as before).
-  const keys = (...args) => carryLotMovesToNewArrival(...args).moves.map((item) => item.work_key);
+  const keys = (...args) => carryMovesToNewCards(...args).moves.map((item) => item.work_key);
   assert.deepEqual(keys([moved], [card("L003", "2026-11-18")], [fvac("L003", "2026-11-19")], new Set(["FADL"])),
     ["LOT:L003@2026-11-18"], "gate not being synced");
   assert.deepEqual(keys([moved], [card("L003", "2026-11-18")],
@@ -2048,6 +2048,19 @@ test("a saved move follows its lot to the new card when Update Lots changes the 
     ["LOT:L003@2026-11-18"], "the lot had two arrival cards");
   assert.deepEqual(keys([moved], [card("L003", "2026-11-18")], [fvac("L005", "2026-11-19")], sync),
     ["LOT:L003@2026-11-18"], "the lot left Summary Gate");
+
+  // Need WIP: the key holds pri, which Summary Gate re-ranks; product, item and due date find the new card.
+  const need = (pri, extra = {}) => work({ gate_name: "FVAC", lot_no: "NEED WIP", gate_state: "need_wip", pri, item: "N-1",
+    po_no: "PO-1", arrive_by: "2026-11-17", ...extra });
+  const oldKey = arrivalWorkKey(need(5));
+  const needCard = { card_kind: "need", lot_no: "NEED WIP", gate_name: "FVAC", card_key: oldKey, prd_name: "PRD-A",
+    item: "N-1", due_date: "2026-11-25" };
+  const needMove = { work_key: oldKey, gate_name: "FVAC", lot_no: "NEED WIP", original_date: "2026-11-17", planned_date: "2026-11-20" };
+  const needCarried = carryMovesToNewCards([needMove], [needCard], [need(7)], sync);
+  assert.notEqual(arrivalWorkKey(need(7)), oldKey);
+  assert.deepEqual(needCarried.moves.map((item) => [item.work_key, item.planned_date]), [[arrivalWorkKey(need(7)), "2026-11-20"]]);
+  // Two Need WIP rows of the same product, item and due date: ambiguous, so the move is not carried.
+  assert.deepEqual(keys([needMove], [needCard], [need(7), need(8, { po_no: "PO-2" })], sync), [oldKey]);
 
   const history = Object.assign(Object.create(null), { "LOT:L003@2026-11-18|FVAC": [{ kind: "date" }], other: [] });
   assert.deepEqual(Object.keys(renameMoveHistory(history, carried.renamed)).sort(), ["LOT:L003@2026-11-19|FVAC", "other"]);
@@ -2095,4 +2108,32 @@ test("Update Lots keeps a planner's saved date when the lot's arrive date change
       assert.deepEqual([after.baseDate, after.plannedDate, after.sourceChanged], ["2026-11-19", "2026-11-20", false], label);
     });
   }
+});
+
+test("Refresh of a gate keeps a Need WIP card's saved date when Summary Gate re-ranks its pri", async () => {
+  const need = (pri) => work({ gate_name: "FVAC", lot_no: "NEED WIP", gate_state: "need_wip", current_gate: "PRE_FFPC",
+    pri, item: "N-1", po_no: "PO-1", arrive_by: "2026-11-17", lead_days: 1 });
+  const lot = work({ gate_name: "FVAC", lot_no: "L001", arrive_by: "2026-11-16", gate_state: "waiting", current_gate: "PRE_FFPC", lead_days: 1 });
+  let liveRows = [lot, need(5)];
+  const pool = fakePool([
+    [/CURRENT_DATE::text/, () => [{ today: "2026-11-12" }]],
+    [/planning_summary_gate/, () => liveRows],
+  ]);
+  await withApi(pool, async (api) => {
+    const range = "startdate=2026-11-12&stopdate=2026-11-25";
+    const needCard = (data) => data.cards.find((item) => item.kind === "need");
+    const first = (await (await api(`/load?${range}`)).json()).data;
+    assert.equal((await api("/save", { method: "POST", body: { gates: [{ gate: "FVAC", baseRevision: 0, mode: "normal",
+      boardCardOrder: [], moves: [{ workKey: needCard(first).workKey, gate: "FVAC", plannedDate: "2026-11-20" }] }] } })).status, 200);
+
+    liveRows = [lot, need(7)];
+    const synced = (await (await api(`/load?${range}&sync=FVAC`)).json()).data;
+    assert.deepEqual([needCard(synced).plannedDate, needCard(synced).moved], ["2026-11-20", true]);
+    const moves = synced.cards.filter((item) => item.plannedDate !== item.baseDate)
+      .map((item) => ({ workKey: item.workKey, gate: item.gate, plannedDate: item.plannedDate }));
+    assert.equal((await api("/save", { method: "POST", body: { gates: [{ gate: "FVAC", baseRevision: 1, mode: "sync",
+      moves, boardCardOrder: [] }] } })).status, 200);
+    assert.deepEqual(pool.planTables.cards.filter((item) => item.revisionNo === 2 && item.card_kind === "need")
+      .map((item) => item.planned_date), ["2026-11-20"]);
+  });
 });

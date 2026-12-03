@@ -66,24 +66,29 @@ test("save entries carry only the chosen gates, each with its base revision, mod
   ]);
 });
 
-test("an unsaved draft follows its lot to the new card when Update Lots changes the arrive date", () => {
-  const card = (lotNo: string, arriveBy: string, gate = "FVAC", kind = "lot") =>
-    ({ id: `LOT:${lotNo}@${arriveBy}|${gate}`, gate, kind, lotNo: kind === "lot" ? lotNo : "" });
-  const sync = new Set(["FVAC"]);
+test("an unsaved draft follows its card to a new id when a lot's arrive date or a Need WIP pri changes", () => {
+  const card = (lotNo: string, arriveBy: string, gate = "FVAC") =>
+    ({ id: `LOT:${lotNo}@${arriveBy}|${gate}`, gate, kind: "lot", lotNo });
   const before = [card("L001", "2026-12-07"), card("L003", "2026-12-08")];
   const oldL003 = card("L003", "2026-12-08").id;
   const newL003 = card("L003", "2026-12-09").id;
 
-  // L003 arrives 08 -> 09: its draft (and only its draft) moves to the new card id.
+  // L003 arrives 08 -> 09: its draft (and only its draft) moves to the new card id, on any gate.
   assert.deepEqual([...carryDraftToNewCards([oldL003, card("L001", "2026-12-07").id], before,
-    [card("L001", "2026-12-07"), card("L003", "2026-12-09")], sync)], [[newL003, oldL003]]);
+    [card("L001", "2026-12-07"), card("L003", "2026-12-09")])], [[newL003, oldL003]]);
 
-  // Not carried: gate not synced, lot split into two cards, lot had two cards, new card already has a draft, Need WIP.
+  // Need WIP: its id holds pri; product, item and due date find the new card.
+  const need = (pri: number, extra: Record<string, string> = {}) => ({ id: `NEED:PRD-A|N-1|PO-1|2026-12-20|${pri}@2026-12-08|FVAC`,
+    gate: "FVAC", kind: "need", lotNo: "", product: "PRD-A", item: "N-1", dueDate: "2026-12-20", ...extra });
+  assert.deepEqual([...carryDraftToNewCards([need(5).id], [need(5)], [need(7)])], [[need(7).id, need(5).id]]);
+
+  // Not carried: lot split into two cards, lot had two cards, new card already has a draft,
+  // two Need WIP cards share product, item and due date, unidentified work.
   const none = (...args: Parameters<typeof carryDraftToNewCards>) => carryDraftToNewCards(...args).size;
-  assert.equal(none([oldL003], before, [card("L003", "2026-12-09")], new Set(["FADL"])), 0);
-  assert.equal(none([oldL003], before, [card("L003", "2026-12-09"), card("L003", "2026-12-11")], sync), 0);
-  assert.equal(none([oldL003], [...before, card("L003", "2026-12-12")], [card("L003", "2026-12-09")], sync), 0);
-  assert.equal(none([oldL003, newL003], before, [card("L003", "2026-12-09")], sync), 0);
-  const need = card("NEED", "2026-12-08", "FVAC", "need");
-  assert.equal(none([need.id], [need], [card("NEED", "2026-12-09", "FVAC", "need")], sync), 0);
+  assert.equal(none([oldL003], before, [card("L003", "2026-12-09"), card("L003", "2026-12-11")]), 0);
+  assert.equal(none([oldL003], [...before, card("L003", "2026-12-12")], [card("L003", "2026-12-09")]), 0);
+  assert.equal(none([oldL003, newL003], before, [card("L003", "2026-12-09")]), 0);
+  assert.equal(none([need(5).id], [need(5)], [need(7), { ...need(8), id: "NEED:other|FVAC" }]), 0);
+  const unidentified = { id: "UNID:x#1|FVAC", gate: "FVAC", kind: "unidentified", lotNo: "" };
+  assert.equal(none([unidentified.id], [unidentified], [{ ...unidentified, id: "UNID:x#2|FVAC" }]), 0);
 });
