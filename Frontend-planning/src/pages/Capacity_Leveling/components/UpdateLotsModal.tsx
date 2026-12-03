@@ -4,6 +4,7 @@ import dayjs from "dayjs";
 import { ArrowRight, Search, X } from "lucide-react";
 import type { DateShiftDirection, PendingLotChangeType, PendingSourceLot } from "../hooks/api";
 import type { ProcessCategory } from "../types";
+import { FPC_AUTO_GATES, SMT_GATES } from "../../Planning_Summary_Gate/gateUnits";
 
 export interface UpdateLotsSelection {
   gates: string[];
@@ -36,7 +37,9 @@ interface GroupedPendingLot {
   processGroup: string | null;
   prdCategory: string | null;
   earliestArriveBy: string;
-  hasFpcGate: boolean;
+  /** The leveled gates it changed at: FVAC/FADL/FIN (FPC-GEN), AT- gates (FPC-AUTO), SMT gates. */
+  hasGenGate: boolean;
+  hasAutoGate: boolean;
   hasSmtGate: boolean;
   gates: string[];
   changeType: PendingLotChangeType;
@@ -45,7 +48,6 @@ interface GroupedPendingLot {
   newArriveBy: string | null;
 }
 
-const SMT_GATES = new Set(["MMOT", "MBLK", "MFIN"]);
 
 const GROUP_OPTIONS: { value: ProcessCategory; label: string }[] = [
   { value: "ALL", label: "All groups" },
@@ -88,10 +90,25 @@ const sortPriority = (item: GroupedPendingLot): number => {
   return 3;
 };
 
+type GroupFlags = Pick<GroupedPendingLot, "processGroup" | "prdCategory" | "hasGenGate" | "hasAutoGate" | "hasSmtGate">;
+
+// The group follows the gates the lot changed at, so a FULL product (FPC-GEN or FPC-AUTO, then SMT)
+// shows as SMT once its change is at an SMT gate, and lists every group when it changed at several.
+const groupLabel = (item: GroupFlags): string => {
+  const parts = [item.hasGenGate && "FPC-GEN", item.hasAutoGate && "FPC-AUTO", item.hasSmtGate && "SMT"].filter(Boolean);
+  return parts.length ? parts.join(" · ") : formatTypeLabel(item.processGroup, item.prdCategory);
+};
+
+// The FPC line an SMT-only change came from, when the product started on FPC.
+const smtOrigin = (item: GroupFlags): string | null =>
+  item.hasSmtGate && !item.hasGenGate && !item.hasAutoGate
+    && (item.processGroup === "EFPC_GEN" || item.processGroup === "EFPC_AUTO")
+    ? formatTypeLabel(item.processGroup, item.prdCategory) : null;
+
 const matchesGroupTab = (item: GroupedPendingLot, tab: ProcessCategory): boolean => {
   if (tab === "ALL") return true;
   if (tab === "SMT") return item.hasSmtGate || item.processGroup === "SMT";
-  return item.hasFpcGate && item.processGroup === tab;
+  return tab === "EFPC_AUTO" ? item.hasAutoGate : item.hasGenGate;
 };
 
 const matchesChangeTab = (item: GroupedPendingLot, tab: ChangeFilter): boolean => {
@@ -183,7 +200,8 @@ export const UpdateLotsModal: React.FC<UpdateLotsModalProps> = ({
           processGroup: item.processGroup,
           prdCategory: item.prdCategory,
           earliestArriveBy: item.arriveBy || "",
-          hasFpcGate: false,
+          hasGenGate: false,
+          hasAutoGate: false,
           hasSmtGate: false,
           gates: [],
           changeType: item.changeType,
@@ -202,7 +220,8 @@ export const UpdateLotsModal: React.FC<UpdateLotsModalProps> = ({
         entry.earliestArriveBy = item.arriveBy;
       }
       if (SMT_GATES.has(item.gate)) entry.hasSmtGate = true;
-      else entry.hasFpcGate = true;
+      else if (FPC_AUTO_GATES.has(item.gate)) entry.hasAutoGate = true;
+      else entry.hasGenGate = true;
 
       if (item.changeType === "date_changed") {
         entry.changeType = "date_changed";
@@ -269,7 +288,7 @@ export const UpdateLotsModal: React.FC<UpdateLotsModalProps> = ({
         item.prdName.toLowerCase().includes(q) ||
         item.lotNo.toLowerCase().includes(q) ||
         item.dueDate.toLowerCase().includes(q) ||
-        formatTypeLabel(item.processGroup, item.prdCategory).toLowerCase().includes(q) ||
+        `${groupLabel(item)} ${smtOrigin(item) ?? ""}`.toLowerCase().includes(q) ||
         changeText.includes(q)
       );
     });
@@ -608,7 +627,12 @@ export const UpdateLotsModal: React.FC<UpdateLotsModalProps> = ({
                         {formatDateFull(item.dueDate)}
                       </td>
                       <td className="px-3 py-2.5 text-[11.5px] font-medium text-slate-500 whitespace-nowrap">
-                        {formatTypeLabel(item.processGroup, item.prdCategory)}
+                        {groupLabel(item)}
+                        {smtOrigin(item) && (
+                          <span className="ml-1 text-[10.5px] text-slate-400" title={`${item.prdName} starts on ${smtOrigin(item)}`}>
+                            from {smtOrigin(item)}
+                          </span>
+                        )}
                       </td>
                       <td className="px-3 py-2.5 whitespace-nowrap">
                         {item.changeType === "new_lot" ? (
