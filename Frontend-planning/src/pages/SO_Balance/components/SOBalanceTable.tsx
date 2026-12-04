@@ -5,9 +5,9 @@ import {
   GridColumnGroupingModel,
   GridSortModel,
 } from "@mui/x-data-grid";
-import { CircleDollarSign, FileSpreadsheet } from "lucide-react";
+import { CircleDollarSign, FileSpreadsheet, Hourglass, SkipForward, Undo2 } from "lucide-react";
 import { SORT_OPTIONS, type PlanningRow, type PlanningStatus } from "../types";
-import { toDMY } from "../utils";
+import { stockSkipAction, toDMY } from "../utils";
 
 export { SORT_OPTIONS };
 
@@ -17,6 +17,8 @@ interface SOBalanceTableProps {
   sortModel: GridSortModel;
   onSortModelChange: (model: GridSortModel) => void;
   onViewHistory?: (row: PlanningRow) => void;
+  /** Skip Stock (OPR): open the Skip or Undo dialog for a row */
+  onStockSkip?: (row: PlanningRow, mode: "skip" | "undo") => void;
   onExport?: () => void;
   onOpenExchangeRate?: () => void;
 }
@@ -130,15 +132,28 @@ const STATUS_PILL: Record<PlanningStatus, { label: string; pill: string; dot: st
     dot: "bg-violet-500",
     title: "Due date นี้มีแต่ SO Return (SO No. ขึ้นต้นด้วย 2Z) จึงไม่ตัดสต็อกและไม่คำนวณ Net Required",
   },
+  skipped: {
+    label: "Skipped",
+    pill: "bg-base-200 text-base-content/70 border-base-300",
+    dot: "bg-base-content/40",
+    title: "Skip Stock: due date นี้ไม่ตัดสต็อกและไม่คำนวณ Net Required",
+  },
 };
 
-const StatusPill = ({ value }: { value: PlanningStatus }) => {
+const skipTitle = (row: PlanningRow) => {
+  if (!row.stock_skip_set) return undefined;
+  const who = row.stock_skipped_by_name || row.stock_skipped_by || "-";
+  return `Skip Stock โดย ${who}${row.stock_skip_reason ? `
+เหตุผล: ${row.stock_skip_reason}` : ""}`;
+};
+
+const StatusPill = ({ value, title }: { value: PlanningStatus; title?: string }) => {
   const style = STATUS_PILL[value] ?? STATUS_PILL["production plan"];
   return (
-    <div className="flex items-center justify-center w-full h-full">
+    <div className="flex items-center justify-center">
       <span
         className={`inline-flex h-6 items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 text-[11.5px] font-semibold border shrink-0 ${style.pill}`}
-        title={style.title}
+        title={title ?? style.title}
       >
         <span className={`size-2 rounded-full shrink-0 ${style.dot}`} />
         <span>{style.label}</span>
@@ -157,8 +172,48 @@ const SoReturnBadge = ({ qty }: { qty: number }) => (
   </span>
 );
 
+// Skip Stock: Skip / Undo button and the pending badge shown while so_balance has not run yet
+const StockSkipControls = ({
+  row,
+  onStockSkip,
+}: {
+  row: PlanningRow;
+  onStockSkip?: (row: PlanningRow, mode: "skip" | "undo") => void;
+}) => {
+  const action = onStockSkip ? stockSkipAction(row) : null;
+  return (
+    <>
+      {row.stock_skip_pending && (
+        <span
+          className="inline-flex h-5 shrink-0 items-center gap-1 rounded-md border border-amber-300 bg-amber-50 px-1.5 text-[10.5px] font-bold text-amber-700 whitespace-nowrap"
+          title="บันทึกแล้ว รอ SO Balance คำนวณรอบถัดไป (ทุก 5 นาที)"
+        >
+          <Hourglass size={11} className="shrink-0" />
+          รอคำนวณ
+        </span>
+      )}
+      {action && (
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            onStockSkip?.(row, action);
+          }}
+          className="inline-flex h-5 shrink-0 items-center gap-1 rounded-md border border-base-300 bg-base-100 px-1.5 text-[10.5px] font-bold text-base-content/70 hover:bg-base-content hover:text-base-100 transition-colors cursor-pointer shadow-2xs"
+          title={action === "skip" ? "Skip Stock: ไม่ตัดสต็อกและไม่คำนวณ Net Required ของ due date นี้" : "Undo Skip Stock"}
+          aria-label={`${action === "skip" ? "Skip Stock" : "Undo Skip Stock"} ${row.prd_name} due ${toDMY(row.due_date)}`}
+        >
+          {action === "skip" ? <SkipForward size={11} /> : <Undo2 size={11} />}
+          {action === "skip" ? "Skip" : "Undo"}
+        </button>
+      )}
+    </>
+  );
+};
+
 const getColumns = (
-  onViewHistory?: (row: PlanningRow) => void
+  onViewHistory?: (row: PlanningRow) => void,
+  onStockSkip?: (row: PlanningRow, mode: "skip" | "undo") => void,
 ): GridColDef<PlanningRow>[] => [
   {
     field: "prd_name",
@@ -244,9 +299,14 @@ const getColumns = (
     headerName: "Status",
     align: "center",
     headerAlign: "center",
-    flex: 1.1,
-    minWidth: 155,
-    renderCell: ({ value }) => <StatusPill value={value} />,
+    flex: 1.3,
+    minWidth: 230,
+    renderCell: ({ row, value }) => (
+      <div className="flex items-center justify-center gap-1.5 w-full h-full">
+        <StatusPill value={value} title={skipTitle(row)} />
+        <StockSkipControls row={row} onStockSkip={onStockSkip} />
+      </div>
+    ),
   },
 ];
 
@@ -280,10 +340,11 @@ const SOBalanceTable = ({
   sortModel,
   onSortModelChange,
   onViewHistory,
+  onStockSkip,
   onExport,
   onOpenExchangeRate,
 }: SOBalanceTableProps) => {
-  const columns = useMemo(() => getColumns(onViewHistory), [onViewHistory]);
+  const columns = useMemo(() => getColumns(onViewHistory, onStockSkip), [onViewHistory, onStockSkip]);
   return (
     <section
       aria-label="SO Balance table"

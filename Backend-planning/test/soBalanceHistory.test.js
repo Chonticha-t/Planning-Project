@@ -12,19 +12,24 @@ const routePaths = fs.readdirSync(routesRoot, { withFileTypes: true })
   .filter((candidate) => fs.existsSync(candidate));
 assert.equal(routePaths.length, 1, "Expected one SO Balance route");
 
-async function withSOBalanceApi({ rows = [], fail = false } = {}, callback) {
+// respond(sql, params) may return rows for one query (or throw); otherwise `rows` is returned.
+// The same fake serves pool.query and the transaction client, so `queries` lists both in order.
+async function withSOBalanceApi({ rows = [], fail = false, respond, user } = {}, callback) {
   const queries = [];
   const errors = [];
+  const run = async (sql, params) => {
+    queries.push({ sql, params });
+    if (fail) throw new Error("SYNTHETIC_PRIVATE_DETAIL");
+    const answer = respond ? await respond(sql, params) : undefined;
+    return { rows: answer ?? rows, rowCount: (answer ?? rows).length };
+  };
   const pool = {
-    async query(sql, params) {
-      queries.push({ sql, params });
-      if (fail) throw new Error("SYNTHETIC_PRIVATE_DETAIL");
-      return { rows };
-    },
+    query: run,
     async connect() {
-      return { query: async () => ({ rows: [] }), release() {} };
+      return { query: run, release() {} };
     },
   };
+  const actor = user === undefined ? { username: "planner1", full_name: "Planner One", role: "planner" } : user;
   const context = {
     module: { exports: {} },
     exports: {},
@@ -36,7 +41,12 @@ async function withSOBalanceApi({ rows = [], fail = false } = {}, callback) {
       if (name === "express") return express;
       if (name === "../../config") return { pool_smart: pool };
       if (name === "../Auth/Auth") {
-        return { verifyPlanner: (_req, _res, next) => next() };
+        return {
+          verifyPlanner: (req, _res, next) => {
+            if (actor) req.user = actor;
+            next();
+          },
+        };
       }
       throw new Error("Unexpected SO Balance dependency");
     },
@@ -52,14 +62,19 @@ async function withSOBalanceApi({ rows = [], fail = false } = {}, callback) {
   });
   const port = server.address().port;
   try {
-    await callback(async (urlPath) => {
-      const response = await fetch("http://127.0.0.1:" + port + urlPath);
+    const send = async (method, urlPath, body) => {
+      const response = await fetch("http://127.0.0.1:" + port + urlPath, {
+        method,
+        headers: body === undefined ? undefined : { "Content-Type": "application/json" },
+        body: body === undefined ? undefined : JSON.stringify(body),
+      });
       return {
         status: response.status,
         body: await response.json(),
         cacheControl: response.headers.get("cache-control"),
       };
-    }, queries, errors);
+    };
+    await callback((urlPath) => send("GET", urlPath), queries, errors, send);
   } finally {
     server.closeAllConnections();
     await new Promise((resolve) => server.close(resolve));
@@ -134,8 +149,9 @@ test("table reads latest source_rev of active lines from planning.so_balance_his
   await withSOBalanceApi({ rows: [] }, async (get, queries) => {
     const res = await get("/table");
     assert.equal(res.status, 200);
-    assert.equal(queries.length, 1);
-    const { sql } = queries[0];
+    const tableQueries = queries.filter((q) => q.sql.includes("FROM planning.v_so_amount"));
+    assert.equal(tableQueries.length, 1);
+    const { sql } = tableQueries[0];
     assert.match(sql, /FROM planning\.so_balance_history_so_no h/);
     assert.match(sql, /INNER JOIN smart\.smart_pln_po_so_no c/);
     assert.doesNotMatch(sql, /FROM planning\.so_balance_history\b/);
@@ -146,7 +162,7 @@ test("table reads the SO Return (2Z) balance that so_balance keeps apart from po
   await withSOBalanceApi({ rows: [] }, async (get, queries) => {
     const res = await get("/table");
     assert.equal(res.status, 200);
-    const { sql } = queries[0];
+    const { sql } = queries.find((q) => q.sql.includes("FROM planning.v_so_amount"));
     assert.match(sql, /COALESCE\(pb\.so_return_bal, 0\)::float8\s+AS so_return_bal/);
     assert.match(sql, /COALESCE\(pb\.so_return_bal, 0\) > 0\s+AS is_so_return/);
     // The 2Z rule lives in Django so_balance.py; the backend must not re-derive it from the source lines.
@@ -195,5 +211,162 @@ test("history hides database details in both the response and log", async () => 
     assert.equal(res.status, 500);
     assert.deepEqual(res.body, { status: "ERROR", data: [], message: "Internal Server Error" });
     assert.equal(JSON.stringify(errors).includes("SYNTHETIC_PRIVATE_DETAIL"), false);
+  });
+});
+
+// ── Skip Stock (OPR) ────────────────────────────────────────────────
+
+const skipResponder = ({ tableReady = true, balance, assigned = [], inserted = true, deleted = true, error } = {}) =>
+  (sql) => {
+    if (error && error.match.test(sql)) {
+      const err = new Error("synthetic");
+      err.code = error.code;
+      throw err;
+    }
+    if (sql.includes("to_regclass('planning.so_balance_stock_skip')")) return [{ ready: tableReady }];
+    if (sql.includes("FROM planning.so_balance\n")) return balance ? [balance] : [];
+    if (sql.includes("FROM planning.planning_lot_assign")) return assigned.map((lot_no) => ({ lot_no }));
+    if (sql.includes("INSERT INTO planning.so_balance_stock_skip")) {
+      return inserted ? [{ prd_name: "OPR-100", due_date: "2026-12-10", reason: "r" }] : [];
+    }
+    if (sql.includes("DELETE FROM planning.so_balance_stock_skip")) {
+      return deleted ? [{ prd_name: "OPR-100", due_date: "2026-12-10" }] : [];
+    }
+    return [];
+  };
+
+const okBalance = { so_bal: 500, status: "ready", upcoming: true };
+const skipBody = { prd_name: "OPR-100", due_date: "2026-12-10", reason: "Customer postponed" };
+
+test("table leaves out Skip Stock columns until so_balance has created the table", async () => {
+  await withSOBalanceApi({ respond: skipResponder({ tableReady: false }) }, async (get, queries) => {
+    assert.equal((await get("/table")).status, 200);
+    const { sql } = queries.find((q) => q.sql.includes("FROM planning.v_so_amount"));
+    assert.doesNotMatch(sql, /so_balance_stock_skip/);
+  });
+});
+
+test("table returns the Skip Stock details and whether so_balance still has to apply them", async () => {
+  await withSOBalanceApi({ respond: skipResponder() }, async (get, queries) => {
+    assert.equal((await get("/table")).status, 200);
+    const { sql } = queries.find((q) => q.sql.includes("FROM planning.v_so_amount"));
+    assert.match(sql, /LEFT JOIN planning\.so_balance_stock_skip k\s+ON k\.prd_name = v\.prd_name AND k\.due_date = v\.due_date/);
+    assert.match(sql, /AS stock_skip_reason/);
+    assert.match(sql, /WHEN k\.prd_name IS NOT NULL THEN v\.status NOT IN \('skipped', 'so return'\)/);
+    assert.match(sql, /ELSE v\.status = 'skipped'/);
+  });
+});
+
+test("stock_skip rejects bad input before touching the database", async () => {
+  await withSOBalanceApi({ respond: skipResponder() }, async (_get, queries, _errors, send) => {
+    const bad = [
+      { ...skipBody, prd_name: "CAD-100" },
+      { ...skipBody, prd_name: "" },
+      { ...skipBody, due_date: "2026-02-30" },
+      { ...skipBody, reason: "  " },
+      { ...skipBody, reason: "x".repeat(501) },
+    ];
+    for (const body of bad) {
+      const res = await send("POST", "/stock_skip", body);
+      assert.equal(res.status, 400, JSON.stringify(body));
+      assert.equal(res.body.code, "INVALID_INPUT");
+    }
+    assert.equal((await send("DELETE", "/stock_skip", { prd_name: "CAD-1", due_date: "2026-12-10" })).status, 400);
+    assert.equal(queries.length, 0);
+  });
+});
+
+test("stock_skip accepts the OPR prefix in any case and with spaces", async () => {
+  await withSOBalanceApi({ respond: skipResponder({ balance: okBalance }) }, async (_get, _q, _e, send) => {
+    const res = await send("POST", "/stock_skip", { ...skipBody, prd_name: " opr-100 " });
+    assert.equal(res.status, 200);
+  });
+});
+
+test("stock_skip saves the skip with the logged-in planner and commits", async () => {
+  await withSOBalanceApi({ respond: skipResponder({ balance: okBalance }) }, async (_get, queries, _e, send) => {
+    const res = await send("POST", "/stock_skip", skipBody);
+    assert.equal(res.status, 200);
+    assert.equal(res.body.status, "OK");
+    const insert = queries.find((q) => q.sql.includes("INSERT INTO planning.so_balance_stock_skip"));
+    assert.deepEqual(Array.from(insert.params), ["OPR-100", "2026-12-10", "Customer postponed", "planner1", "Planner One"]);
+    assert.deepEqual(queries.map((q) => q.sql).filter((sql) => /^(BEGIN|COMMIT|ROLLBACK)$/.test(sql)), ["BEGIN", "COMMIT"]);
+  });
+});
+
+test("stock_skip needs a logged-in user", async () => {
+  await withSOBalanceApi({ user: null, respond: skipResponder({ balance: okBalance }) }, async (_g, queries, _e, send) => {
+    assert.equal((await send("POST", "/stock_skip", skipBody)).status, 401);
+    assert.equal(queries.length, 0);
+  });
+});
+
+test("stock_skip refuses a due date missing from so_balance or already past", async () => {
+  await withSOBalanceApi({ respond: skipResponder({ balance: null }) }, async (_g, queries, _e, send) => {
+    const res = await send("POST", "/stock_skip", skipBody);
+    assert.equal(res.status, 404);
+    assert.equal(res.body.code, "NOT_FOUND");
+    assert.ok(queries.some((q) => q.sql === "ROLLBACK"));
+  });
+  await withSOBalanceApi({ respond: skipResponder({ balance: { ...okBalance, upcoming: false } }) }, async (_g, _q, _e, send) => {
+    assert.equal((await send("POST", "/stock_skip", skipBody)).status, 404);
+  });
+});
+
+test("stock_skip refuses a due date with only SO Return (2Z) lines", async () => {
+  const balance = { so_bal: 0, status: "so return", upcoming: true };
+  await withSOBalanceApi({ respond: skipResponder({ balance }) }, async (_g, queries, _e, send) => {
+    const res = await send("POST", "/stock_skip", skipBody);
+    assert.equal(res.status, 409);
+    assert.equal(res.body.code, "NOTHING_TO_SKIP");
+    assert.ok(!queries.some((q) => q.sql.includes("INSERT INTO")));
+  });
+});
+
+test("stock_skip refuses a due date that has Assign Due lots and lists them", async () => {
+  const respond = skipResponder({ balance: okBalance, assigned: ["LOT-A", "LOT-B"] });
+  await withSOBalanceApi({ respond }, async (_g, queries, _e, send) => {
+    const res = await send("POST", "/stock_skip", skipBody);
+    assert.equal(res.status, 409);
+    assert.equal(res.body.code, "ASSIGNED_LOTS");
+    assert.deepEqual(res.body.data.lots, ["LOT-A", "LOT-B"]);
+    const lookup = queries.find((q) => q.sql.includes("FROM planning.planning_lot_assign"));
+    assert.match(lookup.sql, /target_due_date = \$2::date/);
+    assert.match(lookup.sql, /COLLATE "C"/);
+    assert.ok(!queries.some((q) => q.sql.includes("INSERT INTO")));
+    assert.ok(queries.some((q) => q.sql === "ROLLBACK"));
+  });
+});
+
+test("stock_skip reports a due date that is already skipped", async () => {
+  await withSOBalanceApi({ respond: skipResponder({ balance: okBalance, inserted: false }) }, async (_g, _q, _e, send) => {
+    const res = await send("POST", "/stock_skip", skipBody);
+    assert.equal(res.status, 409);
+    assert.equal(res.body.code, "ALREADY_SKIPPED");
+  });
+});
+
+test("stock_skip answers 503 SCHEMA_NOT_READY while the table is missing", async () => {
+  const error = { match: /so_balance_stock_skip/, code: "42P01" };
+  await withSOBalanceApi({ respond: skipResponder({ balance: okBalance, error }) }, async (_g, _q, _e, send) => {
+    const res = await send("POST", "/stock_skip", skipBody);
+    assert.equal(res.status, 503);
+    assert.equal(res.body.code, "SCHEMA_NOT_READY");
+    const undo = await send("DELETE", "/stock_skip", { prd_name: "OPR-100", due_date: "2026-12-10" });
+    assert.equal(undo.status, 503);
+  });
+});
+
+test("Undo Skip Stock deletes the row and reports one that was not skipped", async () => {
+  await withSOBalanceApi({ respond: skipResponder() }, async (_g, queries, _e, send) => {
+    const res = await send("DELETE", "/stock_skip", { prd_name: "OPR-100", due_date: "2026-12-10" });
+    assert.equal(res.status, 200);
+    const del = queries.find((q) => q.sql.includes("DELETE FROM planning.so_balance_stock_skip"));
+    assert.deepEqual(Array.from(del.params), ["OPR-100", "2026-12-10"]);
+  });
+  await withSOBalanceApi({ respond: skipResponder({ deleted: false }) }, async (_g, _q, _e, send) => {
+    const res = await send("DELETE", "/stock_skip?prd_name=OPR-100&due_date=2026-12-10");
+    assert.equal(res.status, 404);
+    assert.equal(res.body.code, "NOT_SKIPPED");
   });
 });

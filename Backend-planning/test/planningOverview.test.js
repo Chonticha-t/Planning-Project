@@ -175,6 +175,14 @@ test("GET /table leaves out SO Return-only due dates through the so_bal > 0 filt
   });
 });
 
+test("GET /table leaves out Skip Stock due dates, which so_balance does not calculate", async () => {
+  await withApi({ calendar: { isWorking: () => true } }, async (get, queries) => {
+    await get("/table?startdate=2026-11-25&days=3");
+    const poQuery = queries.find((q) => q.sql.includes("SUM(b.so_bal)"));
+    assert.match(poQuery.sql, /AND b\.status IS DISTINCT FROM 'skipped'/);
+  });
+});
+
 test("GET /table rejects bad parameters", async () => {
   await withApi({}, async (get) => {
     assert.equal((await get("/table?startdate=2026-13-01")).status, 400);

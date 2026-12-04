@@ -10,6 +10,8 @@ import FilterBar from "../components/FilterBar";
 import ExchangeRateModal from "../components/ExchangeRateModal";
 import SOBalanceTable from "../components/SOBalanceTable";
 import SOBalanceHistoryModal from "../components/SOBalanceHistoryModal";
+import StockSkipModal, { type StockSkipMode } from "../components/StockSkipModal";
+import { useAuth } from "@/context/AuthContext";
 import { exportToExcel } from "@/utility/Service/xlxs/exportToExcel";
 import "../../Planning_Summary_Gate/gateTheme.css";
 import { toDMY } from "../utils";
@@ -30,7 +32,19 @@ const SO_Balance = ({ defaultTab = "balance" }: SOBalanceProps) => {
   const [sortModel, setSortModel] = useState<GridSortModel>([]);
   const [isExchangeRateModalOpen, setIsExchangeRateModalOpen] = useState(false);
   const [selectedHistoryRow, setSelectedHistoryRow] = useState<PlanningRow | null>(null);
+  const [stockSkip, setStockSkip] = useState<{ row: PlanningRow; mode: StockSkipMode } | null>(null);
   const { rows, summary, products, lastUpdatedAt, loading, fetchData, dbVersion } = useSOBalance();
+  const { requirePlanner } = useAuth();
+
+  // Skip Stock is a planner action: ask for login first when needed
+  const handleStockSkip = useCallback(
+    (row: PlanningRow, mode: StockSkipMode) => {
+      void requirePlanner(() => setStockSkip({ row, mode }));
+    },
+    [requirePlanner]
+  );
+  const handleCloseStockSkip = useCallback(() => setStockSkip(null), []);
+  const handleStockSkipDone = useCallback(() => fetchData(filter), [fetchData, filter]);
 
   const handleReset = useCallback(() => {
     setFilter(EMPTY_FILTER);
@@ -162,6 +176,7 @@ const SO_Balance = ({ defaultTab = "balance" }: SOBalanceProps) => {
             sortModel={sortModel}
             onSortModelChange={setSortModel}
             onViewHistory={setSelectedHistoryRow}
+            onStockSkip={handleStockSkip}
             onExport={handleExport}
             onOpenExchangeRate={handleOpenExchangeRate}
           />
@@ -174,6 +189,12 @@ const SO_Balance = ({ defaultTab = "balance" }: SOBalanceProps) => {
             isOpen={Boolean(selectedHistoryRow)}
             row={selectedHistoryRow}
             onClose={() => setSelectedHistoryRow(null)}
+          />
+          <StockSkipModal
+            row={stockSkip?.row ?? null}
+            mode={stockSkip?.mode ?? "skip"}
+            onClose={handleCloseStockSkip}
+            onDone={handleStockSkipDone}
           />
         </>
       )}
