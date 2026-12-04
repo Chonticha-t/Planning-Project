@@ -199,15 +199,21 @@ const carrySyncedMoves = (state, sourceRows, syncGates) => {
   return { moves, history: renameMoveHistory(state.moveHistory, renamed) };
 };
 
-// ?syncLots=<json>: optional selective per-gate lot list, e.g. {"FVAC":["L001","L002"]}.
+// ?syncLots=<json> (GET) or body.syncLots (POST): optional selective per-gate lot list, e.g. {"FVAC":["L001","L002"]}.
 const parseSyncLotsQuery = (value) => {
   const result = new Map();
   if (value === undefined || value === null || value === "") return result;
-  if (typeof value !== "string" || value.length > 50000) throw new ValidationError("The selected lots list is invalid.");
   let parsed;
-  try {
-    parsed = JSON.parse(value);
-  } catch {
+  if (typeof value === "string") {
+    if (value.length > 200000) throw new ValidationError("The selected lots list is invalid.");
+    try {
+      parsed = JSON.parse(value);
+    } catch {
+      throw new ValidationError("The selected lots list is invalid.");
+    }
+  } else if (typeof value === "object" && !Array.isArray(value)) {
+    parsed = value;
+  } else {
     throw new ValidationError("The selected lots list is invalid.");
   }
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
@@ -237,12 +243,24 @@ const serializeSyncLotsKey = (syncLotsByGate) =>
     .sort(([a], [b]) => a.localeCompare(b))
     .map(([gate, set]) => [gate, [...set].sort()]);
 
-// ?sync= / ?reset=: "true" for every gate, or a comma-separated list of leveled gates.
+// ?sync= / ?reset=: "true" for every gate, a comma-separated list, or an array of leveled gates (POST /load).
 const parseLiveGates = (value) => {
-  if (value === undefined || value === "" || value === "false") return [];
-  if (value === "true") return [...LEVELING_GATES];
-  if (typeof value !== "string") throw new ValidationError("The gate list is invalid.");
-  const gates = [...new Set(value.split(",").map((gate) => gate.trim()).filter(Boolean))];
+  if (value === undefined || value === null || value === "" || value === "false" || value === false) return [];
+  if (value === "true" || value === true) return [...LEVELING_GATES];
+  const rawList = Array.isArray(value)
+    ? value
+    : typeof value === "string"
+    ? value.split(",")
+    : null;
+  if (!rawList) throw new ValidationError("The gate list is invalid.");
+  const gates = [
+    ...new Set(
+      rawList.map((gate) => {
+        if (typeof gate !== "string") throw new ValidationError("The gate list is invalid.");
+        return gate.trim();
+      }).filter(Boolean)
+    ),
+  ];
   if (!gates.length || gates.some((gate) => !LEVELING_GATES.includes(gate))) throw new ValidationError("The gate list is invalid.");
   return gates;
 };
@@ -548,34 +566,39 @@ const createCapacityLevelingRouter = ({ pool, verifyPlanner, loadCalendar, cache
 
   // Capacity per gate and day plus work items: each saved gate on its newest revision (locked rows,
   // moves and order), unsaved gates and gates listed in ?sync= / ?reset= on live Summary Gate rows.
-  router.get("/load", async (req, res) => {
+  // Supports both GET /load and POST /load (so large syncLots selections never hit HTTP URL/header limits).
+  const handleLoad = async (req, res) => {
     res.set("Cache-Control", "no-store");
     const profile = createCapacityLoadProfiler(res, pool, { log: logLoadPerformance });
     const db = profile.db;
+    const input =
+      req.method === "POST" && req.body && typeof req.body === "object" && !Array.isArray(req.body)
+        ? { ...req.query, ...req.body }
+        : req.query;
     try {
       const today = (await db.query("SELECT CURRENT_DATE::text AS today")).rows[0].today;
-      const start = typeof req.query.startdate === "string" && req.query.startdate ? req.query.startdate : today;
+      const start = typeof input.startdate === "string" && input.startdate ? input.startdate : today;
       if (!isDate(start)) throw new ValidationError("The start date is invalid.");
       // Two weeks by default.
-      const end = typeof req.query.stopdate === "string" && req.query.stopdate
-        ? req.query.stopdate
+      const end = typeof input.stopdate === "string" && input.stopdate
+        ? input.stopdate
         : new Date(Date.parse(`${start}T00:00:00Z`) + 13 * 86400000).toISOString().slice(0, 10);
       if (!isDate(end) || end < start ||
         Date.parse(`${end}T00:00:00Z`) - Date.parse(`${start}T00:00:00Z`) > (MAX_RANGE_DAYS - 1) * 86400000) {
         throw new ValidationError(`A valid date range of up to ${MAX_RANGE_DAYS} days is required.`);
       }
-      const resetGates = new Set(parseLiveGates(req.query.reset));
-      const syncLotsByGate = parseSyncLotsQuery(req.query.syncLots);
+      const resetGates = new Set(parseLiveGates(input.reset));
+      const syncLotsByGate = parseSyncLotsQuery(input.syncLots);
       for (const gate of resetGates) syncLotsByGate.delete(gate);
-      const fullSyncGates = parseLiveGates(req.query.sync).filter((gate) => !syncLotsByGate.has(gate));
+      const fullSyncGates = parseLiveGates(input.sync).filter((gate) => !syncLotsByGate.has(gate));
       const liveGates = new Set([...resetGates, ...fullSyncGates]);
       // Small dependency reads stay fresh, including changes made by another backend process.
       const [{ config, configByGroup }, current] = await Promise.all([
         readConfigBundle(db),
         store.readCurrentRevisions(db),
       ]);
-      const compact = req.query.compact === "true";
-      const force = req.query.refresh === "true";
+      const compact = input.compact === true || input.compact === "true";
+      const force = input.refresh === true || input.refresh === "true";
       const key = JSON.stringify([today, start, end, capacityRevision({ config, configByGroup }),
         revisionFingerprint(current), [...liveGates].sort(), serializeSyncLotsKey(syncLotsByGate), compact]);
       const reading = performance.now();
@@ -604,7 +627,9 @@ const createCapacityLevelingRouter = ({ pool, verifyPlanner, loadCalendar, cache
     } catch (error) {
       return fail(res, error, "Unable to load gate capacity data. Please try again.");
     }
-  });
+  };
+  router.get("/load", handleLoad);
+  router.post("/load", handleLoad);
 
   const invalidatePlanCaches = () => {
     loadRowCounts.clear();

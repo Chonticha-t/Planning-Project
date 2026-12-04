@@ -105,20 +105,37 @@ export const fetchLevelingData = async (
     .map(([gate, lots]) => [gate, [...new Set(lots.map((l) => l.trim()).filter(Boolean))].sort()] as const)
     .filter(([, lots]) => lots.length > 0)
     .sort(([a], [b]) => a.localeCompare(b));
-  const syncLotsParam = syncLotsEntries.length ? JSON.stringify(Object.fromEntries(syncLotsEntries)) : undefined;
+  const syncLotsObject = syncLotsEntries.length ? Object.fromEntries(syncLotsEntries) : undefined;
+  const syncLotsParam = syncLotsObject ? JSON.stringify(syncLotsObject) : undefined;
   const fullSyncGates = (live.sync ?? []).filter((gate) => !live.syncLots?.[gate]?.length);
-  const { data } = await axios.get<{ data: LevelingData }>(`${BASE}/load`, {
-    params: {
-      startdate,
-      stopdate,
-      refresh,
-      compact: true,
-      ...(fullSyncGates.length ? { sync: [...fullSyncGates].sort().join(",") } : {}),
-      ...(syncLotsParam ? { syncLots: syncLotsParam } : {}),
-      ...(live.reset?.length ? { reset: [...live.reset].sort().join(",") } : {}),
-    },
-    signal,
-  });
+  // Large selective Update Lots selections can exceed Node's 16 KB HTTP URL/header limit; send via POST body.
+  const usePostBody = Boolean(syncLotsParam && syncLotsParam.length > 2000);
+  const { data } = usePostBody
+    ? await axios.post<{ data: LevelingData }>(
+        `${BASE}/load`,
+        {
+          startdate,
+          stopdate,
+          refresh,
+          compact: true,
+          ...(fullSyncGates.length ? { sync: [...fullSyncGates].sort() } : {}),
+          ...(syncLotsObject ? { syncLots: syncLotsObject } : {}),
+          ...(live.reset?.length ? { reset: [...live.reset].sort() } : {}),
+        },
+        { signal }
+      )
+    : await axios.get<{ data: LevelingData }>(`${BASE}/load`, {
+        params: {
+          startdate,
+          stopdate,
+          refresh,
+          compact: true,
+          ...(fullSyncGates.length ? { sync: [...fullSyncGates].sort().join(",") } : {}),
+          ...(syncLotsParam ? { syncLots: syncLotsParam } : {}),
+          ...(live.reset?.length ? { reset: [...live.reset].sort().join(",") } : {}),
+        },
+        signal,
+      });
   const next = data?.data;
   if (!next || next.calculationMethod !== "gate_arrival_max_target_v1" ||
     next.loadBasis !== "summary_gate_arrivals_v1" || !Array.isArray(next.arrivalRows) || !Array.isArray(next.revisions) ||

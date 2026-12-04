@@ -2169,3 +2169,29 @@ test("GET /load?compact=true omits duplicated card allocations, caches JSON stri
     assert.ok(records.every((record) => record.rowCount === 1 && record.responseBytes > 0));
   }, { logLoadPerformance: (record) => records.push(record) });
 });
+
+test("POST /load accepts large syncLots payloads in JSON body without hitting URL header limits", async () => {
+  const pool = fakePool([
+    [/CURRENT_DATE::text/, () => [{ today: "2026-11-12" }]],
+    [/FROM planning\.capacity_setting/, () => [row({ gate_name: "FADL" })]],
+    [/planning_summary_gate/, () => [work({ lot_no: "L001", rem_proc_in_gate: 8 })]],
+  ]);
+  const manyLots = Array.from({ length: 1200 }, (_, i) => `2611${String(i).padStart(5, "0")}`);
+  await withApi(pool, async (api) => {
+    const res = await api("/load", {
+      method: "POST",
+      body: {
+        startdate: "2026-11-14",
+        stopdate: "2026-11-16",
+        refresh: true,
+        compact: true,
+        syncLots: { FADL: ["L001", ...manyLots] },
+      },
+    });
+    assert.equal(res.status, 200);
+    const body = await res.json();
+    assert.equal(body.status, "OK");
+    assert.equal(body.data.cards.length, 1);
+    assert.equal("allocations" in body.data.cards[0], false);
+  });
+});
