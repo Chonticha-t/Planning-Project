@@ -5,7 +5,7 @@ import {
   GridColumnGroupingModel,
   GridSortModel,
 } from "@mui/x-data-grid";
-import { CircleDollarSign, FileSpreadsheet, Hourglass, SkipForward, Undo2 } from "lucide-react";
+import { CircleDollarSign, FileSpreadsheet, Hourglass, RotateCcw, SkipForward, Undo2 } from "lucide-react";
 import { SORT_OPTIONS, type PlanningRow, type PlanningStatus } from "../types";
 import { stockSkipAction, toDMY } from "../utils";
 
@@ -162,13 +162,15 @@ const StatusPill = ({ value, title }: { value: PlanningStatus; title?: string })
   );
 };
 
-// ยอด SO Return (2Z) ที่ไม่ได้นำมาคำนวณ แสดงต่อท้ายยอด SO Bal
+// ยอด SO Return (2Z) ที่ไม่ได้นำมาคำนวณ แสดงต่อท้ายยอด SO Bal (ไอคอน ↺ + จำนวน, รายละเอียดอยู่ใน tooltip)
 const SoReturnBadge = ({ qty }: { qty: number }) => (
   <span
-    className="inline-flex h-5 shrink-0 items-center rounded-md border border-violet-300 bg-violet-50 px-1.5 text-[10.5px] font-bold text-violet-700 tabular-nums whitespace-nowrap"
+    className="inline-flex h-5 w-16 shrink-0 items-center justify-between gap-1 rounded-md border border-violet-300 bg-violet-50 px-1.5 text-[10.5px] font-bold text-violet-700 tabular-nums whitespace-nowrap"
     title={`SO Return ${qty.toLocaleString("en-US")} pcs (SO No. ขึ้นต้นด้วย 2Z) ไม่นำมาตัดสต็อกและไม่คำนวณ Net Required`}
+    aria-label={`SO Return ${qty.toLocaleString("en-US")} pcs`}
   >
-    +{qty.toLocaleString("en-US")} Return
+    <RotateCcw size={10} strokeWidth={2.75} className="shrink-0" />
+    <span className="truncate">{qty.toLocaleString("en-US")}</span>
   </span>
 );
 
@@ -232,19 +234,11 @@ const getColumns = (
     headerAlign: "center",
     flex: 1,
     minWidth: 150,
-    renderCell: ({ row, value }) => (
-      <div className="flex items-center justify-center gap-1.5 w-full h-full">
+    renderCell: ({ value }) => (
+      <div className="flex items-center justify-center w-full h-full">
         <span className="font-semibold tabular-nums text-base-content/85 text-[13.5px] whitespace-nowrap">
           {toDMY(value)}
         </span>
-        {row.is_so_return && (
-          <span
-            className="inline-flex h-5 items-center rounded-md border border-violet-300 bg-violet-50 px-1.5 text-[10.5px] font-bold text-violet-700 whitespace-nowrap"
-            title="Due date นี้มี SO Return (SO No. ขึ้นต้นด้วย 2Z)"
-          >
-            SO Return
-          </span>
-        )}
       </div>
     ),
   },
@@ -263,9 +257,16 @@ const getColumns = (
       }
       const returnQty = Number(row.so_return_bal) || 0;
       return (
-        <div className="inline-flex items-center gap-1">
-          <div className="inline-flex items-center justify-end w-[136px] gap-2 whitespace-nowrap px-2 py-0.5 text-[13.5px] tabular-nums font-bold text-base-content">
-            <span className="flex-1 text-right">{val}</span>
+        <div className="inline-flex max-w-full items-center">
+          {/* ยอด + ปุ่ม Rev กว้างคงที่ แถวปกติจึงหน้าตาเหมือนเดิม; แถวที่มี SO Return แค่มี badge สั้นๆ ต่อท้าย */}
+          <div className="inline-flex shrink-0 items-center justify-end w-[136px] gap-2 whitespace-nowrap px-2 py-0.5 text-[13.5px] tabular-nums">
+            <span
+              className={`flex-1 truncate text-right ${
+                Number(value) ? "font-bold text-base-content" : "text-base-content/35"
+              }`}
+            >
+              {val}
+            </span>
             {/* Click Rev button to view history */}
             <button
               type="button"
