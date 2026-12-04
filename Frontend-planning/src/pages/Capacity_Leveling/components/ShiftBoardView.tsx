@@ -264,6 +264,16 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
       ? "border-l-2 border-l-rose-500"
       : "border-l-2 border-l-slate-500";
 
+    const lotNote = lotKind(lot) === "lot" ? lotNotes?.[lot.label.trim()] : undefined;
+    const presenceKey = cardPresenceKey(lot);
+    const cardPeers = peerIndex?.byCardKey.get(presenceKey) ?? EMPTY_PEERS;
+    const primaryPeer = cardPeers[0] ?? null;
+    const peerColor = primaryPeer ? peerColorForUser(primaryPeer.username) : null;
+    const isPeerDragging = primaryPeer?.action === "dragging";
+    const isPeerFilled = Boolean(peerColor) && !isExactSelected && !isSameProduct;
+    const isDarkCard = isExactSelected || isSameProduct || isPeerFilled;
+    const peerReorders = peerIndex?.byReorderCardKey.get(presenceKey) ?? EMPTY_REORDERS;
+
     let cardStyle = isNew
       ? `border border-sky-600 ${shiftLeftBorder} bg-base-100 text-base-content hover:border-sky-700 shadow-xs`
       : `border border-slate-300 ${shiftLeftBorder} bg-base-100 text-base-content hover:border-slate-400 shadow-[0_1px_2px_rgba(15,23,42,0.04)]`;
@@ -273,6 +283,10 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
     } else if (isSameProduct) {
       cardStyle =
         "border border-[#4f46e5] bg-[#4f46e5] text-white shadow-xs";
+    } else if (isPeerFilled) {
+      cardStyle = isPeerDragging
+        ? "border-2 text-white shadow-sm opacity-90"
+        : "border-2 text-white shadow-sm";
     } else if (isBatchSelected) {
       cardStyle =
         "border-[1.5px] border-[#4f46e5] bg-[#eef2ff] text-base-content";
@@ -281,14 +295,6 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
     } else if (!isNew && variant === "other") {
       cardStyle = `border border-slate-300 ${shiftLeftBorder} bg-base-100 text-base-content hover:border-slate-400 shadow-[0_1px_2px_rgba(15,23,42,0.04)]`;
     }
-
-    const lotNote = lotKind(lot) === "lot" ? lotNotes?.[lot.label.trim()] : undefined;
-    const presenceKey = cardPresenceKey(lot);
-    const cardPeers = peerIndex?.byCardKey.get(presenceKey) ?? EMPTY_PEERS;
-    const primaryPeer = cardPeers[0] ?? null;
-    const peerColor = primaryPeer ? peerColorForUser(primaryPeer.username) : null;
-    const isPeerDragging = primaryPeer?.action === "dragging";
-    const peerReorders = peerIndex?.byReorderCardKey.get(presenceKey) ?? EMPTY_REORDERS;
 
     const peerTagText = primaryPeer
       ? (() => {
@@ -307,15 +313,17 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
       : null;
 
     const peerInlineStyle: React.CSSProperties | undefined =
-      peerColor && !isExactSelected && !isSameProduct
+      isPeerFilled && peerColor
         ? isPeerDragging
           ? {
+              backgroundColor: peerColor.solid,
+              borderColor: peerColor.solid,
               outline: `2px dashed ${peerColor.solid}`,
               outlineOffset: "1px",
-              backgroundColor: peerColor.softBg,
             }
           : {
-              boxShadow: `0 0 0 2px ${peerColor.solid}`,
+              backgroundColor: peerColor.solid,
+              borderColor: peerColor.solid,
             }
         : peerColor
         ? {
@@ -385,7 +393,7 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
           <div
             aria-label={`${primaryPeer.fullName} is ${primaryPeer.action} this card`}
             style={{ backgroundColor: peerColor.solid }}
-            className="pointer-events-none absolute -top-[15px] left-1.5 z-20 inline-flex max-w-[198px] items-center gap-1 rounded-t-md px-1.5 py-[1px] text-[9.5px] font-bold leading-tight text-white shadow-xs"
+            className="pointer-events-none absolute -top-[14px] left-0 z-20 inline-flex max-w-[198px] items-center gap-1 rounded-t-md px-1.5 pt-[1px] pb-[2px] text-[9.5px] font-bold leading-tight text-white"
           >
             {isPeerDragging && (
               <span className="size-1.5 shrink-0 rounded-full bg-white animate-pulse" />
@@ -422,7 +430,9 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
           }}
           title={tooltipParts.join(" | ")}
           style={peerInlineStyle}
-          className={`relative group flex items-center justify-between gap-1.5 rounded-lg px-2.5 py-1.5 text-xs transition-all select-none ${
+          className={`relative group flex items-center justify-between gap-1.5 rounded-lg ${
+            primaryPeer ? "rounded-tl-none" : ""
+          } px-2.5 py-1.5 text-xs transition-all select-none ${
             readOnly ? "cursor-pointer" : "cursor-grab active:cursor-grabbing"
           } ${isDragging ? "opacity-45 border-dashed" : ""} ${cardStyle}`}
         >
@@ -442,21 +452,21 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
               >
                 <path
                   d="M2.5 1.5H8.8L12.5 5.2V13.5C12.5 14.05 12.05 14.5 11.5 14.5H2.5C1.95 14.5 1.5 14.05 1.5 13.5V2.5C1.5 1.95 1.95 1.5 2.5 1.5Z"
-                  fill={isExactSelected || isSameProduct ? "#dbeafe" : "#2563eb"}
-                  stroke={isExactSelected || isSameProduct ? "#1e3a8a" : "#1d4ed8"}
+                  fill={isDarkCard ? "#dbeafe" : "#2563eb"}
+                  stroke={isDarkCard ? "#1e3a8a" : "#1d4ed8"}
                   strokeWidth="1.2"
                   strokeLinejoin="round"
                 />
                 <path
                   d="M8.8 1.5V5.2H12.5"
-                  fill={isExactSelected || isSameProduct ? "#93c5fd" : "#93c5fd"}
-                  stroke={isExactSelected || isSameProduct ? "#1e3a8a" : "#1d4ed8"}
+                  fill={isDarkCard ? "#93c5fd" : "#93c5fd"}
+                  stroke={isDarkCard ? "#1e3a8a" : "#1d4ed8"}
                   strokeWidth="1.1"
                   strokeLinejoin="round"
                 />
                 <path
                   d="M4 7.8H10M4 10.2H10M4 12.4H7.6"
-                  stroke={isExactSelected || isSameProduct ? "#1d4ed8" : "#ffffff"}
+                  stroke={isDarkCard ? "#1d4ed8" : "#ffffff"}
                   strokeWidth="1.15"
                   strokeLinecap="round"
                 />
@@ -477,8 +487,8 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
             {queuePos !== undefined && (
               <span
                 className={`text-[10px] font-mono font-semibold tabular-nums shrink-0 ${
-                  isExactSelected || isSameProduct
-                    ? "text-white/75"
+                  isDarkCard
+                    ? "text-white/80"
                     : "text-base-content/40"
                 }`}
               >
@@ -493,13 +503,14 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
                 }`}
                 className={`h-2 w-2 rounded-full shrink-0 ${
                   isLate ? "bg-rose-500" : isEarly ? "bg-amber-400" : "bg-emerald-500"
-                } ${isExactSelected || isSameProduct ? "ring-1 ring-white/85" : ""}`}
+                } ${isDarkCard ? "ring-1 ring-white/85" : ""}`}
               />
             )}
             {isNew && (
               <span
+                style={isPeerFilled && peerColor ? { color: peerColor.solid } : undefined}
                 className={`inline-flex shrink-0 items-center rounded px-1.5 py-0.5 text-[9.5px] font-extrabold uppercase tracking-wide leading-none ${
-                  isExactSelected || isSameProduct
+                  isDarkCard
                     ? "bg-white text-[#4f46e5]"
                     : "bg-sky-600 text-white"
                 }`}
@@ -513,7 +524,7 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
           </div>
           <span
             className={`text-[10.5px] font-mono tabular-nums shrink-0 ${
-              isExactSelected
+              isExactSelected || isPeerFilled
                 ? "text-white font-semibold"
                 : isSameProduct
                 ? "text-white/85"
@@ -723,7 +734,7 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
             {/* Scrollable Shift Sections */}
             <div
               data-day-scroll-body={col.date}
-              className="flex-1 flex flex-col gap-2 overflow-y-auto pt-1.5 pr-1.5 min-h-0 thin-scrollbar"
+              className="flex-1 flex flex-col gap-2 overflow-y-auto pt-1.5 pb-1 pl-1 pr-1.5 min-h-0 thin-scrollbar"
             >
               {/* Day Shift Section */}
               <div className="flex flex-col gap-1">
