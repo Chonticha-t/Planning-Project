@@ -2195,3 +2195,61 @@ test("POST /load accepts large syncLots payloads in JSON body without hitting UR
     assert.equal("allocations" in body.data.cards[0], false);
   });
 });
+
+test("POST /save in sync mode prunes shifted/passed boardCardOrder IDs while still rejecting forged IDs", async () => {
+  const rowA = work({ lot_no: "L001", arrive_by: "2026-11-16" });
+  const rowB = work({ lot_no: "L002", arrive_by: "2026-11-16" });
+  let liveRows = [rowA, rowB];
+  const pool = fakePool([
+    [/CURRENT_DATE::text/, () => [{ today: "2026-11-12" }]],
+    [/planning_summary_gate/, () => liveRows],
+  ]);
+  await withApi(pool, async (api) => {
+    // Save r1 with order [L002, L001]
+    assert.equal(
+      (await api("/save", {
+        method: "POST",
+        body: saveBody({
+          boardCardOrder: [{ gate: "FADL", date: "2026-11-16", cardIds: [orderId(rowB), orderId(rowA)] }],
+        }),
+      })).status,
+      200
+    );
+
+    // Summary Gate shifts L002 out of 2026-11-16 before the planner clicks Save on Update Lots (mode: sync)
+    liveRows = [rowA, work({ lot_no: "L002", arrive_by: "2026-11-19" })];
+    const synced = await api("/save", {
+      method: "POST",
+      body: {
+        calculationMethod: PLAN_METHOD,
+        note: "Update lots",
+        gates: [{
+          gate: "FADL",
+          baseRevision: 1,
+          mode: "sync",
+          syncLots: ["L002"],
+          moves: [],
+          boardCardOrder: [{ gate: "FADL", date: "2026-11-16", cardIds: [orderId(rowB), orderId(rowA)] }],
+        }],
+      },
+    });
+    assert.equal(synced.status, 200);
+
+    // Forged non-tuple ID in sync mode must still fail with 400
+    const forged = await api("/save", {
+      method: "POST",
+      body: {
+        calculationMethod: PLAN_METHOD,
+        note: "Forged",
+        gates: [{
+          gate: "FADL",
+          baseRevision: 2,
+          mode: "sync",
+          moves: [],
+          boardCardOrder: [{ gate: "FADL", date: "2026-11-16", cardIds: ["forged-id"] }],
+        }],
+      },
+    });
+    assert.equal(forged.status, 400);
+  });
+});

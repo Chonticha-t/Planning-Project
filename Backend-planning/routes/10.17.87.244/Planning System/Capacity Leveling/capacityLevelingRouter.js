@@ -713,8 +713,13 @@ const createCapacityLevelingRouter = ({ pool, verifyPlanner, loadCalendar, cache
           plannedDate: proposedDates.get(`${card.workKey}|${card.gate}`) ?? card.baseDate,
         }));
         const keptOrder = (state?.boardCardOrder ?? []).filter((group) => !modes.has(group.gate));
+        const normalOrder = entries.filter((entry) => entry.mode === "normal").flatMap((entry) => entry.boardCardOrder);
+        // Live sync/reset gates re-read Summary Gate at save time; validate tuple format strictly while
+        // pruning valid card IDs whose arrive_by or passed state shifted in the background refresh.
+        const liveOrder = entries.filter((entry) => entry.mode !== "normal").flatMap((entry) => entry.boardCardOrder);
         const order = [
-          ...resolveBoardCardOrder(entries.flatMap((entry) => entry.boardCardOrder), proposedCards, today, true),
+          ...resolveBoardCardOrder(normalOrder, proposedCards, today, true),
+          ...resolveBoardCardOrder(liveOrder, proposedCards, today, "format"),
           ...resolveBoardCardOrder(keptOrder, proposedCards, today),
         ];
         const previousCards = buildArrivalCards(sourceRows, previousMoves, today, config).cards;

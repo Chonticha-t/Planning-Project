@@ -161,7 +161,7 @@ export const LevelingHeader: React.FC<LevelingHeaderProps> = ({
             Capacity Leveling
           </h1>
 
-          {/* Clearly interactive gate revision & History button */}
+          {/* Modern Version History + Solid Status Badge button (Figma / Linear style) */}
           <button
             type="button"
             onClick={onOpenPlanHistory}
@@ -171,32 +171,31 @@ export const LevelingHeader: React.FC<LevelingHeaderProps> = ({
                 ? `${boardGate} r${gateRevision.revision} saved by ${gateRevision.savedByName} · ${formatPlanLabel(gateRevision.savedAt)} · Click to view ${boardGate} history`
                 : `${boardGate} has not been saved yet · Click to view gate history`
             }
-            className={`group inline-flex h-7 items-center gap-1.5 px-2.5 rounded-lg text-xs font-semibold border transition-all cursor-pointer shadow-2xs focus-visible:outline-2 focus-visible:outline-primary ${
-              isDraftModified
-                ? "bg-amber-50 text-amber-900 border-amber-300 hover:bg-amber-100/80 hover:border-amber-400"
-                : "bg-base-100 text-base-content/80 border-base-content/9 hover:bg-base-200 hover:border-base-content/30"
-            }`}
+            className="group inline-flex h-8 items-center gap-1.5 pl-2.5 pr-2 rounded-lg text-xs font-semibold border border-base-content/15 bg-base-100 text-base-content hover:bg-base-200/70 hover:border-base-content/30 transition-all cursor-pointer shadow-2xs focus-visible:outline-2 focus-visible:outline-primary"
           >
             <History
-              size={12}
-              className={
-                isDraftModified
-                  ? "text-amber-700"
-                  : "text-primary opacity-80 group-hover:opacity-100"
-              }
+              size={13}
+              className="text-base-content/60 group-hover:text-base-content shrink-0 transition-colors"
             />
-            <span>
-              {isDraftModified
-                ? draftChangesCount > 0
-                  ? `Draft (${draftChangesCount} unsaved)`
-                  : "Draft · not saved"
-                : gateRevision
-                ? `${boardGate} r${gateRevision.revision} · ${formatPlanLabel(gateRevision.savedAt)}`
-                : `${boardGate} · not saved`}
+            <span className="tabular-nums whitespace-nowrap">
+              {gateRevision
+                ? isDraftModified
+                  ? `${boardGate} r${gateRevision.revision}`
+                  : `${boardGate} r${gateRevision.revision} · ${formatPlanLabel(gateRevision.savedAt)}`
+                : boardGate}
             </span>
+            {isDraftModified ? (
+              <span className="inline-flex items-center rounded-md bg-amber-500 px-1.5 py-0.5 text-[10px] font-bold leading-none text-white tabular-nums">
+                {draftChangesCount > 0 ? `${draftChangesCount} edited` : "Edited"}
+              </span>
+            ) : !gateRevision ? (
+              <span className="inline-flex items-center rounded-md bg-slate-600 px-1.5 py-0.5 text-[10px] font-bold leading-none text-white">
+                Unpublished
+              </span>
+            ) : null}
             <ChevronRight
               size={12}
-              className="opacity-50 group-hover:translate-x-0.5 group-hover:opacity-90 transition-transform"
+              className="opacity-45 group-hover:translate-x-0.5 group-hover:opacity-85 transition-transform shrink-0"
             />
           </button>
         </div>
