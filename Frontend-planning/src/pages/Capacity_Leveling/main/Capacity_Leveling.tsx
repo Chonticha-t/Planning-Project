@@ -1263,6 +1263,8 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
             <div className="w-full min-w-0">
               <ReleaseBoard
                 readOnly={readOnly}
+                category={category}
+                gateRevision={data?.revisions?.find((item) => item.gate === boardGate) ?? null}
                 gates={visibleGridGates}
                 boardGate={boardGate}
                 onBoardGateChange={handleBoardGateChange}

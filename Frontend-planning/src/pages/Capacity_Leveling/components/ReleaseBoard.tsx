@@ -1,11 +1,13 @@
 import React, { useCallback, useMemo, useRef, useEffect, useState } from "react";
 import dayjs from "dayjs";
+import toast from "react-hot-toast";
 import {
   Calendar,
   Check,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  FileSpreadsheet,
   FileText,
   Maximize2,
   Minimize2,
@@ -20,19 +22,24 @@ import type {
   BoardShiftAllocation,
   LotItem,
   LotNoteEntry,
+  ProcessCategory,
   Shift,
   ShiftNoteEntry,
   DayGateLoad,
   GateInfo,
+  GateRevisionInfo,
   LevelingData,
   BoardGateStateFilter,
 } from "../types";
 import { boardCountLabel, lotKind, moveWarning } from "../utils/levelingCalculations";
+import { exportGateBoardExcel } from "../utils/exportGateBoardExcel";
 import { shiftNoteKey } from "../hooks/api";
 import { ShiftBoardView } from "./ShiftBoardView";
 
 interface ReleaseBoardProps {
   readOnly?: boolean;
+  category?: ProcessCategory;
+  gateRevision?: GateRevisionInfo | null;
   data: LevelingData;
   gates: GateInfo[];
   /** The board shows the cards of one gate; a move changes that gate only */
@@ -80,6 +87,8 @@ interface ReleaseBoardProps {
 }
 
 const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
+  category,
+  gateRevision = null,
   data,
   gates,
   boardGate,
@@ -261,6 +270,7 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
   const [isEditMode, setIsEditMode] = useState(false);
   const [hasFocusedLot, setHasFocusedLot] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const [exporting, setExporting] = useState(false);
   const [batchTargetDate, setBatchTargetDate] = useState("");
   const [dateDropdownOpen, setDateDropdownOpen] = useState(false);
   const dateDropdownRef = useRef<HTMLDivElement>(null);
@@ -406,6 +416,63 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
     const offset = dir === "left" ? -420 : 420;
     scrollContainerRef.current.scrollBy({ left: offset, behavior: "smooth" });
   };
+
+  const handleExportExcel = useCallback(async () => {
+    if (exporting) return;
+    if (boardDays.length === 0) {
+      toast("No board data to export");
+      return;
+    }
+    setExporting(true);
+    try {
+      await exportGateBoardExcel({
+        boardGate,
+        category,
+        gateRevision,
+        isDraftModified,
+        data,
+        boardDays,
+        lotsByDate,
+        shiftAllocations,
+        warnings,
+        dayPositions,
+        lotNotes,
+        shiftNotes,
+        newLotKeys,
+        filters: {
+          searchQuery,
+          gateStateFilter,
+          shiftFilter,
+          notesOnlyFilter,
+          newOnlyFilter,
+        },
+      });
+    } catch {
+      toast.error("Unable to export Gate Arrival Board. Please try again.");
+    } finally {
+      setExporting(false);
+    }
+  }, [
+    exporting,
+    boardDays,
+    boardGate,
+    category,
+    gateRevision,
+    isDraftModified,
+    data,
+    lotsByDate,
+    shiftAllocations,
+    warnings,
+    dayPositions,
+    lotNotes,
+    shiftNotes,
+    newLotKeys,
+    searchQuery,
+    gateStateFilter,
+    shiftFilter,
+    notesOnlyFilter,
+    newOnlyFilter,
+  ]);
 
   const handleCardDragStart = useCallback(
     (e: React.DragEvent<HTMLElement>, lot: LotItem) => {
@@ -911,7 +978,7 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
           )}
         </div>
 
-        {/* Right: (Scroll Controls when Fullscreen) + Edit Mode + Maximize */}
+        {/* Right: (Scroll Controls when Fullscreen) + Excel + Edit Mode + Maximize */}
         <div className="flex items-center gap-2 shrink-0 flex-wrap xl:flex-nowrap">
           {isFullscreen && (
             <>
@@ -919,6 +986,17 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
               <div className="hidden xl:block h-5 w-px bg-base-300/80 shrink-0" />
             </>
           )}
+
+          <button
+            type="button"
+            disabled={exporting || boardDays.length === 0}
+            onClick={() => void handleExportExcel()}
+            className="inline-flex h-7 items-center gap-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 active:bg-emerald-800 px-2.5 text-xs font-semibold text-white shadow-2xs transition-colors cursor-pointer shrink-0 disabled:bg-base-200 disabled:text-base-content/40 disabled:cursor-not-allowed"
+            title={`Export ${boardGate} Gate Arrival Board to Excel`}
+          >
+            <FileSpreadsheet size={13} className="shrink-0" />
+            <span>{exporting ? "Exporting…" : "Excel"}</span>
+          </button>
 
           <button
             type="button"
