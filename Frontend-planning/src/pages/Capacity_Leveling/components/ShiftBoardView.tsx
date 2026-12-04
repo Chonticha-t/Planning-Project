@@ -424,9 +424,9 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
   return (
     <div
       ref={scrollContainerRef}
-      className={`flex overflow-x-auto gap-2 pb-2 scroll-smooth min-h-[480px] ${
-        isFullscreen ? "flex-1 min-h-0" : ""
-      }`}
+      className={`flex overflow-x-auto gap-2 pb-2 min-h-[480px] ${
+        draggedLot ? "" : "scroll-smooth"
+      } ${isFullscreen ? "flex-1 min-h-0" : ""}`}
     >
       {boardDays.map((col) => {
         const colLots = lotsByDate.get(col.date) ?? EMPTY_LOTS;
@@ -578,7 +578,10 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
             </div>
 
             {/* Scrollable Shift Sections */}
-            <div className="flex-1 flex flex-col gap-2 overflow-y-auto pt-1.5 pr-1.5 min-h-0 thin-scrollbar">
+            <div
+              data-day-scroll-body={col.date}
+              className="flex-1 flex flex-col gap-2 overflow-y-auto pt-1.5 pr-1.5 min-h-0 thin-scrollbar"
+            >
               {/* Day Shift Section */}
               <div className="flex flex-col gap-1">
                 <div

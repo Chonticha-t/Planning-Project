@@ -67,6 +67,32 @@ export interface LiveGates {
   reset?: readonly string[];
 }
 
+const isIsoDate = (value: unknown): value is string =>
+  typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value);
+
+const hydrateCardAllocations = (data: LevelingData): LevelingData => {
+  if (!data.cards.some((card) => !Array.isArray(card.allocations))) return data;
+  const byCardId = new Map<string, LevelingData["arrivalRows"]>();
+  for (const row of data.arrivalRows) {
+    if (row.gate_state === "passed" || !isIsoDate(row.arrive_by)) continue;
+    const cardId = `${row.workKey}|${row.gate_name}`;
+    let list = byCardId.get(cardId);
+    if (!list) {
+      list = [];
+      byCardId.set(cardId, list);
+    }
+    list.push(row);
+  }
+  return {
+    ...data,
+    cards: data.cards.map((card) =>
+      Array.isArray(card.allocations)
+        ? card
+        : { ...card, allocations: byCardId.get(card.id) ?? [] }
+    ),
+  };
+};
+
 export const fetchLevelingData = async (
   startdate: string,
   stopdate: string,
@@ -85,6 +111,7 @@ export const fetchLevelingData = async (
       startdate,
       stopdate,
       refresh,
+      compact: true,
       ...(fullSyncGates.length ? { sync: [...fullSyncGates].sort().join(",") } : {}),
       ...(syncLotsParam ? { syncLots: syncLotsParam } : {}),
       ...(live.reset?.length ? { reset: [...live.reset].sort().join(",") } : {}),
@@ -100,7 +127,7 @@ export const fetchLevelingData = async (
     error.name = "PlanningDataError";
     throw error;
   }
-  return next;
+  return hydrateCardAllocations(next);
 };
 
 export const fetchCapacity = async (signal?: AbortSignal, resourceGroup?: CapacityResourceGroup | "ALL") => {

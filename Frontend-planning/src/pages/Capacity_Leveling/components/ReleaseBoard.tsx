@@ -34,6 +34,7 @@ import type {
 import { boardCountLabel, lotKind, moveWarning } from "../utils/levelingCalculations";
 import { exportGateBoardExcel } from "../utils/exportGateBoardExcel";
 import { shiftNoteKey } from "../hooks/api";
+import { useDragAutoScroll } from "../hooks/useDragAutoScroll";
 import { ShiftBoardView } from "./ShiftBoardView";
 
 interface ReleaseBoardProps {
@@ -267,6 +268,7 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
 
   const isFiltered = searchQuery.trim() !== "" || gateStateFilter !== "ALL" || shiftFilter !== "ALL" || notesOnlyFilter || newOnlyFilter;
   const scrollContainerRef = useRef<HTMLDivElement>(null);
+  useDragAutoScroll(scrollContainerRef, Boolean(draggedLot) && !readOnly);
   const [isEditMode, setIsEditMode] = useState(false);
   const [hasFocusedLot, setHasFocusedLot] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);

@@ -285,6 +285,7 @@ const createCapacityLevelingRouter = ({ pool, verifyPlanner, loadCalendar, cache
     ...inGateCacheOptions,
   });
   router.use("/routing", createInGateRoutingRouter({ pool, finishedCache, monthlyCache }));
+  const loadRowCounts = new Map();
   const loadCache = createGateTableCache({
     ttlMs: Number.isFinite(configuredTtl) && configuredTtl >= 0 ? configuredTtl : 60000,
     maxBytes: maxCacheBytes,
@@ -560,9 +561,10 @@ const createCapacityLevelingRouter = ({ pool, verifyPlanner, loadCalendar, cache
         readConfigBundle(db),
         store.readCurrentRevisions(db),
       ]);
+      const compact = req.query.compact === "true";
       const force = req.query.refresh === "true";
       const key = JSON.stringify([today, start, end, capacityRevision({ config, configByGroup }),
-        revisionFingerprint(current), [...liveGates].sort(), serializeSyncLotsKey(syncLotsByGate)]);
+        revisionFingerprint(current), [...liveGates].sort(), serializeSyncLotsKey(syncLotsByGate), compact]);
       const reading = performance.now();
       const cached = await loadCache.read(key, async () => {
         // Saved moves, order and history still apply after Update Lots; only the source rows go live.
@@ -572,22 +574,27 @@ const createCapacityLevelingRouter = ({ pool, verifyPlanner, loadCalendar, cache
         ]);
         const sourceRows = await withRouteLeads(db, composeSourceRows(state, works.rows, liveGates, syncLotsByGate));
         const { moves, history } = carrySyncedMoves(state, sourceRows, new Set([...fullSyncGates, ...syncLotsByGate.keys()]));
-        return buildLevelingView({ sourceRows, moves, config, configByGroup, today, start, end,
+        const view = await buildLevelingView({ sourceRows, moves, config, configByGroup, today, start, end,
           loadCalendar: force ? (from, to) => loadCalendar(from, to, { force: true }) : loadCalendar,
           history, order: state?.boardCardOrder,
           revisions: current.map(revisionInfo), legacy: false, calculationMethod: PLAN_METHOD });
+        if (loadRowCounts.size > 32) loadRowCounts.clear();
+        loadRowCounts.set(key, view.arrivalRows.length);
+        // Optionally strip duplicate card.allocations (when ?compact=true) and cache serialized JSON.
+        return JSON.stringify({ status: "OK", data: compact ? compactLiveSnapshot(view) : view });
       }, { force });
-      profile.cache(cached, performance.now() - reading);
+      profile.cache(cached, performance.now() - reading, loadRowCounts.get(key) ?? null);
       res.set("X-Capacity-Cache", cached.status);
       res.set("X-Capacity-Cache-Reason", cached.reason);
       res.set("X-Capacity-Cache-Age-Ms", String(cached.ageMs));
-      return profile.json({ status: "OK", data: cached.value });
+      return profile.json(cached.value);
     } catch (error) {
       return fail(res, error, "Unable to load gate capacity data. Please try again.");
     }
   });
 
   const invalidatePlanCaches = () => {
+    loadRowCounts.clear();
     loadCache.invalidate();
     finishedCache.invalidate();
     monthlyCache.invalidate();

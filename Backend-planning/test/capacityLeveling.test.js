@@ -2137,3 +2137,35 @@ test("Refresh of a gate keeps a Need WIP card's saved date when Summary Gate re-
       .map((item) => item.planned_date), ["2026-11-20"]);
   });
 });
+
+test("GET /load?compact=true omits duplicated card allocations, caches JSON strings, and logs rowCount", async () => {
+  const pool = fakePool([
+    [/CURRENT_DATE::text/, () => [{ today: "2026-11-12" }]],
+    [/FROM planning\.capacity_setting/, () => [row({ gate_name: "FADL" })]],
+    [/planning_summary_gate/, () => [work({ rem_proc_in_gate: 8 })]],
+  ]);
+  const records = [];
+  await withApi(pool, async (api) => {
+    const compactMiss = await api("/load?startdate=2026-11-14&stopdate=2026-11-16&compact=true");
+    assert.equal(compactMiss.status, 200);
+    assert.equal(compactMiss.headers.get("x-capacity-cache"), "MISS");
+    const compactBody = await compactMiss.json();
+    assert.equal(compactBody.data.cards.length, 1);
+    assert.equal("allocations" in compactBody.data.cards[0], false);
+    assert.equal(compactBody.data.arrivalRows.length, 1);
+
+    const compactHit = await api("/load?startdate=2026-11-14&stopdate=2026-11-16&compact=true");
+    assert.equal(compactHit.status, 200);
+    assert.equal(compactHit.headers.get("x-capacity-cache"), "HIT");
+    assert.deepEqual(await compactHit.json(), compactBody);
+
+    const fullRes = await api("/load?startdate=2026-11-14&stopdate=2026-11-16");
+    assert.equal(fullRes.status, 200);
+    assert.equal(fullRes.headers.get("x-capacity-cache"), "MISS");
+    const fullBody = await fullRes.json();
+    assert.equal(fullBody.data.cards[0].allocations.length, 1);
+
+    assert.equal(records.length, 3);
+    assert.ok(records.every((record) => record.rowCount === 1 && record.responseBytes > 0));
+  }, { logLoadPerformance: (record) => records.push(record) });
+});

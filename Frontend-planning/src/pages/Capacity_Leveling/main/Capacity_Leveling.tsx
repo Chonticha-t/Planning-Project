@@ -33,7 +33,7 @@ import {
   formatPlanLabel,
   classifyPendingSourceLots,
 } from "../utils/levelingCalculations";
-import { allocateBoardShifts } from "../utils/boardShiftAllocation";
+import { allocateBoardShifts, allocatePreviewMoveShifts } from "../utils/boardShiftAllocation";
 import { applyBoardCardOrder, readBoardCardOrder, reorderBoardCards, type BoardCardOrder } from "../utils/boardCardOrder";
 import { appendMoveHistory, mergeMoveHistory, reorderMoveHistory } from "../utils/moveHistory";
 import { buildGateSaveEntries, carryDraftToNewCards, gateMode, summarizeGateDrafts } from "../utils/gateDraft";
@@ -560,16 +560,13 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
     const cached = previewCache.get(previewTarget);
     if (cached) return cached;
     const ids = new Set(activeMovingLots.flatMap((lot) => lot.sourceIds || [lot.id]));
-    const projectedLots = lots.map((lot) => ids.has(lot.id) ? { ...lot, plannedDate: previewTarget } : lot);
-    // Rebuild on ALL lots to merge physical lots, apply priority and allocate shared shift capacity.
-    const projectedBoard = applyBoardCardOrder(buildBoardLots(data, projectedLots, "ALL"), effectiveBoardCardOrder);
     const entry = {
       grid: computeMovePreview(data, grid, lots, activeMovingLots, previewTarget, category).previewGrid,
-      shifts: allocateBoardShifts(data, projectedBoard, { excludePassed: true }),
+      shifts: allocatePreviewMoveShifts(data, lots, ids, previewTarget, effectiveBoardCardOrder, baseShiftAllocations),
     };
     previewCache.set(previewTarget, entry);
     return entry;
-  }, [previewCache, previewTarget, data, lots, grid, category, effectiveBoardCardOrder, activeMovingLots]);
+  }, [previewCache, previewTarget, data, lots, grid, category, effectiveBoardCardOrder, activeMovingLots, baseShiftAllocations]);
 
   const shiftAllocations = movePreview?.shifts ?? baseShiftAllocations;
   const displayGrid = movePreview?.grid ?? grid;
