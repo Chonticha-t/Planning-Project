@@ -3,6 +3,12 @@ const { LEVELING_GATES, isDate } = require("./capacityLeveling");
 
 const PRESENCE_TTL_MS = 45000;
 const PRESENCE_REFRESH_MS = 10000;
+const ACTIVITY_TTL_MS = 35000;
+const MAX_ACTIVITY_CARDS = 64;
+const CARD_KEY_MAX_LENGTH = 180;
+const LABEL_MAX_LENGTH = 80;
+const ACTIVITY_ACTIONS = new Set(["viewing", "selecting", "dragging"]);
+const REORDER_POSITIONS = new Set(["before", "after"]);
 // Matches created_by elsewhere; the smartfactory Capacity_Leveling command widens existing tables to this.
 const NAME_MAX_LENGTH = 150;
 const validTab = (value) => typeof value === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
@@ -14,6 +20,92 @@ const parseScopes = (value) => {
     return { kind: scope.kind, gate: scope.gate, date: scope.kind === "capacity" ? null : scope.date };
   });
   return [...new Map(scopes.map((scope) => [JSON.stringify(scope), scope])).values()];
+};
+
+const parseCardKey = (value) => {
+  if (typeof value !== "string") throw new Error("Invalid card key.");
+  const trimmed = value.trim();
+  if (!trimmed || trimmed.length > CARD_KEY_MAX_LENGTH) throw new Error("Invalid card key.");
+  return trimmed;
+};
+
+const parseActivity = (value) => {
+  if (value === null || value === undefined) return null;
+  if (typeof value !== "object" || Array.isArray(value)) throw new Error("Invalid live activity.");
+  if (!LEVELING_GATES.includes(value.gate)) throw new Error("Invalid activity gate.");
+  if (!ACTIVITY_ACTIONS.has(value.action)) throw new Error("Invalid activity action.");
+  const rawKeys = value.cardKeys ?? [];
+  if (!Array.isArray(rawKeys) || rawKeys.length > MAX_ACTIVITY_CARDS) throw new Error("Invalid activity cards.");
+  const cardKeys = [...new Set(rawKeys.map(parseCardKey))];
+  const targetDate = value.targetDate == null || value.targetDate === "" ? null : value.targetDate;
+  if (targetDate !== null && !isDate(targetDate)) throw new Error("Invalid activity target date.");
+  const reorderCardKey =
+    value.reorderCardKey == null || value.reorderCardKey === "" ? null : parseCardKey(value.reorderCardKey);
+  const reorderPosition =
+    reorderCardKey === null
+      ? null
+      : REORDER_POSITIONS.has(value.reorderPosition)
+      ? value.reorderPosition
+      : (() => {
+          throw new Error("Invalid reorder position.");
+        })();
+  const primaryLabel =
+    typeof value.primaryLabel === "string" && value.primaryLabel.trim()
+      ? value.primaryLabel.trim().slice(0, LABEL_MAX_LENGTH)
+      : null;
+  return {
+    gate: value.gate,
+    action: value.action,
+    cardKeys,
+    primaryLabel,
+    targetDate,
+    reorderCardKey,
+    reorderPosition,
+  };
+};
+
+// In-memory store for high-frequency card selection / drag-hover activity (never writes to DB).
+const createActivityStore = (now = () => Date.now()) => {
+  const entries = new Map();
+  const prune = () => {
+    const ts = now();
+    for (const [key, entry] of entries) {
+      if (entry.expiresAt <= ts) entries.delete(key);
+    }
+  };
+  return {
+    set(user, tabId, activity) {
+      prune();
+      const key = `${user.username}|${tabId}`;
+      if (!activity) {
+        return entries.delete(key);
+      }
+      const ts = now();
+      const expiresAt = Math.min(ts + ACTIVITY_TTL_MS, user.exp ? user.exp * 1000 : Infinity);
+      if (expiresAt <= ts) {
+        return entries.delete(key);
+      }
+      entries.set(key, {
+        username: user.username,
+        fullName: String(user.full_name || user.username).slice(0, NAME_MAX_LENGTH),
+        role: user.role,
+        tabId,
+        ...activity,
+        updatedAt: ts,
+        expiresAt,
+      });
+      return true;
+    },
+    remove(username, tabId) {
+      return entries.delete(`${username}|${tabId}`);
+    },
+    list() {
+      prune();
+      return [...entries.values()]
+        .map(({ expiresAt: _expiresAt, ...entry }) => entry)
+        .sort((a, b) => a.username.localeCompare(b.username) || a.tabId.localeCompare(b.tabId));
+    },
+  };
 };
 
 const groupEditors = (rows) => {
@@ -70,6 +162,7 @@ const createPresenceStore = (pool) => {
 const createPresenceRouter = ({ pool, verifyPlanner }) => {
   const router = express.Router();
   const store = createPresenceStore(pool);
+  const activityStore = createActivityStore();
   const viewers = new Set();
   let timer = null, pending = null;
   let refreshAfterWrite = false;
@@ -77,6 +170,17 @@ const createPresenceRouter = ({ pool, verifyPlanner }) => {
   const removeViewer = (res) => {
     viewers.delete(res);
     if (!viewers.size && timer) { clearInterval(timer); timer = null; }
+  };
+  const broadcastEvent = (eventName, payload) => {
+    const message = `event: ${eventName}\ndata: ${JSON.stringify(payload)}\n\n`;
+    for (const res of viewers) {
+      try {
+        if (!res.write(message)) {
+          removeViewer(res); res.end();
+        }
+        res.flush?.();
+      } catch { removeViewer(res); res.end(); }
+    }
   };
   const refresh = (afterWrite = false) => {
     if (!viewers.size) return;
@@ -88,14 +192,8 @@ const createPresenceRouter = ({ pool, verifyPlanner }) => {
     pending = (async () => {
       try {
         const editors = await store.list();
-        for (const res of viewers) {
-          try {
-            if (!res.write(`event: presence\ndata: ${JSON.stringify({ editors })}\n\n`)) {
-              removeViewer(res); res.end();
-            }
-            res.flush?.();
-          } catch { removeViewer(res); res.end(); }
-        }
+        const activities = activityStore.list();
+        broadcastEvent("presence", { editors, activities });
       } catch {
         for (const res of viewers) { removeViewer(res); res.end(); }
       }
@@ -130,8 +228,22 @@ const createPresenceRouter = ({ pool, verifyPlanner }) => {
       return res.json({ status: "OK" });
     } catch { return res.status(503).json({ status: "ERROR", message: "Editing status is temporarily unavailable." }); }
   });
+  router.post("/presence/activity", verifyPlanner, (req, res) => {
+    res.set("Cache-Control", "no-store");
+    let activity;
+    try {
+      if (!validTab(req.body?.tabId)) throw new Error("Invalid tab ID.");
+      activity = parseActivity(req.body?.activity);
+    } catch (error) { return res.status(400).json({ status: "ERROR", message: error.message }); }
+    activityStore.set(req.user, req.body.tabId, activity);
+    if (viewers.size) {
+      broadcastEvent("activity", { activities: activityStore.list() });
+    }
+    return res.json({ status: "OK" });
+  });
   router.delete("/presence/:tabId", verifyPlanner, async (req, res) => {
     if (!validTab(req.params.tabId)) return res.status(400).json({ status: "ERROR" });
+    activityStore.remove(req.user.username, req.params.tabId);
     try {
       await store.remove(req.user.username, req.params.tabId);
       void refresh(true);
@@ -141,4 +253,14 @@ const createPresenceRouter = ({ pool, verifyPlanner }) => {
   return router;
 };
 
-module.exports = { createPresenceRouter, createPresenceStore, parseScopes, groupEditors, PRESENCE_TTL_MS, NAME_MAX_LENGTH };
+module.exports = {
+  createPresenceRouter,
+  createPresenceStore,
+  createActivityStore,
+  parseScopes,
+  parseActivity,
+  groupEditors,
+  PRESENCE_TTL_MS,
+  ACTIVITY_TTL_MS,
+  NAME_MAX_LENGTH,
+};

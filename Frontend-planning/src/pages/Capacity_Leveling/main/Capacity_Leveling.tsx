@@ -53,7 +53,12 @@ import { GateHistoryModal } from "../components/GateHistoryModal";
 import { useAuth } from "@/context/AuthContext";
 import { useEditingPresence } from "../hooks/useEditingPresence";
 import { EditingPresence } from "../components/EditingPresence";
-import { uniqueScopes, type EditingScope } from "../utils/editingPresence";
+import {
+  cardPresenceKey,
+  uniqueScopes,
+  type EditingScope,
+  type LiveBoardActivity,
+} from "../utils/editingPresence";
 
 /** Days shown from today, inclusive. */
 const RANGE_DAYS = 28;
@@ -168,6 +173,11 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
     setCapacityModalOpen(true);
   }, []);
   const [capacityEditingScopes, setCapacityEditingScopes] = useState<EditingScope[]>([]);
+  const [focusedBoardLot, setFocusedBoardLot] = useState<LotItem | null>(null);
+  const [reorderHoverTarget, setReorderHoverTarget] = useState<{
+    lot: LotItem;
+    position: "before" | "after";
+  } | null>(null);
   const [saveModalOpen, setSaveModalOpen] = useState(false);
   const [historyModalOpen, setHistoryModalOpen] = useState(false);
   const [pendingMove, setPendingMove] = useState<{
@@ -728,7 +738,114 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
     }
     return uniqueScopes(scopes);
   }, [capacityEditingScopes, lots, isDraftModified, boardCardOrder, pendingMove, pendingReorder, draggedLot, hoverTargetDate]);
-  const presence = useEditingPresence(editingScopes, !readOnly && !preview);
+  const liveActivity = useMemo<LiveBoardActivity | null>(() => {
+    if (readOnly || preview || planMode !== "planned" || !boardGate) return null;
+    const labelOf = (items: readonly LotItem[]) => {
+      if (items.length === 0) return null;
+      const first = items[0];
+      return items.length > 1
+        ? `${first.product} +${items.length - 1}`
+        : `${first.product} · ${first.label}`;
+    };
+    if (draggedLot) {
+      const moving = activeMovingLots.length > 0 ? activeMovingLots : [draggedLot];
+      return {
+        gate: draggedLot.gate,
+        action: "dragging",
+        cardKeys: moving.slice(0, 64).map(cardPresenceKey),
+        primaryLabel: labelOf(moving),
+        targetDate: hoverTargetDate,
+        reorderCardKey: reorderHoverTarget ? cardPresenceKey(reorderHoverTarget.lot) : null,
+        reorderPosition: reorderHoverTarget ? reorderHoverTarget.position : null,
+      };
+    }
+    if (pendingMove && pendingMove.lots.length > 0) {
+      return {
+        gate: pendingMove.lots[0].gate,
+        action: "dragging",
+        cardKeys: pendingMove.lots.slice(0, 64).map(cardPresenceKey),
+        primaryLabel: labelOf(pendingMove.lots),
+        targetDate: pendingMove.targetDate,
+        reorderCardKey: null,
+        reorderPosition: null,
+      };
+    }
+    if (pendingReorder && pendingReorder.before.length > 0) {
+      const movingSet = new Set(pendingReorder.movingIds);
+      const movingLots = pendingReorder.before.filter((lot) => movingSet.has(lot.id));
+      const targetLot = pendingReorder.before.find((lot) => lot.id === pendingReorder.targetId) ?? null;
+      return {
+        gate: pendingReorder.before[0].gate,
+        action: "dragging",
+        cardKeys: movingLots.slice(0, 64).map(cardPresenceKey),
+        primaryLabel: labelOf(movingLots),
+        targetDate: null,
+        reorderCardKey: targetLot ? cardPresenceKey(targetLot) : null,
+        reorderPosition: targetLot ? pendingReorder.position : null,
+      };
+    }
+    if (selectedLotIds.size > 0) {
+      const batchLots = boardLots.filter((lot) => selectedLotIds.has(lot.id));
+      if (batchLots.length > 0) {
+        return {
+          gate: boardGate,
+          action: "selecting",
+          cardKeys: batchLots.slice(0, 64).map(cardPresenceKey),
+          primaryLabel: labelOf(batchLots),
+          targetDate: null,
+          reorderCardKey: null,
+          reorderPosition: null,
+        };
+      }
+    }
+    if (selectedLot && selectedLot.gate === boardGate) {
+      return {
+        gate: boardGate,
+        action: "selecting",
+        cardKeys: [cardPresenceKey(selectedLot)],
+        primaryLabel: labelOf([selectedLot]),
+        targetDate: null,
+        reorderCardKey: null,
+        reorderPosition: null,
+      };
+    }
+    if (focusedBoardLot && focusedBoardLot.gate === boardGate) {
+      return {
+        gate: boardGate,
+        action: "selecting",
+        cardKeys: [cardPresenceKey(focusedBoardLot)],
+        primaryLabel: labelOf([focusedBoardLot]),
+        targetDate: null,
+        reorderCardKey: null,
+        reorderPosition: null,
+      };
+    }
+    return {
+      gate: boardGate,
+      action: "viewing",
+      cardKeys: [],
+      primaryLabel: null,
+      targetDate: null,
+      reorderCardKey: null,
+      reorderPosition: null,
+    };
+  }, [
+    readOnly,
+    preview,
+    planMode,
+    boardGate,
+    draggedLot,
+    activeMovingLots,
+    hoverTargetDate,
+    reorderHoverTarget,
+    pendingMove,
+    pendingReorder,
+    selectedLotIds,
+    boardLots,
+    selectedLot,
+    focusedBoardLot,
+  ]);
+  const presence = useEditingPresence(editingScopes, !readOnly && !preview, liveActivity);
 
   // A card can only land on a day from today on which its gate is open.
   const isValidMoveTarget = useCallback(
@@ -1152,7 +1269,6 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
           setSelectedGridDate(null);
         }}
         dateRangeText={dateRangeText}
-        editingPresence={!readOnly && <EditingPresence {...presence} scopes={editingScopes} username={user?.username} />}
         onOpenCapacityModal={() => handleOpenCapacity(null, "standard")}
         onReload={() => void load(true)}
         isLoading={loading || saving}
@@ -1301,6 +1417,11 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
                 redoLabel={redoStack[redoStack.length - 1]?.redoLabel ?? null}
                 onUndo={handleUndo}
                 onRedo={handleRedo}
+                editingPresence={!readOnly && <EditingPresence {...presence} scopes={editingScopes} username={user?.username} />}
+                peerActivities={presence.activities}
+                currentUsername={user?.username}
+                onFocusedLotItemChange={setFocusedBoardLot}
+                onReorderHoverChange={setReorderHoverTarget}
               />
             </div>
           )}

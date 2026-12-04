@@ -2,7 +2,15 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const express = require("express");
 const compression = require("compression");
-const { createPresenceRouter, createPresenceStore, parseScopes, PRESENCE_TTL_MS } = require("../routes/10.17.87.244/Planning System/Capacity Leveling/capacityLevelingPresence");
+const {
+  createPresenceRouter,
+  createPresenceStore,
+  createActivityStore,
+  parseScopes,
+  parseActivity,
+  PRESENCE_TTL_MS,
+  ACTIVITY_TTL_MS,
+} = require("../routes/10.17.87.244/Planning System/Capacity Leveling/capacityLevelingPresence");
 
 const tabA = "11111111-1111-4111-8111-111111111111";
 const tabB = "22222222-2222-4222-8222-222222222222";
@@ -175,4 +183,97 @@ test("presence names fit the shared audit width; long display names are trimmed,
   const [row] = pool.rows.values();
   assert.equal(row.full_name.length, NAME_MAX_LENGTH);
   assert.equal(row.username, planner.username);
+});
+
+test("live board activity validates payloads, expires in memory, and broadcasts via SSE without DB writes", { timeout: 5000 }, async () => {
+  assert.equal(parseActivity(null), null);
+  assert.deepEqual(
+    parseActivity({
+      gate: "FVAC",
+      action: "dragging",
+      cardKeys: ["FVAC|lot|2605-001", "FVAC|lot|2605-001"],
+      primaryLabel: "PRD-A · 2605-001",
+      targetDate: "2026-11-15",
+      reorderCardKey: "FVAC|lot|2605-002",
+      reorderPosition: "before",
+    }),
+    {
+      gate: "FVAC",
+      action: "dragging",
+      cardKeys: ["FVAC|lot|2605-001"],
+      primaryLabel: "PRD-A · 2605-001",
+      targetDate: "2026-11-15",
+      reorderCardKey: "FVAC|lot|2605-002",
+      reorderPosition: "before",
+    }
+  );
+  for (const bad of [
+    { gate: "UNKNOWN", action: "viewing", cardKeys: [] },
+    { gate: "FVAC", action: "teleport", cardKeys: [] },
+    { gate: "FVAC", action: "selecting", cardKeys: Array(65).fill("k") },
+    { gate: "FVAC", action: "dragging", cardKeys: [], targetDate: "2026-02-31" },
+    { gate: "FVAC", action: "dragging", cardKeys: [], reorderCardKey: "FVAC|lot|1", reorderPosition: "middle" },
+  ]) {
+    assert.throws(() => parseActivity(bad));
+  }
+
+  let clock = 1_000_000;
+  const activityStore = createActivityStore(() => clock);
+  activityStore.set(planner, tabA, parseActivity({ gate: "FVAC", action: "selecting", cardKeys: ["FVAC|lot|1"] }));
+  assert.equal(activityStore.list().length, 1);
+  clock += ACTIVITY_TTL_MS + 1;
+  assert.deepEqual(activityStore.list(), []);
+
+  await withServer(async ({ request, pool }) => {
+    let queryCount = 0;
+    const origQuery = pool.query.bind(pool);
+    pool.query = async (sql, params) => {
+      queryCount++;
+      return origQuery(sql, params);
+    };
+
+    const res = await request("/presence/events", "GET", undefined, false);
+    const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+    let buffer = "";
+    const nextEvent = async () => {
+      let end = buffer.indexOf("\n\n");
+      while (end < 0) {
+        const part = await reader.read();
+        assert.equal(part.done, false);
+        buffer += part.value;
+        end = buffer.indexOf("\n\n");
+      }
+      const chunk = buffer.slice(0, end);
+      buffer = buffer.slice(end + 2);
+      const [eventLine, dataLine] = chunk.split("\n");
+      return {
+        event: eventLine.slice("event: ".length),
+        data: JSON.parse(dataLine.slice("data: ".length)),
+      };
+    };
+
+    const initial = await nextEvent();
+    assert.equal(initial.event, "presence");
+    assert.deepEqual(initial.data.activities, []);
+    const queriesBeforeActivity = queryCount;
+
+    assert.equal((await request("/presence/activity", "POST", { tabId: tabA, activity: { gate: "FVAC", action: "dragging", cardKeys: ["FVAC|lot|2605-001"], targetDate: "2026-11-15" } }, false)).status, 401);
+    assert.equal((await request("/presence/activity", "POST", { tabId: tabA, activity: { gate: "FVAC", action: "dragging", cardKeys: ["FVAC|lot|2605-001"], targetDate: "2026-11-15" } })).status, 200);
+
+    // Pure in-memory broadcast: zero DB queries were executed for activity updates.
+    assert.equal(queryCount, queriesBeforeActivity);
+
+    const dragEvent = await nextEvent();
+    assert.equal(dragEvent.event, "activity");
+    assert.equal(dragEvent.data.activities.length, 1);
+    assert.equal(dragEvent.data.activities[0].username, "planner");
+    assert.equal(dragEvent.data.activities[0].targetDate, "2026-11-15");
+
+    // DELETE /presence/:tabId removes both DB presence and in-memory activity.
+    assert.equal((await request(`/presence/${tabA}`, "DELETE")).status, 200);
+    const afterLeave = await nextEvent();
+    assert.equal(afterLeave.event, "presence");
+    assert.deepEqual(afterLeave.data.activities, []);
+    await reader.cancel();
+  });
 });

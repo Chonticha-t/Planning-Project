@@ -19,6 +19,13 @@ import {
   lotKind,
 } from "../utils/levelingCalculations";
 import { shiftNoteKey } from "../hooks/api";
+import {
+  cardPresenceKey,
+  peerColorForUser,
+  shortPeerName,
+  type GatePeerActivityIndex,
+  type LivePeerActivity,
+} from "../utils/editingPresence";
 import { ShiftNoteSlot } from "./ShiftNoteSlot";
 
 interface ShiftBoardViewProps {
@@ -64,9 +71,13 @@ interface ShiftBoardViewProps {
   onUndo?: () => void;
   onRedo?: () => void;
   onFocusedLotChange?: (hasFocused: boolean) => void;
+  onFocusedLotItemChange?: (lot: LotItem | null) => void;
+  peerIndex?: GatePeerActivityIndex;
 }
 
 const EMPTY_LOTS: LotItem[] = [];
+const EMPTY_PEERS: LivePeerActivity[] = [];
+const EMPTY_REORDERS: Array<{ peer: LivePeerActivity; position: "before" | "after" }> = [];
 
 const GroupCheckbox: React.FC<{
   lots: LotItem[];
@@ -132,6 +143,8 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
   onUndo,
   onRedo,
   onFocusedLotChange,
+  onFocusedLotItemChange,
+  peerIndex,
 }) => {
   const [focusedLot, setFocusedLot] = useState<{ id: string; product: string } | null>(null);
 
@@ -195,8 +208,15 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
 
   useEffect(() => {
     onFocusedLotChange?.(Boolean(focusedLotItem));
-  }, [focusedLotItem, onFocusedLotChange]);
-  useEffect(() => () => onFocusedLotChange?.(false), [onFocusedLotChange]);
+    onFocusedLotItemChange?.(focusedLotItem);
+  }, [focusedLotItem, onFocusedLotChange, onFocusedLotItemChange]);
+  useEffect(
+    () => () => {
+      onFocusedLotChange?.(false);
+      onFocusedLotItemChange?.(null);
+    },
+    [onFocusedLotChange, onFocusedLotItemChange]
+  );
 
   const toggleGroupSelection = (groupLots: LotItem[]) => {
     if (groupLots.length === 0) return;
@@ -263,8 +283,60 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
     }
 
     const lotNote = lotKind(lot) === "lot" ? lotNotes?.[lot.label.trim()] : undefined;
+    const presenceKey = cardPresenceKey(lot);
+    const cardPeers = peerIndex?.byCardKey.get(presenceKey) ?? EMPTY_PEERS;
+    const primaryPeer = cardPeers[0] ?? null;
+    const peerColor = primaryPeer ? peerColorForUser(primaryPeer.username) : null;
+    const isPeerDragging = primaryPeer?.action === "dragging";
+    const peerReorders = peerIndex?.byReorderCardKey.get(presenceKey) ?? EMPTY_REORDERS;
+
+    const peerTagText = primaryPeer
+      ? (() => {
+          const name = shortPeerName(primaryPeer.fullName, primaryPeer.username);
+          const extra = cardPeers.length > 1 ? ` +${cardPeers.length - 1}` : "";
+          if (primaryPeer.action === "dragging") {
+            const dest = primaryPeer.targetDate
+              ? ` → ${dayjs(primaryPeer.targetDate).format("DD/MM")}`
+              : primaryPeer.reorderCardKey
+              ? " · reorder"
+              : "";
+            return `${name}${extra} · dragging${dest}`;
+          }
+          return `${name}${extra}`;
+        })()
+      : null;
+
+    const peerInlineStyle: React.CSSProperties | undefined =
+      peerColor && !isExactSelected && !isSameProduct
+        ? isPeerDragging
+          ? {
+              outline: `2px dashed ${peerColor.solid}`,
+              outlineOffset: "1px",
+              backgroundColor: peerColor.softBg,
+            }
+          : {
+              boxShadow: `0 0 0 2px ${peerColor.solid}`,
+            }
+        : peerColor
+        ? {
+            outline: `2px ${isPeerDragging ? "dashed" : "solid"} ${peerColor.solid}`,
+            outlineOffset: "1px",
+          }
+        : undefined;
 
     const tooltipParts = [
+      primaryPeer
+        ? cardPeers
+            .map((peer) => {
+              const verb = peer.action === "dragging" ? "Dragging" : "Selecting";
+              const dest =
+                peer.action === "dragging" && peer.targetDate
+                  ? ` → ${dayjs(peer.targetDate).format("DD/MM/YYYY")}`
+                  : "";
+              return `${peer.fullName}: ${verb}${dest}`;
+            })
+            .join(" · ")
+        : null,
       isNew ? "NEW (Just pulled from Summary Gate)" : null,
       `${lot.product} · ${lot.label}`,
       lot.loadMin !== null ? `Load: ${formatMinutes(lot.loadMin)}` : null,
@@ -281,11 +353,46 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
     return (
       <div
         key={lot.id}
-        className="relative shrink-0"
+        className={`relative shrink-0 ${primaryPeer ? "mt-3.5" : ""}`}
         onDragOver={(e) => onCardDragOver(e, lot)}
         onDrop={(e) => onCardDrop(e, lot)}
       >
         {renderReorderIndicator(lot)}
+        {peerReorders.map(({ peer, position }) => {
+          const lineColor = peerColorForUser(peer.username);
+          return (
+            <div
+              key={`${peer.username}-${position}`}
+              aria-hidden="true"
+              className={`pointer-events-none absolute inset-x-0 z-20 flex items-center ${
+                position === "before" ? "-top-1" : "-bottom-1"
+              }`}
+            >
+              <div
+                className="h-0.5 flex-1 rounded-full"
+                style={{ backgroundColor: lineColor.solid }}
+              />
+              <span
+                className="ml-1 rounded px-1 py-0 text-[8.5px] font-bold leading-tight text-white shadow-xs"
+                style={{ backgroundColor: lineColor.solid }}
+              >
+                {shortPeerName(peer.fullName, peer.username)}
+              </span>
+            </div>
+          );
+        })}
+        {primaryPeer && peerColor && peerTagText && (
+          <div
+            aria-label={`${primaryPeer.fullName} is ${primaryPeer.action} this card`}
+            style={{ backgroundColor: peerColor.solid }}
+            className="pointer-events-none absolute -top-[15px] left-1.5 z-20 inline-flex max-w-[198px] items-center gap-1 rounded-t-md px-1.5 py-[1px] text-[9.5px] font-bold leading-tight text-white shadow-xs"
+          >
+            {isPeerDragging && (
+              <span className="size-1.5 shrink-0 rounded-full bg-white animate-pulse" />
+            )}
+            <span className="truncate">{peerTagText}</span>
+          </div>
+        )}
         <div
           data-lot-id={lot.id}
           data-planned-shift={alloc?.status}
@@ -314,6 +421,7 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
             onSelectLot(lot);
           }}
           title={tooltipParts.join(" | ")}
+          style={peerInlineStyle}
           className={`relative group flex items-center justify-between gap-1.5 rounded-lg px-2.5 py-1.5 text-xs transition-all select-none ${
             readOnly ? "cursor-pointer" : "cursor-grab active:cursor-grabbing"
           } ${isDragging ? "opacity-45 border-dashed" : ""} ${cardStyle}`}
@@ -441,6 +549,11 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
           activeMovingLots.some((lot) => lot.plannedDate !== col.date) &&
           currentTargetDate === col.date &&
           activeMovingLots.length > 0;
+        const colTargetPeers = peerIndex?.byTargetDate.get(col.date) ?? EMPTY_PEERS;
+        const primaryTargetPeer = colTargetPeers[0] ?? null;
+        const primaryTargetColor = primaryTargetPeer
+          ? peerColorForUser(primaryTargetPeer.username)
+          : null;
         const isAfterMustStart = afterMustStartDates.has(col.date);
         const isFocusedCol = focusedDate === col.date;
 
@@ -508,6 +621,15 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
             data-day-col={col.date}
             onDragOver={(e) => onColDragOver(e, col.date)}
             onDrop={(e) => onColDrop(e, col.date)}
+            style={
+              !isTargetCol && primaryTargetColor
+                ? {
+                    borderColor: primaryTargetColor.solid,
+                    borderStyle: "dashed",
+                    borderWidth: "1.5px",
+                  }
+                : undefined
+            }
             className={`w-[228px] shrink-0 flex flex-col rounded-xl p-2.5 transition-all ${
               isFullscreen ? "h-full" : "max-h-[680px]"
             } ${
@@ -575,6 +697,27 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
               <div className="text-[11px] text-base-content/55 tabular-nums mt-1.5 truncate">
                 {actualLotCount} Lot · {loadMinText} / {capMinText} min
               </div>
+
+              {colTargetPeers.length > 0 && (
+                <div className="mt-1.5 flex flex-wrap gap-1">
+                  {colTargetPeers.map((peer) => {
+                    const color = peerColorForUser(peer.username);
+                    return (
+                      <span
+                        key={`${peer.username}-${peer.tabId}`}
+                        style={{ backgroundColor: color.solid }}
+                        className="inline-flex max-w-full items-center gap-1 rounded-full px-1.5 py-0.5 text-[9.5px] font-bold leading-none text-white shadow-2xs"
+                        title={`${peer.fullName} is dragging ${peer.primaryLabel || `${peer.cardKeys.length} card(s)`} to ${col.displayDate}`}
+                      >
+                        <span className="size-1.5 shrink-0 rounded-full bg-white animate-pulse" />
+                        <span className="truncate">
+                          {shortPeerName(peer.fullName, peer.username)} → here
+                        </span>
+                      </span>
+                    );
+                  })}
+                </div>
+              )}
             </div>
 
             {/* Scrollable Shift Sections */}
@@ -749,6 +892,36 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
                   {otherLots.map((lot) => renderLotRow(lot, "other"))}
                 </div>
               )}
+
+              {/* Live Peer Drag Preview Banner */}
+              {colTargetPeers.map((peer) => {
+                const color = peerColorForUser(peer.username);
+                const what =
+                  peer.primaryLabel ||
+                  (peer.cardKeys.length > 1 ? `${peer.cardKeys.length} cards` : "1 card");
+                return (
+                  <div
+                    key={`preview-${peer.username}-${peer.tabId}`}
+                    style={{
+                      borderColor: color.solid,
+                      backgroundColor: color.softBg,
+                      color: color.text,
+                    }}
+                    className="pointer-events-none mt-0.5 rounded-xl border-[1.5px] border-dashed px-2 py-2 text-center text-[11px] font-semibold leading-snug shrink-0"
+                  >
+                    <div className="inline-flex items-center justify-center gap-1.5 max-w-full">
+                      <span
+                        className="size-1.5 shrink-0 rounded-full animate-pulse"
+                        style={{ backgroundColor: color.solid }}
+                      />
+                      <span className="truncate">
+                        {shortPeerName(peer.fullName, peer.username)} dragging here
+                      </span>
+                    </div>
+                    <div className="truncate text-[10.5px] opacity-85 mt-0.5">{what}</div>
+                  </div>
+                );
+              })}
 
               {/* Drop Zone Placeholder */}
               {isTargetCol && (

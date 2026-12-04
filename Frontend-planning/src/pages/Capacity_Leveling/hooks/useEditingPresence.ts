@@ -2,24 +2,43 @@ import { useEffect, useRef, useState } from "react";
 import axios from "axios";
 import { useAuth } from "@/context/AuthContext";
 import { getApiBaseUrl } from "@/utils/apiConfig";
-import { uniqueScopes, type EditingScope, type EditingUser } from "../utils/editingPresence";
+import {
+  uniqueScopes,
+  type EditingScope,
+  type EditingUser,
+  type LiveBoardActivity,
+  type LivePeerActivity,
+} from "../utils/editingPresence";
 
 const BASE = `${getApiBaseUrl()}/capacity_leveling`;
 const IDLE_MS = 120000;
 const PRESENCE_STALE_MS = 20000;
 const INITIAL_RETRY_MS = 5000;
 const MAX_RETRY_MS = 30000;
+const ACTIVITY_DEBOUNCE_MS = 60;
 
-export function useEditingPresence(scopes: EditingScope[], enabled: boolean) {
+export function useEditingPresence(
+  scopes: EditingScope[],
+  enabled: boolean,
+  activity?: LiveBoardActivity | null
+) {
   const { user, canEditPlanning } = useAuth();
   const username = user?.username;
   const [editors, setEditors] = useState<EditingUser[]>([]);
+  const [activities, setActivities] = useState<LivePeerActivity[]>([]);
   const [connected, setConnected] = useState(false);
   const [publishing, setPublishing] = useState(true);
   const scopesKey = JSON.stringify(uniqueScopes(scopes));
+  const activityKey = activity === undefined ? "" : JSON.stringify(activity);
   const currentScopes = useRef(scopesKey);
   currentScopes.current = scopesKey;
+  const currentActivity = useRef<string>(activityKey);
+  currentActivity.current = activityKey;
+  const activityProvided = activity !== undefined;
+  const hasActivityProp = useRef(activityProvided);
+  hasActivityProp.current = activityProvided;
   const notify = useRef<(() => void) | null>(null);
+  const notifyActivity = useRef<(() => void) | null>(null);
   const activityAt = useRef(Date.now());
 
   useEffect(() => {
@@ -34,6 +53,7 @@ export function useEditingPresence(scopes: EditingScope[], enabled: boolean) {
     const clearPresence = () => {
       setConnected(false);
       setEditors([]);
+      setActivities([]);
     };
     const stopWatching = () => {
       window.clearTimeout(retryTimer);
@@ -78,7 +98,10 @@ export function useEditingPresence(scopes: EditingScope[], enabled: boolean) {
       source.addEventListener("presence", event => {
         if (stream !== source) return;
         try {
-          const body = JSON.parse((event as MessageEvent).data) as { editors: EditingUser[] };
+          const body = JSON.parse((event as MessageEvent).data) as {
+            editors: EditingUser[];
+            activities?: LivePeerActivity[];
+          };
           if (!Array.isArray(body?.editors)) {
             retry();
             return;
@@ -86,9 +109,26 @@ export function useEditingPresence(scopes: EditingScope[], enabled: boolean) {
           retryAt = 0;
           retryDelay = INITIAL_RETRY_MS;
           setEditors(body.editors);
+          if (Array.isArray(body.activities)) {
+            setActivities(body.activities);
+          }
           setConnected(true);
           awaitPresence();
         } catch { retry(); }
+      });
+      source.addEventListener("activity", event => {
+        if (stream !== source) return;
+        try {
+          const body = JSON.parse((event as MessageEvent).data) as {
+            activities?: LivePeerActivity[];
+          };
+          if (!Array.isArray(body?.activities)) return;
+          setActivities(body.activities);
+          setConnected(true);
+          awaitPresence();
+        } catch {
+          // Ignore malformed activity frames; next presence snapshot resyncs.
+        }
       });
       source.onerror = () => { if (stream === source) retry(); };
     }
@@ -121,13 +161,17 @@ export function useEditingPresence(scopes: EditingScope[], enabled: boolean) {
       return (c === "x" ? r : (r & 3) | 8).toString(16);
     });
     let stopped = false, busy = false, queued = false, hadLease = false;
+    let activityBusy = false, activityQueued = false, hadActivity = false;
     let debounce: number | undefined;
+    let activityDebounce: number | undefined;
     const controller = new AbortController();
+    const isActiveTab = () =>
+      document.visibilityState !== "hidden" && Date.now() - activityAt.current < IDLE_MS;
+
     const send = async () => {
       if (stopped) return;
       if (busy) { queued = true; return; }
-      const active = document.visibilityState !== "hidden" && Date.now() - activityAt.current < IDLE_MS;
-      const scopes = active ? JSON.parse(currentScopes.current) as EditingScope[] : [];
+      const scopes = isActiveTab() ? JSON.parse(currentScopes.current) as EditingScope[] : [];
       if (!scopes.length && !hadLease) return;
       busy = true;
       hadLease = true;
@@ -140,13 +184,54 @@ export function useEditingPresence(scopes: EditingScope[], enabled: boolean) {
         if (queued && !stopped) { queued = false; void send(); }
       }
     };
+
+    const sendActivity = async () => {
+      if (stopped || !hasActivityProp.current) return;
+      if (activityBusy) { activityQueued = true; return; }
+      const nextActivity =
+        isActiveTab() && currentActivity.current
+          ? (JSON.parse(currentActivity.current) as LiveBoardActivity | null)
+          : null;
+      if (!nextActivity && !hadActivity) return;
+      activityBusy = true;
+      hadActivity = true;
+      try {
+        await axios.post(
+          `${BASE}/presence/activity`,
+          { tabId, activity: nextActivity },
+          { signal: controller.signal, timeout: 4000 }
+        );
+        if (!stopped) { hadActivity = Boolean(nextActivity); }
+      } catch {
+        // Ephemeral activity is best-effort; do not mark DB presence publishing as failed.
+      } finally {
+        activityBusy = false;
+        if (activityQueued && !stopped) { activityQueued = false; void sendActivity(); }
+      }
+    };
+
     const schedule = () => {
       window.clearTimeout(debounce);
       debounce = window.setTimeout(() => void send(), 200);
     };
+    const scheduleActivity = () => {
+      if (!hasActivityProp.current) return;
+      window.clearTimeout(activityDebounce);
+      activityDebounce = window.setTimeout(() => void sendActivity(), ACTIVITY_DEBOUNCE_MS);
+    };
     notify.current = () => { activityAt.current = Date.now(); schedule(); };
-    const interaction = () => { activityAt.current = Date.now(); schedule(); };
-    const visibility = () => { void send(); };
+    notifyActivity.current = () => { activityAt.current = Date.now(); scheduleActivity(); };
+    const interaction = () => {
+      activityAt.current = Date.now();
+      schedule();
+      if (hasActivityProp.current && !hadActivity && currentActivity.current) {
+        scheduleActivity();
+      }
+    };
+    const visibility = () => {
+      void send();
+      void sendActivity();
+    };
     const leave = () => {
       // Best effort on exit; the server lease also expires if the tab closes abruptly.
       void axios.delete(`${BASE}/presence/${tabId}`, { timeout: 3000 }).catch(() => {});
@@ -155,14 +240,20 @@ export function useEditingPresence(scopes: EditingScope[], enabled: boolean) {
     document.addEventListener("visibilitychange", visibility);
     window.addEventListener("pagehide", leave);
     const heartbeat = window.setInterval(() => {
-      if (document.visibilityState === "visible" && navigator.onLine) void send();
+      if (document.visibilityState === "visible" && navigator.onLine) {
+        void send();
+        void sendActivity();
+      }
     }, 15000);
     void send();
+    void sendActivity();
     return () => {
       stopped = true;
       controller.abort();
       notify.current = null;
+      notifyActivity.current = null;
       window.clearTimeout(debounce);
+      window.clearTimeout(activityDebounce);
       window.clearInterval(heartbeat);
       for (const event of ["pointerdown", "keydown", "input", "dragstart", "drop"]) window.removeEventListener(event, interaction, true);
       document.removeEventListener("visibilitychange", visibility);
@@ -172,6 +263,12 @@ export function useEditingPresence(scopes: EditingScope[], enabled: boolean) {
   }, [enabled, canEditPlanning, username]);
 
   useEffect(() => { notify.current?.(); }, [scopesKey]);
+  useEffect(() => { if (activityProvided) notifyActivity.current?.(); }, [activityKey, activityProvided]);
 
-  return { editors: enabled ? editors : [], connected: enabled && connected, publishing };
+  return {
+    editors: enabled ? editors : [],
+    activities: enabled ? activities : [],
+    connected: enabled && connected,
+    publishing,
+  };
 }

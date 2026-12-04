@@ -35,6 +35,10 @@ import { boardCountLabel, lotKind, moveWarning } from "../utils/levelingCalculat
 import { exportGateBoardExcel } from "../utils/exportGateBoardExcel";
 import { shiftNoteKey } from "../hooks/api";
 import { useDragAutoScroll } from "../hooks/useDragAutoScroll";
+import {
+  indexGatePeerActivities,
+  type LivePeerActivity,
+} from "../utils/editingPresence";
 import { ShiftBoardView } from "./ShiftBoardView";
 
 interface ReleaseBoardProps {
@@ -85,6 +89,11 @@ interface ReleaseBoardProps {
   redoLabel?: string | null;
   onUndo?: () => void;
   onRedo?: () => void;
+  editingPresence?: React.ReactNode;
+  peerActivities?: readonly LivePeerActivity[];
+  currentUsername?: string;
+  onFocusedLotItemChange?: (lot: LotItem | null) => void;
+  onReorderHoverChange?: (target: { lot: LotItem; position: "before" | "after" } | null) => void;
 }
 
 const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
@@ -130,6 +139,11 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
   redoLabel = null,
   onUndo,
   onRedo,
+  editingPresence,
+  peerActivities,
+  currentUsername,
+  onFocusedLotItemChange,
+  onReorderHoverChange,
 }) => {
   const lots = useMemo(() => rawLots.filter((lot) => !lot.passedGate), [rawLots]);
   const [searchQuery, setSearchQuery] = useState("");
@@ -326,6 +340,22 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
     lotId: string;
     position: "before" | "after";
   } | null>(null);
+
+  const peerIndex = useMemo(
+    () => indexGatePeerActivities(peerActivities ?? [], boardGate, currentUsername),
+    [peerActivities, boardGate, currentUsername]
+  );
+
+  useEffect(() => {
+    if (!onReorderHoverChange) return;
+    if (!reorderTarget) {
+      onReorderHoverChange(null);
+      return;
+    }
+    const targetLot = filteredLots.find((lot) => lot.id === reorderTarget.lotId) ?? null;
+    onReorderHoverChange(targetLot ? { lot: targetLot, position: reorderTarget.position } : null);
+  }, [reorderTarget, filteredLots, onReorderHoverChange]);
+  useEffect(() => () => onReorderHoverChange?.(null), [onReorderHoverChange]);
 
   // Scroll the day column into view when a cell/day is clicked in Gate Load by Day
   useEffect(() => {
@@ -980,12 +1010,19 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
           )}
         </div>
 
-        {/* Right: (Scroll Controls when Fullscreen) + Excel + Edit Mode + Maximize */}
+        {/* Right: (Scroll Controls when Fullscreen) + Live Presence Avatars + Excel + Edit Mode + Maximize */}
         <div className="flex items-center gap-2 shrink-0 flex-wrap xl:flex-nowrap">
           {isFullscreen && (
             <>
               {displayControls}
               <div className="hidden xl:block h-5 w-px bg-base-300/80 shrink-0" />
+            </>
+          )}
+
+          {editingPresence && (
+            <>
+              {editingPresence}
+              <div className="hidden sm:block h-4 w-px bg-base-300/80 shrink-0" />
             </>
           )}
 
@@ -1312,6 +1349,8 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
           onUndo={onUndo}
           onRedo={onRedo}
           onFocusedLotChange={setHasFocusedLot}
+          onFocusedLotItemChange={onFocusedLotItemChange}
+          peerIndex={peerIndex}
         />
       )}
     </div>
