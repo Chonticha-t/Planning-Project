@@ -56,6 +56,7 @@ import {
 import {
   applyAllSharedDrafts,
   applyGateSharedDraft,
+  buildSharedNewLotKeys,
   type PassedDraftLotNotice,
   type PlanSavedEvent,
   type SharedDraftEvent,
@@ -371,6 +372,18 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
         setUndoStack([]);
         setRedoStack([]);
       } else if (sharedApplied) {
+        const sharedNewKeys = buildSharedNewLotKeys(mergedLots, activeSharedDrafts, revisionsByGate);
+        setJustAddedLotKeys((prev) => {
+          const nextKeys = new Set<string>();
+          for (const key of prev) {
+            const gate = key.split("|")[0];
+            if (!sharedGateSet.has(gate) && !dropDraftGates.has(gate)) {
+              nextKeys.add(key);
+            }
+          }
+          for (const key of sharedNewKeys) nextKeys.add(key);
+          return nextKeys;
+        });
         setBoardCardOrder((prev) => {
           const nextOrder = new Map<string, string[]>();
           for (const [key, ids] of prev) {
@@ -386,6 +399,9 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
         });
         setPassedDraftNotices(sharedApplied.passedDraftLots);
       } else {
+        if (dropDraftGates.size > 0) {
+          setJustAddedLotKeys((prev) => new Set([...prev].filter((key) => !dropDraftGates.has(key.split("|")[0]))));
+        }
         setPassedDraftNotices([]);
       }
 
@@ -1144,6 +1160,7 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
         setLots(applied.lots);
         setBoardCardOrder(applied.boardCardOrder);
         if (event.opType === "discard") {
+          setJustAddedLotKeys((prev) => new Set([...prev].filter((key) => key.split("|")[0] !== event.gate)));
           setUndoStack((prev) => prev.filter((step) => step.gate !== event.gate));
           setRedoStack((prev) => prev.filter((step) => step.gate !== event.gate));
           setPassedDraftNotices((prev) => prev.filter((item) => item.gate !== event.gate));
@@ -1180,6 +1197,7 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
       const nextReset = new Set([...resetGatesRef.current].filter((gate) => !savedGates.has(gate)));
       const nextSync = new Set([...syncGatesRef.current].filter((gate) => !savedGates.has(gate)));
       setLiveGates(nextReset, nextSync);
+      setJustAddedLotKeys((prev) => new Set([...prev].filter((key) => !savedGates.has(key.split("|")[0]))));
       setBoardCardOrder(
         (prev) => new Map([...prev].filter(([key]) => !savedGates.has((JSON.parse(key) as [string, string])[0])))
       );

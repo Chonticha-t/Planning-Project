@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import {
   applyAllSharedDrafts,
   applyGateSharedDraft,
+  buildSharedNewLotKeys,
   type SharedGateDraft,
 } from "./sharedDraft.ts";
 import type { LotItem } from "../types.ts";
@@ -179,4 +180,27 @@ test("applyGateSharedDraft updates only the target gate and reverts cleanly on d
   assert.equal(discarded.lots[1], finLot);
   assert.equal(discarded.boardCardOrder.has(JSON.stringify(["FVAC", "2026-12-07"])), false);
   assert.deepEqual(discarded.boardCardOrder.get(JSON.stringify(["FIN", "2026-12-09"])), ["fin-1"]);
+});
+
+test("buildSharedNewLotKeys rebuilds NEW badge keys for synced lots across clients and refreshes", () => {
+  const newLot = makeLot({ id: "w1|FVAC", gate: "FVAC", label: "2605-001", baseDate: "2026-12-06" });
+  const existingLot = makeLot({ id: "w2|FVAC", workKey: "w2", gate: "FVAC", label: "2605-002", baseDate: "2026-12-06" });
+  const passedLot = makeLot({ id: "w3|FVAC", workKey: "w3", gate: "FVAC", label: "2605-003", baseDate: "2026-12-06", passedGate: true });
+
+  const keys = buildSharedNewLotKeys(
+    [newLot, existingLot, passedLot],
+    {
+      FVAC: makeDraft({
+        gate: "FVAC",
+        baseRevision: 3,
+        draftMode: "sync",
+        syncLots: ["2605-001", "2605-003"],
+      }),
+    },
+    new Map([["FVAC", 3]])
+  );
+
+  assert.equal(keys.has("FVAC|2605-001|2026-12-06"), true);
+  assert.equal(keys.has("FVAC|2605-002|2026-12-06"), false);
+  assert.equal(keys.has("FVAC|2605-003|2026-12-06"), false);
 });

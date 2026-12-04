@@ -206,3 +206,45 @@ export function applyAllSharedDrafts(
 
   return { lots, boardCardOrder, passedDraftLots, resetGates, syncGates, syncLotsByGate };
 }
+
+/**
+ * Reconstructs `NEW` badge keys (`gate|lotNo|arriveBy`) for lots pulled via Update Lots (`draftMode === "sync"`)
+ * so every colleague (and refreshed tabs) see the same NEW badges and "New Only" filter.
+ */
+export function buildSharedNewLotKeys(
+  lots: readonly LotItem[],
+  sharedDrafts: Readonly<Record<string, SharedGateDraft>>,
+  revisionsByGate: ReadonlyMap<string, number>
+): Set<string> {
+  const syncLotSets = new Map<string, Set<string>>();
+  for (const draft of Object.values(sharedDrafts)) {
+    if (draft.draftMode !== "sync" || !draft.syncLots.length) continue;
+    const currentRev = revisionsByGate.get(draft.gate) ?? 0;
+    if (draft.baseRevision !== currentRev) continue;
+    syncLotSets.set(
+      draft.gate,
+      new Set(draft.syncLots.map((lotNo) => lotNo.trim()).filter(Boolean))
+    );
+  }
+  const keys = new Set<string>();
+  if (syncLotSets.size === 0) return keys;
+
+  for (const lot of lots) {
+    if (lot.passedGate) continue;
+    const synced = syncLotSets.get(lot.gate);
+    if (!synced) continue;
+    const label = lot.label.trim();
+    if (label && synced.has(label)) {
+      keys.add(`${lot.gate}|${label}|${lot.baseDate}`);
+    }
+    if (lot.allocations) {
+      for (const row of lot.allocations) {
+        const rowLot = row.lot_no?.trim();
+        if (rowLot && synced.has(rowLot)) {
+          keys.add(`${row.gate_name}|${rowLot}|${row.arrive_by}`);
+        }
+      }
+    }
+  }
+  return keys;
+}
