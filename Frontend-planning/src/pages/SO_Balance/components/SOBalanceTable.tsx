@@ -1,15 +1,30 @@
-import { memo, useMemo } from "react";
+import { memo, useCallback, useMemo, useState } from "react";
 import {
   DataGrid,
   GridColDef,
   GridColumnGroupingModel,
   GridSortModel,
 } from "@mui/x-data-grid";
-import { CircleDollarSign, FileSpreadsheet, Hourglass, SkipForward, Undo2 } from "lucide-react";
+import {
+  CheckSquare,
+  CircleDollarSign,
+  FileSpreadsheet,
+  SkipForward,
+  Undo2,
+  X,
+} from "lucide-react";
 import { SORT_OPTIONS, type PlanningRow, type PlanningStatus } from "../types";
-import { stockSkipAction, toDMY } from "../utils";
+import type { StockSkipMode } from "./StockSkipModal";
+import {
+  getStockSkipState,
+  isOprProduct,
+  stockSkipAction,
+  toDMY,
+} from "../utils";
 
 export { SORT_OPTIONS };
+
+export type TableScopeFilter = "all" | "opr" | "pending";
 
 interface SOBalanceTableProps {
   rows: PlanningRow[];
@@ -17,8 +32,13 @@ interface SOBalanceTableProps {
   sortModel: GridSortModel;
   onSortModelChange: (model: GridSortModel) => void;
   onViewHistory?: (row: PlanningRow) => void;
-  /** Skip Stock (OPR): open the Skip or Undo dialog for a row */
-  onStockSkip?: (row: PlanningRow, mode: "skip" | "undo") => void;
+  /** Skip Stock (OPR): open the Skip, Edit, Undo, or Bulk dialog */
+  onStockSkip?: (row: PlanningRow, mode: StockSkipMode) => void;
+  onBulkStockSkip?: (rows: PlanningRow[], mode: "bulk-skip" | "bulk-undo") => void;
+  scopeFilter?: TableScopeFilter;
+  onScopeFilterChange?: (scope: TableScopeFilter) => void;
+  oprCount?: number;
+  pendingCount?: number;
   onExport?: () => void;
   onOpenExchangeRate?: () => void;
 }
@@ -130,30 +150,102 @@ const STATUS_PILL: Record<PlanningStatus, { label: string; pill: string; dot: st
     label: "SO Return",
     pill: "bg-violet-50 text-violet-700 border-violet-200",
     dot: "bg-violet-500",
-    title: "Due date นี้มีแต่ SO Return (SO No. ขึ้นต้นด้วย 2Z) จึงไม่ตัดสต็อกและไม่คำนวณ Net Required",
+    title: "This due date contains only SO Return (SO No. starting with 2Z); stock and Net Required are not calculated.",
   },
   skipped: {
     label: "Skipped",
-    pill: "bg-base-200 text-base-content/70 border-base-300",
-    dot: "bg-base-content/40",
-    title: "Skip Stock: due date นี้ไม่ตัดสต็อกและไม่คำนวณ Net Required",
+    pill: "bg-slate-100 text-slate-700 border-slate-300",
+    dot: "bg-slate-500",
+    title: "Skip Stock: this due date does not consume stock and Net Required = 0.",
   },
 };
 
 const skipTitle = (row: PlanningRow) => {
-  if (!row.stock_skip_set) return undefined;
+  const skipState = getStockSkipState(row);
   const who = row.stock_skipped_by_name || row.stock_skipped_by || "-";
-  return `Skip Stock โดย ${who}${row.stock_skip_reason ? `
-เหตุผล: ${row.stock_skip_reason}` : ""}`;
+  const reasonText = row.stock_skip_reason ? `\nReason: ${row.stock_skip_reason}` : "";
+  if (skipState === "pending_skip") {
+    const prevLabel = STATUS_PILL[row.status]?.label ?? row.status;
+    return `Pending Skip (previously ${prevLabel})\nQueued by ${who}${reasonText}`;
+  }
+  if (skipState === "pending_undo") {
+    return "Pending Undo\nWill resume normal calculation on the next run.";
+  }
+  if (!row.stock_skip_set) return undefined;
+  return `Skipped by ${who}${reasonText}`;
 };
 
-const StatusPill = ({ value, title }: { value: PlanningStatus; title?: string }) => {
+const StatusPill = ({
+  row,
+  value,
+  onEditReason,
+}: {
+  row: PlanningRow;
+  value: PlanningStatus;
+  onEditReason?: (row: PlanningRow, mode: StockSkipMode) => void;
+}) => {
+  const skipState = getStockSkipState(row);
+  const canEdit = Boolean(row.stock_skip_set && onEditReason);
+  const editClickProps = canEdit
+    ? {
+        role: "button" as const,
+        tabIndex: 0,
+        onClick: (e: React.MouseEvent) => {
+          e.stopPropagation();
+          onEditReason!(row, "edit");
+        },
+        onKeyDown: (e: React.KeyboardEvent) => {
+          if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            e.stopPropagation();
+            onEditReason!(row, "edit");
+          }
+        },
+      }
+    : {};
+
+  if (skipState === "pending_skip") {
+    return (
+      <div className="flex items-center justify-center w-full h-full">
+        <span
+          {...editClickProps}
+          className={`inline-flex h-6 items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 text-[11.5px] font-semibold border bg-amber-50 text-amber-800 border-amber-300 shrink-0 ${
+            canEdit ? "cursor-pointer hover:bg-amber-100/80 transition-colors" : ""
+          }`}
+          title={`${skipTitle(row)}${canEdit ? "\n(Click to view or edit reason)" : ""}`}
+        >
+          <span className="size-2 rounded-full shrink-0 bg-amber-500" />
+          <span>Pending Skip</span>
+        </span>
+      </div>
+    );
+  }
+  if (skipState === "pending_undo") {
+    return (
+      <div className="flex items-center justify-center w-full h-full">
+        <span
+          className="inline-flex h-6 items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 text-[11.5px] font-semibold border bg-sky-50 text-sky-800 border-sky-300 shrink-0"
+          title={skipTitle(row)}
+        >
+          <span className="size-2 rounded-full shrink-0 bg-sky-500" />
+          <span>Pending Undo</span>
+        </span>
+      </div>
+    );
+  }
   const style = STATUS_PILL[value] ?? STATUS_PILL["production plan"];
   return (
-    <div className="flex items-center justify-center">
+    <div className="flex items-center justify-center w-full h-full">
       <span
-        className={`inline-flex h-6 items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 text-[11.5px] font-semibold border shrink-0 ${style.pill}`}
-        title={title ?? style.title}
+        {...editClickProps}
+        className={`inline-flex h-6 items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 text-[11.5px] font-semibold border shrink-0 ${style.pill} ${
+          canEdit ? "cursor-pointer hover:opacity-85 transition-opacity" : ""
+        }`}
+        title={
+          skipTitle(row)
+            ? `${skipTitle(row)}${canEdit ? "\n(Click to view or edit reason)" : ""}`
+            : style.title
+        }
       >
         <span className={`size-2 rounded-full shrink-0 ${style.dot}`} />
         <span>{style.label}</span>
@@ -166,65 +258,121 @@ const StatusPill = ({ value, title }: { value: PlanningStatus; title?: string })
 const SoReturnBadge = ({ qty }: { qty: number }) => (
   <span
     className="inline-flex h-5 shrink-0 items-center rounded-md border border-violet-300 bg-violet-50 px-1.5 text-[10.5px] font-bold text-violet-700 tabular-nums whitespace-nowrap"
-    title={`SO Return ${qty.toLocaleString("en-US")} pcs (SO No. ขึ้นต้นด้วย 2Z) ไม่นำมาตัดสต็อกและไม่คำนวณ Net Required`}
+    title={`SO Return ${qty.toLocaleString("en-US")} pcs (SO No. starting with 2Z) — excluded from stock and Net Required`}
   >
     +{qty.toLocaleString("en-US")} Return
   </span>
 );
 
-// Skip Stock: Skip / Undo button and the pending badge shown while so_balance has not run yet
-const StockSkipControls = ({
+// Inline Skip / Undo pill shown on the right of OPR product names
+const StockSkipInlineAction = ({
   row,
   onStockSkip,
 }: {
   row: PlanningRow;
-  onStockSkip?: (row: PlanningRow, mode: "skip" | "undo") => void;
+  onStockSkip?: (row: PlanningRow, mode: StockSkipMode) => void;
 }) => {
-  const action = onStockSkip ? stockSkipAction(row) : null;
-  return (
-    <>
-      {row.stock_skip_pending && (
-        <span
-          className="inline-flex h-5 shrink-0 items-center gap-1 rounded-md border border-amber-300 bg-amber-50 px-1.5 text-[10.5px] font-bold text-amber-700 whitespace-nowrap"
-          title="บันทึกแล้ว รอ SO Balance คำนวณรอบถัดไป (ทุก 5 นาที)"
-        >
-          <Hourglass size={11} className="shrink-0" />
-          รอคำนวณ
-        </span>
-      )}
-      {action && (
-        <button
-          type="button"
-          onClick={(e) => {
-            e.stopPropagation();
-            onStockSkip?.(row, action);
-          }}
-          className="inline-flex h-5 shrink-0 items-center gap-1 rounded-md border border-base-300 bg-base-100 px-1.5 text-[10.5px] font-bold text-base-content/70 hover:bg-base-content hover:text-base-100 transition-colors cursor-pointer shadow-2xs"
-          title={action === "skip" ? "Skip Stock: ไม่ตัดสต็อกและไม่คำนวณ Net Required ของ due date นี้" : "Undo Skip Stock"}
-          aria-label={`${action === "skip" ? "Skip Stock" : "Undo Skip Stock"} ${row.prd_name} due ${toDMY(row.due_date)}`}
-        >
-          {action === "skip" ? <SkipForward size={11} /> : <Undo2 size={11} />}
-          {action === "skip" ? "Skip" : "Undo"}
-        </button>
-      )}
-    </>
-  );
+  if (!isOprProduct(row.prd_name) || !onStockSkip) return null;
+
+  const action = stockSkipAction(row);
+
+  if (action === "undo") {
+    return (
+      <button
+        type="button"
+        onClick={(e) => {
+          e.stopPropagation();
+          onStockSkip(row, "undo");
+        }}
+        className="inline-flex h-5.5 shrink-0 items-center justify-center gap-1 rounded-full border border-base-300 bg-base-100 px-2.5 text-[10.5px] font-semibold text-base-content/75 hover:bg-base-content hover:text-base-100 transition-colors cursor-pointer"
+        title="Undo Skip Stock"
+        aria-label={`Undo Skip Stock ${row.prd_name} due ${toDMY(row.due_date)}`}
+      >
+        <Undo2 size={10} />
+        <span>Undo</span>
+      </button>
+    );
+  }
+
+  if (action === "skip") {
+    return (
+      <button
+        type="button"
+        onClick={(e) => {
+          e.stopPropagation();
+          onStockSkip(row, "skip");
+        }}
+        className="inline-flex h-5.5 shrink-0 items-center justify-center gap-1 rounded-full border border-base-300 bg-base-100 px-2.5 text-[10.5px] font-semibold text-base-content/75 hover:bg-base-content hover:text-base-100 transition-colors cursor-pointer"
+        title="Skip Stock: exclude this due date from stock deduction and Net Required"
+        aria-label={`Skip Stock ${row.prd_name} due ${toDMY(row.due_date)}`}
+      >
+        <SkipForward size={10} />
+        <span>Skip</span>
+      </button>
+    );
+  }
+
+  return null;
 };
+
+const rowKey = (r: Pick<PlanningRow, "prd_name" | "due_date">) => `${r.prd_name}|${r.due_date}`;
 
 const getColumns = (
   onViewHistory?: (row: PlanningRow) => void,
-  onStockSkip?: (row: PlanningRow, mode: "skip" | "undo") => void,
-): GridColDef<PlanningRow>[] => [
-  {
-    field: "prd_name",
-    headerName: "Product",
+  onStockSkip?: (row: PlanningRow, mode: StockSkipMode) => void,
+  bulkMode = false,
+  selectedKeys?: ReadonlySet<string>,
+  onToggleRow?: (row: PlanningRow) => void,
+): GridColDef<PlanningRow>[] => {
+  const selectCol: GridColDef<PlanningRow> = {
+    field: "__select",
+    headerName: "",
+    width: 44,
+    minWidth: 44,
+    maxWidth: 44,
+    sortable: false,
+    align: "center",
     headerAlign: "center",
-    flex: 1,
-    minWidth: 150,
-    renderCell: ({ value }) => (
-      <span className="font-bold text-base-content text-[13.5px] tracking-tight">{value}</span>
-    ),
-  },
+    renderHeader: () => null,
+    renderCell: ({ row }) => {
+      const action = stockSkipAction(row);
+      if (!action) return null;
+      const checked = Boolean(selectedKeys?.has(rowKey(row)));
+      return (
+        <div className="flex items-center justify-center w-full h-full">
+          <input
+            type="checkbox"
+            aria-label={`Select ${row.prd_name} due ${toDMY(row.due_date)}`}
+            checked={checked}
+            onClick={(e) => e.stopPropagation()}
+            onChange={() => onToggleRow?.(row)}
+            className="w-3.5 h-3.5 rounded border border-base-300 accent-[#4f46e5] cursor-pointer"
+          />
+        </div>
+      );
+    },
+  };
+
+  return [
+    ...(bulkMode ? [selectCol] : []),
+    {
+      field: "prd_name",
+      headerName: "Product",
+      headerAlign: "center",
+      flex: 1.15,
+      minWidth: 190,
+      renderCell: ({ row, value }) => (
+        <div className="flex items-center justify-between gap-2 w-full h-full min-w-0">
+          <span
+            className="font-bold text-base-content text-[13.5px] tracking-tight truncate min-w-0"
+            title={value}
+          >
+            {value}
+          </span>
+          <StockSkipInlineAction row={row} onStockSkip={onStockSkip} />
+        </div>
+      ),
+    },
   {
     field: "due_date",
     headerName: "Due Date",
@@ -240,7 +388,7 @@ const getColumns = (
         {row.is_so_return && (
           <span
             className="inline-flex h-5 items-center rounded-md border border-violet-300 bg-violet-50 px-1.5 text-[10.5px] font-bold text-violet-700 whitespace-nowrap"
-            title="Due date นี้มี SO Return (SO No. ขึ้นต้นด้วย 2Z)"
+            title="Due date has SO Return (SO No. starting with 2Z)"
           >
             SO Return
           </span>
@@ -274,7 +422,7 @@ const getColumns = (
                 onViewHistory?.(row);
               }}
               className="inline-flex h-5 w-11 shrink-0 items-center justify-center rounded-md text-[10.5px] font-bold bg-base-100 text-[#4f46e5] border border-base-300 hover:bg-[#4f46e5] hover:text-white hover:border-[#4f46e5] transition-colors cursor-pointer shadow-2xs"
-              title="ดูประวัติการคำนวณ (SO History)"
+              title="View SO History"
               aria-label={`View SO history for ${row.prd_name} due ${toDMY(row.due_date)}`}
             >
               {row.source_rev == null ? "Rev -" : `Rev ${row.source_rev}`}
@@ -299,16 +447,14 @@ const getColumns = (
     headerName: "Status",
     align: "center",
     headerAlign: "center",
-    flex: 1.3,
-    minWidth: 230,
+    flex: 1.1,
+    minWidth: 170,
     renderCell: ({ row, value }) => (
-      <div className="flex items-center justify-center gap-1.5 w-full h-full">
-        <StatusPill value={value} title={skipTitle(row)} />
-        <StockSkipControls row={row} onStockSkip={onStockSkip} />
-      </div>
+      <StatusPill row={row} value={value} onEditReason={onStockSkip} />
     ),
   },
 ];
+};
 
 const columnGroupingModel: GridColumnGroupingModel = [
   {
@@ -336,28 +482,157 @@ const headerBorder = "rgba(255, 255, 255, 0.2)";
 
 const SOBalanceTable = ({
   rows,
-  loading: _loading,
   sortModel,
   onSortModelChange,
   onViewHistory,
   onStockSkip,
+  onBulkStockSkip,
+  scopeFilter = "all",
+  onScopeFilterChange,
+  oprCount = 0,
+  pendingCount = 0,
   onExport,
   onOpenExchangeRate,
 }: SOBalanceTableProps) => {
-  const columns = useMemo(() => getColumns(onViewHistory, onStockSkip), [onViewHistory, onStockSkip]);
+  const [bulkMode, setBulkMode] = useState(false);
+  const [selectedKeys, setSelectedKeys] = useState<Set<string>>(() => new Set());
+
+  const selectableRows = useMemo(
+    () => rows.filter((r) => stockSkipAction(r) !== null),
+    [rows],
+  );
+
+  const selectedRows = useMemo(
+    () => selectableRows.filter((r) => selectedKeys.has(rowKey(r))),
+    [selectableRows, selectedKeys],
+  );
+
+  const selectedSkipRows = useMemo(
+    () => selectedRows.filter((r) => stockSkipAction(r) === "skip"),
+    [selectedRows],
+  );
+
+  const selectedUndoRows = useMemo(
+    () => selectedRows.filter((r) => stockSkipAction(r) === "undo"),
+    [selectedRows],
+  );
+
+  const handleToggleRow = useCallback((row: PlanningRow) => {
+    const key = rowKey(row);
+    setSelectedKeys((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  }, []);
+
+  const exitBulkMode = useCallback(() => {
+    setBulkMode(false);
+    setSelectedKeys(new Set());
+  }, []);
+
+  const columns = useMemo(
+    () =>
+      getColumns(
+        onViewHistory,
+        onStockSkip,
+        bulkMode,
+        selectedKeys,
+        handleToggleRow,
+      ),
+    [onViewHistory, onStockSkip, bulkMode, selectedKeys, handleToggleRow],
+  );
+
   return (
     <section
       aria-label="SO Balance table"
       className="rounded-2xl bg-base-100 border border-base-content/9 shadow-xs overflow-hidden"
     >
       <header className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 border-b border-base-content/9">
-        <div className="flex items-baseline gap-2.5">
+        <div className="flex flex-wrap items-center gap-2.5">
           <h3 className="text-[13.5px] font-extrabold tracking-wide text-base-content uppercase">SO Balance</h3>
           <span className="text-xs font-medium text-base-content/55 tabular-nums">
             {rows.length.toLocaleString("en-US")} rows
           </span>
+
+          {onScopeFilterChange && (
+            <div
+              role="group"
+              aria-label="Quick row filter"
+              className="inline-flex h-7 items-center gap-0.5 rounded-lg border border-base-content/9 bg-base-200/70 p-0.5 ml-1"
+            >
+              <button
+                type="button"
+                aria-pressed={scopeFilter === "all"}
+                onClick={() => onScopeFilterChange("all")}
+                className={`rounded-md px-2.5 py-0.5 text-[11px] font-bold transition-colors cursor-pointer ${
+                  scopeFilter === "all"
+                    ? "bg-base-100 text-base-content shadow-2xs"
+                    : "text-base-content/65 hover:text-base-content"
+                }`}
+              >
+                All
+              </button>
+              <button
+                type="button"
+                aria-pressed={scopeFilter === "opr"}
+                onClick={() => onScopeFilterChange(scopeFilter === "opr" ? "all" : "opr")}
+                className={`inline-flex items-center gap-1 rounded-md px-2.5 py-0.5 text-[11px] font-bold transition-colors cursor-pointer ${
+                  scopeFilter === "opr"
+                    ? "bg-[#4f46e5] text-white shadow-2xs"
+                    : "text-base-content/65 hover:text-base-content"
+                }`}
+                title="Show only OPR products eligible for Skip Stock"
+              >
+                <span>OPR Only</span>
+                <span className="tabular-nums opacity-80">({oprCount})</span>
+              </button>
+              {pendingCount > 0 && (
+                <button
+                  type="button"
+                  aria-pressed={scopeFilter === "pending"}
+                  onClick={() => onScopeFilterChange(scopeFilter === "pending" ? "all" : "pending")}
+                  className={`inline-flex items-center gap-1 rounded-md px-2.5 py-0.5 text-[11px] font-bold transition-colors cursor-pointer ${
+                    scopeFilter === "pending"
+                      ? "bg-amber-600 text-white shadow-2xs"
+                      : "text-amber-800 bg-amber-100/80 hover:bg-amber-200/80"
+                  }`}
+                  title="Show only Pending Skip / Pending Undo items (applied on the next SO balance run)"
+                >
+                  <span>Pending</span>
+                  <span className="tabular-nums">({pendingCount})</span>
+                </button>
+              )}
+            </div>
+          )}
         </div>
         <div className="flex items-center gap-2">
+          {onBulkStockSkip && oprCount > 0 && (
+            <button
+              type="button"
+              aria-pressed={bulkMode}
+              onClick={() => {
+                if (bulkMode) {
+                  exitBulkMode();
+                } else {
+                  setBulkMode(true);
+                  if (scopeFilter === "all" && onScopeFilterChange) {
+                    onScopeFilterChange("opr");
+                  }
+                }
+              }}
+              className={`btn btn-sm h-8 min-h-0 px-3 text-xs font-semibold rounded-lg normal-case gap-1.5 transition-colors cursor-pointer ${
+                bulkMode
+                  ? "btn-primary"
+                  : "bg-base-100 hover:bg-base-200 text-base-content/75 border border-base-300"
+              }`}
+              title="Select multiple OPR rows to Skip / Undo in bulk"
+            >
+              <CheckSquare size={14} className="shrink-0" />
+              <span className="hidden sm:inline">{bulkMode ? "Done" : "Bulk Skip"}</span>
+            </button>
+          )}
           {onOpenExchangeRate && (
             <button
               type="button"
@@ -497,6 +772,16 @@ const SOBalanceTable = ({
               px: 1.5,
               borderColor: border,
             },
+            "& .MuiDataGrid-cell[data-field='prd_name']": {
+              display: "flex",
+              alignItems: "center",
+            },
+            "& .MuiDataGrid-cell[data-field='status'], & .MuiDataGrid-cell[data-field='__select']":
+              {
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+              },
             "& .MuiDataGrid-row:nth-of-type(even)": {
               backgroundColor:
                 "color-mix(in oklab, var(--color-base-content) 1.5%, transparent)",
@@ -572,6 +857,58 @@ const SOBalanceTable = ({
           }}
         />
       </div>
+
+      {/* Floating Bulk Action Bar when bulkMode is active */}
+      {bulkMode && onBulkStockSkip && (
+        <div
+          role="region"
+          aria-label="Bulk Skip Stock actions"
+          className="fixed bottom-5 left-1/2 -translate-x-1/2 z-[110] flex flex-wrap items-center gap-2 rounded-xl border border-base-300 bg-base-100/95 backdrop-blur-sm px-3.5 py-2 shadow-xl text-xs max-w-[95vw]"
+        >
+          <span className="font-semibold text-base-content tabular-nums">
+            {selectedRows.length > 0
+              ? `${selectedRows.length} selected`
+              : "Select OPR rows"}
+          </span>
+
+          {selectedSkipRows.length > 0 && (
+            <button
+              type="button"
+              onClick={() => {
+                onBulkStockSkip(selectedSkipRows, "bulk-skip");
+                exitBulkMode();
+              }}
+              className="btn btn-xs h-7 px-3 rounded-lg btn-primary text-xs font-semibold gap-1 cursor-pointer"
+            >
+              <SkipForward size={12} />
+              <span>Skip ({selectedSkipRows.length})</span>
+            </button>
+          )}
+
+          {selectedUndoRows.length > 0 && (
+            <button
+              type="button"
+              onClick={() => {
+                onBulkStockSkip(selectedUndoRows, "bulk-undo");
+                exitBulkMode();
+              }}
+              className="btn btn-xs h-7 px-3 rounded-lg border border-base-300 bg-base-100 hover:bg-base-200 text-xs font-semibold gap-1 cursor-pointer"
+            >
+              <Undo2 size={12} />
+              <span>Undo ({selectedUndoRows.length})</span>
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={exitBulkMode}
+            className="btn btn-xs btn-ghost h-7 px-2 rounded-lg text-xs text-base-content/65 hover:text-base-content gap-1 cursor-pointer"
+          >
+            <X size={12} />
+            <span>Close</span>
+          </button>
+        </div>
+      )}
     </section>
   );
 };

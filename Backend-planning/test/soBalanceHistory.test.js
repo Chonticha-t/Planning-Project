@@ -152,8 +152,12 @@ test("table reads latest source_rev of active lines from planning.so_balance_his
     const tableQueries = queries.filter((q) => q.sql.includes("FROM planning.v_so_amount"));
     assert.equal(tableQueries.length, 1);
     const { sql } = tableQueries[0];
+    assert.match(sql, /WITH active_rev AS/);
     assert.match(sql, /FROM planning\.so_balance_history_so_no h/);
     assert.match(sql, /INNER JOIN smart\.smart_pln_po_so_no c/);
+    assert.match(sql, /GROUP BY h\.prd_name, h\.due_date/);
+    assert.match(sql, /LEFT JOIN active_rev ar\s+ON ar\.prd_name = v\.prd_name AND ar\.due_date = v\.due_date/);
+    assert.doesNotMatch(sql, /WHERE h\.prd_name = v\.prd_name/);
     assert.doesNotMatch(sql, /FROM planning\.so_balance_history\b/);
   });
 });
@@ -216,7 +220,7 @@ test("history hides database details in both the response and log", async () => 
 
 // ── Skip Stock (OPR) ────────────────────────────────────────────────
 
-const skipResponder = ({ tableReady = true, balance, assigned = [], inserted = true, deleted = true, error } = {}) =>
+const skipResponder = ({ tableReady = true, balance, assigned = [], inserted = true, updated = true, deleted = true, error } = {}) =>
   (sql) => {
     if (error && error.match.test(sql)) {
       const err = new Error("synthetic");
@@ -228,6 +232,9 @@ const skipResponder = ({ tableReady = true, balance, assigned = [], inserted = t
     if (sql.includes("FROM planning.planning_lot_assign")) return assigned.map((lot_no) => ({ lot_no }));
     if (sql.includes("INSERT INTO planning.so_balance_stock_skip")) {
       return inserted ? [{ prd_name: "OPR-100", due_date: "2026-12-10", reason: "r" }] : [];
+    }
+    if (sql.includes("UPDATE planning.so_balance_stock_skip")) {
+      return updated ? [{ prd_name: "OPR-100", due_date: "2026-12-10", reason: "Updated reason" }] : [];
     }
     if (sql.includes("DELETE FROM planning.so_balance_stock_skip")) {
       return deleted ? [{ prd_name: "OPR-100", due_date: "2026-12-10" }] : [];
@@ -368,5 +375,73 @@ test("Undo Skip Stock deletes the row and reports one that was not skipped", asy
     const res = await send("DELETE", "/stock_skip?prd_name=OPR-100&due_date=2026-12-10");
     assert.equal(res.status, 404);
     assert.equal(res.body.code, "NOT_SKIPPED");
+  });
+});
+
+test("stock_skip/check reports assigned lots or eligibility before opening the form", async () => {
+  await withSOBalanceApi({ respond: skipResponder({ balance: okBalance, assigned: ["LOT-1"] }) }, async (get) => {
+    const res = await get("/stock_skip/check?prd_name=OPR-100&due_date=2026-12-10");
+    assert.equal(res.status, 200);
+    assert.equal(res.body.data.canSkip, false);
+    assert.equal(res.body.data.code, "ASSIGNED_LOTS");
+    assert.deepEqual(res.body.data.assignedLots, ["LOT-1"]);
+  });
+  await withSOBalanceApi({ respond: skipResponder({ balance: okBalance }) }, async (get) => {
+    const res = await get("/stock_skip/check?prd_name=OPR-100&due_date=2026-12-10");
+    assert.equal(res.status, 200);
+    assert.equal(res.body.data.canSkip, true);
+    assert.equal(res.body.data.code, "ELIGIBLE");
+  });
+});
+
+test("PUT /stock_skip updates the reason for an existing skip and rejects missing skips", async () => {
+  await withSOBalanceApi({ respond: skipResponder() }, async (_g, queries, _e, send) => {
+    const res = await send("PUT", "/stock_skip", { prd_name: "OPR-100", due_date: "2026-12-10", reason: "Updated reason" });
+    assert.equal(res.status, 200);
+    assert.equal(res.body.data.reason, "Updated reason");
+    assert.ok(queries.some((q) => q.sql.includes("UPDATE planning.so_balance_stock_skip")));
+  });
+  await withSOBalanceApi({ respond: skipResponder({ updated: false }) }, async (_g, _q, _e, send) => {
+    const res = await send("PUT", "/stock_skip", { prd_name: "OPR-100", due_date: "2026-12-10", reason: "Updated reason" });
+    assert.equal(res.status, 404);
+    assert.equal(res.body.code, "NOT_SKIPPED");
+  });
+});
+
+test("POST /stock_skip/bulk and /stock_skip/bulk_undo validate, deduplicate, and commit atomically", async () => {
+  await withSOBalanceApi({ respond: skipResponder({ balance: okBalance }) }, async (_g, queries, _e, send) => {
+    const res = await send("POST", "/stock_skip/bulk", {
+      items: [
+        { prd_name: "OPR-100", due_date: "2026-12-10" },
+        { prd_name: "OPR-100", due_date: "2026-12-10" }, // duplicate
+        { prd_name: "OPR-100", due_date: "2026-12-15" },
+      ],
+      reason: "Customer postponed whole batch",
+    });
+    assert.equal(res.status, 200);
+    assert.equal(res.body.data.count, 2);
+    assert.equal(queries.filter((q) => q.sql.includes("INSERT INTO planning.so_balance_stock_skip")).length, 2);
+  });
+
+  await withSOBalanceApi({ respond: skipResponder({ balance: okBalance, assigned: ["LOT-X"] }) }, async (_g, queries, _e, send) => {
+    const res = await send("POST", "/stock_skip/bulk", {
+      items: [{ prd_name: "OPR-100", due_date: "2026-12-10" }],
+      reason: "Batch skip",
+    });
+    assert.equal(res.status, 409);
+    assert.equal(res.body.code, "ASSIGNED_LOTS");
+    assert.ok(queries.some((q) => q.sql === "ROLLBACK"));
+  });
+
+  await withSOBalanceApi({ respond: skipResponder() }, async (_g, queries, _e, send) => {
+    const res = await send("POST", "/stock_skip/bulk_undo", {
+      items: [
+        { prd_name: "OPR-100", due_date: "2026-12-10" },
+        { prd_name: "OPR-100", due_date: "2026-12-15" },
+      ],
+    });
+    assert.equal(res.status, 200);
+    assert.equal(res.body.data.count, 2);
+    assert.equal(queries.filter((q) => q.sql.includes("DELETE FROM planning.so_balance_stock_skip")).length, 2);
   });
 });

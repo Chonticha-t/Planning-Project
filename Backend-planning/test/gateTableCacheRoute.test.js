@@ -35,6 +35,7 @@ async function withGate(callback, env = {}) {
         return { createGateTableCache: options => createGateTableCache({ ...options, now: () => clock }) };
       }
       if (name === "./routedGates") return require(path.join(routeDirectory, "routedGates"));
+      if (name === "./gateViewCalc") return require(path.join(routeDirectory, "gateViewCalc"));
       throw new Error(`Unexpected dependency: ${name}`);
     },
   };
@@ -52,6 +53,10 @@ async function withGate(callback, env = {}) {
     await callback({
       get: async (query = "") => {
         const response = await fetch(`${base}/table${query}`);
+        return { response, body: await response.json() };
+      },
+      getView: async (query = "") => {
+        const response = await fetch(`${base}/view${query}`);
         return { response, body: await response.json() };
       },
       queries: () => queries, records,
@@ -145,3 +150,60 @@ test("route honors the configured byte budget and makes oversized responses visi
   assert.equal(h.records.at(-1).cacheStats.entries, 0);
   assert.equal(h.records.at(-1).cacheStats.maxBytes, 1024);
 }, { PLANNING_GATE_CACHE_MAX_MB: String(1 / 1024) }));
+
+test("view route serves summary and paginated rows from a single cached snapshot without extra DB queries", async () => withGate(async h => {
+  const rows = Array.from({ length: 65 }, (_, index) => ({
+    prd_name: index === 0 ? "PRD-ALPHA" : `PRD-${index}`,
+    process_group: "EFPC_GEN",
+    gate_name: "FFPC",
+    gate_order: 1,
+    next_gate: "FVAC",
+    lead_days: 1,
+    gate_state: "coming",
+    lot_no: `LOT-${String(index).padStart(3, "0")}`,
+    qty: 10,
+    pcs_per_sheet: 5,
+    pri: index + 1,
+    arrive_by: "2026-01-01",
+    must_out: "2026-01-02",
+  }));
+  rows.push({
+    prd_name: "PRD-ALPHA",
+    process_group: "EFPC_GEN",
+    gate_name: "FVAC",
+    gate_order: 2,
+    next_gate: "FADL",
+    lead_days: 2,
+    gate_state: "coming",
+    lot_no: "LOT-000",
+    qty: 10,
+    pcs_per_sheet: 5,
+    pri: 1,
+    arrive_by: "2026-01-03",
+    must_out: "2026-01-05",
+  });
+  h.setSource(rows);
+
+  const page1 = await h.getView("?today=2026-01-01&category=EFPC_GEN&selectedGate=FFPC&page=1&pageSize=50");
+  assert.equal(page1.response.status, 200);
+  assert.equal(page1.response.headers.get("x-gate-cache"), "MISS");
+  assert.equal(page1.body.data.hasData, true);
+  assert.equal(page1.body.data.totalRows, 65);
+  assert.equal(page1.body.data.totalPages, 2);
+  assert.equal(page1.body.data.rows.length, 50);
+  assert.deepEqual(page1.body.data.rows[0].route_steps.map(s => s.gateRaw), ["FFPC", "FVAC"]);
+  assert.equal(h.queries(), 1);
+
+  const page2 = await h.getView("?today=2026-01-01&category=EFPC_GEN&selectedGate=FFPC&page=2&pageSize=50");
+  assert.equal(page2.response.status, 200);
+  assert.equal(page2.response.headers.get("x-gate-cache"), "HIT");
+  assert.equal(page2.body.data.rows.length, 15);
+  assert.equal(page2.body.data.totalRows, 65);
+  assert.equal(h.queries(), 1);
+
+  const filtered = await h.getView("?today=2026-01-01&category=EFPC_GEN&selectedGate=FVAC&page=1&pageSize=50");
+  assert.equal(filtered.response.headers.get("x-gate-cache"), "HIT");
+  assert.equal(filtered.body.data.totalRows, 1);
+  assert.equal(filtered.body.data.rows[0].lot_no, "LOT-000");
+  assert.equal(h.queries(), 1);
+}));

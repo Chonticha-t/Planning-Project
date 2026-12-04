@@ -8,13 +8,13 @@ import useSOBalance, { EMPTY_FILTER } from "../hooks/useSOBalance";
 import SummaryCards from "../components/SummaryCards";
 import FilterBar from "../components/FilterBar";
 import ExchangeRateModal from "../components/ExchangeRateModal";
-import SOBalanceTable from "../components/SOBalanceTable";
+import SOBalanceTable, { type TableScopeFilter } from "../components/SOBalanceTable";
 import SOBalanceHistoryModal from "../components/SOBalanceHistoryModal";
 import StockSkipModal, { type StockSkipMode } from "../components/StockSkipModal";
 import { useAuth } from "@/context/AuthContext";
 import { exportToExcel } from "@/utility/Service/xlxs/exportToExcel";
 import "../../Planning_Summary_Gate/gateTheme.css";
-import { toDMY } from "../utils";
+import { getStockSkipState, isOprProduct, toDMY } from "../utils";
 
 const Planning_Overview = React.lazy(
   () => import("@/pages/Planning_Overview/main/Planning_Overview")
@@ -32,14 +32,25 @@ const SO_Balance = ({ defaultTab = "balance" }: SOBalanceProps) => {
   const [sortModel, setSortModel] = useState<GridSortModel>([]);
   const [isExchangeRateModalOpen, setIsExchangeRateModalOpen] = useState(false);
   const [selectedHistoryRow, setSelectedHistoryRow] = useState<PlanningRow | null>(null);
-  const [stockSkip, setStockSkip] = useState<{ row: PlanningRow; mode: StockSkipMode } | null>(null);
+  const [scopeFilter, setScopeFilter] = useState<TableScopeFilter>("all");
+  const [stockSkip, setStockSkip] = useState<{
+    row: PlanningRow | null;
+    bulkRows?: PlanningRow[];
+    mode: StockSkipMode;
+  } | null>(null);
   const { rows, summary, products, lastUpdatedAt, loading, fetchData, dbVersion } = useSOBalance();
   const { requirePlanner } = useAuth();
 
-  // Skip Stock is a planner action: ask for login first when needed
+  // Skip Stock is a planner action: ask for login first when needed (viewing/editing still checked on save)
   const handleStockSkip = useCallback(
     (row: PlanningRow, mode: StockSkipMode) => {
       void requirePlanner(() => setStockSkip({ row, mode }));
+    },
+    [requirePlanner]
+  );
+  const handleBulkStockSkip = useCallback(
+    (bulkRows: PlanningRow[], mode: "bulk-skip" | "bulk-undo") => {
+      void requirePlanner(() => setStockSkip({ row: null, bulkRows, mode }));
     },
     [requirePlanner]
   );
@@ -48,6 +59,7 @@ const SO_Balance = ({ defaultTab = "balance" }: SOBalanceProps) => {
 
   const handleReset = useCallback(() => {
     setFilter(EMPTY_FILTER);
+    setScopeFilter("all");
     setSortModel([]);
     fetchData(EMPTY_FILTER);
   }, [fetchData]);
@@ -64,8 +76,34 @@ const SO_Balance = ({ defaultTab = "balance" }: SOBalanceProps) => {
     fetchData(f);
   }, [filter, fetchData]);
 
+  const { oprCount, pendingCount, pendingSkipCount, pendingUndoCount, visibleRows } = useMemo(() => {
+    let opr = 0;
+    let pSkip = 0;
+    let pUndo = 0;
+    for (const r of rows) {
+      if (isOprProduct(r.prd_name)) opr++;
+      const state = getStockSkipState(r);
+      if (state === "pending_skip") pSkip++;
+      else if (state === "pending_undo") pUndo++;
+    }
+    const pending = pSkip + pUndo;
+    const filtered =
+      scopeFilter === "opr"
+        ? rows.filter((r) => isOprProduct(r.prd_name))
+        : scopeFilter === "pending"
+        ? rows.filter((r) => Boolean(r.stock_skip_pending))
+        : rows;
+    return {
+      oprCount: opr,
+      pendingCount: pending,
+      pendingSkipCount: pSkip,
+      pendingUndoCount: pUndo,
+      visibleRows: filtered,
+    };
+  }, [rows, scopeFilter]);
+
   const handleExport = useCallback(() => {
-    if (rows.length === 0) {
+    if (visibleRows.length === 0) {
       toast("No data to export");
       return;
     }
@@ -84,23 +122,41 @@ const SO_Balance = ({ defaultTab = "balance" }: SOBalanceProps) => {
         { header: "W/H F/G", key: "wh_fg_amount", align: "center", numFmt: "#,##0.00" },
         { header: "OUTPUT AMT", key: "output_amount", align: "center", numFmt: "#,##0.00" },
         { header: "STATUS", key: "status", align: "center" },
+        { header: "SKIP STATE", key: "skip_state", align: "center" },
+        { header: "SKIP REASON", key: "skip_reason", align: "left" },
+        { header: "SKIPPED BY", key: "skipped_by", align: "center" },
+        { header: "SKIPPED AT", key: "skipped_at", align: "center" },
       ],
-      data: rows.map((r) => ({
-        prd_name: r.prd_name,
-        due_date: toDMY(r.due_date),
-        po_bal: r.po_bal,
-        so_return_bal: r.so_return_bal ?? 0,
-        unmovement: r.unmovement,
-        rem_unmovement: r.rem_unmovement,
-        f_g: r.f_g,
-        rem_fg: r.rem_fg,
-        net_required_pcs: r.net_required_pcs,
-        wh_fg_amount: r.wh_fg_amount,
-        output_amount: r.output_amount,
-        status: r.status,
-      })),
+      data: visibleRows.map((r) => {
+        const skipState = getStockSkipState(r);
+        return {
+          prd_name: r.prd_name,
+          due_date: toDMY(r.due_date),
+          po_bal: r.po_bal,
+          so_return_bal: r.so_return_bal ?? 0,
+          unmovement: r.unmovement,
+          rem_unmovement: r.rem_unmovement,
+          f_g: r.f_g,
+          rem_fg: r.rem_fg,
+          net_required_pcs: r.net_required_pcs,
+          wh_fg_amount: r.wh_fg_amount,
+          output_amount: r.output_amount,
+          status: r.status,
+          skip_state:
+            skipState === "pending_skip"
+              ? "Pending Skip"
+              : skipState === "pending_undo"
+              ? "Pending Undo"
+              : skipState === "skipped"
+              ? "Skipped"
+              : "",
+          skip_reason: r.stock_skip_reason ?? "",
+          skipped_by: r.stock_skipped_by_name || r.stock_skipped_by || "",
+          skipped_at: r.stock_skipped_at ?? "",
+        };
+      }),
     });
-  }, [rows]);
+  }, [visibleRows]);
 
   const productCount = useMemo(() => new Set(rows.map((r) => r.prd_name)).size, [rows]);
 
@@ -169,14 +225,21 @@ const SO_Balance = ({ defaultTab = "balance" }: SOBalanceProps) => {
             summary={summary}
             lastUpdatedAt={lastUpdatedAt}
             productCount={productCount}
+            pendingSkipCount={pendingSkipCount}
+            pendingUndoCount={pendingUndoCount}
           />
           <SOBalanceTable
-            rows={rows}
+            rows={visibleRows}
             loading={loading}
             sortModel={sortModel}
             onSortModelChange={setSortModel}
             onViewHistory={setSelectedHistoryRow}
             onStockSkip={handleStockSkip}
+            onBulkStockSkip={handleBulkStockSkip}
+            scopeFilter={scopeFilter}
+            onScopeFilterChange={setScopeFilter}
+            oprCount={oprCount}
+            pendingCount={pendingCount}
             onExport={handleExport}
             onOpenExchangeRate={handleOpenExchangeRate}
           />
@@ -192,6 +255,8 @@ const SO_Balance = ({ defaultTab = "balance" }: SOBalanceProps) => {
           />
           <StockSkipModal
             row={stockSkip?.row ?? null}
+            bulkRows={stockSkip?.bulkRows}
+            allRows={rows}
             mode={stockSkip?.mode ?? "skip"}
             onClose={handleCloseStockSkip}
             onDone={handleStockSkipDone}

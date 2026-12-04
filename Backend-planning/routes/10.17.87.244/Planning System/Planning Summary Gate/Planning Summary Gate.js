@@ -8,6 +8,7 @@ const { createGateTableProfiler } = require("./gateTablePerformance");
 const profileGateTable = createGateTableProfiler(pool_smart);
 const { createGateTableCache } = require("./gateTableCache");
 const { ROUTED_SUMMARY_GATE_SQL } = require("./routedGates");
+const { buildGateViewPayload, isValidIsoDate } = require("./gateViewCalc");
 const configuredCacheTtl = Number(process.env.PLANNING_GATE_CACHE_TTL_MS ?? 60000);
 const configuredCacheMaxMb = Number(process.env.PLANNING_GATE_CACHE_MAX_MB ?? 64);
 const gateTableCache = createGateTableCache({
@@ -178,6 +179,109 @@ router.get("/table", async (req, res) => {
     return profile.json({
       status: "ERROR",
       data: [],
+      message: "Unable to load planning gate data. Please try again.",
+    });
+  }
+});
+
+// 1b. GET /view: Snapshot-backed summary + filtered/paginated table (reduces 39.5 MB payload to ~100 KB)
+const VIEW_SNAPSHOT_SQL = `
+  SELECT
+    pri,
+    prd_name,
+    item,
+    to_char(due_date, 'YYYY-MM-DD') AS due_date,
+    status,
+    lot_no,
+    qty::float8,
+    pcs_per_sheet::float8,
+    cal_net_required::float8,
+    net_wip_qty::float8,
+    process_group,
+    routing_case,
+    first_gate,
+    current_gate,
+    proc_disp,
+    to_char(scan_in, 'YYYY-MM-DD HH24:MI:SS') AS scan_in,
+    lot_status,
+    gate_name,
+    gate_order,
+    next_gate,
+    lead_days,
+    gate_state,
+    to_char(start_by, 'YYYY-MM-DD') AS start_by,
+    to_char(arrive_by, 'YYYY-MM-DD') AS arrive_by,
+    to_char(must_out, 'YYYY-MM-DD') AS must_out,
+    to_char(start_by_no_skip, 'YYYY-MM-DD') AS start_by_no_skip,
+    to_char(arrive_by_no_skip, 'YYYY-MM-DD') AS arrive_by_no_skip,
+    to_char(must_out_no_skip, 'YYYY-MM-DD') AS must_out_no_skip,
+    is_hold,
+    is_late,
+    on_time
+  FROM (${ROUTED_SUMMARY_GATE_SQL}) planning_summary_gate
+  ORDER BY gate_order ASC, pri ASC
+`;
+
+router.get("/view", async (req, res) => {
+  setNoCache(res);
+  const profile = profileGateTable(res);
+  const todayParam = asStr(req.query.today);
+  if (todayParam && !isValidIsoDate(todayParam)) {
+    res.status(400);
+    return profile.json({
+      status: "ERROR",
+      data: null,
+      message: "Invalid today date. Expected YYYY-MM-DD.",
+    });
+  }
+
+  try {
+    const force = asStr(req.query.refresh) === "true";
+    const cached = await gateTableCache.read("view:snapshot", async () => {
+      const result = await profile.query(VIEW_SNAPSHOT_SQL, []);
+      return result.rows;
+    }, { force });
+
+    const options = {
+      today: todayParam || undefined,
+      category: asStr(req.query.category) || "EFPC_GEN",
+      planWindow: asStr(req.query.planWindow) || "2w",
+      skipHolidays: asStr(req.query.skip_holidays) !== "false",
+      selectedProduct: asStr(req.query.selectedProduct),
+      search: asStr(req.query.search),
+      selectedGate: asStr(req.query.selectedGate),
+      selectedDate: asStr(req.query.selectedDate) || null,
+      actionTab: asStr(req.query.actionTab) || "all",
+      statusFilter: asStr(req.query.statusFilter) || "all",
+      lotStatusFilter: asStr(req.query.lotStatusFilter) || "ALL",
+      currentProcessFilter: asStr(req.query.currentProcess),
+      sortKey: asStr(req.query.sortKey) || "default",
+      sortDirection: asStr(req.query.sortDir) || "desc",
+      page: asStr(req.query.page) || "1",
+      pageSize: asStr(req.query.pageSize) || "50",
+    };
+
+    const payload = buildGateViewPayload(cached.value, options);
+    const hasFilter = Boolean(
+      options.selectedProduct || options.search || options.selectedDate ||
+      options.currentProcessFilter || options.statusFilter !== "all" || options.lotStatusFilter !== "ALL"
+    );
+    res.set("X-Gate-Cache", cached.status);
+    res.set("X-Gate-Cache-Reason", cached.reason);
+    res.set("X-Gate-Cache-Age-Ms", String(cached.ageMs));
+    profile.cache(cached, hasFilter);
+    return profile.json({
+      status: "OK",
+      data: payload,
+      cache_ttl_ms: ["BYPASS", "OVERSIZE"].includes(cached.status)
+        ? null : Math.max(0, cached.stats.ttlMs - cached.ageMs),
+      message: "View retrieved successfully",
+    });
+  } catch {
+    res.status(503);
+    return profile.json({
+      status: "ERROR",
+      data: null,
       message: "Unable to load planning gate data. Please try again.",
     });
   }

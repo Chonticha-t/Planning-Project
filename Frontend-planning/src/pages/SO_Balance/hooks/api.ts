@@ -17,8 +17,11 @@ export const SO_BALANCE_LAST_UPDATED_API = `${API_BASE_URL}/last_updated`;
 // 💱 อัตราแลกเปลี่ยนรายเดือน (GET ดึงข้อมูล, POST บันทึกเข้า DB)
 export const SO_BALANCE_EXCHANGE_RATE_API = `${API_BASE_URL}/exchange_rate`;
 
-// ⏭️ Skip Stock (OPR): POST บันทึก Skip, DELETE ยกเลิก (Undo)
+// ⏭️ Skip Stock (OPR): POST บันทึก Skip, PUT แก้เหตุผล, DELETE ยกเลิก (Undo), GET /check, POST /bulk
 export const SO_BALANCE_STOCK_SKIP_API = `${API_BASE_URL}/stock_skip`;
+export const SO_BALANCE_STOCK_SKIP_CHECK_API = `${SO_BALANCE_STOCK_SKIP_API}/check`;
+export const SO_BALANCE_STOCK_SKIP_BULK_API = `${SO_BALANCE_STOCK_SKIP_API}/bulk`;
+export const SO_BALANCE_STOCK_SKIP_BULK_UNDO_API = `${SO_BALANCE_STOCK_SKIP_API}/bulk_undo`;
 
 // 📜 ประวัติรอบการคำนวณ SO Balance (History)
 export const SO_BALANCE_HISTORY_API = `${API_BASE_URL}/history`;

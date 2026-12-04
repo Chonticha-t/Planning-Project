@@ -4,6 +4,7 @@ export const API_BASE_URL = getApiBaseUrl();
 
 // 📋 Table rows API
 export const PLANNING_SUMMARY_GATE_TABLE_API = `${API_BASE_URL}/planning_summary_gate/table`;
+export const PLANNING_SUMMARY_GATE_VIEW_API = `${API_BASE_URL}/planning_summary_gate/view`;
 
 // 📊 Gate KPIs summary API
 export const PLANNING_SUMMARY_GATE_SUMMARY_API = `${API_BASE_URL}/planning_summary_gate/summary`;

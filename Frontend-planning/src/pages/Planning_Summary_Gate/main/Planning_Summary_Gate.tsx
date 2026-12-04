@@ -14,7 +14,7 @@ const Planning_Summary_Gate: React.FC = () => {
     refreshing,
     error,
     refreshWarning,
-    rows,
+    hasData,
     lastUpdated,
     filters,
     todayStr,
@@ -27,6 +27,13 @@ const Planning_Summary_Gate: React.FC = () => {
     summaryUnit,
     filteredTableRows,
     tableStats,
+    page,
+    setPage,
+    totalRows,
+    totalPages,
+    sortKey,
+    sortDirection,
+    setSort,
     statusFilter,
     setStatusFilter,
     lotStatusFilter,
@@ -89,7 +96,7 @@ const Planning_Summary_Gate: React.FC = () => {
         <div role="status" className="p-4 text-sm text-base-content/70">Loading planning gate data...</div>
       ) : error ? (
         <div role="alert" className="alert alert-error text-sm">{error}</div>
-      ) : rows.length === 0 ? (
+      ) : !hasData ? (
         <div role="status" className="p-4 text-sm text-base-content/70">No planning gate data found for the selected category.</div>
       ) : (
         <>
@@ -130,7 +137,13 @@ const Planning_Summary_Gate: React.FC = () => {
             todayStr={todayStr}
             gateName={filters.selectedGate}
             rows={filteredTableRows}
-            allRows={rows}
+            totalRows={totalRows}
+            totalPages={totalPages}
+            page={page}
+            onPageChange={setPage}
+            sortKey={sortKey}
+            sortDirection={sortDirection}
+            onSortChange={setSort}
             actionTab={filters.actionTab}
             onTabChange={setActionTab}
             stats={tableStats}

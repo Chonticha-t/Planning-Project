@@ -5,6 +5,14 @@ export const toDMY = (value: string | null | undefined) => {
   return d && m && y ? `${d}/${m}/${y}` : value;
 };
 
+export const localTodayISO = () => {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, "0");
+  const d = String(now.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+};
+
 // SO Return = เลข SO ที่ขึ้นต้นด้วย 2Z — ต้องตรงกับกฎใน smartfactory so_balance.py
 // (UPPER(TRIM(so_no)) LIKE '2Z%') ซึ่งแยกยอดนี้ไว้ใน so_return_bal; แก้คู่กัน
 export const isSoReturn = (soNo: string | null | undefined) =>
@@ -15,18 +23,115 @@ export const isSoReturn = (soNo: string | null | undefined) =>
 export const isOprProduct = (prdName: string | null | undefined) =>
   !!prdName && prdName.trim().toUpperCase().startsWith("OPR");
 
-interface StockSkipRowLike {
+export type StockSkipState = "none" | "skipped" | "pending_skip" | "pending_undo";
+
+export interface StockSkipRowLike {
   prd_name: string;
+  due_date?: string;
   po_bal: number;
+  net_required_pcs?: number;
   status: string;
   stock_skip_set?: boolean;
+  stock_skip_pending?: boolean;
 }
 
-// ปุ่มที่แถวนี้ควรแสดง: "skip" (ยังไม่ Skip และมียอดให้คำนวณ), "undo" (Skip อยู่) หรือ null
+export const getStockSkipState = (row: Pick<StockSkipRowLike, "status" | "stock_skip_set" | "stock_skip_pending">): StockSkipState => {
+  if (row.stock_skip_pending) {
+    return row.stock_skip_set ? "pending_skip" : "pending_undo";
+  }
+  if (row.status === "skipped") return "skipped";
+  return "none";
+};
+
+export const isSkipPastDue = (
+  row: StockSkipRowLike,
+  today = localTodayISO(),
+): boolean => {
+  if (!isOprProduct(row.prd_name)) return false;
+  if (row.stock_skip_set) return false;
+  if (row.status === "so return" || !(Number(row.po_bal) > 0)) return false;
+  const due = row.due_date?.slice(0, 10);
+  return Boolean(due && due < today);
+};
+
+// ปุ่มที่แถวนี้ควรแสดง: "skip" (ยังไม่ Skip, ไม่เลยกำหนด และมียอดให้คำนวณ), "undo" (Skip อยู่) หรือ null
 // due date ที่มีแต่ SO Return (so_bal 0) ไม่ได้ถูกคำนวณอยู่แล้ว จึงไม่มีอะไรให้ Skip
-export const stockSkipAction = (row: StockSkipRowLike): "skip" | "undo" | null => {
+export const stockSkipAction = (
+  row: StockSkipRowLike,
+  today = localTodayISO(),
+): "skip" | "undo" | null => {
   if (!isOprProduct(row.prd_name)) return null;
   if (row.stock_skip_set) return "undo";
   if (row.status === "so return" || !(Number(row.po_bal) > 0)) return null;
+  const due = row.due_date?.slice(0, 10);
+  if (due && due < today) return null;
   return "skip";
+};
+
+export interface SkipImpactTarget {
+  due_date: string;
+  beforeNetReq: number;
+  absorbedStock: number;
+  afterNetReq: number;
+}
+
+export interface SkipWaterfallImpact {
+  currentNetReq: number;
+  freedStock: number;
+  affectedDueDates: SkipImpactTarget[];
+  remainingUnabsorbed: number;
+}
+
+/**
+ * ประมาณการผลกระทบแบบ Waterfall เมื่อ Skip due date หนึ่งของ OPR:
+ * สต็อก (Unmovement + F/G) ที่เดิมถูกตัดไปให้ due date นี้ จะไหลไปช่วยลด Net Required ของ due date ถัดไปตามลำดับ
+ */
+export const estimateSkipWaterfallImpact = <
+  T extends Pick<StockSkipRowLike, "prd_name" | "due_date" | "po_bal" | "net_required_pcs" | "status" | "stock_skip_set">
+>(
+  allRows: readonly T[],
+  targetRow: T,
+): SkipWaterfallImpact => {
+  const poBal = Math.max(0, Number(targetRow.po_bal) || 0);
+  const currentNetReq = Math.abs(Number(targetRow.net_required_pcs) || 0);
+  const freedStock = Math.max(0, poBal - currentNetReq);
+  const targetDue = targetRow.due_date?.slice(0, 10) ?? "";
+
+  if (freedStock <= 0 || !targetDue) {
+    return { currentNetReq, freedStock: 0, affectedDueDates: [], remainingUnabsorbed: 0 };
+  }
+
+  const nextRows = allRows
+    .filter(
+      (r) =>
+        r.prd_name === targetRow.prd_name &&
+        (r.due_date?.slice(0, 10) ?? "") > targetDue &&
+        r.status !== "skipped" &&
+        r.status !== "so return" &&
+        !r.stock_skip_set &&
+        Math.abs(Number(r.net_required_pcs) || 0) > 0,
+    )
+    .sort((a, b) => (a.due_date ?? "").localeCompare(b.due_date ?? ""));
+
+  let remaining = freedStock;
+  const affectedDueDates: SkipImpactTarget[] = [];
+  for (const r of nextRows) {
+    if (remaining <= 0) break;
+    const beforeNetReq = Math.abs(Number(r.net_required_pcs) || 0);
+    const absorbed = Math.min(remaining, beforeNetReq);
+    affectedDueDates.push({
+      due_date: r.due_date?.slice(0, 10) ?? "",
+      beforeNetReq,
+      absorbedStock: absorbed,
+      afterNetReq: beforeNetReq - absorbed,
+    });
+    remaining -= absorbed;
+  }
+
+  return {
+    currentNetReq,
+    freedStock,
+    affectedDueDates,
+    remainingUnabsorbed: remaining,
+  };
 };

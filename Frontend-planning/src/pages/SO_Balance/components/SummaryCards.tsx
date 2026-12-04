@@ -1,5 +1,5 @@
 import { memo } from "react";
-import { CheckCircle2, Clock, Factory, Package, SkipForward, Undo2 } from "lucide-react";
+import { CheckCircle2, Clock, Factory, Package, SkipForward } from "lucide-react";
 import dayjs from "dayjs";
 import { KpiCard, KpiFooter, KpiHeader, KpiMetric, KpiRatioBar, KpiValue } from "@/components/KpiCard";
 import type { PlanningSummaryRow } from "../types";
@@ -10,6 +10,8 @@ interface SummaryCardsProps {
   lastUpdatedAt?: string;
   /** Distinct products in the current rows */
   productCount?: number;
+  pendingSkipCount?: number;
+  pendingUndoCount?: number;
 }
 
 const fmt = (n: number) => n.toLocaleString("en-US", { maximumFractionDigits: 0 });
@@ -28,7 +30,13 @@ const PctPill = ({ value, className }: { value: number; className: string }) => 
   </span>
 );
 
-const SummaryCards = ({ summary, lastUpdatedAt, productCount }: SummaryCardsProps) => {
+const SummaryCards = ({
+  summary,
+  lastUpdatedAt,
+  productCount,
+  pendingSkipCount = 0,
+  pendingUndoCount = 0,
+}: SummaryCardsProps) => {
   const ready = summary.find((s) => s.status === "ready");
   const plan = summary.find((s) => s.status === "production plan");
   const soReturn = summary.find((s) => s.status === "so return");
@@ -43,6 +51,10 @@ const SummaryCards = ({ summary, lastUpdatedAt, productCount }: SummaryCardsProp
   // ยอด SO Return (2Z) ทุกแถว รวมแถวที่มี SO ปกติปนอยู่ — ไม่รวมใน SO Balance และไม่ถูกคำนวณ
   const totalReturn = summary.reduce((sum, s) => sum + (s.so_return_bal ?? 0), 0);
   const returnOnlyRows = soReturn?.total_rows ?? 0;
+  const skippedRows = skipped?.total_rows ?? 0;
+  const skippedPo = skipped?.po_bal ?? 0;
+  const pendingTotal = pendingSkipCount + pendingUndoCount;
+  const excludedRows = skippedRows + returnOnlyRows;
   const updatedAt =
     summary
       .map((s) => s.updated_at)
@@ -56,7 +68,7 @@ const SummaryCards = ({ summary, lastUpdatedAt, productCount }: SummaryCardsProp
   const cardBorder = "border-base-content/9! [&_.border-t]:border-base-content/8";
 
   return (
-    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-6 gap-3">
+    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-5 gap-3">
       {/* ── Total SO ── */}
       <KpiCard className={cardBorder}>
         <KpiHeader icon={Package} tone="blue" title="Total SO" />
@@ -125,34 +137,39 @@ const SummaryCards = ({ summary, lastUpdatedAt, productCount }: SummaryCardsProp
         </KpiFooter>
       </KpiCard>
 
-      {/* ── SO Return (2Z) ── */}
+      {/* ── Not Calculated (Skipped + SO Return) ── */}
       <KpiCard className={cardBorder}>
-        <KpiHeader icon={Undo2} tone="violet" title="SO Return" />
-        <KpiValue value={fmt(totalReturn)} unit="pcs" tone="violet" />
+        <KpiHeader
+          icon={SkipForward}
+          tone="neutral"
+          title="Not Calculated"
+          right={
+            pendingTotal > 0 ? (
+              <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10.5px] font-bold leading-none text-amber-800 border border-amber-200 tabular-nums">
+                {pendingTotal} pending
+              </span>
+            ) : undefined
+          }
+        />
+        <KpiValue value={fmt(excludedRows)} unit="SO lines" />
         <KpiFooter>
           <KpiMetric
-            label="Return only"
-            value={`${fmt(returnOnlyRows)} ${returnOnlyRows === 1 ? "date" : "dates"}`}
-            valueClass="text-violet-600"
+            label={`Skipped (${fmt(skippedRows)})`}
+            value={`${fmt(skippedPo)} pcs`}
           />
-          <KpiMetric label="Net Req" value="Not calculated" align="right" />
-        </KpiFooter>
-      </KpiCard>
-
-      {/* ── Skipped (Skip Stock, OPR) ── */}
-      <KpiCard className={cardBorder}>
-        <KpiHeader icon={SkipForward} tone="neutral" title="Skipped" />
-        <KpiValue value={fmt(skipped?.total_rows ?? 0)} unit="SO lines" />
-        <KpiFooter>
-          <KpiMetric label="SO Bal" value={`${fmt(skipped?.po_bal ?? 0)} pcs`} />
-          <KpiMetric label="Net Req" value="Not calculated" align="right" />
+          <KpiMetric
+            label={`SO Return (${fmt(returnOnlyRows)})`}
+            value={`${fmt(totalReturn)} pcs`}
+            valueClass="text-violet-600"
+            align="right"
+          />
         </KpiFooter>
       </KpiCard>
 
       {/* ── Last Calculated ── */}
       <KpiCard className={cardBorder}>
         <KpiHeader icon={Clock} tone="blue" title="Last Calculated" />
-        <KpiValue value={hasUpdated ? updatedAt.slice(11, 16) : "-"} unit={hasUpdated ? "น." : undefined} />
+        <KpiValue value={hasUpdated ? updatedAt.slice(11, 16) : "-"} />
         <KpiFooter>
           <KpiMetric label="Date" value={hasUpdated ? toDMY(updatedAt) : "No data yet"} />
           <KpiMetric
