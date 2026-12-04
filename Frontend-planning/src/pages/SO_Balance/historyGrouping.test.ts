@@ -2,7 +2,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import type { SOBalanceHistoryRow } from "./types.ts";
-import { computeLatestLinesTotal, groupHistoryByLine } from "./historyGrouping.ts";
+import { computeLatestLinesTotal, computeSoReturnTotal, groupHistoryByLine } from "./historyGrouping.ts";
+import { isSoReturn } from "./utils.ts";
 
 const row = (overrides: Partial<SOBalanceHistoryRow>): SOBalanceHistoryRow => ({
   prd_name: "TEST-PRODUCT",
@@ -116,4 +117,35 @@ test("groupHistoryByLine handles NULL balances without producing NaN deltas", ()
     row({ so_no: "SO-1", po_no: "PO-1", source_rev: 0, po_bal: 100, is_active: false }),
   ]);
   assert.equal(computeLatestLinesTotal(onlyInactive), null);
+});
+
+test("isSoReturn matches so_no starting with 2Z, ignoring case and surrounding spaces", () => {
+  assert.equal(isSoReturn("2Z-0001"), true);
+  assert.equal(isSoReturn(" 2z0001 "), true);
+  assert.equal(isSoReturn("SO-2Z01"), false);
+  assert.equal(isSoReturn(""), false);
+  assert.equal(isSoReturn(null), false);
+});
+
+test("SO Return (2Z) lines are kept apart from the total that matches the main table SO Bal", () => {
+  const groups = groupHistoryByLine([
+    row({ so_no: "2Z-1", po_no: "PO-9", po_bal: 200 }),
+    row({ so_no: "SO-1", po_no: "PO-1", po_bal: 300 }),
+    row({ so_no: "2Z-0", po_no: "PO-8", po_bal: 50, is_active: false }),
+  ]);
+  // Active normal lines first, then active SO Return lines, then inactive lines
+  assert.deepEqual(groups.map((g) => [g.so_no, g.isActive, g.isSoReturn]), [
+    ["SO-1", true, false],
+    ["2Z-1", true, true],
+    ["2Z-0", false, true],
+  ]);
+  assert.equal(computeLatestLinesTotal(groups), 300);
+  assert.equal(computeSoReturnTotal(groups), 200);
+});
+
+test("a due date with only SO Return lines has a calculated total of 0", () => {
+  const groups = groupHistoryByLine([row({ so_no: "2Z-1", po_no: "PO-1", po_bal: 400 })]);
+  assert.equal(computeLatestLinesTotal(groups), 0);
+  assert.equal(computeSoReturnTotal(groups), 400);
+  assert.equal(computeSoReturnTotal(groupHistoryByLine([row({})])), null);
 });

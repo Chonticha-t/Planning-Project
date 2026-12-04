@@ -1,4 +1,5 @@
 import type { SOBalanceHistoryRow } from "./types";
+import { isSoReturn } from "./utils.ts";
 
 export interface SOBalanceHistoryLineEntry extends SOBalanceHistoryRow {
   isInitial: boolean;
@@ -11,6 +12,8 @@ export interface SOBalanceHistoryLineGroup {
   so_no: string;
   po_no: string;
   isActive: boolean;
+  /** SO Return line (so_no starts with 2Z): not part of the main table SO Bal */
+  isSoReturn: boolean;
   movedToDates: string[];
   movedFromDates: string[];
   highestRev: number;
@@ -81,6 +84,7 @@ export const groupHistoryByLine = (
         so_no,
         po_no,
         isActive,
+        isSoReturn: isSoReturn(so_no),
         movedToDates,
         movedFromDates,
         highestRev,
@@ -91,16 +95,34 @@ export const groupHistoryByLine = (
     .sort(
       (a, b) =>
         Number(b.isActive) - Number(a.isActive) ||
+        Number(a.isSoReturn) - Number(b.isSoReturn) ||
         a.so_no.localeCompare(b.so_no) ||
         a.po_no.localeCompare(b.po_no),
     );
 };
 
+const sumLatest = (groups: SOBalanceHistoryLineGroup[]): number | null => {
+  if (groups.length === 0) return null;
+  if (groups.every((g) => g.latestPoBal == null)) return null;
+  return groups.reduce((sum, g) => sum + (g.latestPoBal ?? 0), 0);
+};
+
+/**
+ * Sum of the active lines that the main table SO Bal is calculated from.
+ * SO Return (2Z) lines are left out, as Django so_balance.py does, so the result matches the main table.
+ * A date with only SO Return lines gives 0 (its main table SO Bal is 0).
+ */
 export const computeLatestLinesTotal = (
   groups: SOBalanceHistoryLineGroup[],
 ): number | null => {
   const activeGroups = groups.filter((g) => g.isActive);
   if (activeGroups.length === 0) return null;
-  if (activeGroups.every((g) => g.latestPoBal == null)) return null;
-  return activeGroups.reduce((sum, g) => sum + (g.latestPoBal ?? 0), 0);
+  const counted = activeGroups.filter((g) => !g.isSoReturn);
+  if (counted.length === 0) return 0;
+  return sumLatest(counted);
 };
+
+/** Sum of the active SO Return (2Z) lines, or null when there are none. */
+export const computeSoReturnTotal = (
+  groups: SOBalanceHistoryLineGroup[],
+): number | null => sumLatest(groups.filter((g) => g.isActive && g.isSoReturn));

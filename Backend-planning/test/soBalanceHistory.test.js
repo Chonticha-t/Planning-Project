@@ -142,6 +142,26 @@ test("table reads latest source_rev of active lines from planning.so_balance_his
   });
 });
 
+test("table reads the SO Return (2Z) balance that so_balance keeps apart from po_bal", async () => {
+  await withSOBalanceApi({ rows: [] }, async (get, queries) => {
+    const res = await get("/table");
+    assert.equal(res.status, 200);
+    const { sql } = queries[0];
+    assert.match(sql, /COALESCE\(pb\.so_return_bal, 0\)::float8\s+AS so_return_bal/);
+    assert.match(sql, /COALESCE\(pb\.so_return_bal, 0\) > 0\s+AS is_so_return/);
+    // The 2Z rule lives in Django so_balance.py; the backend must not re-derive it from the source lines.
+    assert.doesNotMatch(sql, /LIKE '2Z%'/);
+  });
+});
+
+test("summary totals the SO Return balance per status", async () => {
+  await withSOBalanceApi({ rows: [] }, async (get, queries) => {
+    const res = await get("/summary");
+    assert.equal(res.status, 200);
+    assert.match(queries[0].sql, /COALESCE\(SUM\(pb\.so_return_bal\), 0\)::float8\s+AS so_return_bal/);
+  });
+});
+
 test("history accepts a valid leap date", async () => {
   await withSOBalanceApi({}, async (get, queries) => {
     const res = await get("/history?prd_name=TEST-PRODUCT&due_date=2028-02-29");

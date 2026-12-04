@@ -1,5 +1,5 @@
 import { memo } from "react";
-import { CheckCircle2, Clock, Factory, Package } from "lucide-react";
+import { CheckCircle2, Clock, Factory, Package, Undo2 } from "lucide-react";
 import dayjs from "dayjs";
 import { KpiCard, KpiFooter, KpiHeader, KpiMetric, KpiRatioBar, KpiValue } from "@/components/KpiCard";
 import type { PlanningSummaryRow } from "../types";
@@ -31,13 +31,17 @@ const PctPill = ({ value, className }: { value: number; className: string }) => 
 const SummaryCards = ({ summary, lastUpdatedAt, productCount }: SummaryCardsProps) => {
   const ready = summary.find((s) => s.status === "ready");
   const plan = summary.find((s) => s.status === "production plan");
+  const soReturn = summary.find((s) => s.status === "so return");
   const totalRows = summary.reduce((sum, s) => sum + s.total_rows, 0);
   const totalPo = summary.reduce((sum, s) => sum + s.po_bal, 0);
   const totalProducts = productCount ?? Math.max(0, ...summary.map((s) => s.total_products));
   const readyRows = ready?.total_rows ?? 0;
   const planRows = plan?.total_rows ?? 0;
   const readyPct = pct(readyRows, totalRows);
-  const planPct = totalRows > 0 ? 100 - readyPct : 0;
+  const planPct = pct(planRows, totalRows);
+  // ยอด SO Return (2Z) ทุกแถว รวมแถวที่มี SO ปกติปนอยู่ — ไม่รวมใน SO Balance และไม่ถูกคำนวณ
+  const totalReturn = summary.reduce((sum, s) => sum + (s.so_return_bal ?? 0), 0);
+  const returnOnlyRows = soReturn?.total_rows ?? 0;
   const updatedAt =
     summary
       .map((s) => s.updated_at)
@@ -51,7 +55,7 @@ const SummaryCards = ({ summary, lastUpdatedAt, productCount }: SummaryCardsProp
   const cardBorder = "border-base-content/9! [&_.border-t]:border-base-content/8";
 
   return (
-    <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
+    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-5 gap-3">
       {/* ── Total SO ── */}
       <KpiCard className={cardBorder}>
         <KpiHeader icon={Package} tone="blue" title="Total SO" />
@@ -117,6 +121,20 @@ const SummaryCards = ({ summary, lastUpdatedAt, productCount }: SummaryCardsProp
             align="right"
             valueClass="text-rose-600"
           />
+        </KpiFooter>
+      </KpiCard>
+
+      {/* ── SO Return (2Z) ── */}
+      <KpiCard className={cardBorder}>
+        <KpiHeader icon={Undo2} tone="violet" title="SO Return" />
+        <KpiValue value={fmt(totalReturn)} unit="pcs" tone="violet" />
+        <KpiFooter>
+          <KpiMetric
+            label="Return only"
+            value={`${fmt(returnOnlyRows)} ${returnOnlyRows === 1 ? "date" : "dates"}`}
+            valueClass="text-violet-600"
+          />
+          <KpiMetric label="Net Req" value="Not calculated" align="right" />
         </KpiFooter>
       </KpiCard>
 

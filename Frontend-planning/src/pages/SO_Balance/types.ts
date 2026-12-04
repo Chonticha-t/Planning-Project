@@ -1,4 +1,5 @@
-export type PlanningStatus = "ready" | "production plan";
+// "so return" = due date ที่มีแต่ SO Return (so_no ขึ้นต้นด้วย 2Z): ไม่ตัดสต็อก ไม่มี net required
+export type PlanningStatus = "ready" | "production plan" | "so return";
 
 export type ItemUnitFilter = "" | "94" | "95";
 
@@ -26,6 +27,10 @@ export interface PlanningRow {
   updated_at: string;
   // revision ล่าสุดของ SO (null ถ้าไม่มีประวัติ)
   source_rev?: number | null;
+  // ยอด SO Return (so_no ขึ้นต้นด้วย 2Z) — ไม่รวมใน po_bal และไม่ถูกนำไปคำนวณ
+  so_return_bal?: number;
+  // true เมื่อวันส่งนี้มียอด SO Return
+  is_so_return?: boolean;
 }
 
 export const SORT_OPTIONS: { field: keyof PlanningRow; label: string }[] = [
@@ -46,6 +51,7 @@ export interface PlanningSummaryRow {
   total_rows: number;
   total_products: number;
   po_bal: number;
+  so_return_bal?: number;
   net_required_pcs: number;
   wh_fg_amount?: number;
   output_amount?: number;

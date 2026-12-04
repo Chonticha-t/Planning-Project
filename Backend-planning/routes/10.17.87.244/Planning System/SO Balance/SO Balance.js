@@ -251,7 +251,10 @@ router.get("/table", async (req, res) => {
            AND c.so_no = h.so_no
            AND c.po_no = h.po_no
           WHERE h.prd_name = v.prd_name AND h.due_date = v.due_date
-        )                                               AS source_rev
+        )                                               AS source_rev,
+        -- SO Return (so_no ขึ้นต้นด้วย 2Z): Django so_balance แยกยอดไว้ ไม่อยู่ใน po_bal และไม่ถูกคำนวณ
+        COALESCE(pb.so_return_bal, 0)::float8           AS so_return_bal,
+        COALESCE(pb.so_return_bal, 0) > 0               AS is_so_return
       FROM planning.v_so_amount v
       LEFT JOIN planning.so_balance pb
         ON pb.prd_name = v.prd_name AND pb.due_date = v.due_date
@@ -294,6 +297,7 @@ router.get("/summary", async (req, res) => {
         COUNT(*)::int                                       AS total_rows,
         COUNT(DISTINCT v.prd_name)::int                     AS total_products,
         COALESCE(SUM(v.po_bal), 0)::float8                  AS po_bal,
+        COALESCE(SUM(pb.so_return_bal), 0)::float8          AS so_return_bal,
         COALESCE(SUM(v.net_required_pcs), 0)::float8        AS net_required_pcs,
         COALESCE(SUM(v.wh_fg_amount), 0)::float8            AS wh_fg_amount,
         COALESCE(SUM(v.output_amount), 0)::float8           AS output_amount,

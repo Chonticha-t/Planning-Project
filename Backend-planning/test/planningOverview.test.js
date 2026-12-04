@@ -165,6 +165,16 @@ test("GET /table passes the item prefix as a bound LIKE parameter", async () => 
   });
 });
 
+test("GET /table leaves out SO Return-only due dates through the so_bal > 0 filter", async () => {
+  // so_balance keeps 2Z (SO Return) quantities in so_return_bal; a due date with only 2Z lines has so_bal = 0.
+  await withApi({ calendar: { isWorking: () => true } }, async (get, queries) => {
+    await get("/table?startdate=2026-11-25&days=3");
+    const poQuery = queries.find((q) => q.sql.includes("SUM(b.so_bal)"));
+    assert.match(poQuery.sql, /AND b\.so_bal > 0/);
+    assert.doesNotMatch(poQuery.sql, /so_return_bal/);
+  });
+});
+
 test("GET /table rejects bad parameters", async () => {
   await withApi({}, async (get) => {
     assert.equal((await get("/table?startdate=2026-13-01")).status, 400);

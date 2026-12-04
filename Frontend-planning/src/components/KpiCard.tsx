@@ -2,13 +2,14 @@ import type { ReactNode } from "react";
 import type { LucideIcon } from "lucide-react";
 
 /** สีหลักของการ์ด KPI (ใช้กับไอคอน/ตัวเลข) */
-export type KpiTone = "blue" | "green" | "red" | "amber" | "neutral";
+export type KpiTone = "blue" | "green" | "red" | "amber" | "violet" | "neutral";
 
 export const KPI_TONE: Record<KpiTone, { text: string; icon: string; bar: string }> = {
   blue: { text: "text-blue-600", icon: "bg-blue-600 text-white", bar: "bg-blue-500" },
   green: { text: "text-emerald-600", icon: "bg-emerald-600 text-white", bar: "bg-emerald-500" },
   red: { text: "text-rose-600", icon: "bg-rose-600 text-white", bar: "bg-rose-500" },
   amber: { text: "text-amber-600", icon: "bg-amber-500 text-white", bar: "bg-amber-400" },
+  violet: { text: "text-violet-600", icon: "bg-violet-600 text-white", bar: "bg-violet-500" },
   neutral: { text: "text-base-content", icon: "bg-base-200 text-base-content/70", bar: "bg-base-content/40" },
 };
 

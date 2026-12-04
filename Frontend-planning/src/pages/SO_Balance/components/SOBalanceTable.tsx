@@ -113,27 +113,49 @@ const amountCol = (
 
 export const netDisplay = (v: number) => v;
 
+const STATUS_PILL: Record<PlanningStatus, { label: string; pill: string; dot: string; title?: string }> = {
+  ready: {
+    label: "Ready",
+    pill: "bg-emerald-50 text-emerald-700 border-emerald-200",
+    dot: "bg-emerald-500",
+  },
+  "production plan": {
+    label: "Production Plan",
+    pill: "bg-rose-50 text-rose-700 border-rose-200",
+    dot: "bg-rose-500",
+  },
+  "so return": {
+    label: "SO Return",
+    pill: "bg-violet-50 text-violet-700 border-violet-200",
+    dot: "bg-violet-500",
+    title: "Due date นี้มีแต่ SO Return (SO No. ขึ้นต้นด้วย 2Z) จึงไม่ตัดสต็อกและไม่คำนวณ Net Required",
+  },
+};
+
 const StatusPill = ({ value }: { value: PlanningStatus }) => {
-  const isReady = value === "ready";
+  const style = STATUS_PILL[value] ?? STATUS_PILL["production plan"];
   return (
     <div className="flex items-center justify-center w-full h-full">
       <span
-        className={`inline-flex h-6 items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 text-[11.5px] font-semibold border shrink-0 ${
-          isReady
-            ? "bg-emerald-50 text-emerald-700 border-emerald-200"
-            : "bg-rose-50 text-rose-700 border-rose-200"
-        }`}
+        className={`inline-flex h-6 items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 text-[11.5px] font-semibold border shrink-0 ${style.pill}`}
+        title={style.title}
       >
-        <span
-          className={`size-2 rounded-full shrink-0 ${
-            isReady ? "bg-emerald-500" : "bg-rose-500"
-          }`}
-        />
-        <span>{isReady ? "Ready" : "Production Plan"}</span>
+        <span className={`size-2 rounded-full shrink-0 ${style.dot}`} />
+        <span>{style.label}</span>
       </span>
     </div>
   );
 };
+
+// ยอด SO Return (2Z) ที่ไม่ได้นำมาคำนวณ แสดงต่อท้ายยอด SO Bal
+const SoReturnBadge = ({ qty }: { qty: number }) => (
+  <span
+    className="inline-flex h-5 shrink-0 items-center rounded-md border border-violet-300 bg-violet-50 px-1.5 text-[10.5px] font-bold text-violet-700 tabular-nums whitespace-nowrap"
+    title={`SO Return ${qty.toLocaleString("en-US")} pcs (SO No. ขึ้นต้นด้วย 2Z) ไม่นำมาตัดสต็อกและไม่คำนวณ Net Required`}
+  >
+    +{qty.toLocaleString("en-US")} Return
+  </span>
+);
 
 const getColumns = (
   onViewHistory?: (row: PlanningRow) => void
@@ -154,11 +176,21 @@ const getColumns = (
     align: "center",
     headerAlign: "center",
     flex: 1,
-    minWidth: 115,
-    renderCell: ({ value }) => (
-      <span className="font-semibold tabular-nums text-base-content/85 text-[13.5px] whitespace-nowrap">
-        {toDMY(value)}
-      </span>
+    minWidth: 150,
+    renderCell: ({ row, value }) => (
+      <div className="flex items-center justify-center gap-1.5 w-full h-full">
+        <span className="font-semibold tabular-nums text-base-content/85 text-[13.5px] whitespace-nowrap">
+          {toDMY(value)}
+        </span>
+        {row.is_so_return && (
+          <span
+            className="inline-flex h-5 items-center rounded-md border border-violet-300 bg-violet-50 px-1.5 text-[10.5px] font-bold text-violet-700 whitespace-nowrap"
+            title="Due date นี้มี SO Return (SO No. ขึ้นต้นด้วย 2Z)"
+          >
+            SO Return
+          </span>
+        )}
+      </div>
     ),
   },
   {
@@ -166,7 +198,7 @@ const getColumns = (
     headerName: "PO Bal",
     type: "number",
     flex: 1.15,
-    minWidth: 170,
+    minWidth: 230,
     align: "center",
     headerAlign: "center",
     renderCell: ({ row, value }) => {
@@ -174,22 +206,26 @@ const getColumns = (
       if (!val) {
         return <span className="tabular-nums text-[13.5px] text-base-content/30">-</span>;
       }
+      const returnQty = Number(row.so_return_bal) || 0;
       return (
-        <div className="inline-flex items-center justify-end w-[136px] gap-2 whitespace-nowrap px-2 py-0.5 text-[13.5px] tabular-nums font-bold text-base-content">
-          <span className="flex-1 text-right">{val}</span>
-          {/* Click Rev button to view history */}
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              onViewHistory?.(row);
-            }}
-            className="inline-flex h-5 w-11 shrink-0 items-center justify-center rounded-md text-[10.5px] font-bold bg-base-100 text-[#4f46e5] border border-base-300 hover:bg-[#4f46e5] hover:text-white hover:border-[#4f46e5] transition-colors cursor-pointer shadow-2xs"
-            title="ดูประวัติการคำนวณ (SO History)"
-            aria-label={`View SO history for ${row.prd_name} due ${toDMY(row.due_date)}`}
-          >
-            {row.source_rev == null ? "Rev -" : `Rev ${row.source_rev}`}
-          </button>
+        <div className="inline-flex items-center gap-1">
+          <div className="inline-flex items-center justify-end w-[136px] gap-2 whitespace-nowrap px-2 py-0.5 text-[13.5px] tabular-nums font-bold text-base-content">
+            <span className="flex-1 text-right">{val}</span>
+            {/* Click Rev button to view history */}
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onViewHistory?.(row);
+              }}
+              className="inline-flex h-5 w-11 shrink-0 items-center justify-center rounded-md text-[10.5px] font-bold bg-base-100 text-[#4f46e5] border border-base-300 hover:bg-[#4f46e5] hover:text-white hover:border-[#4f46e5] transition-colors cursor-pointer shadow-2xs"
+              title="ดูประวัติการคำนวณ (SO History)"
+              aria-label={`View SO history for ${row.prd_name} due ${toDMY(row.due_date)}`}
+            >
+              {row.source_rev == null ? "Rev -" : `Rev ${row.source_rev}`}
+            </button>
+          </div>
+          {returnQty > 0 && <SoReturnBadge qty={returnQty} />}
         </div>
       );
     },

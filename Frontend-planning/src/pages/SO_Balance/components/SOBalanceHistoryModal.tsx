@@ -18,6 +18,7 @@ import { AnimatePresence, motion } from "motion/react";
 import { SO_BALANCE_HISTORY_API } from "../hooks/api";
 import {
   computeLatestLinesTotal,
+  computeSoReturnTotal,
   groupHistoryByLine,
   type SOBalanceHistoryLineGroup,
 } from "../historyGrouping";
@@ -82,6 +83,14 @@ const LineHistoryCard: React.FC<{ group: SOBalanceHistoryLineGroup }> = ({ group
           <span className="text-base-content/30">/</span>
           <span className="font-semibold text-base-content/60">PO</span>
           <span className="font-mono font-bold text-base-content">{group.po_no || "-"}</span>
+          {group.isSoReturn && (
+            <span
+              className="inline-flex h-5 items-center rounded-md border border-violet-300 bg-violet-50 px-1.5 text-[10.5px] font-bold text-violet-700"
+              title="SO No. ขึ้นต้นด้วย 2Z"
+            >
+              SO Return
+            </span>
+          )}
           <span className="inline-flex h-5 items-center rounded-md bg-base-100 border border-base-300 px-1.5 text-[10.5px] font-semibold text-base-content/65 tabular-nums">
             {group.revisions.length} {group.revisions.length === 1 ? "rev" : "revs"}
           </span>
@@ -297,8 +306,12 @@ const SOBalanceHistoryModal: React.FC<SOBalanceHistoryModalProps> = ({
 
   const lineGroups = useMemo(() => groupHistoryByLine(history), [history]);
   const activeGroups = useMemo(() => lineGroups.filter((g) => g.isActive), [lineGroups]);
+  // SO Return (2Z) lines are not part of the main table SO Bal, so they get their own section.
+  const calculatedGroups = useMemo(() => activeGroups.filter((g) => !g.isSoReturn), [activeGroups]);
+  const soReturnGroups = useMemo(() => activeGroups.filter((g) => g.isSoReturn), [activeGroups]);
   const inactiveGroups = useMemo(() => lineGroups.filter((g) => !g.isActive), [lineGroups]);
   const activeTotal = useMemo(() => computeLatestLinesTotal(lineGroups), [lineGroups]);
+  const soReturnTotal = useMemo(() => computeSoReturnTotal(lineGroups), [lineGroups]);
 
   if (typeof document === "undefined") return null;
 
@@ -421,13 +434,37 @@ const SOBalanceHistoryModal: React.FC<SOBalanceHistoryModalProps> = ({
                         Sum of Active Lines:{" "}
                         <strong className="font-bold text-primary tabular-nums">{num(activeTotal)} pcs</strong>
                       </span>
+                      {soReturnTotal != null && (
+                        <>
+                          <span className="text-base-content/30">|</span>
+                          <span className="text-base-content/65">
+                            SO Return (not calculated):{" "}
+                            <strong className="font-bold text-violet-700 tabular-nums">{num(soReturnTotal)} pcs</strong>
+                          </span>
+                        </>
+                      )}
                     </div>
                   </div>
 
                   {/* Active SO/PO line cards */}
-                  {activeGroups.map((group) => (
+                  {calculatedGroups.map((group) => (
                     <LineHistoryCard key={group.key} group={group} />
                   ))}
+
+                  {/* Active SO Return (2Z) line cards */}
+                  {soReturnGroups.length > 0 && (
+                    <div className="mt-1 flex shrink-0 flex-col gap-3">
+                      <div className="flex items-center gap-2 text-[11px] font-bold uppercase tracking-wider text-violet-700">
+                        <span>SO Return (2Z)</span>
+                        <span className="font-normal normal-case tracking-normal text-base-content/45">
+                          (not included in SO Bal; no stock cut or net required)
+                        </span>
+                      </div>
+                      {soReturnGroups.map((group) => (
+                        <LineHistoryCard key={group.key} group={group} />
+                      ))}
+                    </div>
+                  )}
 
                   {/* Moved / Removed SO/PO line cards */}
                   {inactiveGroups.length > 0 && (
@@ -451,7 +488,7 @@ const SOBalanceHistoryModal: React.FC<SOBalanceHistoryModalProps> = ({
             <div className="flex shrink-0 items-center justify-between gap-3 border-t border-base-300 bg-base-200/40 px-5 py-3 text-xs text-base-content/60">
               <span className="flex items-center gap-1.5">
                 <Info size={13} className="shrink-0 text-primary" />
-                Grouped by SO / PO line. Active lines match the main table total; moved or removed lines are kept for reference.
+                Grouped by SO / PO line. Active lines except SO Return (2Z) match the main table total; moved or removed lines are kept for reference.
               </span>
               <button
                 type="button"

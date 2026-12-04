@@ -28,6 +28,7 @@ export const computeSummaryFromRows = (rows: PlanningRow[]): PlanningSummaryRow[
       total_rows: number;
       products: Set<string>;
       po_bal: number;
+      so_return_bal: number;
       net_required_pcs: number;
       wh_fg_amount: number;
       output_amount: number;
@@ -41,6 +42,7 @@ export const computeSummaryFromRows = (rows: PlanningRow[]): PlanningSummaryRow[
         total_rows: 0,
         products: new Set(),
         po_bal: 0,
+        so_return_bal: 0,
         net_required_pcs: 0,
         wh_fg_amount: 0,
         output_amount: 0,
@@ -51,6 +53,7 @@ export const computeSummaryFromRows = (rows: PlanningRow[]): PlanningSummaryRow[
     s.total_rows += 1;
     s.products.add(r.prd_name);
     s.po_bal += Number(r.po_bal) || 0;
+    s.so_return_bal += Number(r.so_return_bal) || 0;
     s.net_required_pcs += Number(r.net_required_pcs) || 0;
     s.wh_fg_amount += Number(r.wh_fg_amount) || 0;
     s.output_amount += Number(r.output_amount) || 0;
@@ -64,6 +67,7 @@ export const computeSummaryFromRows = (rows: PlanningRow[]): PlanningSummaryRow[
     total_rows: s.total_rows,
     total_products: s.products.size,
     po_bal: s.po_bal,
+    so_return_bal: s.so_return_bal,
     net_required_pcs: s.net_required_pcs,
     wh_fg_amount: s.wh_fg_amount,
     output_amount: s.output_amount,
