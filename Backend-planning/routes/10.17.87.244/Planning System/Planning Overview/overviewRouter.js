@@ -86,6 +86,8 @@ const createPlanningOverviewRouter = ({ query, loadWorkingCalendar, now = Date.n
           FROM planning.so_balance b
           WHERE b.due_date <= $1::date
             AND b.so_bal > 0
+            -- Skip Stock (OPR): so_balance cuts no stock and needs nothing for these due dates
+            AND b.status IS DISTINCT FROM 'skipped'
             ${itemCondition}
           GROUP BY b.prd_name, b.due_date
         `,

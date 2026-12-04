@@ -187,6 +187,7 @@ const STATUS_OPTIONS: { value: PlanningFilter["status"]; label: string }[] = [
   { value: "ready", label: "Ready" },
   { value: "production plan", label: "Production Plan" },
   { value: "so return", label: "SO Return" },
+  { value: "skipped", label: "Skipped" },
 ];
 
 // Same pill switcher as Planning Summary Gate / Capacity Leveling

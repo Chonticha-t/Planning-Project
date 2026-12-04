@@ -1,5 +1,5 @@
 import { memo } from "react";
-import { CheckCircle2, Clock, Factory, Package, Undo2 } from "lucide-react";
+import { CheckCircle2, Clock, Factory, Package, SkipForward, Undo2 } from "lucide-react";
 import dayjs from "dayjs";
 import { KpiCard, KpiFooter, KpiHeader, KpiMetric, KpiRatioBar, KpiValue } from "@/components/KpiCard";
 import type { PlanningSummaryRow } from "../types";
@@ -32,6 +32,7 @@ const SummaryCards = ({ summary, lastUpdatedAt, productCount }: SummaryCardsProp
   const ready = summary.find((s) => s.status === "ready");
   const plan = summary.find((s) => s.status === "production plan");
   const soReturn = summary.find((s) => s.status === "so return");
+  const skipped = summary.find((s) => s.status === "skipped");
   const totalRows = summary.reduce((sum, s) => sum + s.total_rows, 0);
   const totalPo = summary.reduce((sum, s) => sum + s.po_bal, 0);
   const totalProducts = productCount ?? Math.max(0, ...summary.map((s) => s.total_products));
@@ -55,7 +56,7 @@ const SummaryCards = ({ summary, lastUpdatedAt, productCount }: SummaryCardsProp
   const cardBorder = "border-base-content/9! [&_.border-t]:border-base-content/8";
 
   return (
-    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-5 gap-3">
+    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-6 gap-3">
       {/* ── Total SO ── */}
       <KpiCard className={cardBorder}>
         <KpiHeader icon={Package} tone="blue" title="Total SO" />
@@ -134,6 +135,16 @@ const SummaryCards = ({ summary, lastUpdatedAt, productCount }: SummaryCardsProp
             value={`${fmt(returnOnlyRows)} ${returnOnlyRows === 1 ? "date" : "dates"}`}
             valueClass="text-violet-600"
           />
+          <KpiMetric label="Net Req" value="Not calculated" align="right" />
+        </KpiFooter>
+      </KpiCard>
+
+      {/* ── Skipped (Skip Stock, OPR) ── */}
+      <KpiCard className={cardBorder}>
+        <KpiHeader icon={SkipForward} tone="neutral" title="Skipped" />
+        <KpiValue value={fmt(skipped?.total_rows ?? 0)} unit="SO lines" />
+        <KpiFooter>
+          <KpiMetric label="SO Bal" value={`${fmt(skipped?.po_bal ?? 0)} pcs`} />
           <KpiMetric label="Net Req" value="Not calculated" align="right" />
         </KpiFooter>
       </KpiCard>

@@ -210,6 +210,46 @@ const buildPlanningFilter = (queryObj) => {
   return { where, params };
 };
 
+// ── Skip Stock (OPR) ───────────────────────────────────────────────
+// planning.so_balance_stock_skip is created by smartfactory so_balance.py. Until its first run the
+// table is missing: /table then works without Skip columns and the write routes answer 503.
+// The OPR prefix rule is also in so_balance.py (and frontend isOprProduct): change them together.
+const OPR_PREFIX_RE = /^OPR/i;
+const isOprProduct = (prdName) => OPR_PREFIX_RE.test(String(prdName || "").trim());
+const STOCK_SKIP_REASON_MAX = 500;
+let stockSkipTableReady = false;
+
+// Cache only a positive answer: the table never disappears once so_balance has created it.
+const hasStockSkipTable = async () => {
+  if (stockSkipTableReady) return true;
+  const { rows } = await query("SELECT to_regclass('planning.so_balance_stock_skip') IS NOT NULL AS ready");
+  stockSkipTableReady = rows[0]?.ready === true;
+  return stockSkipTableReady;
+};
+
+const STOCK_SKIP_COLUMNS_SQL = `,
+        k.reason                                        AS stock_skip_reason,
+        k.skipped_by                                    AS stock_skipped_by,
+        k.skipped_by_name                               AS stock_skipped_by_name,
+        to_char(k.skipped_at, 'YYYY-MM-DD HH24:MI:SS')  AS stock_skipped_at,
+        (k.prd_name IS NOT NULL)                        AS stock_skip_set,
+        -- so_balance has not run since the Skip or the Undo ('so return' cannot be skipped)
+        CASE
+          WHEN k.prd_name IS NOT NULL THEN v.status NOT IN ('skipped', 'so return')
+          ELSE v.status = 'skipped'
+        END                                             AS stock_skip_pending`;
+const STOCK_SKIP_JOIN_SQL = `
+      LEFT JOIN planning.so_balance_stock_skip k
+        ON k.prd_name = v.prd_name AND k.due_date = v.due_date`;
+
+const isSchemaNotReady = (err) => err?.code === "42P01" || err?.code === "42703";
+const schemaNotReady = (res) =>
+  res.status(503).json({
+    status: "ERROR",
+    code: "SCHEMA_NOT_READY",
+    message: "Skip Stock table is not ready yet. Wait for the next so_balance run.",
+  });
+
 // GET /api_p1/planning/table?status=ready&prd_name=ABC&startdate=2026-10-01&stopdate=2026-10-31&item_prefix=94
 router.get("/table", async (req, res) => {
   setNoCache(res);
@@ -223,6 +263,7 @@ router.get("/table", async (req, res) => {
   }
 
   try {
+    const withSkip = await hasStockSkipTable();
     // numeric -> float8 เพื่อให้ได้ตัวเลขกลับไป / due_date -> text กันวันเลื่อนจาก timezone
     // ดึงจาก view v_so_amount (so_balance + ราคา + อัตราแลกเปลี่ยน) เพื่อได้ยอดเงิน W/H F/G และ Output (THB)
     const queryStr = `
@@ -254,10 +295,10 @@ router.get("/table", async (req, res) => {
         )                                               AS source_rev,
         -- SO Return (so_no ขึ้นต้นด้วย 2Z): Django so_balance แยกยอดไว้ ไม่อยู่ใน po_bal และไม่ถูกคำนวณ
         COALESCE(pb.so_return_bal, 0)::float8           AS so_return_bal,
-        COALESCE(pb.so_return_bal, 0) > 0               AS is_so_return
+        COALESCE(pb.so_return_bal, 0) > 0               AS is_so_return${withSkip ? STOCK_SKIP_COLUMNS_SQL : ""}
       FROM planning.v_so_amount v
       LEFT JOIN planning.so_balance pb
-        ON pb.prd_name = v.prd_name AND pb.due_date = v.due_date
+        ON pb.prd_name = v.prd_name AND pb.due_date = v.due_date${withSkip ? STOCK_SKIP_JOIN_SQL : ""}
       ${where.length ? "WHERE " + where.join(" AND ") : ""}
       ORDER BY v.due_date, v.prd_name
     `;
@@ -505,6 +546,139 @@ const MONTH_NAME_TO_NO = {
 const NO_TO_MONTH_NAME = Object.fromEntries(
   Object.entries(MONTH_NAME_TO_NO).map(([k, v]) => [v, k])
 );
+
+// Validates prd_name / due_date for the Skip Stock routes; returns an error message or null.
+const stockSkipKeyError = (prd_name, due_date) => {
+  if (!prd_name || prd_name.length > 100) return "prd_name is required (up to 100 characters).";
+  if (!isOprProduct(prd_name)) return "Skip Stock is only for products starting with OPR.";
+  if (!due_date || !isValidDateParam(due_date)) return "Invalid due_date. Expected YYYY-MM-DD.";
+  return null;
+};
+
+// POST /api_p1/planning/stock_skip — Skip Stock: an OPR due date cuts no stock and needs nothing
+// body: { prd_name, due_date, reason }. so_balance applies it on its next run (every 5 minutes).
+router.post("/stock_skip", verifyPlanner, async (req, res) => {
+  setNoCache(res);
+  const prd_name = asStr(req.body?.prd_name);
+  const due_date = asStr(req.body?.due_date);
+  const reason = asStr(req.body?.reason);
+  const keyError = stockSkipKeyError(prd_name, due_date);
+  if (keyError) return res.status(400).json({ status: "ERROR", code: "INVALID_INPUT", message: keyError });
+  if (!reason || reason.length > STOCK_SKIP_REASON_MAX) {
+    return res.status(400).json({
+      status: "ERROR",
+      code: "INVALID_INPUT",
+      message: `reason is required (up to ${STOCK_SKIP_REASON_MAX} characters).`,
+    });
+  }
+  const username = req.user?.username;
+  if (!username) return res.status(401).json({ status: "ERROR", code: "UNAUTHORIZED", message: "Login required." });
+  const fullName = String(req.user?.full_name || username).slice(0, 150);
+
+  let client;
+  try {
+    client = await pool_smart.connect();
+    await client.query("BEGIN");
+
+    // The due date must be an upcoming row of so_balance with a quantity to calculate.
+    const { rows: balRows } = await client.query(
+      `SELECT so_bal::float8 AS so_bal, status, (due_date >= CURRENT_DATE) AS upcoming
+       FROM planning.so_balance
+       WHERE prd_name = $1 AND due_date = $2::date`,
+      [prd_name, due_date]
+    );
+    const bal = balRows[0];
+    if (!bal || !bal.upcoming) {
+      await client.query("ROLLBACK");
+      return res.status(404).json({
+        status: "ERROR",
+        code: "NOT_FOUND",
+        message: "This product has no upcoming SO balance on this due date.",
+      });
+    }
+    if (!(Number(bal.so_bal) > 0)) {
+      await client.query("ROLLBACK");
+      return res.status(409).json({
+        status: "ERROR",
+        code: "NOTHING_TO_SKIP",
+        message: "This due date has only SO Return (2Z) lines, which are not calculated already.",
+      });
+    }
+
+    // A lot assigned to this due date counts nowhere else, so it would be left unallocated.
+    const { rows: assigned } = await client.query(
+      `SELECT lot_no
+       FROM planning.planning_lot_assign
+       WHERE prd_name = $1 AND target_due_date = $2::date
+       ORDER BY lot_no COLLATE "C"`,
+      [prd_name, due_date]
+    );
+    if (assigned.length > 0) {
+      await client.query("ROLLBACK");
+      return res.status(409).json({
+        status: "ERROR",
+        code: "ASSIGNED_LOTS",
+        message: "Lots are assigned to this due date (Assign Due). Unassign them before Skip Stock.",
+        data: { lots: assigned.map((r) => r.lot_no) },
+      });
+    }
+
+    const { rows: inserted } = await client.query(
+      `INSERT INTO planning.so_balance_stock_skip (prd_name, due_date, reason, skipped_by, skipped_by_name)
+       VALUES ($1, $2::date, $3, $4, $5)
+       ON CONFLICT (prd_name, due_date) DO NOTHING
+       RETURNING prd_name, to_char(due_date, 'YYYY-MM-DD') AS due_date, reason,
+                 skipped_by, skipped_by_name, to_char(skipped_at, 'YYYY-MM-DD HH24:MI:SS') AS skipped_at`,
+      [prd_name, due_date, reason, username, fullName]
+    );
+    if (inserted.length === 0) {
+      await client.query("ROLLBACK");
+      return res.status(409).json({
+        status: "ERROR",
+        code: "ALREADY_SKIPPED",
+        message: "This due date is already skipped.",
+      });
+    }
+    await client.query("COMMIT");
+    // so_balance itself changes on its next run; tell open pages to show the pending state now.
+    broadcastChange();
+    return res.json({ status: "OK", data: inserted[0], message: "Skip Stock saved. It applies on the next SO balance run." });
+  } catch (err) {
+    if (client) await client.query("ROLLBACK").catch(() => {});
+    if (isSchemaNotReady(err)) return schemaNotReady(res);
+    console.error("Error saving Skip Stock:", err);
+    return res.status(500).json({ status: "ERROR", code: "INTERNAL", message: "Internal Server Error" });
+  } finally {
+    client?.release();
+  }
+});
+
+// DELETE /api_p1/planning/stock_skip — Undo Skip Stock. body or query: { prd_name, due_date }
+router.delete("/stock_skip", verifyPlanner, async (req, res) => {
+  setNoCache(res);
+  const prd_name = asStr(req.body?.prd_name ?? req.query.prd_name);
+  const due_date = asStr(req.body?.due_date ?? req.query.due_date);
+  const keyError = stockSkipKeyError(prd_name, due_date);
+  if (keyError) return res.status(400).json({ status: "ERROR", code: "INVALID_INPUT", message: keyError });
+
+  try {
+    const { rows } = await query(
+      `DELETE FROM planning.so_balance_stock_skip
+       WHERE prd_name = $1 AND due_date = $2::date
+       RETURNING prd_name, to_char(due_date, 'YYYY-MM-DD') AS due_date`,
+      [prd_name, due_date]
+    );
+    if (rows.length === 0) {
+      return res.status(404).json({ status: "ERROR", code: "NOT_SKIPPED", message: "This due date is not skipped." });
+    }
+    broadcastChange();
+    return res.json({ status: "OK", data: rows[0], message: "Skip Stock removed. It applies on the next SO balance run." });
+  } catch (err) {
+    if (isSchemaNotReady(err)) return schemaNotReady(res);
+    console.error("Error removing Skip Stock:", err);
+    return res.status(500).json({ status: "ERROR", code: "INTERNAL", message: "Internal Server Error" });
+  }
+});
 
 // GET /api_p1/planning/exchange_rate — ดึงอัตราแลกเปลี่ยนตามปีและเดือน
 router.get("/exchange_rate", async (req, res) => {
