@@ -47,6 +47,7 @@ interface LevelingHeaderProps {
   boardGate: string;
   gateRevision: GateRevisionInfo | null;
   isDraftModified: boolean;
+  canDiscardGateDraft?: boolean;
   onOpenPlanHistory: () => void;
 }
 
@@ -71,8 +72,10 @@ export const LevelingHeader: React.FC<LevelingHeaderProps> = ({
   boardGate,
   gateRevision,
   isDraftModified,
+  canDiscardGateDraft,
   onOpenPlanHistory,
 }) => {
+  const showDiscardDraft = canDiscardGateDraft ?? isDraftModified;
   const navigate = useNavigate();
   const [confirmDialog, setConfirmDialog] = useState<"discard" | "leave" | null>(null);
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
@@ -254,17 +257,17 @@ export const LevelingHeader: React.FC<LevelingHeaderProps> = ({
             </button>
           )}
 
-          {/* Discard Draft button (paired directly with Save Plan) */}
-          {isDraftModified && onDiscardDraft && !readOnly && (
+          {/* Discard Draft button (scoped to the currently viewed gate) */}
+          {showDiscardDraft && onDiscardDraft && !readOnly && (
             <button
               type="button"
               onClick={() => setConfirmDialog("discard")}
               disabled={isLoading}
-              title="Discard unsaved draft moves and restore every gate's saved plan"
+              title={`Discard shared draft for ${boardGate} and restore its saved plan`}
               className="btn btn-xs h-8 px-2.5 rounded-lg bg-base-100 border border-base-content/9 hover:bg-base-200 text-xs font-semibold text-base-content/80 hover:text-base-content flex items-center gap-1.5 cursor-pointer shadow-2xs transition-colors"
             >
               <Undo2 size={13} />
-              <span>Discard Draft</span>
+              <span>Discard {boardGate}</span>
             </button>
           )}
 
@@ -347,23 +350,27 @@ export const LevelingHeader: React.FC<LevelingHeaderProps> = ({
             >
               <div>
                 <h2 id="header-confirm-title" className="text-base font-bold text-base-content leading-tight">
-                  {confirmDialog === "discard" ? "Discard Unsaved Draft?" : "Leave Without Saving?"}
+                  {confirmDialog === "discard" ? `Discard ${boardGate} Draft?` : "Leave Without Publishing?"}
                 </h2>
                 <p className="text-xs text-base-content/55 mt-0.5">
-                  {draftChangesCount > 0
-                    ? `${draftChangesCount} unsaved change(s) on this board`
-                    : "Unsaved draft changes"}
+                  {confirmDialog === "discard"
+                    ? `Shared draft for gate ${boardGate}`
+                    : draftChangesCount > 0
+                    ? `${draftChangesCount} unpublished change(s) in shared draft`
+                    : "Unpublished shared draft"}
                 </p>
               </div>
 
               <div id="header-confirm-description" className="mt-4 text-xs leading-relaxed text-base-content/75">
                 {confirmDialog === "discard" ? (
                   <p>
-                    All unsaved date moves and card ordering will be discarded and restored to the current saved plan.
+                    Unsaved date moves and card ordering on <strong>{boardGate}</strong> will be discarded for everyone
+                    currently planning this gate and restored to its saved plan. Other gates keep their drafts.
                   </p>
                 ) : (
                   <p>
-                    You have unsaved changes on the Capacity Leveling board. Leaving now will discard your draft edits.
+                    Your shared draft is kept on the server so you can come back and continue later, or click Save to
+                    publish it to Planning In Gate now.
                   </p>
                 )}
               </div>
@@ -390,7 +397,7 @@ export const LevelingHeader: React.FC<LevelingHeaderProps> = ({
                   }}
                   className="btn btn-sm h-9 px-4 rounded-xl border-0 bg-rose-600 hover:bg-rose-700 text-xs font-bold text-white shadow-xs cursor-pointer"
                 >
-                  {confirmDialog === "discard" ? "Discard Draft" : "Leave Page"}
+                  {confirmDialog === "discard" ? `Discard ${boardGate}` : "Leave Page"}
                 </button>
               </div>
             </div>

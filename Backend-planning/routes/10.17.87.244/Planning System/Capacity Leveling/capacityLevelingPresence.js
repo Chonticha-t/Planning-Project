@@ -250,6 +250,14 @@ const createPresenceRouter = ({ pool, verifyPlanner }) => {
       return res.json({ status: "OK" });
     } catch { return res.status(503).json({ status: "ERROR" }); }
   });
+
+  router.broadcastDraft = (payload) => {
+    if (viewers.size) broadcastEvent("draft", payload);
+  };
+  router.broadcastPlanSaved = (payload) => {
+    if (viewers.size) broadcastEvent("plan_saved", payload);
+  };
+
   return router;
 };
 

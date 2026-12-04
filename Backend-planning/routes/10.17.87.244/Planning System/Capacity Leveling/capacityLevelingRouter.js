@@ -5,6 +5,7 @@ const { performance } = require("node:perf_hooks");
 const { createGateTableCache } = require("../Planning Summary Gate/gateTableCache");
 const { createCapacityLoadProfiler } = require("./capacityLoadPerformance");
 const { createPresenceRouter } = require("./capacityLevelingPresence");
+const { createSharedDraftRouter, clearSharedDrafts } = require("./capacityLevelingSharedDraft");
 const { createLotNoteRouter } = require("./capacityLevelingLotNotes");
 const { createShiftNoteRouter } = require("./capacityLevelingShiftNotes");
 const { buildLevelingView } = require("./capacityLevelingView");
@@ -291,7 +292,8 @@ const createCapacityLevelingRouter = ({ pool, verifyPlanner, loadCalendar, cache
     maxBytes: maxCacheBytes,
     ...cacheOptions,
   });
-  router.use(createPresenceRouter({ pool, verifyPlanner }));
+  const presenceRouter = createPresenceRouter({ pool, verifyPlanner });
+  router.use(presenceRouter);
   // v2 plan tables; tests pass an in-memory store with the same row shapes.
   const store = planStore ?? createPlanStore();
   const capacityRevision = (gates) => createHash("sha256").update(JSON.stringify(gates, (_key, value) =>
@@ -313,6 +315,17 @@ const createCapacityLevelingRouter = ({ pool, verifyPlanner, loadCalendar, cache
   // Lot and shift notes save immediately and are read separately, so they never touch /load's cache or plan versions.
   router.use(createLotNoteRouter({ pool, verifyPlanner, fail }));
   router.use(createShiftNoteRouter({ pool, verifyPlanner, fail }));
+  router.use(createSharedDraftRouter({
+    pool,
+    verifyPlanner,
+    fail,
+    readCurrentRevision: async (client, gate) => {
+      const rows = await store.readCurrentRevisions(client);
+      const cur = rows.find((row) => row.gate_name === gate);
+      return Number(cur?.revision_no ?? 0);
+    },
+    broadcastDraft: (payload) => presenceRouter.broadcastDraft?.(payload),
+  }));
 
   const inTransaction = async (work) => {
     const client = await pool.connect();
@@ -735,6 +748,7 @@ const createCapacityLevelingRouter = ({ pool, verifyPlanner, loadCalendar, cache
             : { baselineRevisionNo: Number(cur.baseline_revision_no) }),
           cards: revisionCards, changes, view: gateView(view, entry.gate),
         })));
+        await clearSharedDrafts(client, planned.map(({ entry }) => entry.gate));
         return { saved: planned.map(({ entry, revisionNo }) => ({ gate: entry.gate, revision: revisionNo })), unchanged };
       });
       if (outcome.conflict === "GATE_REVISION_CONFLICT") {
@@ -745,7 +759,15 @@ const createCapacityLevelingRouter = ({ pool, verifyPlanner, loadCalendar, cache
         return res.status(409).json({ status: "ERROR", code: outcome.conflict,
           message: `Summary Gate changed while you were editing: ${outcome.missing} moved card(s) no longer match it. Refresh the board (your draft is kept) and save again.` });
       }
-      if (outcome.saved.length) invalidatePlanCaches();
+      if (outcome.saved.length) {
+        invalidatePlanCaches();
+        presenceRouter.broadcastPlanSaved?.({
+          saved: outcome.saved,
+          savedBy: actor,
+          savedByName: nameOf(req),
+          kind: "save",
+        });
+      }
       return res.json({ status: "OK", data: { saved: outcome.saved, unchanged: outcome.unchanged },
         message: outcome.saved.length ? "Saved." : "No changes to save." });
     } catch (error) {
@@ -776,6 +798,7 @@ const createCapacityLevelingRouter = ({ pool, verifyPlanner, loadCalendar, cache
           note: note || `Restored from ${gate} r${revisionNo}`, savedBy: actor, savedByName: nameOf(req),
           baselineRevisionNo: Number(restored.baseline_revision_no), cards: restoredCards,
           changes: restoreChanges(restoredCards, currentCards), view }]);
+        await clearSharedDrafts(client, [gate]);
         return { revision: next };
       });
       if (outcome.conflict === "GATE_REVISION_CONFLICT") {
@@ -789,6 +812,13 @@ const createCapacityLevelingRouter = ({ pool, verifyPlanner, loadCalendar, cache
         return res.status(404).json({ status: "ERROR", code: "REVISION_NOT_FOUND", message: `${gate} r${revisionNo} does not exist.` });
       }
       invalidatePlanCaches();
+      presenceRouter.broadcastPlanSaved?.({
+        saved: [{ gate, revision: outcome.revision }],
+        savedBy: actor,
+        savedByName: nameOf(req),
+        kind: "restore",
+        restoredFrom: revisionNo,
+      });
       return res.json({ status: "OK", data: { gate, revision: outcome.revision, restoredFrom: revisionNo },
         message: `${gate} restored from r${revisionNo} as r${outcome.revision}.` });
     } catch (error) {

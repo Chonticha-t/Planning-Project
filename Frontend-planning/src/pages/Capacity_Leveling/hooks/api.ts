@@ -4,6 +4,7 @@ import type {
   BoardCardOrderGroup, CapacityResourceGroup, CurrentPlanDetail, GateHistoryPage, GateRevisionDetail, GateShiftConfig,
   LevelingData, LotNoteEntry, Shift, ShiftNoteEntry,
 } from "../types";
+import type { SharedGateDraft } from "../utils/sharedDraft";
 
 const BASE = `${getApiBaseUrl()}/capacity_leveling`;
 
@@ -296,4 +297,33 @@ export const saveShiftNote = async (
     }
     throw error;
   }
+};
+
+export interface SharedDraftMoveOpItem {
+  cardId: string;
+  plannedDate: string | null;
+  fromDate?: string | null;
+  lotLabel?: string | null;
+  product?: string | null;
+  note?: string | null;
+  eventId?: string | null;
+}
+
+export type SharedDraftOpPayload =
+  | { type: "move"; baseRevision: number; tabId?: string | null; summary?: string; moves: SharedDraftMoveOpItem[] }
+  | { type: "reorder"; baseRevision: number; tabId?: string | null; summary?: string; date: string; cardIds: string[] | null }
+  | { type: "sync"; baseRevision: number; tabId?: string | null; summary?: string; syncLots?: string[] }
+  | { type: "reset"; baseRevision: number; tabId?: string | null; summary?: string }
+  | { type: "discard"; tabId?: string | null; summary?: string };
+
+export const fetchSharedDrafts = async (signal?: AbortSignal) => {
+  const { data } = await axios.get<{ data: Record<string, SharedGateDraft> }>(`${BASE}/drafts`, { signal });
+  return data.data ?? {};
+};
+
+export const applySharedDraftOp = async (gate: string, payload: SharedDraftOpPayload) => {
+  const { data } = await axios.post<{
+    data: { gate: string; draft: SharedGateDraft | null; draftSeq: number };
+  }>(`${BASE}/drafts/${encodeURIComponent(gate)}/op`, payload);
+  return data.data;
 };

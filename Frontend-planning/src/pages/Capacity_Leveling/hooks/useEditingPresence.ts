@@ -9,6 +9,7 @@ import {
   type LiveBoardActivity,
   type LivePeerActivity,
 } from "../utils/editingPresence";
+import type { PlanSavedEvent, SharedDraftEvent } from "../utils/sharedDraft";
 
 const BASE = `${getApiBaseUrl()}/capacity_leveling`;
 const IDLE_MS = 120000;
@@ -17,10 +18,16 @@ const INITIAL_RETRY_MS = 5000;
 const MAX_RETRY_MS = 30000;
 const ACTIVITY_DEBOUNCE_MS = 60;
 
+export interface PresenceStreamCallbacks {
+  onDraft?: (event: SharedDraftEvent) => void;
+  onPlanSaved?: (event: PlanSavedEvent) => void;
+}
+
 export function useEditingPresence(
   scopes: EditingScope[],
   enabled: boolean,
-  activity?: LiveBoardActivity | null
+  activity?: LiveBoardActivity | null,
+  callbacks?: PresenceStreamCallbacks
 ) {
   const { user, canEditPlanning } = useAuth();
   const username = user?.username;
@@ -28,6 +35,17 @@ export function useEditingPresence(
   const [activities, setActivities] = useState<LivePeerActivity[]>([]);
   const [connected, setConnected] = useState(false);
   const [publishing, setPublishing] = useState(true);
+  const tabIdRef = useRef<string | null>(null);
+  if (!tabIdRef.current) {
+    tabIdRef.current =
+      crypto.randomUUID?.() ??
+      "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, (c) => {
+        const r = Math.floor(Math.random() * 16);
+        return (c === "x" ? r : (r & 3) | 8).toString(16);
+      });
+  }
+  const callbacksRef = useRef<PresenceStreamCallbacks | undefined>(callbacks);
+  callbacksRef.current = callbacks;
   const scopesKey = JSON.stringify(uniqueScopes(scopes));
   const activityKey = activity === undefined ? "" : JSON.stringify(activity);
   const currentScopes = useRef(scopesKey);
@@ -130,6 +148,28 @@ export function useEditingPresence(
           // Ignore malformed activity frames; next presence snapshot resyncs.
         }
       });
+      source.addEventListener("draft", event => {
+        if (stream !== source) return;
+        try {
+          const body = JSON.parse((event as MessageEvent).data) as SharedDraftEvent;
+          if (!body || typeof body.gate !== "string") return;
+          callbacksRef.current?.onDraft?.(body);
+          awaitPresence();
+        } catch {
+          // Ignore malformed draft event.
+        }
+      });
+      source.addEventListener("plan_saved", event => {
+        if (stream !== source) return;
+        try {
+          const body = JSON.parse((event as MessageEvent).data) as PlanSavedEvent;
+          if (!body || !Array.isArray(body.saved)) return;
+          callbacksRef.current?.onPlanSaved?.(body);
+          awaitPresence();
+        } catch {
+          // Ignore malformed plan_saved event.
+        }
+      });
       source.onerror = () => { if (stream === source) retry(); };
     }
     const sync = () => {
@@ -156,10 +196,7 @@ export function useEditingPresence(
     if (!enabled || !canEditPlanning || !username) return;
     setPublishing(true);
     // Each mounted page has its own lease; closing one tab cannot remove another.
-    const tabId = crypto.randomUUID?.() ?? "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, c => {
-      const r = Math.floor(Math.random() * 16);
-      return (c === "x" ? r : (r & 3) | 8).toString(16);
-    });
+    const tabId = tabIdRef.current!;
     let stopped = false, busy = false, queued = false, hadLease = false;
     let activityBusy = false, activityQueued = false, hadActivity = false;
     let debounce: number | undefined;
@@ -270,5 +307,6 @@ export function useEditingPresence(
     activities: enabled ? activities : [],
     connected: enabled && connected,
     publishing,
+    tabId: tabIdRef.current,
   };
 }
