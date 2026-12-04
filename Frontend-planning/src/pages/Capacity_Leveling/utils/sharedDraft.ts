@@ -1,4 +1,4 @@
-import type { LotItem, MoveHistoryEntry } from "../types";
+import type { LotItem, LotNoteEntry, MoveHistoryEntry, Shift, ShiftNoteEntry } from "../types";
 
 export type SharedDraftMode = "normal" | "sync" | "reset";
 
@@ -44,6 +44,10 @@ export interface PlanSavedEvent {
   kind: "save" | "restore";
   restoredFrom?: number;
 }
+
+export type NoteUpdatedEvent =
+  | { kind: "lot"; lotNo: string; entry: LotNoteEntry | null }
+  | { kind: "shift"; gate: string; date: string; shift: Shift; entry: ShiftNoteEntry | null };
 
 export interface PassedDraftLotNotice {
   gate: string;

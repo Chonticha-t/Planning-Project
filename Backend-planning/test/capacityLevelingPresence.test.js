@@ -277,3 +277,151 @@ test("live board activity validates payloads, expires in memory, and broadcasts 
     await reader.cancel();
   });
 });
+
+test("saving or clearing lot and shift notes broadcasts live SSE note events to viewers", { timeout: 5000 }, async () => {
+  const { createLotNoteRouter } = require("../routes/10.17.87.244/Planning System/Capacity Leveling/capacityLevelingLotNotes");
+  const { createShiftNoteRouter } = require("../routes/10.17.87.244/Planning System/Capacity Leveling/capacityLevelingShiftNotes");
+  const pool = database();
+  const lotStore = new Map();
+  const shiftStore = new Map();
+  const origQuery = pool.query.bind(pool);
+  pool.query = async (sql, params = []) => {
+    if (sql.includes("planning.capacity_leveling_lot_note")) {
+      if (sql.includes("INSERT INTO")) {
+        const [lotNo, note, , displayName] = params;
+        if (lotStore.has(lotNo)) return { rows: [] };
+        const row = { lot_no: lotNo, note, revision: 1, updated_by_name: displayName, updated_at: new Date("2026-12-04T09:00:00Z") };
+        lotStore.set(lotNo, row);
+        return { rows: [row] };
+      }
+      if (sql.includes("DELETE FROM")) {
+        const [lotNo, rev] = params;
+        const cur = lotStore.get(lotNo);
+        if (!cur || cur.revision !== rev) return { rows: [] };
+        lotStore.delete(lotNo);
+        return { rows: [{ lot_no: lotNo }] };
+      }
+      return { rows: [] };
+    }
+    if (sql.includes("planning.capacity_leveling_shift_note")) {
+      if (sql.includes("INSERT INTO")) {
+        const [gate, date, shift, note, , displayName] = params;
+        const key = `${gate}|${date}|${shift}`;
+        if (shiftStore.has(key)) return { rows: [] };
+        const row = { gate_name: gate, note_date: date, shift_code: shift, note, revision: 1, updated_by_name: displayName, updated_at: new Date("2026-12-04T09:01:00Z") };
+        shiftStore.set(key, row);
+        return { rows: [row] };
+      }
+      if (sql.includes("DELETE FROM")) {
+        const [gate, date, shift, rev] = params;
+        const key = `${gate}|${date}|${shift}`;
+        const cur = shiftStore.get(key);
+        if (!cur || cur.revision !== rev) return { rows: [] };
+        shiftStore.delete(key);
+        return { rows: [{ gate_name: gate }] };
+      }
+      return { rows: [] };
+    }
+    return origQuery(sql, params);
+  };
+
+  const app = express();
+  app.use(express.json());
+  const verifyPlanner = (req, _res, next) => { req.user = planner; next(); };
+  const fail = (res, err) => res.status(500).json({ status: "ERROR", message: err.message });
+  const presenceRouter = createPresenceRouter({ pool, verifyPlanner });
+  const broadcastNote = (payload) => presenceRouter.broadcastNote?.(payload);
+  app.use(presenceRouter);
+  app.use(createLotNoteRouter({ pool, verifyPlanner, fail, broadcastNote }));
+  app.use(createShiftNoteRouter({ pool, verifyPlanner, fail, broadcastNote }));
+
+  const server = app.listen(0, "127.0.0.1");
+  await new Promise(resolve => server.once("listening", resolve));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  try {
+    const streamRes = await fetch(`${base}/presence/events`);
+    const reader = streamRes.body.pipeThrough(new TextDecoderStream()).getReader();
+    let buffer = "";
+    const nextEvent = async () => {
+      let end = buffer.indexOf("\n\n");
+      while (end < 0) {
+        const part = await reader.read();
+        assert.equal(part.done, false);
+        buffer += part.value;
+        end = buffer.indexOf("\n\n");
+      }
+      const chunk = buffer.slice(0, end);
+      buffer = buffer.slice(end + 2);
+      const [eventLine, dataLine] = chunk.split("\n");
+      return {
+        event: eventLine.slice("event: ".length),
+        data: JSON.parse(dataLine.slice("data: ".length)),
+      };
+    };
+
+    const initial = await nextEvent();
+    assert.equal(initial.event, "presence");
+
+    // 1. Save lot note -> live SSE "note" event
+    const saveLotRes = await fetch(`${base}/lot-note`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ lotNo: "2605-001", note: "Hold for QC", baseRevision: 0 }),
+    });
+    assert.equal(saveLotRes.status, 200);
+    const lotSavedEvent = await nextEvent();
+    assert.equal(lotSavedEvent.event, "note");
+    assert.equal(lotSavedEvent.data.kind, "lot");
+    assert.equal(lotSavedEvent.data.lotNo, "2605-001");
+    assert.equal(lotSavedEvent.data.entry.note, "Hold for QC");
+    assert.equal(lotSavedEvent.data.entry.revision, 1);
+
+    // 2. Clear lot note -> live SSE "note" event with entry: null
+    const clearLotRes = await fetch(`${base}/lot-note`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ lotNo: "2605-001", note: "", baseRevision: 1 }),
+    });
+    assert.equal(clearLotRes.status, 200);
+    const lotClearedEvent = await nextEvent();
+    assert.equal(lotClearedEvent.event, "note");
+    assert.deepEqual(lotClearedEvent.data, { kind: "lot", lotNo: "2605-001", entry: null });
+
+    // 3. Save shift note -> live SSE "note" event
+    const saveShiftRes = await fetch(`${base}/shift-note`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ gate: "FVAC", date: "2026-12-04", shift: "day", note: "PM #2", baseRevision: 0 }),
+    });
+    assert.equal(saveShiftRes.status, 200);
+    const shiftSavedEvent = await nextEvent();
+    assert.equal(shiftSavedEvent.event, "note");
+    assert.equal(shiftSavedEvent.data.kind, "shift");
+    assert.equal(shiftSavedEvent.data.gate, "FVAC");
+    assert.equal(shiftSavedEvent.data.date, "2026-12-04");
+    assert.equal(shiftSavedEvent.data.shift, "day");
+    assert.equal(shiftSavedEvent.data.entry.note, "PM #2");
+
+    // 4. Clear shift note -> live SSE "note" event with entry: null
+    const clearShiftRes = await fetch(`${base}/shift-note`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ gate: "FVAC", date: "2026-12-04", shift: "day", note: "", baseRevision: 1 }),
+    });
+    assert.equal(clearShiftRes.status, 200);
+    const shiftClearedEvent = await nextEvent();
+    assert.equal(shiftClearedEvent.event, "note");
+    assert.deepEqual(shiftClearedEvent.data, {
+      kind: "shift",
+      gate: "FVAC",
+      date: "2026-12-04",
+      shift: "day",
+      entry: null,
+    });
+
+    await reader.cancel();
+  } finally {
+    server.closeAllConnections();
+    await new Promise(resolve => server.close(resolve));
+  }
+});

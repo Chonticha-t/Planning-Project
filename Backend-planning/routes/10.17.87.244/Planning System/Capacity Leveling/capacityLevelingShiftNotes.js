@@ -66,7 +66,7 @@ const toNoteEntry = (row) => (row ? {
 
 const shiftNoteKey = (gate, date, shift) => `${gate}|${date}|${shift}`;
 
-const createShiftNoteRouter = ({ pool, verifyPlanner, fail }) => {
+const createShiftNoteRouter = ({ pool, verifyPlanner, fail, broadcastNote }) => {
   const router = express.Router();
   const readNote = async (gate, date, shift) =>
     toNoteEntry((await pool.query(SELECT_NOTE_SQL, [gate, date, shift])).rows[0]);
@@ -112,13 +112,18 @@ const createShiftNoteRouter = ({ pool, verifyPlanner, fail }) => {
       const displayName = String(req.user?.full_name || username).slice(0, NAME_MAX_LENGTH);
       if (!note) {
         if (baseRevision > 0 && (await pool.query(DELETE_NOTE_SQL, [gate, date, shift, baseRevision])).rows.length) {
+          broadcastNote?.({ kind: "shift", gate, date, shift, entry: null });
           return res.json({ status: "OK", data: null });
         }
       } else {
         const { rows } = baseRevision > 0
           ? await pool.query(UPDATE_NOTE_SQL, [gate, date, shift, note, username, displayName, baseRevision])
           : await pool.query(INSERT_NOTE_SQL, [gate, date, shift, note, username, displayName]);
-        if (rows.length) return res.json({ status: "OK", data: toNoteEntry(rows[0]) });
+        if (rows.length) {
+          const saved = toNoteEntry(rows[0]);
+          broadcastNote?.({ kind: "shift", gate, date, shift, entry: saved });
+          return res.json({ status: "OK", data: saved });
+        }
       }
       const current = await readNote(gate, date, shift);
       // Clearing a note that is already gone leaves the same result, so it is not a conflict.

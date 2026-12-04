@@ -331,8 +331,9 @@ const createCapacityLevelingRouter = ({ pool, verifyPlanner, loadCalendar, cache
     return res.status(503).json({ status: "ERROR", code: "UNAVAILABLE", message });
   };
   // Lot and shift notes save immediately and are read separately, so they never touch /load's cache or plan versions.
-  router.use(createLotNoteRouter({ pool, verifyPlanner, fail }));
-  router.use(createShiftNoteRouter({ pool, verifyPlanner, fail }));
+  const broadcastNote = (payload) => presenceRouter.broadcastNote?.(payload);
+  router.use(createLotNoteRouter({ pool, verifyPlanner, fail, broadcastNote }));
+  router.use(createShiftNoteRouter({ pool, verifyPlanner, fail, broadcastNote }));
   router.use(createSharedDraftRouter({
     pool,
     verifyPlanner,

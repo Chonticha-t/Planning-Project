@@ -257,6 +257,9 @@ const createPresenceRouter = ({ pool, verifyPlanner }) => {
   router.broadcastPlanSaved = (payload) => {
     if (viewers.size) broadcastEvent("plan_saved", payload);
   };
+  router.broadcastNote = (payload) => {
+    if (viewers.size) broadcastEvent("note", payload);
+  };
 
   return router;
 };

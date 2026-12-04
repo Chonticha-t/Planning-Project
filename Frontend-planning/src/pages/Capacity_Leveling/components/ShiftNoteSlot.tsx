@@ -34,6 +34,10 @@ const ShiftNoteSlotView: React.FC<ShiftNoteSlotProps> = ({
   const [saving, setSaving] = useState(false);
   const editorRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const editingBaseRef = useRef<{ revision: number; note: string }>({
+    revision: entry?.revision ?? 0,
+    note: entry?.note ?? "",
+  });
 
   // Close inline editor if gate/date changes or edit-select mode starts.
   useEffect(() => {
@@ -51,8 +55,18 @@ const ShiftNoteSlotView: React.FC<ShiftNoteSlotProps> = ({
 
   const canEdit = !readOnly && !isEditMode;
   const trimmedDraft = draft.trim();
-  const dirty = trimmedDraft !== (entry?.note ?? "");
+  const dirty = trimmedDraft !== editingBaseRef.current.note;
   const canSave = canEdit && dirty && !saving;
+
+  // If a peer updates this shift note while the editor is open with no unsaved typing, sync it live.
+  useEffect(() => {
+    if (!editing || saving || dirty) return;
+    const nextRev = entry?.revision ?? 0;
+    const nextNote = entry?.note ?? "";
+    if (nextRev === editingBaseRef.current.revision && nextNote === editingBaseRef.current.note) return;
+    editingBaseRef.current = { revision: nextRev, note: nextNote };
+    setDraft(nextNote);
+  }, [editing, saving, dirty, entry]);
 
   // Auto-close the editor on outside click when nothing has been typed/changed.
   useEffect(() => {
@@ -68,18 +82,20 @@ const ShiftNoteSlotView: React.FC<ShiftNoteSlotProps> = ({
 
   const openEditor = () => {
     if (!canEdit) return;
+    editingBaseRef.current = { revision: entry?.revision ?? 0, note: entry?.note ?? "" };
     setDraft(entry?.note ?? "");
     setEditing(true);
   };
 
   const commitSave = async (nextText: string) => {
     if (!canEdit || saving) return;
-    const baseRevision = entry?.revision ?? 0;
+    const baseRevision = editingBaseRef.current.revision;
     await requirePlanner(async () => {
       setSaving(true);
       try {
         const result = await saveShiftNote(gate, date, shift, nextText, baseRevision);
         if (result.status === "conflict") {
+          editingBaseRef.current = { revision: result.latest?.revision ?? 0, note: result.latest?.note ?? "" };
           onNoteChange?.(gate, date, shift, result.latest);
           setDraft(result.latest?.note ?? "");
           toast.error(result.message);

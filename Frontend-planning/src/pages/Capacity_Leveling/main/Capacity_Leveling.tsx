@@ -57,6 +57,7 @@ import {
   applyAllSharedDrafts,
   applyGateSharedDraft,
   buildSharedNewLotKeys,
+  type NoteUpdatedEvent,
   type PassedDraftLotNotice,
   type PlanSavedEvent,
   type SharedDraftEvent,
@@ -1217,11 +1218,26 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
     [readOnly, snapshot, user?.username, setLiveGates, load]
   );
 
+  const handleIncomingNoteUpdated = useCallback(
+    (event: NoteUpdatedEvent) => {
+      if (event.kind === "lot") {
+        handleLotNoteChange(event.lotNo, event.entry ?? null);
+      } else if (event.kind === "shift") {
+        handleShiftNoteChange(event.gate, event.date, event.shift, event.entry ?? null);
+      }
+    },
+    [handleLotNoteChange, handleShiftNoteChange]
+  );
+
   const presence = useEditingPresence(
     editingScopes,
     !readOnly && !preview,
     liveActivity,
-    { onDraft: handleIncomingDraft, onPlanSaved: handleIncomingPlanSaved }
+    {
+      onDraft: handleIncomingDraft,
+      onPlanSaved: handleIncomingPlanSaved,
+      onNoteUpdated: handleIncomingNoteUpdated,
+    }
   );
   presenceTabIdRef.current = presence.tabId ?? null;
 
@@ -1906,6 +1922,7 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
             queuePosition={selectedLot ? dayPositions.get(selectedLot.id) : undefined}
             onReorderToPosition={handleStageReorderToPosition}
             isDraggingCard={Boolean(draggedLot)}
+            lotNotes={lotNotes}
             onLotNoteChange={handleLotNoteChange}
           />
 
