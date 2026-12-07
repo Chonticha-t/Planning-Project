@@ -160,7 +160,7 @@ const SummaryCards = ({
             valueClass={`text-base-content ${metricSize}`}
           />
           <KpiMetric
-            label={`SO Return (${fmt(returnOnlyRows)})`}
+            label={`PO Return (${fmt(returnOnlyRows)})`}
             value={`${fmt(totalReturn)} pcs`}
             valueClass={`text-violet-600 ${metricSize}`}
             align="right"

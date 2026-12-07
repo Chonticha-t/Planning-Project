@@ -147,10 +147,10 @@ const STATUS_PILL: Record<PlanningStatus, { label: string; pill: string; dot: st
     dot: "bg-rose-500",
   },
   "so return": {
-    label: "SO Return",
+    label: "PO Return",
     pill: "bg-violet-50 text-violet-700 border-violet-200",
     dot: "bg-violet-500",
-    title: "This due date contains only SO Return (SO No. starting with 2Z); stock and Net Required are not calculated.",
+    title: "This due date contains only PO Return (SO No. starting with 2Z); stock and Net Required are not calculated.",
   },
   skipped: {
     label: "Skipped",
@@ -258,7 +258,7 @@ const StatusPill = ({
 const SoReturnBadge = ({ qty }: { qty: number }) => (
   <span
     className="inline-flex h-5 shrink-0 items-center rounded-md border border-violet-300 bg-violet-50 px-1.5 text-[10.5px] font-bold text-violet-700 tabular-nums whitespace-nowrap"
-    title={`SO Return ${qty.toLocaleString("en-US")} pcs (SO No. starting with 2Z) — excluded from stock and Net Required`}
+    title={`PO Return ${qty.toLocaleString("en-US")} pcs (SO No. starting with 2Z) — excluded from stock and Net Required`}
   >
     +{qty.toLocaleString("en-US")} Return
   </span>
@@ -388,9 +388,9 @@ const getColumns = (
         {row.is_so_return && (
           <span
             className="inline-flex h-5 items-center rounded-md border border-violet-300 bg-violet-50 px-1.5 text-[10.5px] font-bold text-violet-700 whitespace-nowrap"
-            title="Due date has SO Return (SO No. starting with 2Z)"
+            title="Due date has PO Return (SO No. starting with 2Z)"
           >
-            SO Return
+            PO Return
           </span>
         )}
       </div>
