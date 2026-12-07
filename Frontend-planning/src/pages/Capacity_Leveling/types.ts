@@ -52,10 +52,11 @@ export interface ShiftNoteEntry {
 }
 
 /**
- * How an actual lot's load was derived. routing = routing lead into the gate ÷ its processes;
- * first_gate / not_in_routing = no load counted. null = plan saved before routing lead times.
+ * How an actual lot's load was derived.
+ * runtime = SUM(runtime_per_hr) * 60 across all steps in the gate (prd_routing_master);
+ * missing_uph / not_in_routing = 0 min counted (alert shown in UI).
  */
-export type LoadReason = "routing" | "first_gate" | "not_in_routing";
+export type LoadReason = "runtime" | "missing_uph" | "not_in_routing";
 
 /** One card on the board: a work item at ONE gate. */
 export interface LotItem {
@@ -98,14 +99,13 @@ export interface LotItem {
   prevDate: string | null;
   nextGate: string | null;
   nextDate: string | null;
-  /** Normal minutes per occupied planning day; excludes OT, MC count and efficiency. */
+  /** Total runtime (minutes/lot) = SUM(runtime_per_hr) * 60 across all steps in this gate. */
   loadMin: number | null;
   leadDays: number | null;
   totalProcInGate?: number | null;
   loadReason?: LoadReason | null;
-  /** Routing lead time of the arrow into this gate and the processes it is split across. */
-  routeLeadDays?: number | null;
-  routeTotalProc?: number | null;
+  /** Total routing runtime in minutes per lot (null when UPH/routing is missing). */
+  routeRuntimeMin?: number | null;
   standardShiftMin: Record<Shift, number>;
   moveHistory?: MoveHistoryEntry[];
 }
@@ -145,9 +145,9 @@ export interface GateArrivalRow extends PlanningSummaryGateRow {
   next_arrive_by?: string | null;
   next_must_out?: string | null;
   passed_gate?: boolean;
-  /** Absent on plans saved before routing lead times; null = gate not in the product routing. */
-  route_lead_days?: number | null;
-  route_total_proc?: number | null;
+  /** Total runtime (minutes/lot) from prd_routing_master; null when UPH or routing is missing. */
+  route_runtime_min?: number | null;
+  route_load_reason?: LoadReason | null;
 }
 
 /** How a gate revision was saved. */

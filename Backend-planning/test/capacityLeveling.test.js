@@ -3,8 +3,8 @@ const assert = require("node:assert/strict");
 const express = require("express");
 const {
   LEVELING_GATES, DEFAULT_SHIFT, ValidationError, shiftMinutesPerMachine, effectiveShift, dayCapacity,
-  loadStatus, buildCapacityConfig, parseSettingsPayload, buildCards, occupancyCalendarRange, parsePlanPayload, isDate, arrivalWorkKey, buildArrivalCards, arrivalEndDate,
-  attachRouteLeads, routeLoadBasis, carryMovesToNewCards, renameMoveHistory,
+  loadStatus, buildCapacityConfig, parseSettingsPayload, occupancyCalendarRange, parsePlanPayload, isDate, arrivalWorkKey, buildArrivalCards, arrivalEndDate,
+  attachRouteRuntimes, routeRuntimeBasis, carryMovesToNewCards, renameMoveHistory,
 } = require("../routes/10.17.87.244/Planning System/Capacity Leveling/capacityLeveling");
 const { createCapacityLevelingRouter, PLAN_METHOD } = require("../routes/10.17.87.244/Planning System/Capacity Leveling/capacityLevelingRouter");
 const { buildSavedMoveHistory, HISTORY_LIMIT } = require("../routes/10.17.87.244/Planning System/Capacity Leveling/capacityLevelingHistory");
@@ -72,7 +72,7 @@ test("settings cover only leveled gates and special days carry just the day type
   // The exception row's stale MC is ignored; the current normal setting applies.
   assert.equal(dayCapacity(fadl, "2026-11-21", false).shifts.day.capacityMin, 3 * 655);
   // Gates without a saved row fall back to the default with OT closed and no MC.
-  assert.deepEqual([fadl.shifts.night.otEnabled, fadl.shifts.night.mcLines, fadl.shifts.night.settingId], [false, null, null]);
+  assert.deepEqual([fadl.shifts.night.otEnabled, fadl.shifts.night.mcLines, fadl.shifts.night.manpower, fadl.shifts.night.settingId], [false, 1, 1, null]);
 });
 
 test("settings payload accepts empty MC and rejects impossible shifts", () => {
@@ -95,31 +95,15 @@ const work = (overrides = {}) => ({
   lead_days: 2, ...overrides,
 });
 
-test("cards sit on must_out, a saved move changes that gate only, overdue work loads today", () => {
-  const moves = [{ work_key: "LOT|L001|2026-11-25", gate_name: "FADL", original_date: "2026-11-17", planned_date: "2026-11-18" }];
-  const { cards, orphanMoves } = buildCards([
-    work(),
-    work({ gate_name: "FIN", must_out: "2026-11-19" }),
-    work({ lot_no: "L002", must_out: "2026-11-10" }),
-  ], moves, "2026-11-12");
-  assert.deepEqual(cards.map((card) => [card.gate, card.plannedDate, card.moved, card.overdue]), [
-    ["FADL", "2026-11-18", true, false], ["FIN", "2026-11-19", false, false], ["FADL", "2026-11-12", false, true],
-  ]);
-  assert.equal(cards[0].loadMin, 950);
-  assert.deepEqual(cards[0].standardShiftMin, { day: 475, night: 475 });
-  assert.equal(orphanMoves.length, 0);
-});
-
-test("routing lead into the gate ÷ its processes drives load; first gate and gates outside routing add none", () => {
+test("routing runtime (SUM(runtime_per_hr) * 60) drives load; missing UPH and gates outside routing add 0 with reason", () => {
   const routeRows = [
-    // CAD-170S-1A style route: FFPC -5d-> FADL(6 procs) -2d-> AT-FIN(8 procs). AT-FIN is a leveled gate of its
-    // own (FPC-AUTO): its routing row is matched by name, never folded into FIN.
-    { prd_name: "PRD-A", gate_name: "FFPC", gate_lead_days: 0, total_proc_in_gate: 1 },
-    { prd_name: "PRD-A", gate_name: "FADL", gate_lead_days: 5, total_proc_in_gate: 6 },
-    { prd_name: "PRD-A", gate_name: "AT-FIN", gate_lead_days: 2, total_proc_in_gate: 8 },
-    { prd_name: "PRD-S", gate_name: "MMOT1", gate_lead_days: 0, total_proc_in_gate: 2 },
+    // Multiple steps in the same gate are summed; AT-FIN keeps its own name while MMOT1 maps to MMOT.
+    { prd_name: "PRD-A", gate_name: "FADL", runtime_per_hr: 2.5, pcs_lot: 2000 },
+    { prd_name: "PRD-A", gate_name: "FADL", runtime_per_hr: 1.5, pcs_lot: 2000 },
+    { prd_name: "PRD-A", gate_name: "AT-FIN", runtime_per_hr: 6.15, pcs_lot: 2000 },
+    { prd_name: "PRD-S", gate_name: "MMOT1", runtime_per_hr: null, pcs_lot: 2000 },
   ];
-  const rows = attachRouteLeads([
+  const rows = attachRouteRuntimes([
     work(),
     work({ lot_no: "L002", gate_name: "AT-FIN" }),
     // FIN is not AT-FIN: PRD-A never visits the GEN line FIN.
@@ -128,49 +112,46 @@ test("routing lead into the gate ÷ its processes drives load; first gate and ga
     work({ lot_no: "L003", gate_name: "FVAC" }),
     work({ lot_no: null, status: "need wip", gate_state: "need_wip", gate_name: "FVAC" }),
     work({ lot_no: "L004", prd_name: "PRD-S", gate_name: "MMOT" }),
-    work({ lot_no: null, status: "need wip", gate_state: "need_wip" }),
+    work({ lot_no: null, status: "need wip", gate_state: "need_wip", qty: 1000 }),
     // A product without any routing keeps its rows; nothing proves the gate is skipped.
     work({ lot_no: "L005", prd_name: "PRD-X", gate_name: "FVAC" }),
   ], routeRows);
-  assert.deepEqual(rows.map((row) => [row.prd_name, row.gate_name, row.route_lead_days, row.route_total_proc]), [
-    ["PRD-A", "FADL", 5, 6], ["PRD-A", "AT-FIN", 2, 8], ["PRD-S", "MMOT", 0, 2], ["PRD-A", "FADL", 5, 6], ["PRD-X", "FVAC", null, null],
+  assert.deepEqual(rows.map((row) => [row.prd_name, row.gate_name, row.route_runtime_min, row.route_load_reason]), [
+    ["PRD-A", "FADL", 240, "runtime"],
+    ["PRD-A", "AT-FIN", 369, "runtime"],
+    ["PRD-S", "MMOT", null, "missing_uph"],
+    ["PRD-A", "FADL", 120, "runtime"],
+    ["PRD-X", "FVAC", null, "not_in_routing"],
   ]);
   const { cards } = buildArrivalCards(rows, [], "2026-11-12");
   // Summary Gate lead_days is still 2 (the arrow out of FADL) and only sets the occupancy window.
+  // Need WIP scales runtime by (qty / pcs_lot): (1000 / 2000) * 240 = 120 min.
   assert.deepEqual(cards.map((card) => [card.gate, card.leadDays, card.loadMin, card.loadReason]), [
-    ["FADL", 2, 791.67, "routing"],
-    ["AT-FIN", 2, 237.5, "routing"],
-    ["MMOT", 2, 0, "first_gate"],
-    ["FADL", 2, 0, null],
+    ["FADL", 2, 240, "runtime"],
+    ["AT-FIN", 2, 369, "runtime"],
+    ["MMOT", 2, 0, "missing_uph"],
+    ["FADL", 2, 120, "runtime"],
     ["FVAC", 2, 0, "not_in_routing"],
   ]);
-  assert.deepEqual([cards[0].routeLeadDays, cards[0].routeTotalProc], [5, 6]);
-  // Rows saved before routing leads were attached keep the earlier rule.
-  assert.equal(routeLoadBasis([work()]), null);
-  assert.equal(buildArrivalCards([work({ total_proc_in_gate: 4 })], [], "2026-11-12").cards[0].loadMin, 475);
+  assert.equal(cards[0].routeRuntimeMin, 240);
+  assert.deepEqual(routeRuntimeBasis([work()]), { runtimeMin: 0, reason: "not_in_routing" });
 });
 
-test("work without a lot keeps a stable key; missing or invalid lead time is explicit", () => {
-  const { cards } = buildCards([
-    work({ lot_no: null, status: "need wip" }),
-    work({ lot_no: "L003", lead_days: null }),
-    work({ lot_no: "L004", lead_days: 0 }),
-    work({ lot_no: "L005", lead_days: 367 }),
-  ], [], "2026-11-12");
-  assert.equal(cards[0].workKey, "NEED|PRD-A|2026-11-25");
-  assert.deepEqual(cards.map((card) => [card.leadDays, card.loadMin]), [[2, 950], [null, null], [null, null], [null, null]]);
-});
-
-test("moves whose work left the gate are returned as orphans; changed sources are flagged", () => {
+test("arrival cards flag orphan moves, changed sources, undated rows and duplicate allocations", () => {
   const moves = [
-    { work_key: "LOT|L001|2026-11-25", gate_name: "FADL", original_date: "2026-11-16", planned_date: "2026-11-18" },
-    { work_key: "LOT|GONE|2026-11-25", gate_name: "FADL", prd_name: "PRD-A", lot_no: "GONE", due_date: "2026-11-25",
-      original_date: "2026-11-17", planned_date: "2026-11-18" },
+    { work_key: arrivalWorkKey(work()), gate_name: "FADL", original_date: "2026-11-15", planned_date: "2026-11-18" },
+    { work_key: "LOT:GONE@2026-11-16", gate_name: "FADL", prd_name: "PRD-A", lot_no: "GONE", due_date: "2026-11-25",
+      original_date: "2026-11-16", planned_date: "2026-11-18" },
   ];
-  const { cards, orphanMoves, undated } = buildCards([work(), work({ lot_no: "L009", must_out: null })], moves, "2026-11-12");
+  const { cards, orphanMoves, undated, duplicates } = buildArrivalCards(
+    [work(), work({ pri: 2 }), work({ lot_no: "L009", arrive_by: null })],
+    moves,
+    "2026-11-12"
+  );
   assert.equal(cards[0].sourceChanged, true);
   assert.deepEqual(orphanMoves.map((move) => move.lotNo), ["GONE"]);
   assert.equal(undated, 1);
+  assert.equal(duplicates, 1);
 });
 
 test("plan payload rejects past dates, unknown gates and repeated cards", () => {
@@ -400,7 +381,7 @@ test("load endpoint returns capacity per gate and day with cards from the latest
     assert.equal(data.capacity.FADL["2026-11-14"].capacityMin, 1900);
     assert.equal(data.capacity.FADL["2026-11-15"].off, true);
     assert.equal(data.capacity.FVAC["2026-11-14"].capacityMin, 950);
-    assert.equal(data.capacity.FVAC["2026-11-14"].isDefaultMc, true);
+    assert.equal(data.capacity.FVAC["2026-11-14"].isDefaultMc, false);
     assert.equal(data.cards[0].plannedDate, "2026-11-18");
     assert.equal(data.cards[0].workKey, "LOT:L001@2026-11-16");
     assert.equal(data.loadBasis, "summary_gate_arrivals_v1");
@@ -428,13 +409,13 @@ test("load reads routing for the shown products, drops never-visited gates and l
   const pool = fakePool([
     [/CURRENT_DATE::text/, [{ today: "2026-11-12" }]],
     [/planning_summary_gate/, [work(), work({ lot_no: "L002", prd_name: "PRD-B" }), work({ lot_no: "L003", gate_name: "FVAC" })]],
-    [/prd_routing_master/, [{ prd_name: "PRD-A", gate_name: "FADL", gate_lead_days: 5, total_proc_in_gate: 6 }]],
+    [/prd_routing_master/, [{ prd_name: "PRD-A", gate_name: "FADL", runtime_per_hr: 10 }]],
   ]);
   await withApi(pool, async (api) => {
     const { data } = await (await api("/load?startdate=2026-11-12&stopdate=2026-11-20")).json();
     assert.deepEqual(data.cards.map((card) => [card.prdName, card.gate, card.loadMin, card.loadReason]),
-      [["PRD-A", "FADL", 791.67, "routing"], ["PRD-B", "FADL", 0, "not_in_routing"]]);
-    assert.deepEqual(data.arrivalRows.map((row) => row.route_lead_days), [5, null]);
+      [["PRD-A", "FADL", 600, "runtime"], ["PRD-B", "FADL", 0, "not_in_routing"]]);
+    assert.deepEqual(data.arrivalRows.map((row) => row.route_runtime_min), [600, null]);
   });
   const route = pool.log.find((entry) => /prd_routing_master/.test(entry.sql) && !/planning_summary_gate/.test(entry.sql));
   assert.deepEqual(route.params, [["PRD-A", "PRD-B"]]);
@@ -489,24 +470,8 @@ test("arrival rows retain all allocations and valid arrivals without release dat
   });
 });
 
-test("normal reservation ignores OT, MC, efficiency and closed shifts", () => {
-  const config = [{ ...gate({ mcLines: 8, efficiency: 0.8, otEnabled: true },
-    { minPerShift: 485, enabled: false }), gate: "FADL" }];
-  const { cards } = buildCards([work()], [], "2026-11-12", config);
-  assert.equal(cards[0].loadMin, 895);
-  assert.deepEqual(cards[0].standardShiftMin, { day: 475, night: 420 });
-  const zero = [{ ...gate({ minPerShift: 65 }, { minPerShift: 65 }), gate: "FADL" }];
-  assert.equal(buildCards([work()], [], "2026-11-12", zero).cards[0].loadMin, null);
-});
-
-test("duplicate source rows reserve only one work item per gate and are reported", () => {
-  const { cards, duplicates } = buildCards([work(), work(), work({ gate_name: "FIN" })], [], "2026-11-12");
-  assert.equal(cards.length, 2);
-  assert.equal(duplicates, 1);
-});
-
-test("planning calendar covers future releases and rejects unsupported ranges safely", () => {
-  const { cards } = buildCards([work({ must_out: "2027-01-15", lead_days: 10 })], [], "2026-11-12");
+test("planning calendar covers future arrivals and rejects unsupported ranges safely", () => {
+  const { cards } = buildArrivalCards([work({ arrive_by: "2027-01-15", lead_days: 10 })], [], "2026-11-12");
   const range = occupancyCalendarRange(cards, "2026-11-12", "2026-12-01");
   assert.ok(range.start < "2026-11-12");
   assert.equal(range.end, "2027-01-15");
@@ -562,16 +527,15 @@ test("the API rejects a direct save onto a closed day before writing", async () 
   assert.equal(pool.log.at(-1).sql, "ROLLBACK");
 });
 
-test("the API rejects moving an actual lot with zero normal minutes", async () => {
+test("the API allows moving an actual lot with missing UPH (0 min runtime)", async () => {
   const pool = fakePool([
     [/CURRENT_DATE::text/, [{ today: "2026-11-12" }]],
     [/FROM planning\.planning_summary_gate/, [work()]],
-    [/FROM planning\.capacity_setting/, [row({ regular_minutes_per_shift: 65 }), row({ shift_code: "night", regular_minutes_per_shift: 65 })]],
+    [/FROM planning\.prd_routing_master/, [{ prd_name: "PRD-A", gate_name: "FADL", runtime_per_hr: null }]],
   ]);
   await withApi(pool, async (api) => {
-    assert.equal((await api("/save", { method: "POST", body: saveBody({ moves: [{ workKey: arrivalWorkKey(work()), gate: "FADL", plannedDate: "2026-11-18" }] }) })).status, 400);
+    assert.equal((await api("/save", { method: "POST", body: saveBody({ moves: [{ workKey: arrivalWorkKey(work()), gate: "FADL", plannedDate: "2026-11-18" }] }) })).status, 200);
   });
-  assert.ok(!pool.log.some((entry) => entry.sql.startsWith("INSERT")));
 });
 
 test("missing tables are reported as setup required, not as zero capacity", async () => {
@@ -1425,21 +1389,18 @@ test("/current (Planning In Gate) keeps a saved gate's lots frozen and merges li
   });
 });
 
-test("board workload formula scales 950 normal minutes by lead_days / total_proc_in_gate", () => {
-  const sampleRow = work({ gate_name: "FADL", lead_days: 5, total_proc_in_gate: 3 });
+test("board workload formula sums runtime_per_hr * 60 across all steps in the gate", () => {
+  const sampleRow = work({ gate_name: "FADL", route_runtime_min: 1200, route_load_reason: "runtime" });
   const arrival = buildArrivalCards([sampleRow], [], "2026-11-12");
-  assert.equal(arrival.cards[0].leadDays, 5);
-  assert.equal(arrival.cards[0].totalProcInGate, 3);
-  assert.equal(arrival.cards[0].loadMin, 1583.33);
+  assert.equal(arrival.cards[0].loadMin, 1200);
+  assert.equal(arrival.cards[0].loadReason, "runtime");
 
-  const cards = buildCards([sampleRow], [], "2026-11-12");
-  assert.equal(cards.cards[0].loadMin, 1583.33);
-
-  const sixLots = Array.from({ length: 6 }, (_, i) => work({ lot_no: `LOT-${i}`, lead_days: 5, total_proc_in_gate: 3 }));
+  const sixLots = Array.from({ length: 6 }, (_, i) => work({ lot_no: `LOT-${i}`, route_runtime_min: 1200, route_load_reason: "runtime" }));
   const totalLoad = buildArrivalCards(sixLots, [], "2026-11-12").cards.reduce((sum, c) => sum + c.loadMin, 0);
   const eightMcCap = dayCapacity(gate({ mcLines: 8 }, { mcLines: 8 }), "2026-11-16", true).capacityMin;
+  assert.equal(totalLoad, 7200);
   assert.equal(eightMcCap, 7600);
-  assert.equal(Math.round((totalLoad / eightMcCap) * 100), 125);
+  assert.equal(Math.round((totalLoad / eightMcCap) * 100), 95);
 });
 
 test("includeOt=false excludes default OT and Special-Day OT overrides while keeping normal, work and off days", () => {

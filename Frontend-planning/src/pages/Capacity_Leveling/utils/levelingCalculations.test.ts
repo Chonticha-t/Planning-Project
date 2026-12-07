@@ -28,32 +28,26 @@ import {
   classifyPendingSourceLots,
 } from "./levelingCalculations.ts";
 
-test("gate load uses the routing lead into the gate ÷ its processes; first gate and gates outside routing add none", () => {
+test("gate load uses routing runtime (SUM(runtime_per_hr) * 60); missing UPH and gates outside routing add 0", () => {
   const source = data([
-    card({ id: "routed", workKey: "routed", lotNo: "L1" }),
-    card({ id: "first", workKey: "first", lotNo: "L2", loadMin: 0, loadReason: "first_gate" }),
+    card({ id: "routed", workKey: "routed", lotNo: "L1", loadMin: 1200, loadReason: "runtime" }),
+    card({ id: "missing", workKey: "missing", lotNo: "L2", loadMin: 0, loadReason: "missing_uph" }),
     card({ id: "absent", workKey: "absent", lotNo: "L3", loadMin: 0, loadReason: "not_in_routing" }),
     card({ id: "need", workKey: "need", lotNo: "NEED WIP", gateState: "need_wip", loadMin: 0 }),
   ]);
-  // Summary Gate lead_days (2 days out of FADL) must no longer drive load once routing leads are attached.
   const routes: Record<string, Partial<GateArrivalRow>> = {
-    routed: { route_lead_days: 5, route_total_proc: 6, total_proc_in_gate: 6 },
-    first: { route_lead_days: 0, route_total_proc: 1 },
-    absent: { route_lead_days: null, route_total_proc: null },
-    need: { route_lead_days: 5, route_total_proc: 6 },
+    routed: { route_runtime_min: 1200, route_load_reason: "runtime" },
+    missing: { route_runtime_min: null, route_load_reason: "missing_uph" },
+    absent: { route_runtime_min: null, route_load_reason: "not_in_routing" },
+    need: { route_runtime_min: 600, route_load_reason: "runtime" },
   };
   source.arrivalRows = source.arrivalRows.map((row) => ({ ...row, ...routes[row.workKey] }));
   const cell = cellOf(buildGrid(source, source.cards.map(toLotItem)), "2026-11-16", "FADL");
   assert.equal(cell.lotCount, 3);
-  assert.equal(cell.loadMin, Math.round(5 / 6 * 950 * 100) / 100);
-
-  // Rows saved before routing leads keep the earlier lead_days ÷ total_proc_in_gate rule.
-  const legacy = data([card({ id: "legacy", workKey: "legacy", lotNo: "L9" })]);
-  legacy.arrivalRows = legacy.arrivalRows.map((row) => ({ ...row, total_proc_in_gate: 4 }));
-  assert.equal(cellOf(buildGrid(legacy, legacy.cards.map(toLotItem)), "2026-11-16", "FADL").loadMin, 2 / 4 * 950);
+  assert.equal(cell.loadMin, 1800);
 
   const lots = source.cards.map(toLotItem);
-  assert.deepEqual(lots.map(zeroLoadReason), [null, "first_gate", "not_in_routing", null]);
+  assert.deepEqual(lots.map(zeroLoadReason), [null, "missing_uph", "not_in_routing", null]);
 });
 
 test("reset to Required reconciles every gate's grid with source arrivals and clears saved order on save", () => {
@@ -321,7 +315,7 @@ test("missing or invalid open-shift capacity never invents a shift assignment", 
 test("a zero-workload lot is No load and never blocks the lots after it", () => {
   const source = data([
     card({ id: "first", workKey: "first", lotNo: "FIRST", loadMin: 600 }),
-    card({ id: "zero", workKey: "zero", lotNo: "ZERO", loadMin: 0, loadReason: "first_gate" }),
+    card({ id: "zero", workKey: "zero", lotNo: "ZERO", loadMin: 0, loadReason: "missing_uph" }),
     card({ id: "third", workKey: "third", lotNo: "THIRD", loadMin: 300 }),
     card({ id: "fourth", workKey: "fourth", lotNo: "FOURTH", loadMin: 500 }),
   ]);
@@ -331,7 +325,7 @@ test("a zero-workload lot is No load and never blocks the lots after it", () => 
   assert.deepEqual(["first", "zero", "third", "fourth"].map(id => allocations.get(id)?.status), ["day", "no_load", "day", "night"]);
   const zero = allocations.get("zero")!;
   assert.deepEqual([zero.dayMin, zero.nightMin, zero.overflowMin], [0, 0, 0]);
-  assert.match(zero.reason!, /First gate/);
+  assert.match(zero.reason!, /No UPH or runtime/);
 });
 
 test("unknown workload blocks lower priorities in that gate and date only", () => {
@@ -432,13 +426,14 @@ test("trimmed lot identity ignores due dates, quantity is max and Need WIP varia
     { ...first, lot_no: null, pri: 6 },
   );
   const cell = cellOf(buildGrid(source, source.cards.map(toLotItem)), "2026-11-16", "FADL");
-  assert.deepEqual([cell.lotCount, cell.needCount, cell.unidentifiedCount, cell.loadMin], [1, 2, 1, 950]);
+  assert.deepEqual([cell.lotCount, cell.needCount, cell.unidentifiedCount, cell.loadMin], [1, 2, 1, 1900]);
   assert.equal(cell.totalPcs, 5000);
 });
 
 test("source rows omitted from release cards still count as arrivals without requiring lead time", () => {
   const source = data([card({ loadMin: null, leadDays: null })]);
   source.arrivalRows[0].must_out = "";
+  source.arrivalRows[0].route_runtime_min = 950;
   source.cards = [];
   const cell = cellOf(buildGrid(source, []), "2026-11-16", "FADL");
   assert.deepEqual([cell.lotCount, cell.loadMin, cell.missingPlanning, cell.pct], [1, 950, 0, 50]);
@@ -509,11 +504,12 @@ test("calculateKpis scopes overload, late and moved counts to the selected categ
   assert.equal(smtKpis.lateCards, 1);
 });
 
-test("Need WIP quantities match Summary Gate but do not reserve machine minutes", () => {
-  const source = data([card({ lotNo: "NEED WIP", gateState: "need_wip" })]);
+test("Need WIP quantities match Summary Gate and include Need WIP runtime in load", () => {
+  const source = data([card({ lotNo: "NEED WIP", gateState: "need_wip", loadMin: 600 })]);
+  source.arrivalRows[0].route_runtime_min = 600;
   source.arrivalRows.push({ ...source.arrivalRows[0] });
   const cell = cellOf(buildGrid(source, source.cards.map(toLotItem)), "2026-11-16", "FADL");
-  assert.deepEqual([cell.lotCount, cell.needCount, cell.loadMin, cell.pct, cell.totalPcs], [0, 1, 0, 0, 1000]);
+  assert.deepEqual([cell.lotCount, cell.needCount, cell.loadMin, cell.pct, cell.totalPcs], [0, 1, 600, 32, 1000]);
 });
 
 test("missing or conflicting conversion factors stay unknown without losing the physical lot", () => {
@@ -550,7 +546,7 @@ test("moving arrivals uses the target date directly, previews the selected group
 
 test("removing one allocation does not subtract a physical lot still represented by another", () => {
   const source = data([card()]);
-  source.arrivalRows.push({ ...source.arrivalRows[0], workKey: "other-due-date", due_date: "2026-12-01" });
+  source.arrivalRows.push({ ...source.arrivalRows[0], workKey: "other-due-date", due_date: "2026-12-01", route_runtime_min: 950 });
   source.arrivalRows = source.arrivalRows.filter(row => row.workKey !== source.cards[0].workKey);
   assert.equal(cellOf(buildGrid(source, source.cards.map(toLotItem)), "2026-11-16", "FADL").loadMin, 950);
 });
@@ -592,19 +588,20 @@ test("agreed Max Target examples use only actual arrivals and keep demand fixed 
   }
 });
 
-test("normal shift lengths come from gate settings even with no release cards", () => {
+test("runtime load uses route_runtime_min even when release cards are empty", () => {
   const source = data([card()]);
+  source.arrivalRows[0].route_runtime_min = 600;
   source.gates[0].standardShiftMin.night = 420;
   const cell = cellOf(buildGrid(source, []), "2026-11-16", "FADL");
-  assert.deepEqual(cell.shiftLoadMin, { day: 475, night: 420 });
-  assert.equal(cell.loadMin, 895);
+  assert.equal(cell.loadMin, 600);
+  assert.equal(cell.lotCount, 1);
 });
 
-test("invalid normal minutes preserve lot counts but cannot report a valid percentage", () => {
-  const source = data([card()]);
-  source.gates[0].standardShiftMin = { day: 0, night: 0 };
-  const cell = cellOf(buildGrid(source, []), "2026-11-16", "FADL");
-  assert.deepEqual([cell.lotCount, cell.missingPlanning, cellPct(cell)], [1, 1, null]);
+test("missing runtime_min preserves lot counts and counts 0 min load", () => {
+  const source = data([card({ loadMin: 0 })]);
+  source.arrivalRows[0].route_runtime_min = null;
+  const cell = cellOf(buildGrid(source, source.cards.map(toLotItem)), "2026-11-16", "FADL");
+  assert.deepEqual([cell.lotCount, cell.loadMin, cellPct(cell)], [1, 0, 0]);
 });
 
 test("missing MC and closed days never display zero percent as free capacity", () => {
@@ -872,9 +869,9 @@ test("arrival warnings compare projected completion and every allocation with ne
   assert.equal(moveWarning({ ...lots[0], allocations: [rows[0], other] }, "2026-11-16", undefined, source), "order");
 });
 
-test("buildGrid applies board workload formula (lead_days / total_proc_in_gate * normalMin) and default 1 MC", () => {
-  const oneLotSource = data([card({ leadDays: 5, totalProcInGate: 3, loadMin: 1583.33 })]);
-  oneLotSource.arrivalRows[0].total_proc_in_gate = 3;
+test("buildGrid sums runtime_min across distinct physical lots and handles default 1 MC", () => {
+  const oneLotSource = data([card({ loadMin: 1583.33 })]);
+  oneLotSource.arrivalRows[0].route_runtime_min = 1583.33;
   oneLotSource.capacity.FADL["2026-11-16"] = { ...open(950), isDefaultMc: true };
   const oneGrid = buildGrid(oneLotSource, oneLotSource.cards.map(toLotItem));
   const oneCell = cellOf(oneGrid, "2026-11-16", "FADL");
@@ -884,14 +881,14 @@ test("buildGrid applies board workload formula (lead_days / total_proc_in_gate *
   assert.ok(calculateKpis(oneGrid, oneGrid, oneLotSource.cards.map(toLotItem), oneLotSource).unsetCapacityGates.includes("FADL"));
 
   const sixLots = Array.from({ length: 6 }, (_, i) =>
-    card({ id: `lot-${i}`, lotNo: `LOT-${i}`, workKey: `work-${i}`, leadDays: 5, totalProcInGate: 3, loadMin: 1583.33 })
+    card({ id: `lot-${i}`, lotNo: `LOT-${i}`, workKey: `work-${i}`, loadMin: 1200 })
   );
   const sixSource = data(sixLots);
-  sixSource.arrivalRows.forEach((row) => { row.total_proc_in_gate = 3; });
+  sixSource.arrivalRows.forEach((row) => { row.route_runtime_min = 1200; });
   sixSource.capacity.FADL["2026-11-16"] = shiftDay(3800, 3800);
   const sixCell = cellOf(buildGrid(sixSource, sixSource.cards.map(toLotItem)), "2026-11-16", "FADL");
-  assert.equal(sixCell.loadMin, 9500);
-  assert.equal(sixCell.pct, 125);
+  assert.equal(sixCell.loadMin, 7200);
+  assert.equal(sixCell.pct, 95);
 });
 
 test("passed_gate rows are excluded from buildGrid, calculateKpis and Capacity Leveling shift allocations while kept by buildBoardLots", () => {
@@ -943,8 +940,8 @@ test("Required grid uses pre-OT requiredCapacity when provided while Planned use
   source.arrivalRows[0].lead_days = 1;
   source.arrivalRows[0].total_proc_in_gate = null;
   // Total load on 2026-11-16 is 950 (from 1 actual lot * standard 950). Use 2 lots on 2026-11-16 so pre-OT is overloaded (>100%) and with-OT fits (<=100%).
-  source.arrivalRows[0] = { ...source.arrivalRows[0], lot_no: "L1", lead_days: 1 };
-  source.arrivalRows.push({ ...source.arrivalRows[0], workKey: "w1b", lot_no: "L1B", pri: 99 });
+  source.arrivalRows[0] = { ...source.arrivalRows[0], lot_no: "L1", route_runtime_min: 950 };
+  source.arrivalRows.push({ ...source.arrivalRows[0], workKey: "w1b", lot_no: "L1B", pri: 99, route_runtime_min: 950 });
   source.capacity.FADL["2026-11-16"] = open(2620, true);
   source.capacity.FADL["2026-11-19"] = open(1310, true); // holiday opened via Special-Day OT
   source.requiredCapacity = structuredClone(source.capacity);
