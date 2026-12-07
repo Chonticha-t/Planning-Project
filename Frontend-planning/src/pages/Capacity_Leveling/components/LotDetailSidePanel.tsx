@@ -219,6 +219,8 @@ const LotDetailSidePanelView: React.FC<LotDetailSidePanelProps> = ({
   const standard = data.gates.find((gate) => gate.gate === activeLot.gate)?.standardShiftMin;
   const normalMinutes = standard ? standard.day + standard.night : null;
   const lotMinutes = activeLot.loadMin ?? normalMinutes;
+  const needPcsLot = isNeed ? (activeLot.allocations?.find((row) => typeof row.route_pcs_lot === "number" && row.route_pcs_lot > 0)?.route_pcs_lot ?? null) : null;
+  const needLotCount = isNeed && needPcsLot && activeLot.qty && activeLot.qty > 0 ? activeLot.qty / needPcsLot : null;
   const noLoad = zeroLoadReason(activeLot);
   const isLate = warning === "late" || warning === "order";
   const projectedEnd = occupancyWindow(data, activeLot)?.endDate;
@@ -554,44 +556,60 @@ const LotDetailSidePanelView: React.FC<LotDetailSidePanelProps> = ({
             ) : (
               <>
                 <div className="flex items-center justify-between py-0.5">
-                  <span className="text-slate-600 font-normal">Lot work</span>
-                  <span className="font-bold text-slate-900">
-                    {noLoad
-                      ? `0 min (${ZERO_LOAD_TEXT[noLoad].short})`
-                      : lotMinutes
-                        ? `${lotMinutes < 1 ? lotMinutes.toFixed(2) : Math.round(lotMinutes).toLocaleString()} min`
-                        : isNeed ? "0 min" : "-"}
-                    {!noLoad && lotMinutes && lotMinutes >= 6 ? (
-                      <span className="ml-1.5 font-normal text-slate-500 text-[12px]">
-                        ({(lotMinutes / 60).toFixed(1)} hr)
+                  <span className="text-slate-600 font-normal">This lot</span>
+                  <div className="flex items-center gap-1.5">
+                    <span className="font-bold text-slate-900">
+                      {noLoad
+                        ? `0 min (${ZERO_LOAD_TEXT[noLoad].short})`
+                        : lotMinutes
+                          ? `${lotMinutes < 1 ? lotMinutes.toFixed(2) : Math.round(lotMinutes).toLocaleString()} min`
+                          : isNeed ? "0 min" : "-"}
+                      {!noLoad && lotMinutes && lotMinutes >= 6 ? (
+                        <span className="ml-1.5 font-normal text-slate-500 text-[12px]">
+                          ({(lotMinutes / 60).toFixed(1)} hr{needLotCount !== null ? ` · ${needLotCount.toFixed(2)} lots` : ""})
+                        </span>
+                      ) : null}
+                    </span>
+                    {lotPct !== null && (
+                      <span className="px-1.5 py-0.5 rounded bg-slate-100 border border-slate-200 text-slate-700 text-[11px] font-semibold leading-none tabular-nums">
+                        +{lotPct}%
                       </span>
-                    ) : null}
-                  </span>
+                    )}
+                  </div>
                 </div>
 
                 <div className="flex items-center justify-between py-0.5">
-                  <span className="text-slate-600 font-normal">Gate load / capacity</span>
+                  <span className="text-slate-600 font-normal">Day total</span>
                   <div className="flex items-center gap-1.5">
-                    <span className="font-bold text-slate-900">
+                    <span className="font-bold text-slate-900 tabular-nums">
                       {Math.round(cell.loadMin).toLocaleString()} / {cell.off ? "OFF" : formatMinutes(cell.capacityMin)}
                     </span>
-                    {cell.hasOt && (
-                      <span className="px-1.5 py-0.5 rounded bg-amber-600 text-white text-[10px] font-semibold leading-none">OT</span>
+                    {pct !== null && (
+                      <span className={`px-1.5 py-0.5 rounded text-[11px] text-white font-semibold leading-none tabular-nums ${solidPctBadge(pct)}`}>
+                        {pct}%
+                      </span>
                     )}
-                    <span className={`px-1.5 py-0.5 rounded text-[11px] text-white font-semibold leading-none ${solidPctBadge(lotPct ?? 0)}`}>
-                      {lotPct !== null ? `+${lotPct}%` : "-"}
-                    </span>
                   </div>
                 </div>
 
                 {dayCapacity && (
                   <div className="flex items-center justify-between py-0.5">
-                    <span className="text-slate-600 font-normal">Day / Night shift</span>
-                    <span className="font-semibold text-slate-800">
-                      {dayCapacity.shifts.day.open ? formatMinutes(dayCapacity.shifts.day.capacityMin) : "Off"}
-                      <span className="mx-1.5 text-slate-400">·</span>
-                      {dayCapacity.shifts.night.open ? formatMinutes(dayCapacity.shifts.night.capacityMin) : "Off"}
-                    </span>
+                    <span className="text-slate-600 font-normal">Shift capacity</span>
+                    <div className="flex items-center gap-1.5 font-semibold text-slate-800 text-[12px] tabular-nums">
+                      <span>
+                        Day {dayCapacity.shifts.day.open ? formatMinutes(dayCapacity.shifts.day.capacityMin) : "Off"}
+                      </span>
+                      {dayCapacity.shifts.day.open && dayCapacity.shifts.day.otOn && (
+                        <span className="px-1 py-0.5 rounded bg-amber-100 text-amber-800 text-[10px] font-semibold leading-none">OT</span>
+                      )}
+                      <span className="text-slate-300">·</span>
+                      <span>
+                        Night {dayCapacity.shifts.night.open ? formatMinutes(dayCapacity.shifts.night.capacityMin) : "Off"}
+                      </span>
+                      {dayCapacity.shifts.night.open && dayCapacity.shifts.night.otOn && (
+                        <span className="px-1 py-0.5 rounded bg-amber-100 text-amber-800 text-[10px] font-semibold leading-none">OT</span>
+                      )}
+                    </div>
                   </div>
                 )}
               </>
