@@ -1,0 +1,254 @@
+import type { LotItem, LotNoteEntry, MoveHistoryEntry, Shift, ShiftNoteEntry } from "../types";
+
+export type SharedDraftMode = "normal" | "sync" | "reset";
+
+export interface SharedDraftMove {
+  plannedDate: string;
+  fromDate?: string | null;
+  lotLabel?: string | null;
+  product?: string | null;
+  changedAt: string;
+  changedBy: string;
+  changedByUsername?: string | null;
+  note?: string | null;
+  eventId?: string | null;
+}
+
+export interface SharedGateDraft {
+  gate: string;
+  baseRevision: number;
+  draftSeq: number;
+  draftMode: SharedDraftMode;
+  moves: Record<string, SharedDraftMove>;
+  boardOrder: Record<string, string[]>;
+  syncLots: string[];
+  updatedBy: string;
+  updatedByName: string;
+  updatedAt: string;
+}
+
+export interface SharedDraftEvent {
+  gate: string;
+  draft: SharedGateDraft | null;
+  draftSeq: number;
+  opType: "move" | "reorder" | "sync" | "reset" | "discard";
+  summary?: string | null;
+  actor: { username: string; displayName: string };
+  tabId?: string | null;
+}
+
+export interface PlanSavedEvent {
+  saved: Array<{ gate: string; revision: number }>;
+  savedBy: string;
+  savedByName: string;
+  kind: "save" | "restore";
+  restoredFrom?: number;
+}
+
+export type NoteUpdatedEvent =
+  | { kind: "lot"; lotNo: string; entry: LotNoteEntry | null }
+  | { kind: "shift"; gate: string; date: string; shift: Shift; entry: ShiftNoteEntry | null };
+
+export interface PassedDraftLotNotice {
+  gate: string;
+  cardId: string;
+  lotLabel: string;
+  product: string | null;
+  plannedDate: string;
+}
+
+const toDraftHistoryEntry = (cardId: string, lot: LotItem, move: SharedDraftMove): MoveHistoryEntry => ({
+  id: move.eventId || `shared-${cardId}-${move.changedAt}`,
+  kind: "date",
+  fromDate: move.fromDate || lot.savedDate,
+  toDate: move.plannedDate,
+  changedAt: move.changedAt,
+  changedBy: move.changedBy,
+  note: move.note || undefined,
+});
+
+const prependUniqueHistory = (
+  entry: MoveHistoryEntry,
+  existing: MoveHistoryEntry[] | undefined
+): MoveHistoryEntry[] => {
+  const list = existing ?? [];
+  if (list.some((item) => item.id === entry.id)) return list;
+  return [entry, ...list];
+};
+
+/**
+ * Applies a single gate's shared draft onto that gate's baseline lots and updates that gate's
+ * entries in `boardCardOrder`, leaving every other gate untouched.
+ * Lots that already passed the gate (`passedGate === true`) or disappeared from source are skipped
+ * and returned in `passedDraftLots` so the planner can be notified.
+ */
+export function applyGateSharedDraft(
+  currentLots: readonly LotItem[],
+  baselineById: ReadonlyMap<string, LotItem>,
+  currentOrder: ReadonlyMap<string, string[]>,
+  gate: string,
+  draft: SharedGateDraft | null,
+  today: string
+): {
+  lots: LotItem[];
+  boardCardOrder: Map<string, string[]>;
+  passedDraftLots: PassedDraftLotNotice[];
+} {
+  const passedDraftLots: PassedDraftLotNotice[] = [];
+  const moves = draft?.moves ?? {};
+  const seenCardIds = new Set<string>();
+  const isReset = draft?.draftMode === "reset";
+
+  const nextLots = currentLots.map((lot) => {
+    if (lot.gate !== gate) return lot;
+    seenCardIds.add(lot.id);
+    const base = baselineById.get(lot.id) ?? lot;
+    const resetBase = isReset ? { ...base, plannedDate: base.baseDate } : base;
+    const move = moves[lot.id];
+    if (!move) return resetBase;
+
+    if (resetBase.passedGate) {
+      passedDraftLots.push({
+        gate,
+        cardId: lot.id,
+        lotLabel: (move.lotLabel || resetBase.label || "").trim() || lot.id,
+        product: move.product ?? resetBase.product ?? null,
+        plannedDate: move.plannedDate,
+      });
+      return resetBase;
+    }
+
+    if (move.plannedDate < today) {
+      return resetBase;
+    }
+
+    const historyEntry = toDraftHistoryEntry(lot.id, resetBase, move);
+    return {
+      ...resetBase,
+      plannedDate: move.plannedDate,
+      moveHistory: prependUniqueHistory(historyEntry, resetBase.moveHistory),
+    };
+  });
+
+  // Any move in the shared draft whose card is no longer in the gate's active rows likely passed the gate.
+  for (const [cardId, move] of Object.entries(moves)) {
+    if (seenCardIds.has(cardId)) continue;
+    const base = baselineById.get(cardId);
+    if (!base || base.passedGate) {
+      passedDraftLots.push({
+        gate,
+        cardId,
+        lotLabel: (move.lotLabel || base?.label || "").trim() || cardId,
+        product: move.product ?? base?.product ?? null,
+        plannedDate: move.plannedDate,
+      });
+    }
+  }
+
+  const nextOrder = new Map<string, string[]>();
+  for (const [key, ids] of currentOrder) {
+    const [orderGate] = JSON.parse(key) as [string, string];
+    if (orderGate !== gate) {
+      nextOrder.set(key, ids);
+    }
+  }
+  if (draft?.boardOrder) {
+    for (const [date, cardIds] of Object.entries(draft.boardOrder)) {
+      if (Array.isArray(cardIds) && cardIds.length > 0) {
+        nextOrder.set(JSON.stringify([gate, date]), cardIds);
+      }
+    }
+  }
+
+  return { lots: nextLots, boardCardOrder: nextOrder, passedDraftLots };
+}
+
+/**
+ * Applies all valid shared drafts (matching each gate's current revision) onto a freshly loaded
+ * baseline board. Returns merged lots, boardCardOrder, live gate sets (reset/sync), and any
+ * passed-gate draft notices.
+ */
+export function applyAllSharedDrafts(
+  baselineLots: readonly LotItem[],
+  sharedDrafts: Readonly<Record<string, SharedGateDraft>>,
+  revisionsByGate: ReadonlyMap<string, number>,
+  today: string
+): {
+  lots: LotItem[];
+  boardCardOrder: Map<string, string[]>;
+  passedDraftLots: PassedDraftLotNotice[];
+  resetGates: Set<string>;
+  syncGates: Set<string>;
+  syncLotsByGate: Record<string, readonly string[]>;
+} {
+  const baselineById = new Map(baselineLots.map((lot) => [lot.id, lot]));
+  let lots = [...baselineLots];
+  let boardCardOrder = new Map<string, string[]>();
+  const passedDraftLots: PassedDraftLotNotice[] = [];
+  const resetGates = new Set<string>();
+  const syncGates = new Set<string>();
+  const syncLotsByGate: Record<string, readonly string[]> = {};
+
+  for (const draft of Object.values(sharedDrafts)) {
+    const currentRev = revisionsByGate.get(draft.gate) ?? 0;
+    if (draft.baseRevision !== currentRev) continue;
+
+    if (draft.draftMode === "reset") {
+      resetGates.add(draft.gate);
+    } else if (draft.draftMode === "sync") {
+      syncGates.add(draft.gate);
+      if (draft.syncLots.length > 0) {
+        syncLotsByGate[draft.gate] = draft.syncLots;
+      }
+    }
+
+    const applied = applyGateSharedDraft(lots, baselineById, boardCardOrder, draft.gate, draft, today);
+    lots = applied.lots;
+    boardCardOrder = applied.boardCardOrder;
+    passedDraftLots.push(...applied.passedDraftLots);
+  }
+
+  return { lots, boardCardOrder, passedDraftLots, resetGates, syncGates, syncLotsByGate };
+}
+
+/**
+ * Reconstructs `NEW` badge keys (`gate|lotNo|arriveBy`) for lots pulled via Update Lots (`draftMode === "sync"`)
+ * so every colleague (and refreshed tabs) see the same NEW badges and "New Only" filter.
+ */
+export function buildSharedNewLotKeys(
+  lots: readonly LotItem[],
+  sharedDrafts: Readonly<Record<string, SharedGateDraft>>,
+  revisionsByGate: ReadonlyMap<string, number>
+): Set<string> {
+  const syncLotSets = new Map<string, Set<string>>();
+  for (const draft of Object.values(sharedDrafts)) {
+    if (draft.draftMode !== "sync" || !draft.syncLots.length) continue;
+    const currentRev = revisionsByGate.get(draft.gate) ?? 0;
+    if (draft.baseRevision !== currentRev) continue;
+    syncLotSets.set(
+      draft.gate,
+      new Set(draft.syncLots.map((lotNo) => lotNo.trim()).filter(Boolean))
+    );
+  }
+  const keys = new Set<string>();
+  if (syncLotSets.size === 0) return keys;
+
+  for (const lot of lots) {
+    if (lot.passedGate) continue;
+    const synced = syncLotSets.get(lot.gate);
+    if (!synced) continue;
+    const label = lot.label.trim();
+    if (label && synced.has(label)) {
+      keys.add(`${lot.gate}|${label}|${lot.baseDate}`);
+    }
+    if (lot.allocations) {
+      for (const row of lot.allocations) {
+        const rowLot = row.lot_no?.trim();
+        if (rowLot && synced.has(rowLot)) {
+          keys.add(`${row.gate_name}|${rowLot}|${row.arrive_by}`);
+        }
+      }
+    }
+  }
+  return keys;
+}

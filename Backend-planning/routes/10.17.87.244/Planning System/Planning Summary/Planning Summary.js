@@ -1047,54 +1047,89 @@ router.get("/table", async (req, res) => {
 
   try {
     const sql = `
+      WITH base AS (
+        SELECT
+          prd_name,
+          item,
+          due_date,
+          ship_to_p1,
+          scan_in,
+          priority,
+          day_left,
+          po_bal,
+          inventory,
+          net_required_pcs,
+          cal_net_required,
+          status,
+          lot_no,
+          proc_disp,
+          seq,
+          net_wip_qty,
+          rem_wip_qty,
+          factory_desc,
+          prd_type,
+          gate_name,
+          yield,
+          lot_status,
+          lot_problem,
+          pending_reason,
+          updated_at
+        FROM planning.planning_summary
+        ${whereSql}
+      ),
+      lot_skip_dedup AS (
+        SELECT DISTINCT ON (lot_no)
+          lot_no,
+          to_char(skipped_due_date, 'YYYY-MM-DD') AS skipped_due_date
+        FROM planning.planning_lot_skip
+        WHERE lot_no IS NOT NULL
+        ORDER BY lot_no
+      ),
+      lot_assign_dedup AS (
+        SELECT DISTINCT ON (lot_no)
+          lot_no,
+          to_char(target_due_date, 'YYYY-MM-DD') AS assigned_due_date,
+          to_char(original_due_date, 'YYYY-MM-DD') AS original_due_date
+        FROM planning.planning_lot_assign
+        WHERE lot_no IS NOT NULL
+        ORDER BY lot_no
+      )
       SELECT
-        ROW_NUMBER() OVER (ORDER BY due_date ASC, prd_name ASC, seq DESC NULLS LAST, lot_no ASC)::int AS id,
-        prd_name,
-        item,
-        to_char(due_date, 'YYYY-MM-DD') AS due_date,
-        to_char(ship_to_p1, 'YYYY-MM-DD') AS ship_to_p1,
-        to_char(scan_in, 'YYYY-MM-DD HH24:MI:SS') AS scan_in,
-        priority,
-        day_left::int4,
-        po_bal::float8,
-        inventory::float8,
-        net_required_pcs::float8,
-        cal_net_required::float8,
-        status,
-        lot_no,
-        proc_disp,
-        seq::int4,
-        net_wip_qty::float8,
-        rem_wip_qty::float8,
-        factory_desc,
-        prd_type,
-        gate_name,
-        yield::float8,
-        lot_status,
-        lot_problem,
-        pending_reason,
-        (
-          SELECT to_char(ls.skipped_due_date, 'YYYY-MM-DD')
-          FROM planning.planning_lot_skip ls
-          WHERE ls.lot_no = planning.planning_summary.lot_no
-          LIMIT 1
-        ) AS skipped_due_date,
-        (
-          SELECT to_char(la.target_due_date, 'YYYY-MM-DD')
-          FROM planning.planning_lot_assign la
-          WHERE la.lot_no = planning.planning_summary.lot_no
-          LIMIT 1
-        ) AS assigned_due_date,
-        (
-          SELECT to_char(la.original_due_date, 'YYYY-MM-DD')
-          FROM planning.planning_lot_assign la
-          WHERE la.lot_no = planning.planning_summary.lot_no
-          LIMIT 1
-        ) AS original_due_date,
-        to_char(updated_at, 'YYYY-MM-DD HH24:MI:SS') AS updated_at
-      FROM planning.planning_summary
-      ${whereSql}
-      ORDER BY due_date ASC, prd_name ASC, seq DESC NULLS LAST, lot_no ASC
+        ROW_NUMBER() OVER (ORDER BY b.due_date ASC, b.prd_name ASC, b.seq DESC NULLS LAST, b.lot_no ASC)::int AS id,
+        b.prd_name,
+        b.item,
+        to_char(b.due_date, 'YYYY-MM-DD') AS due_date,
+        to_char(b.ship_to_p1, 'YYYY-MM-DD') AS ship_to_p1,
+        to_char(b.scan_in, 'YYYY-MM-DD HH24:MI:SS') AS scan_in,
+        b.priority,
+        b.day_left::int4,
+        b.po_bal::float8,
+        b.inventory::float8,
+        b.net_required_pcs::float8,
+        b.cal_net_required::float8,
+        b.status,
+        b.lot_no,
+        b.proc_disp,
+        b.seq::int4,
+        b.net_wip_qty::float8,
+        b.rem_wip_qty::float8,
+        b.factory_desc,
+        b.prd_type,
+        b.gate_name,
+        b.yield::float8,
+        b.lot_status,
+        b.lot_problem,
+        b.pending_reason,
+        ls.skipped_due_date,
+        la.assigned_due_date,
+        la.original_due_date,
+        to_char(b.updated_at, 'YYYY-MM-DD HH24:MI:SS') AS updated_at
+      FROM base b
+      LEFT JOIN lot_skip_dedup ls
+        ON ls.lot_no = b.lot_no
+      LEFT JOIN lot_assign_dedup la
+        ON la.lot_no = b.lot_no
+      ORDER BY b.due_date ASC, b.prd_name ASC, b.seq DESC NULLS LAST, b.lot_no ASC
     `;
 
     const { rows } = await query(sql, params);

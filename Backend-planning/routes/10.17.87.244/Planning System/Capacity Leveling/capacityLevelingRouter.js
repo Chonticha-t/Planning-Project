@@ -5,6 +5,7 @@ const { performance } = require("node:perf_hooks");
 const { createGateTableCache } = require("../Planning Summary Gate/gateTableCache");
 const { createCapacityLoadProfiler } = require("./capacityLoadPerformance");
 const { createPresenceRouter } = require("./capacityLevelingPresence");
+const { createSharedDraftRouter, clearSharedDrafts } = require("./capacityLevelingSharedDraft");
 const { createLotNoteRouter } = require("./capacityLevelingLotNotes");
 const { createShiftNoteRouter } = require("./capacityLevelingShiftNotes");
 const { buildLevelingView } = require("./capacityLevelingView");
@@ -198,15 +199,21 @@ const carrySyncedMoves = (state, sourceRows, syncGates) => {
   return { moves, history: renameMoveHistory(state.moveHistory, renamed) };
 };
 
-// ?syncLots=<json>: optional selective per-gate lot list, e.g. {"FVAC":["L001","L002"]}.
+// ?syncLots=<json> (GET) or body.syncLots (POST): optional selective per-gate lot list, e.g. {"FVAC":["L001","L002"]}.
 const parseSyncLotsQuery = (value) => {
   const result = new Map();
   if (value === undefined || value === null || value === "") return result;
-  if (typeof value !== "string" || value.length > 50000) throw new ValidationError("The selected lots list is invalid.");
   let parsed;
-  try {
-    parsed = JSON.parse(value);
-  } catch {
+  if (typeof value === "string") {
+    if (value.length > 200000) throw new ValidationError("The selected lots list is invalid.");
+    try {
+      parsed = JSON.parse(value);
+    } catch {
+      throw new ValidationError("The selected lots list is invalid.");
+    }
+  } else if (typeof value === "object" && !Array.isArray(value)) {
+    parsed = value;
+  } else {
     throw new ValidationError("The selected lots list is invalid.");
   }
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
@@ -236,12 +243,24 @@ const serializeSyncLotsKey = (syncLotsByGate) =>
     .sort(([a], [b]) => a.localeCompare(b))
     .map(([gate, set]) => [gate, [...set].sort()]);
 
-// ?sync= / ?reset=: "true" for every gate, or a comma-separated list of leveled gates.
+// ?sync= / ?reset=: "true" for every gate, a comma-separated list, or an array of leveled gates (POST /load).
 const parseLiveGates = (value) => {
-  if (value === undefined || value === "" || value === "false") return [];
-  if (value === "true") return [...LEVELING_GATES];
-  if (typeof value !== "string") throw new ValidationError("The gate list is invalid.");
-  const gates = [...new Set(value.split(",").map((gate) => gate.trim()).filter(Boolean))];
+  if (value === undefined || value === null || value === "" || value === "false" || value === false) return [];
+  if (value === "true" || value === true) return [...LEVELING_GATES];
+  const rawList = Array.isArray(value)
+    ? value
+    : typeof value === "string"
+    ? value.split(",")
+    : null;
+  if (!rawList) throw new ValidationError("The gate list is invalid.");
+  const gates = [
+    ...new Set(
+      rawList.map((gate) => {
+        if (typeof gate !== "string") throw new ValidationError("The gate list is invalid.");
+        return gate.trim();
+      }).filter(Boolean)
+    ),
+  ];
   if (!gates.length || gates.some((gate) => !LEVELING_GATES.includes(gate))) throw new ValidationError("The gate list is invalid.");
   return gates;
 };
@@ -285,12 +304,14 @@ const createCapacityLevelingRouter = ({ pool, verifyPlanner, loadCalendar, cache
     ...inGateCacheOptions,
   });
   router.use("/routing", createInGateRoutingRouter({ pool, finishedCache, monthlyCache }));
+  const loadRowCounts = new Map();
   const loadCache = createGateTableCache({
     ttlMs: Number.isFinite(configuredTtl) && configuredTtl >= 0 ? configuredTtl : 60000,
     maxBytes: maxCacheBytes,
     ...cacheOptions,
   });
-  router.use(createPresenceRouter({ pool, verifyPlanner }));
+  const presenceRouter = createPresenceRouter({ pool, verifyPlanner });
+  router.use(presenceRouter);
   // v2 plan tables; tests pass an in-memory store with the same row shapes.
   const store = planStore ?? createPlanStore();
   const capacityRevision = (gates) => createHash("sha256").update(JSON.stringify(gates, (_key, value) =>
@@ -310,8 +331,20 @@ const createCapacityLevelingRouter = ({ pool, verifyPlanner, loadCalendar, cache
     return res.status(503).json({ status: "ERROR", code: "UNAVAILABLE", message });
   };
   // Lot and shift notes save immediately and are read separately, so they never touch /load's cache or plan versions.
-  router.use(createLotNoteRouter({ pool, verifyPlanner, fail }));
-  router.use(createShiftNoteRouter({ pool, verifyPlanner, fail }));
+  const broadcastNote = (payload) => presenceRouter.broadcastNote?.(payload);
+  router.use(createLotNoteRouter({ pool, verifyPlanner, fail, broadcastNote }));
+  router.use(createShiftNoteRouter({ pool, verifyPlanner, fail, broadcastNote }));
+  router.use(createSharedDraftRouter({
+    pool,
+    verifyPlanner,
+    fail,
+    readCurrentRevision: async (client, gate) => {
+      const rows = await store.readCurrentRevisions(client);
+      const cur = rows.find((row) => row.gate_name === gate);
+      return Number(cur?.revision_no ?? 0);
+    },
+    broadcastDraft: (payload) => presenceRouter.broadcastDraft?.(payload),
+  }));
 
   const inTransaction = async (work) => {
     const client = await pool.connect();
@@ -534,35 +567,41 @@ const createCapacityLevelingRouter = ({ pool, verifyPlanner, loadCalendar, cache
 
   // Capacity per gate and day plus work items: each saved gate on its newest revision (locked rows,
   // moves and order), unsaved gates and gates listed in ?sync= / ?reset= on live Summary Gate rows.
-  router.get("/load", async (req, res) => {
+  // Supports both GET /load and POST /load (so large syncLots selections never hit HTTP URL/header limits).
+  const handleLoad = async (req, res) => {
     res.set("Cache-Control", "no-store");
     const profile = createCapacityLoadProfiler(res, pool, { log: logLoadPerformance });
     const db = profile.db;
+    const input =
+      req.method === "POST" && req.body && typeof req.body === "object" && !Array.isArray(req.body)
+        ? { ...req.query, ...req.body }
+        : req.query;
     try {
       const today = (await db.query("SELECT CURRENT_DATE::text AS today")).rows[0].today;
-      const start = typeof req.query.startdate === "string" && req.query.startdate ? req.query.startdate : today;
+      const start = typeof input.startdate === "string" && input.startdate ? input.startdate : today;
       if (!isDate(start)) throw new ValidationError("The start date is invalid.");
       // Two weeks by default.
-      const end = typeof req.query.stopdate === "string" && req.query.stopdate
-        ? req.query.stopdate
+      const end = typeof input.stopdate === "string" && input.stopdate
+        ? input.stopdate
         : new Date(Date.parse(`${start}T00:00:00Z`) + 13 * 86400000).toISOString().slice(0, 10);
       if (!isDate(end) || end < start ||
         Date.parse(`${end}T00:00:00Z`) - Date.parse(`${start}T00:00:00Z`) > (MAX_RANGE_DAYS - 1) * 86400000) {
         throw new ValidationError(`A valid date range of up to ${MAX_RANGE_DAYS} days is required.`);
       }
-      const resetGates = new Set(parseLiveGates(req.query.reset));
-      const syncLotsByGate = parseSyncLotsQuery(req.query.syncLots);
+      const resetGates = new Set(parseLiveGates(input.reset));
+      const syncLotsByGate = parseSyncLotsQuery(input.syncLots);
       for (const gate of resetGates) syncLotsByGate.delete(gate);
-      const fullSyncGates = parseLiveGates(req.query.sync).filter((gate) => !syncLotsByGate.has(gate));
+      const fullSyncGates = parseLiveGates(input.sync).filter((gate) => !syncLotsByGate.has(gate));
       const liveGates = new Set([...resetGates, ...fullSyncGates]);
       // Small dependency reads stay fresh, including changes made by another backend process.
       const [{ config, configByGroup }, current] = await Promise.all([
         readConfigBundle(db),
         store.readCurrentRevisions(db),
       ]);
-      const force = req.query.refresh === "true";
+      const compact = input.compact === true || input.compact === "true";
+      const force = input.refresh === true || input.refresh === "true";
       const key = JSON.stringify([today, start, end, capacityRevision({ config, configByGroup }),
-        revisionFingerprint(current), [...liveGates].sort(), serializeSyncLotsKey(syncLotsByGate)]);
+        revisionFingerprint(current), [...liveGates].sort(), serializeSyncLotsKey(syncLotsByGate), compact]);
       const reading = performance.now();
       const cached = await loadCache.read(key, async () => {
         // Saved moves, order and history still apply after Update Lots; only the source rows go live.
@@ -572,22 +611,29 @@ const createCapacityLevelingRouter = ({ pool, verifyPlanner, loadCalendar, cache
         ]);
         const sourceRows = await withRouteLeads(db, composeSourceRows(state, works.rows, liveGates, syncLotsByGate));
         const { moves, history } = carrySyncedMoves(state, sourceRows, new Set([...fullSyncGates, ...syncLotsByGate.keys()]));
-        return buildLevelingView({ sourceRows, moves, config, configByGroup, today, start, end,
+        const view = await buildLevelingView({ sourceRows, moves, config, configByGroup, today, start, end,
           loadCalendar: force ? (from, to) => loadCalendar(from, to, { force: true }) : loadCalendar,
           history, order: state?.boardCardOrder,
           revisions: current.map(revisionInfo), legacy: false, calculationMethod: PLAN_METHOD });
+        if (loadRowCounts.size > 32) loadRowCounts.clear();
+        loadRowCounts.set(key, view.arrivalRows.length);
+        // Optionally strip duplicate card.allocations (when ?compact=true) and cache serialized JSON.
+        return JSON.stringify({ status: "OK", data: compact ? compactLiveSnapshot(view) : view });
       }, { force });
-      profile.cache(cached, performance.now() - reading);
+      profile.cache(cached, performance.now() - reading, loadRowCounts.get(key) ?? null);
       res.set("X-Capacity-Cache", cached.status);
       res.set("X-Capacity-Cache-Reason", cached.reason);
       res.set("X-Capacity-Cache-Age-Ms", String(cached.ageMs));
-      return profile.json({ status: "OK", data: cached.value });
+      return profile.json(cached.value);
     } catch (error) {
       return fail(res, error, "Unable to load gate capacity data. Please try again.");
     }
-  });
+  };
+  router.get("/load", handleLoad);
+  router.post("/load", handleLoad);
 
   const invalidatePlanCaches = () => {
+    loadRowCounts.clear();
     loadCache.invalidate();
     finishedCache.invalidate();
     monthlyCache.invalidate();
@@ -668,8 +714,13 @@ const createCapacityLevelingRouter = ({ pool, verifyPlanner, loadCalendar, cache
           plannedDate: proposedDates.get(`${card.workKey}|${card.gate}`) ?? card.baseDate,
         }));
         const keptOrder = (state?.boardCardOrder ?? []).filter((group) => !modes.has(group.gate));
+        const normalOrder = entries.filter((entry) => entry.mode === "normal").flatMap((entry) => entry.boardCardOrder);
+        // Live sync/reset gates re-read Summary Gate at save time; validate tuple format strictly while
+        // pruning valid card IDs whose arrive_by or passed state shifted in the background refresh.
+        const liveOrder = entries.filter((entry) => entry.mode !== "normal").flatMap((entry) => entry.boardCardOrder);
         const order = [
-          ...resolveBoardCardOrder(entries.flatMap((entry) => entry.boardCardOrder), proposedCards, today, true),
+          ...resolveBoardCardOrder(normalOrder, proposedCards, today, true),
+          ...resolveBoardCardOrder(liveOrder, proposedCards, today, "format"),
           ...resolveBoardCardOrder(keptOrder, proposedCards, today),
         ];
         const previousCards = buildArrivalCards(sourceRows, previousMoves, today, config).cards;
@@ -728,6 +779,7 @@ const createCapacityLevelingRouter = ({ pool, verifyPlanner, loadCalendar, cache
             : { baselineRevisionNo: Number(cur.baseline_revision_no) }),
           cards: revisionCards, changes, view: gateView(view, entry.gate),
         })));
+        await clearSharedDrafts(client, planned.map(({ entry }) => entry.gate));
         return { saved: planned.map(({ entry, revisionNo }) => ({ gate: entry.gate, revision: revisionNo })), unchanged };
       });
       if (outcome.conflict === "GATE_REVISION_CONFLICT") {
@@ -738,7 +790,15 @@ const createCapacityLevelingRouter = ({ pool, verifyPlanner, loadCalendar, cache
         return res.status(409).json({ status: "ERROR", code: outcome.conflict,
           message: `Summary Gate changed while you were editing: ${outcome.missing} moved card(s) no longer match it. Refresh the board (your draft is kept) and save again.` });
       }
-      if (outcome.saved.length) invalidatePlanCaches();
+      if (outcome.saved.length) {
+        invalidatePlanCaches();
+        presenceRouter.broadcastPlanSaved?.({
+          saved: outcome.saved,
+          savedBy: actor,
+          savedByName: nameOf(req),
+          kind: "save",
+        });
+      }
       return res.json({ status: "OK", data: { saved: outcome.saved, unchanged: outcome.unchanged },
         message: outcome.saved.length ? "Saved." : "No changes to save." });
     } catch (error) {
@@ -769,6 +829,7 @@ const createCapacityLevelingRouter = ({ pool, verifyPlanner, loadCalendar, cache
           note: note || `Restored from ${gate} r${revisionNo}`, savedBy: actor, savedByName: nameOf(req),
           baselineRevisionNo: Number(restored.baseline_revision_no), cards: restoredCards,
           changes: restoreChanges(restoredCards, currentCards), view }]);
+        await clearSharedDrafts(client, [gate]);
         return { revision: next };
       });
       if (outcome.conflict === "GATE_REVISION_CONFLICT") {
@@ -782,6 +843,13 @@ const createCapacityLevelingRouter = ({ pool, verifyPlanner, loadCalendar, cache
         return res.status(404).json({ status: "ERROR", code: "REVISION_NOT_FOUND", message: `${gate} r${revisionNo} does not exist.` });
       }
       invalidatePlanCaches();
+      presenceRouter.broadcastPlanSaved?.({
+        saved: [{ gate, revision: outcome.revision }],
+        savedBy: actor,
+        savedByName: nameOf(req),
+        kind: "restore",
+        restoredFrom: revisionNo,
+      });
       return res.json({ status: "OK", data: { gate, revision: outcome.revision, restoredFrom: revisionNo },
         message: `${gate} restored from r${revisionNo} as r${outcome.revision}.` });
     } catch (error) {

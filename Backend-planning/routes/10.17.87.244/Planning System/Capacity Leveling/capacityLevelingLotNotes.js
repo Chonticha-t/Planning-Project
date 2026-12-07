@@ -47,7 +47,7 @@ const toNoteEntry = (row) => (row ? {
   updatedAt: row.updated_at instanceof Date ? row.updated_at.toISOString() : row.updated_at,
 } : null);
 
-const createLotNoteRouter = ({ pool, verifyPlanner, fail }) => {
+const createLotNoteRouter = ({ pool, verifyPlanner, fail, broadcastNote }) => {
   const router = express.Router();
   const readNote = async (lotNo) => toNoteEntry((await pool.query(SELECT_NOTE_SQL, [lotNo])).rows[0]);
 
@@ -84,13 +84,18 @@ const createLotNoteRouter = ({ pool, verifyPlanner, fail }) => {
       const displayName = String(req.user?.full_name || username).slice(0, NAME_MAX_LENGTH);
       if (!note) {
         if (baseRevision > 0 && (await pool.query(DELETE_NOTE_SQL, [lotNo, baseRevision])).rows.length) {
+          broadcastNote?.({ kind: "lot", lotNo, entry: null });
           return res.json({ status: "OK", data: null });
         }
       } else {
         const { rows } = baseRevision > 0
           ? await pool.query(UPDATE_NOTE_SQL, [lotNo, note, username, displayName, baseRevision])
           : await pool.query(INSERT_NOTE_SQL, [lotNo, note, username, displayName]);
-        if (rows.length) return res.json({ status: "OK", data: toNoteEntry(rows[0]) });
+        if (rows.length) {
+          const saved = toNoteEntry(rows[0]);
+          broadcastNote?.({ kind: "lot", lotNo, entry: saved });
+          return res.json({ status: "OK", data: saved });
+        }
       }
       const current = await readNote(lotNo);
       // Clearing a note that is already gone leaves the same result, so it is not a conflict.

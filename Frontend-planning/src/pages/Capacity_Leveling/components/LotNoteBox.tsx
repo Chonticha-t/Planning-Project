@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import dayjs from "dayjs";
 import toast from "react-hot-toast";
 import { useAuth } from "@/context/AuthContext";
@@ -13,6 +13,8 @@ interface LotNoteBoxProps {
   lotNo: string | null;
   /** Viewing an older plan version: show the lot's current note without editing. */
   readOnly?: boolean;
+  /** Latest note pushed via live SSE so an open drawer updates without a manual refresh. */
+  externalEntry?: LotNoteEntry | null;
   /** Notify parent immediately when a note is loaded, saved, cleared, or synced so board indicators stay live. */
   onNoteChange?: (lotNo: string, entry: LotNoteEntry | null) => void;
   /** Flat style for borderless inspector sections. */
@@ -20,7 +22,7 @@ interface LotNoteBoxProps {
 }
 
 /** One note per lot, shared by all of its gate cards. Saves immediately, outside Save Plan. */
-export const LotNoteBox: React.FC<LotNoteBoxProps> = ({ lotNo, readOnly = false, onNoteChange, flat = false }) => {
+export const LotNoteBox: React.FC<LotNoteBoxProps> = ({ lotNo, readOnly = false, externalEntry, onNoteChange, flat = false }) => {
   const { requirePlanner } = useAuth();
   const [entry, setEntry] = useState<LotNoteEntry | null>(null);
   const [draft, setDraft] = useState("");
@@ -48,6 +50,26 @@ export const LotNoteBox: React.FC<LotNoteBoxProps> = ({ lotNo, readOnly = false,
   // The server trims notes, so whitespace-only edits are not changes.
   const dirty = draft.trim() !== (entry?.note ?? "");
   const canSave = Boolean(lotNo) && !readOnly && status === "ready" && dirty && !saving;
+
+  // Apply live SSE note updates while this drawer is open, without overwriting unsaved typing.
+  const lastExternalRef = useRef<LotNoteEntry | null | undefined>(externalEntry);
+  useEffect(() => {
+    if (status !== "ready" || saving) return;
+    if (externalEntry === lastExternalRef.current) return;
+    lastExternalRef.current = externalEntry;
+    if (externalEntry === undefined) return;
+    const same =
+      (externalEntry === null && entry === null) ||
+      (externalEntry !== null &&
+        entry !== null &&
+        externalEntry.revision === entry.revision &&
+        externalEntry.note === entry.note);
+    if (same) return;
+    if (!dirty) {
+      setEntry(externalEntry);
+      setDraft(externalEntry?.note ?? "");
+    }
+  }, [externalEntry, status, saving, entry, dirty]);
 
   const handleSave = async () => {
     if (!lotNo || !canSave) return;

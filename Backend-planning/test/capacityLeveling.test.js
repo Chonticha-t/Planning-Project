@@ -2137,3 +2137,119 @@ test("Refresh of a gate keeps a Need WIP card's saved date when Summary Gate re-
       .map((item) => item.planned_date), ["2026-11-20"]);
   });
 });
+
+test("GET /load?compact=true omits duplicated card allocations, caches JSON strings, and logs rowCount", async () => {
+  const pool = fakePool([
+    [/CURRENT_DATE::text/, () => [{ today: "2026-11-12" }]],
+    [/FROM planning\.capacity_setting/, () => [row({ gate_name: "FADL" })]],
+    [/planning_summary_gate/, () => [work({ rem_proc_in_gate: 8 })]],
+  ]);
+  const records = [];
+  await withApi(pool, async (api) => {
+    const compactMiss = await api("/load?startdate=2026-11-14&stopdate=2026-11-16&compact=true");
+    assert.equal(compactMiss.status, 200);
+    assert.equal(compactMiss.headers.get("x-capacity-cache"), "MISS");
+    const compactBody = await compactMiss.json();
+    assert.equal(compactBody.data.cards.length, 1);
+    assert.equal("allocations" in compactBody.data.cards[0], false);
+    assert.equal(compactBody.data.arrivalRows.length, 1);
+
+    const compactHit = await api("/load?startdate=2026-11-14&stopdate=2026-11-16&compact=true");
+    assert.equal(compactHit.status, 200);
+    assert.equal(compactHit.headers.get("x-capacity-cache"), "HIT");
+    assert.deepEqual(await compactHit.json(), compactBody);
+
+    const fullRes = await api("/load?startdate=2026-11-14&stopdate=2026-11-16");
+    assert.equal(fullRes.status, 200);
+    assert.equal(fullRes.headers.get("x-capacity-cache"), "MISS");
+    const fullBody = await fullRes.json();
+    assert.equal(fullBody.data.cards[0].allocations.length, 1);
+
+    assert.equal(records.length, 3);
+    assert.ok(records.every((record) => record.rowCount === 1 && record.responseBytes > 0));
+  }, { logLoadPerformance: (record) => records.push(record) });
+});
+
+test("POST /load accepts large syncLots payloads in JSON body without hitting URL header limits", async () => {
+  const pool = fakePool([
+    [/CURRENT_DATE::text/, () => [{ today: "2026-11-12" }]],
+    [/FROM planning\.capacity_setting/, () => [row({ gate_name: "FADL" })]],
+    [/planning_summary_gate/, () => [work({ lot_no: "L001", rem_proc_in_gate: 8 })]],
+  ]);
+  const manyLots = Array.from({ length: 1200 }, (_, i) => `2611${String(i).padStart(5, "0")}`);
+  await withApi(pool, async (api) => {
+    const res = await api("/load", {
+      method: "POST",
+      body: {
+        startdate: "2026-11-14",
+        stopdate: "2026-11-16",
+        refresh: true,
+        compact: true,
+        syncLots: { FADL: ["L001", ...manyLots] },
+      },
+    });
+    assert.equal(res.status, 200);
+    const body = await res.json();
+    assert.equal(body.status, "OK");
+    assert.equal(body.data.cards.length, 1);
+    assert.equal("allocations" in body.data.cards[0], false);
+  });
+});
+
+test("POST /save in sync mode prunes shifted/passed boardCardOrder IDs while still rejecting forged IDs", async () => {
+  const rowA = work({ lot_no: "L001", arrive_by: "2026-11-16" });
+  const rowB = work({ lot_no: "L002", arrive_by: "2026-11-16" });
+  let liveRows = [rowA, rowB];
+  const pool = fakePool([
+    [/CURRENT_DATE::text/, () => [{ today: "2026-11-12" }]],
+    [/planning_summary_gate/, () => liveRows],
+  ]);
+  await withApi(pool, async (api) => {
+    // Save r1 with order [L002, L001]
+    assert.equal(
+      (await api("/save", {
+        method: "POST",
+        body: saveBody({
+          boardCardOrder: [{ gate: "FADL", date: "2026-11-16", cardIds: [orderId(rowB), orderId(rowA)] }],
+        }),
+      })).status,
+      200
+    );
+
+    // Summary Gate shifts L002 out of 2026-11-16 before the planner clicks Save on Update Lots (mode: sync)
+    liveRows = [rowA, work({ lot_no: "L002", arrive_by: "2026-11-19" })];
+    const synced = await api("/save", {
+      method: "POST",
+      body: {
+        calculationMethod: PLAN_METHOD,
+        note: "Update lots",
+        gates: [{
+          gate: "FADL",
+          baseRevision: 1,
+          mode: "sync",
+          syncLots: ["L002"],
+          moves: [],
+          boardCardOrder: [{ gate: "FADL", date: "2026-11-16", cardIds: [orderId(rowB), orderId(rowA)] }],
+        }],
+      },
+    });
+    assert.equal(synced.status, 200);
+
+    // Forged non-tuple ID in sync mode must still fail with 400
+    const forged = await api("/save", {
+      method: "POST",
+      body: {
+        calculationMethod: PLAN_METHOD,
+        note: "Forged",
+        gates: [{
+          gate: "FADL",
+          baseRevision: 2,
+          mode: "sync",
+          moves: [],
+          boardCardOrder: [{ gate: "FADL", date: "2026-11-16", cardIds: ["forged-id"] }],
+        }],
+      },
+    });
+    assert.equal(forged.status, 400);
+  });
+});

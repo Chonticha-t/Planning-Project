@@ -4,6 +4,7 @@ import type {
   BoardCardOrderGroup, CapacityResourceGroup, CurrentPlanDetail, GateHistoryPage, GateRevisionDetail, GateShiftConfig,
   LevelingData, LotNoteEntry, Shift, ShiftNoteEntry,
 } from "../types";
+import type { SharedGateDraft } from "../utils/sharedDraft";
 
 const BASE = `${getApiBaseUrl()}/capacity_leveling`;
 
@@ -67,6 +68,32 @@ export interface LiveGates {
   reset?: readonly string[];
 }
 
+const isIsoDate = (value: unknown): value is string =>
+  typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value);
+
+const hydrateCardAllocations = (data: LevelingData): LevelingData => {
+  if (!data.cards.some((card) => !Array.isArray(card.allocations))) return data;
+  const byCardId = new Map<string, LevelingData["arrivalRows"]>();
+  for (const row of data.arrivalRows) {
+    if (row.gate_state === "passed" || !isIsoDate(row.arrive_by)) continue;
+    const cardId = `${row.workKey}|${row.gate_name}`;
+    let list = byCardId.get(cardId);
+    if (!list) {
+      list = [];
+      byCardId.set(cardId, list);
+    }
+    list.push(row);
+  }
+  return {
+    ...data,
+    cards: data.cards.map((card) =>
+      Array.isArray(card.allocations)
+        ? card
+        : { ...card, allocations: byCardId.get(card.id) ?? [] }
+    ),
+  };
+};
+
 export const fetchLevelingData = async (
   startdate: string,
   stopdate: string,
@@ -78,19 +105,37 @@ export const fetchLevelingData = async (
     .map(([gate, lots]) => [gate, [...new Set(lots.map((l) => l.trim()).filter(Boolean))].sort()] as const)
     .filter(([, lots]) => lots.length > 0)
     .sort(([a], [b]) => a.localeCompare(b));
-  const syncLotsParam = syncLotsEntries.length ? JSON.stringify(Object.fromEntries(syncLotsEntries)) : undefined;
+  const syncLotsObject = syncLotsEntries.length ? Object.fromEntries(syncLotsEntries) : undefined;
+  const syncLotsParam = syncLotsObject ? JSON.stringify(syncLotsObject) : undefined;
   const fullSyncGates = (live.sync ?? []).filter((gate) => !live.syncLots?.[gate]?.length);
-  const { data } = await axios.get<{ data: LevelingData }>(`${BASE}/load`, {
-    params: {
-      startdate,
-      stopdate,
-      refresh,
-      ...(fullSyncGates.length ? { sync: [...fullSyncGates].sort().join(",") } : {}),
-      ...(syncLotsParam ? { syncLots: syncLotsParam } : {}),
-      ...(live.reset?.length ? { reset: [...live.reset].sort().join(",") } : {}),
-    },
-    signal,
-  });
+  // Large selective Update Lots selections can exceed Node's 16 KB HTTP URL/header limit; send via POST body.
+  const usePostBody = Boolean(syncLotsParam && syncLotsParam.length > 2000);
+  const { data } = usePostBody
+    ? await axios.post<{ data: LevelingData }>(
+        `${BASE}/load`,
+        {
+          startdate,
+          stopdate,
+          refresh,
+          compact: true,
+          ...(fullSyncGates.length ? { sync: [...fullSyncGates].sort() } : {}),
+          ...(syncLotsObject ? { syncLots: syncLotsObject } : {}),
+          ...(live.reset?.length ? { reset: [...live.reset].sort() } : {}),
+        },
+        { signal }
+      )
+    : await axios.get<{ data: LevelingData }>(`${BASE}/load`, {
+        params: {
+          startdate,
+          stopdate,
+          refresh,
+          compact: true,
+          ...(fullSyncGates.length ? { sync: [...fullSyncGates].sort().join(",") } : {}),
+          ...(syncLotsParam ? { syncLots: syncLotsParam } : {}),
+          ...(live.reset?.length ? { reset: [...live.reset].sort().join(",") } : {}),
+        },
+        signal,
+      });
   const next = data?.data;
   if (!next || next.calculationMethod !== "gate_arrival_max_target_v1" ||
     next.loadBasis !== "summary_gate_arrivals_v1" || !Array.isArray(next.arrivalRows) || !Array.isArray(next.revisions) ||
@@ -100,7 +145,7 @@ export const fetchLevelingData = async (
     error.name = "PlanningDataError";
     throw error;
   }
-  return next;
+  return hydrateCardAllocations(next);
 };
 
 export const fetchCapacity = async (signal?: AbortSignal, resourceGroup?: CapacityResourceGroup | "ALL") => {
@@ -269,4 +314,33 @@ export const saveShiftNote = async (
     }
     throw error;
   }
+};
+
+export interface SharedDraftMoveOpItem {
+  cardId: string;
+  plannedDate: string | null;
+  fromDate?: string | null;
+  lotLabel?: string | null;
+  product?: string | null;
+  note?: string | null;
+  eventId?: string | null;
+}
+
+export type SharedDraftOpPayload =
+  | { type: "move"; baseRevision: number; tabId?: string | null; summary?: string; moves: SharedDraftMoveOpItem[] }
+  | { type: "reorder"; baseRevision: number; tabId?: string | null; summary?: string; date: string; cardIds: string[] | null }
+  | { type: "sync"; baseRevision: number; tabId?: string | null; summary?: string; syncLots?: string[] }
+  | { type: "reset"; baseRevision: number; tabId?: string | null; summary?: string }
+  | { type: "discard"; tabId?: string | null; summary?: string };
+
+export const fetchSharedDrafts = async (signal?: AbortSignal) => {
+  const { data } = await axios.get<{ data: Record<string, SharedGateDraft> }>(`${BASE}/drafts`, { signal });
+  return data.data ?? {};
+};
+
+export const applySharedDraftOp = async (gate: string, payload: SharedDraftOpPayload) => {
+  const { data } = await axios.post<{
+    data: { gate: string; draft: SharedGateDraft | null; draftSeq: number };
+  }>(`${BASE}/drafts/${encodeURIComponent(gate)}/op`, payload);
+  return data.data;
 };

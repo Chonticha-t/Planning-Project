@@ -35,14 +35,18 @@ const createCapacityLoadProfiler = (res, pool, {
       try { return await pool.query(...args); }
       finally { metrics.databaseWorkMs += performance.now() - start; }
     } },
-    cache(cached, elapsed) {
+    cache(cached, elapsed, rowCount) {
       metrics.cacheStatus = cached.status;
       metrics.cacheReason = cached.reason;
       metrics.cacheAgeMs = cached.ageMs;
       metrics.cachePreviousAgeMs = cached.previousAgeMs;
       metrics.cacheStats = cached.stats;
       metrics.cacheReadMs = elapsed;
-      metrics.rowCount = cached.value.arrivalRows.length;
+      metrics.rowCount = Number.isInteger(rowCount)
+        ? rowCount
+        : Array.isArray(cached.value?.arrivalRows)
+          ? cached.value.arrivalRows.length
+          : null;
     },
     json(body) {
       const send = res.send;
@@ -53,7 +57,14 @@ const createCapacityLoadProfiler = (res, pool, {
         metrics.responseBytes = typeof payload === "string" ? Buffer.byteLength(payload) : null;
         return send.call(this, payload);
       };
-      try { return res.json(body); }
+      try {
+        if (typeof body === "string") {
+          if (typeof res.type === "function") res.type("application/json");
+          else res.set?.("Content-Type", "application/json; charset=utf-8");
+          return res.send(body);
+        }
+        return res.json(body);
+      }
       finally { res.send = send; }
     },
   };

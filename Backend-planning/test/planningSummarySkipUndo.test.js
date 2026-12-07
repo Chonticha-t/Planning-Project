@@ -26,8 +26,10 @@ function createMockDb(initial = {}) {
       .replace(/\\([%_\\])/g, "$1")
       .toLowerCase();
 
+  const queries = [];
   const runQuery = async (sql, params = []) => {
     const normalized = sql.replace(/\s+/g, " ").trim();
+    queries.push(normalized);
 
     if (/^(BEGIN|COMMIT|ROLLBACK)$/i.test(normalized)) {
       return { rows: [] };
@@ -348,7 +350,7 @@ function createMockDb(initial = {}) {
         release() {},
       }),
     },
-    state: { summaryRows, skipRows, assignRows },
+    state: { summaryRows, skipRows, assignRows, queries },
   };
 }
 
@@ -838,5 +840,24 @@ test("reads persisted lot_snapshot directly from planning_lot_skip across restar
     assert.equal(undoRes.status, 200);
     assert.equal(undoRes.body.data.restored_due_date, "2026-11-28");
     assert.equal(db.state.skipRows.has("LOT-SNAP"), false);
+  });
+});
+
+test("GET /table uses deduplicated LEFT JOIN CTEs instead of per-row correlated subqueries", async () => {
+  const db = createMockDb({ summaryRows: [] });
+
+  await withPlanningSummaryApp(db, async (api) => {
+    const res = await api.get("/table");
+    assert.equal(res.status, 200);
+    const tableSql = db.state.queries.find(
+      (q) => /ROW_NUMBER\(\) OVER/i.test(q) && /FROM planning\.planning_summary/i.test(q)
+    );
+    assert.ok(tableSql);
+    assert.match(tableSql, /lot_skip_dedup AS \( SELECT DISTINCT ON \(lot_no\)/);
+    assert.match(tableSql, /lot_assign_dedup AS \( SELECT DISTINCT ON \(lot_no\)/);
+    assert.match(tableSql, /LEFT JOIN lot_skip_dedup ls ON ls\.lot_no = b\.lot_no/);
+    assert.match(tableSql, /LEFT JOIN lot_assign_dedup la ON la\.lot_no = b\.lot_no/);
+    assert.doesNotMatch(tableSql, /WHERE ls\.lot_no = planning\.planning_summary\.lot_no/);
+    assert.doesNotMatch(tableSql, /WHERE la\.lot_no = planning\.planning_summary\.lot_no/);
   });
 });

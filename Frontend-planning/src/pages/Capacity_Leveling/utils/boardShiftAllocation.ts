@@ -1,5 +1,6 @@
 import type { BoardShiftAllocation, CapacityResourceGroup, LevelingData, LotItem } from "../types";
-import { lotKind, ZERO_LOAD_TEXT, zeroLoadReason } from "./levelingCalculations.ts";
+import { applyBoardCardOrder, type BoardCardOrder } from "./boardCardOrder.ts";
+import { buildBoardLots, lotKind, ZERO_LOAD_TEXT, zeroLoadReason } from "./levelingCalculations.ts";
 
 const SMT_GATES = new Set(["MMOT", "MBLK", "MFIN"]);
 
@@ -130,4 +131,52 @@ export const allocateBoardShifts = (
     record(lot, allocation);
   }
   return result;
+};
+
+/**
+ * Recompute shift allocations only for the gates and dates touched by a hovered drag move,
+ * merging into the baseline allocations instead of rebuilding all 9 gates across the board.
+ */
+export const allocatePreviewMoveShifts = (
+  data: LevelingData,
+  lots: LotItem[],
+  movingSourceIds: ReadonlySet<string>,
+  targetDate: string,
+  boardCardOrder: BoardCardOrder,
+  baseShiftAllocations: ReadonlyMap<string, BoardShiftAllocation>,
+): Map<string, BoardShiftAllocation> => {
+  if (!movingSourceIds.size) return new Map(baseShiftAllocations);
+
+  const affectedGates = new Set<string>();
+  const affectedDates = new Set<string>([targetDate]);
+  for (const lot of lots) {
+    if (!movingSourceIds.has(lot.id)) continue;
+    affectedGates.add(lot.gate);
+    if (lot.plannedDate) affectedDates.add(lot.plannedDate);
+  }
+  if (!affectedGates.size) return new Map(baseShiftAllocations);
+
+  const affectedLots = lots
+    .filter((lot) => affectedGates.has(lot.gate) && (affectedDates.has(lot.plannedDate) || movingSourceIds.has(lot.id)))
+    .map((lot) => (movingSourceIds.has(lot.id) ? { ...lot, plannedDate: targetDate } : lot));
+  const lotBySibling = new Map(affectedLots.map((lot) => [`${lot.workKey}|${lot.gate}`, lot]));
+
+  const affectedRows = data.arrivalRows.filter((row) => {
+    if (row.gate_state === "passed" || !affectedGates.has(row.gate_name)) return false;
+    const source = lotBySibling.get(`${row.workKey}|${row.gate_name}`);
+    if (!source) return false;
+    const date = source.plannedDate ?? row.arrive_by;
+    return Boolean(date && affectedDates.has(date));
+  });
+
+  const subsetBoard = applyBoardCardOrder(
+    buildBoardLots({ ...data, arrivalRows: affectedRows }, affectedLots, "ALL"),
+    boardCardOrder,
+  );
+  const updatedShifts = allocateBoardShifts(data, subsetBoard, { excludePassed: true });
+  const merged = new Map(baseShiftAllocations);
+  for (const [key, allocation] of updatedShifts) {
+    merged.set(key, allocation);
+  }
+  return merged;
 };

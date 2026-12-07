@@ -2,18 +2,15 @@ import { useState, useEffect, useMemo, useCallback, useRef, useDeferredValue } f
 import axios from "axios";
 import dayjs from "dayjs";
 import { useGateToday } from "./useGateToday";
-import { formatGateName, formatGateTransition } from "../gatePresentation";
-import { gateInCategory, matchesGateCategory, summarizeGateQuantities } from "../gateUnits";
+import { gateInCategory } from "../gateUnits";
 import {
-  PLANNING_SUMMARY_GATE_TABLE_API,
+  PLANNING_SUMMARY_GATE_VIEW_API,
   PLANNING_SUMMARY_GATE_CALENDAR_API,
 } from "./api";
 import type {
-  PlanningSummaryGateRow,
   GateFlowSummary,
   GateFilterState,
   MatrixGateRow,
-  MatrixDayCell,
   GateDailyChartData,
   ProcessGroupFilter,
   PlanWindow,
@@ -21,6 +18,8 @@ import type {
   LotStatusFilter,
   GateUnit,
   GateUnitMode,
+  GateViewPayload,
+  GateQuantitySummary,
 } from "../types";
 
 // FPC-AUTO work runs on the AT- gates, shown next to the GEN gate of the same step.
@@ -30,6 +29,26 @@ const DEFAULT_GATES_SMT = ["MFPC", "MMOT", "MBLK", "MFIN", "MW/H"];
 const CALENDAR_TTL_MS = 60000;
 const TABLE_REFRESH_MS = 60000;
 const TABLE_RETRY_MS = 5000;
+const PAGE_SIZE = 50;
+
+const emptyQuantities = (): GateQuantitySummary => ({
+  total: { piece: 0, sheet: 0, lot: 0 },
+  in_gate: { piece: 0, sheet: 0, lot: 0 },
+  coming: { piece: 0, sheet: 0, lot: 0 },
+  need_wip: { piece: 0, sheet: 0, lot: 0 },
+  other: { piece: 0, sheet: 0, lot: 0 },
+  needCount: 0,
+  unidentifiedCount: 0,
+});
+
+const emptyTableStats = () => ({
+  quantities: emptyQuantities(),
+  inGateLots: 0,
+  comingLots: 0,
+  needWipLots: 0,
+  totalLots: 0,
+  totalPcs: 0 as number | null,
+});
 
 // Calendar validity and retries are independent of gate-row refreshes.
 const useGateCalendar = (today: string) => {
@@ -117,39 +136,24 @@ const useGateCalendar = (today: string) => {
   return { holidaySet, loading, error, warning, refresh };
 };
 
-const isPendingArrival = (row: PlanningSummaryGateRow): boolean =>
-  row.gate_state === "coming" || row.gate_state === "need_wip";
-
-// Keep pending arrivals and lots still in gate regardless of plan dates.
-const isDetailTableRow = (row: PlanningSummaryGateRow, today: string): boolean =>
-  row.gate_state !== "passed" && (
-    isPendingArrival(row) || row.gate_state === "in_gate" || (
-      (!row.must_out || row.must_out >= today) &&
-      (!row.arrive_by || row.arrive_by >= today)
-    )
-  );
-
-// Use the visible process label; needed WIP has no current process.
-const getCurrentProcess = (row: PlanningSummaryGateRow): string => {
-  if (row.lot_no === "NEED WIP" || row.gate_state === "need_wip" || row.status === "need wip") return "";
-  return row.proc_disp?.trim() || row.current_gate?.trim() || "";
-};
-
 export const usePlanningSummaryGate = () => {
   const [loading, setLoading] = useState<boolean>(true);
   const [refreshing, setRefreshing] = useState(false);
-  const [sourceRows, setRows] = useState<PlanningSummaryGateRow[]>([]);
+  const [viewData, setViewData] = useState<GateViewPayload | null>(null);
   const todayStr = useGateToday();
   const calendar = useGateCalendar(todayStr);
   const { holidaySet, refresh: refreshCalendar } = calendar;
   const [lastUpdated, setLastUpdated] = useState<string>("");
   const [error, setError] = useState<string | null>(null);
   const [refreshWarning, setRefreshWarning] = useState<string | null>(null);
-  const [statusFilter, setStatusFilter] = useState<GateStatusFilter>("all");
-  const [lotStatusFilter, setLotStatusFilter] = useState<LotStatusFilter>("ALL");
-  const [currentProcessFilter, setCurrentProcessFilter] = useState("");
+  const [statusFilter, setStatusFilterState] = useState<GateStatusFilter>("all");
+  const [lotStatusFilter, setLotStatusFilterState] = useState<LotStatusFilter>("ALL");
+  const [currentProcessFilter, setCurrentProcessFilterState] = useState("");
   const [unitMode, setUnitMode] = useState<GateUnitMode>("all");
   const summaryUnit: GateUnit = unitMode === "all" ? "piece" : unitMode;
+  const [page, setPage] = useState(1);
+  const [sortKey, setSortKey] = useState<string>("default");
+  const [sortDirection, setSortDirection] = useState<"asc" | "desc">("desc");
 
   const [filters, setFilters] = useState<GateFilterState>({
     category: "EFPC_GEN",
@@ -162,20 +166,59 @@ export const usePlanningSummaryGate = () => {
     actionTab: "all",
   });
 
-  const requestRef = useRef<{ controller: AbortController; forced: boolean } | null>(null);
+  // Deferred search value to keep typing smooth even on rapid keystrokes
+  const deferredSearch = useDeferredValue(filters.search);
+
+  const requestRef = useRef<{ controller: AbortController; forced: boolean; key: string } | null>(null);
   const hasLoadedRef = useRef(false);
   const refreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const nextRefreshAtRef = useRef(0);
 
-  // Fetch data (fetch all categories and all stage dates for complete lot stage timelines)
+  const viewParams = useMemo(() => ({
+    today: todayStr,
+    category: filters.category,
+    planWindow: filters.planWindow,
+    skip_holidays: filters.skipHolidays,
+    selectedProduct: filters.selectedProduct?.trim() || undefined,
+    search: deferredSearch.trim() || undefined,
+    selectedGate: filters.selectedGate,
+    selectedDate: filters.selectedDate || undefined,
+    actionTab: filters.actionTab,
+    statusFilter,
+    lotStatusFilter,
+    currentProcess: currentProcessFilter || undefined,
+    sortKey,
+    sortDir: sortDirection,
+    page,
+    pageSize: PAGE_SIZE,
+  }), [
+    todayStr,
+    filters.category,
+    filters.planWindow,
+    filters.skipHolidays,
+    filters.selectedProduct,
+    deferredSearch,
+    filters.selectedGate,
+    filters.selectedDate,
+    filters.actionTab,
+    statusFilter,
+    lotStatusFilter,
+    currentProcessFilter,
+    sortKey,
+    sortDirection,
+    page,
+  ]);
+  const viewKey = useMemo(() => JSON.stringify(viewParams), [viewParams]);
+
+  // Fetch view payload from server-side snapshot cache (summary + sliced page)
   const fetchData = useCallback(async function loadData(force = false) {
     const pending = requestRef.current;
-    if (pending && (!force || pending.forced)) return;
+    if (pending && pending.key === viewKey && (!force || pending.forced)) return;
     if (refreshTimerRef.current) clearTimeout(refreshTimerRef.current);
     refreshTimerRef.current = null;
     pending?.controller.abort();
     const controller = new AbortController();
-    requestRef.current = { controller, forced: force };
+    requestRef.current = { controller, forced: force, key: viewKey };
     setRefreshing(force);
     if (!hasLoadedRef.current) {
       setLoading(true);
@@ -183,31 +226,31 @@ export const usePlanningSummaryGate = () => {
 
     let nextDelay = TABLE_RETRY_MS;
     try {
-      const tableRes = await axios.get<{
+      const viewRes = await axios.get<{
         status: string;
-        data: PlanningSummaryGateRow[];
+        data: GateViewPayload;
         cache_ttl_ms?: number | null;
       }>(
-        PLANNING_SUMMARY_GATE_TABLE_API,
+        PLANNING_SUMMARY_GATE_VIEW_API,
         {
-          params: { skip_holidays: filters.skipHolidays, refresh: force },
+          params: { ...viewParams, refresh: force },
           signal: controller.signal,
-          timeout: 10000,
+          timeout: 15000,
         }
       );
 
       if (controller.signal.aborted || requestRef.current?.controller !== controller) return;
       if (
-        tableRes.data?.status !== "OK" || !Array.isArray(tableRes.data.data)
+        viewRes.data?.status !== "OK" || !viewRes.data.data || !Array.isArray(viewRes.data.data.rows)
       ) {
         throw new Error("Invalid planning gate response");
       }
-      setRows(tableRes.data.data);
+      setViewData(viewRes.data.data);
       hasLoadedRef.current = true;
       setError(null);
       setRefreshWarning(null);
       setLastUpdated(dayjs().format("DD/MM/YYYY HH:mm:ss"));
-      const remaining = tableRes.data.cache_ttl_ms;
+      const remaining = viewRes.data.cache_ttl_ms;
       nextDelay = typeof remaining === "number" && Number.isFinite(remaining) && remaining >= 0
         ? Math.max(1000, Math.min(TABLE_REFRESH_MS, remaining)) : TABLE_REFRESH_MS;
     } catch {
@@ -229,7 +272,7 @@ export const usePlanningSummaryGate = () => {
         }, nextDelay);
       }
     }
-  }, [filters.skipHolidays]);
+  }, [viewKey, viewParams]);
 
   useEffect(() => {
     nextRefreshAtRef.current = 0;
@@ -257,246 +300,114 @@ export const usePlanningSummaryGate = () => {
     void refreshCalendar(true);
   }, [fetchData, refreshCalendar]);
 
-  // Overview and schedule share the established gate sequence, including empty gates.
-  const availableGates = useMemo(() => filters.category === "ALL"
-    ? [...DEFAULT_GATES_FPC, ...DEFAULT_GATES_SMT]
-    : filters.category === "SMT" ? DEFAULT_GATES_SMT
-      : DEFAULT_GATES_FPC.filter((gate) => gateInCategory(gate, "FPC", filters.category)),
-  [filters.category]);
+  const availableGates = useMemo(() => (
+    filters.category === "ALL"
+      ? [...DEFAULT_GATES_FPC, ...DEFAULT_GATES_SMT]
+      : filters.category === "SMT"
+        ? DEFAULT_GATES_SMT
+        : DEFAULT_GATES_FPC.filter((gate) => gateInCategory(gate, "FPC", filters.category))
+  ), [filters.category]);
 
-  // Select the source schedule without inventing dates when one variant is missing.
-  // Contains ALL categories and ALL stage dates for the Gate Stage timeline.
-  const baseRows = useMemo(() => sourceRows.map((row) => filters.skipHolidays ? row : ({
-    ...row,
-    start_by: row.start_by_no_skip ?? row.start_by,
-    arrive_by: row.arrive_by_no_skip ?? row.arrive_by,
-    must_out: row.must_out_no_skip ?? row.must_out,
-  })), [sourceRows, filters.skipHolidays]);
-
-  // Match process group with gate side: SMT includes all work at SMT gates (SMT + FULL),
-  // while FPC-GEN / FPC-AUTO match FPC-side rows only; unknown FPC groups appear in ALL.
-  const categoryRows = useMemo(() => {
-    if (filters.category === "ALL") return baseRows;
-    return baseRows.filter((r) => matchesGateCategory(r.gate_name, r.process_group, filters.category));
-  }, [baseRows, filters.category]);
-
-  // Distinct sorted product names for the dropdown filter
-  const availableProducts = useMemo(() => {
-    const set = new Set<string>();
-    for (let i = 0; i < categoryRows.length; i++) {
-      const r = categoryRows[i];
-      if (r.must_out && r.must_out < todayStr && !isPendingArrival(r) && r.gate_state !== "in_gate") continue;
-      const p = r.prd_name?.trim();
-      if (p) set.add(p);
-    }
-    return Array.from(set).sort((a, b) => a.localeCompare(b));
-  }, [categoryRows, todayStr]);
-
-  // Empty schedule gates must remain selectable for chart and detail drilldown.
   useEffect(() => {
     if (!availableGates.includes(filters.selectedGate) && availableGates.length > 0) {
       setFilters((prev) => ({ ...prev, selectedGate: availableGates[0] }));
+      setPage(1);
     }
   }, [availableGates, filters.selectedGate]);
 
-  const todayDisplay = dayjs(todayStr).format("DD/MM");
-
   useEffect(() => {
     setFilters((prev) => ({ ...prev, selectedDate: null }));
+    setPage(1);
   }, [todayStr]);
 
-  // Days list for plan window (14 days for 2w, 28 days for 1m) starting after Today
   const calendarDays = useMemo(() => {
+    if (viewData?.calendarDays) {
+      return viewData.calendarDays.map((day) => ({
+        ...day,
+        isHoliday: holidaySet.has(day.dateStr),
+      }));
+    }
     const count = filters.planWindow === "2w" ? 14 : 28;
-    const days: { dateStr: string; dayName: string; dateDisplay: string; isToday: boolean; isHoliday: boolean }[] = [];
     const base = dayjs(todayStr);
-
+    const days: { dateStr: string; dayName: string; dateDisplay: string; isToday: boolean; isHoliday: boolean }[] = [];
     for (let i = 1; i <= count; i++) {
       const d = base.add(i, "day");
       const dateStr = d.format("YYYY-MM-DD");
-      const isHoliday = holidaySet.has(dateStr);
       days.push({
         dateStr,
         dayName: d.format("ddd").toUpperCase(),
         dateDisplay: d.format("DD/MM"),
         isToday: false,
-        isHoliday,
+        isHoliday: holidaySet.has(dateStr),
       });
     }
     return days;
-  }, [filters.planWindow, todayStr, holidaySet]);
+  }, [viewData, filters.planWindow, todayStr, holidaySet]);
 
-  // Deferred search value to keep typing smooth even with 10,000+ rows
-  const deferredSearch = useDeferredValue(filters.search);
+  const gateFlowList: GateFlowSummary[] = viewData?.gateFlowList ?? [];
 
-  // Product, search and lot status apply to all four sections.
-  const globallyFilteredRows = useMemo(() => {
-    const prodFilter = filters.selectedProduct?.trim() || "";
-    const q = deferredSearch.toLowerCase().trim();
-    const normalizedQ = q.replace(/\s*(?:->|\u2192)\s*/g, " \u2192 ");
-
-    if (!prodFilter && !q && lotStatusFilter === "ALL") return categoryRows;
-
-    return categoryRows.filter((r) => {
-      if (lotStatusFilter !== "ALL" && r.lot_status?.trim().toUpperCase() !== lotStatusFilter) {
-        return false;
-      }
-      if (prodFilter && r.prd_name !== prodFilter) {
-        return false;
-      }
-      if (q) {
-        const matchesText =
-          (r.prd_name && r.prd_name.toLowerCase().includes(q)) ||
-          (r.lot_no && r.lot_no.toLowerCase().includes(q)) ||
-          (r.item && r.item.toLowerCase().includes(q)) ||
-          (r.po_no && r.po_no.toLowerCase().includes(q)) ||
-          (r.status && r.status.toLowerCase().includes(q)) ||
-          [
-            r.current_gate,
-            r.gate_name,
-            r.next_gate,
-            formatGateName(r.current_gate),
-            formatGateTransition(r.gate_name, r.next_gate),
-          ].some((value) => value?.toLowerCase().includes(normalizedQ));
-        if (!matchesText) return false;
-      }
-      return true;
-    });
-  }, [categoryRows, filters.selectedProduct, deferredSearch, lotStatusFilter]);
-
-  // Cards, schedule and trend share exactly the visible planned-arrival dates.
-  // Exit deadlines remain available for warnings, never for excluding arrivals.
-  const rowsByGate = useMemo(() => {
-    const visibleDates = new Set([todayStr, ...calendarDays.map((day) => day.dateStr)]);
-    const map = new Map<string, PlanningSummaryGateRow[]>();
-    for (let i = 0; i < globallyFilteredRows.length; i++) {
-      const r = globallyFilteredRows[i];
-      if (r.gate_state === "passed") continue;
-      if (!r.arrive_by || !visibleDates.has(r.arrive_by)) continue;
-      let arr = map.get(r.gate_name);
-      if (!arr) {
-        arr = [];
-        map.set(r.gate_name, arr);
-      }
-      arr.push(r);
-    }
-    return map;
-  }, [globallyFilteredRows, calendarDays, todayStr]);
-
-  const detailRowsByGate = useMemo(() => {
-    const map = new Map<string, PlanningSummaryGateRow[]>();
-    for (const row of globallyFilteredRows) {
-      if (!isDetailTableRow(row, todayStr)) continue;
-      const gateRows = map.get(row.gate_name);
-      if (gateRows) gateRows.push(row);
-      else map.set(row.gate_name, [row]);
-    }
-    return map;
-  }, [globallyFilteredRows, todayStr]);
-
-  // Aggregate physical lots once within each reporting scope.
-  const gateFlowList = useMemo<GateFlowSummary[]>(() => availableGates.map((gate, index) => {
-    const rows = rowsByGate.get(gate) || [];
-    const quantities = summarizeGateQuantities(rows);
-    return {
-      gate_name: gate, gate_order: index + 1, quantities,
-      in_gate_count: quantities.in_gate.lot,
-      in_gate_qty: quantities.in_gate.piece ?? 0,
-      coming_count: quantities.coming.lot,
-      need_wip_count: quantities.needCount,
-      must_out_today_count: rows.filter((row) => row.must_out === todayStr).length,
-      on_schedule_today_count: rows.filter((row) => row.must_out === todayStr && row.on_time === true && !row.is_late && !row.is_hold && row.lot_status !== "HOLD").length,
-      hold_count: rows.filter((row) => row.is_hold || row.lot_status === "HOLD").length,
-      late_count: 0,
-    };
-  }), [availableGates, rowsByGate, todayStr]);
-
-  // Use the same gate rows and arrival data as the overview.
-  const matrixRows = useMemo<MatrixGateRow[]>(() => availableGates.map((gate, index) => {
-    const buckets = new Map<string, PlanningSummaryGateRow[]>();
-    for (const row of rowsByGate.get(gate) || []) {
-      if (!row.arrive_by) continue;
-      const bucket = buckets.get(row.arrive_by);
-      if (bucket) bucket.push(row);
-      else buckets.set(row.arrive_by, [row]);
-    }
-    const makeCell = (date: { dateStr: string; dayName: string; dateDisplay: string; isToday: boolean; isHoliday: boolean }): MatrixDayCell => {
-      const quantities = summarizeGateQuantities(buckets.get(date.dateStr) || []);
-      return {
-        ...date, isLate: false, quantities,
-        lotsCount: quantities.total.lot, needCount: quantities.needCount,
-        inGateCount: quantities.in_gate.lot, comingCount: quantities.coming.lot,
-      };
-    };
-    return {
-      gate_name: gate, gate_order: index + 1,
-      lateCell: { ...makeCell({ dateStr: "late", dayName: "LATE", dateDisplay: "Overdue", isToday: false, isHoliday: false }), isLate: true },
-      todayCell: makeCell({ dateStr: todayStr, dayName: "TODAY", dateDisplay: todayDisplay, isToday: true, isHoliday: holidaySet.has(todayStr) }),
-      days: calendarDays.map(makeCell),
-    };
-  }), [availableGates, rowsByGate, calendarDays, todayStr, todayDisplay, holidaySet]);
+  const matrixRows = useMemo<MatrixGateRow[]>(() => {
+    if (!viewData?.matrixRows) return [];
+    return viewData.matrixRows.map((row) => ({
+      ...row,
+      todayCell: {
+        ...row.todayCell,
+        isHoliday: holidaySet.has(row.todayCell.dateStr),
+      },
+      days: row.days.map((day) => ({
+        ...day,
+        isHoliday: holidaySet.has(day.dateStr),
+      })),
+    }));
+  }, [viewData, holidaySet]);
 
   const chartDataByUnit = useMemo<Record<GateUnit, GateDailyChartData[]>>(() => {
-    const selected = matrixRows.find((row) => row.gate_name === filters.selectedGate);
-    const cells = selected ? [selected.todayCell, ...selected.days] : [];
-    const forUnit = (unit: GateUnit): GateDailyChartData[] => cells.map((cell) => ({
-      dateLabel: cell.isToday ? "Today" : cell.dateDisplay, fullDate: cell.dateStr,
-      in_gate: cell.quantities.in_gate[unit], coming: cell.quantities.coming[unit],
-      need_wip: cell.quantities.need_wip[unit], other: cell.quantities.other[unit],
-      total: cell.quantities.total[unit], needCount: cell.needCount,
-      isHoliday: cell.isHoliday, isToday: cell.isToday,
+    if (!viewData?.chartDataByUnit) return { piece: [], sheet: [], lot: [] };
+    const markHolidays = (items: GateDailyChartData[]) => items.map((item) => ({
+      ...item,
+      isHoliday: item.fullDate === "late" ? false : holidaySet.has(item.fullDate),
     }));
-    return { piece: forUnit("piece"), sheet: forUnit("sheet"), lot: forUnit("lot") };
-  }, [matrixRows, filters.selectedGate]);
-  const chartData = chartDataByUnit[summaryUnit];
-
-  const availableCurrentProcesses = useMemo(() => {
-    const processes = new Set<string>();
-    for (const row of detailRowsByGate.get(filters.selectedGate) || []) {
-      const process = getCurrentProcess(row);
-      if (process) processes.add(process);
-    }
-    return [...processes].sort((a, b) => a.localeCompare(b));
-  }, [detailRowsByGate, filters.selectedGate]);
-
-  // Section 3: Include overdue pending arrivals; explicit date filters stay exact.
-  const filteredTableRows = useMemo(() => {
-    let list = detailRowsByGate.get(filters.selectedGate) || [];
-
-    // If a specific date is selected from matrix/chart
-    if (filters.selectedDate) {
-      list = (rowsByGate.get(filters.selectedGate) || []).filter((r) => r.arrive_by === filters.selectedDate);
-    } else if (filters.actionTab === "today") {
-      list = list.filter((r) => r.arrive_by === todayStr);
-    } else if (filters.actionTab === "in_gate") {
-      list = list.filter((r) => r.gate_state === "in_gate");
-    } else if (filters.actionTab === "need_wip") {
-      list = list.filter((r) => r.gate_state === "need_wip");
-    }
-
-    if (statusFilter !== "all") {
-      list = list.filter((r) => r.gate_state === statusFilter);
-    }
-    if (currentProcessFilter) {
-      list = list.filter((r) => getCurrentProcess(r) === currentProcessFilter);
-    }
-
-    return [...list].sort((a, b) => (a.pri || 9999) - (b.pri || 9999));
-  }, [detailRowsByGate, rowsByGate, filters.selectedGate, filters.selectedDate, filters.actionTab, todayStr, statusFilter, currentProcessFilter]);
-
-  // Detail summaries use the exact same aggregation as cards and chart cells.
-  const tableStats = useMemo(() => {
-    const quantities = summarizeGateQuantities(filteredTableRows);
     return {
-      quantities, inGateLots: quantities.in_gate.lot, comingLots: quantities.coming.lot,
-      needWipLots: quantities.needCount, totalLots: quantities.total.lot,
-      totalPcs: quantities.total.piece,
+      piece: markHolidays(viewData.chartDataByUnit.piece),
+      sheet: markHolidays(viewData.chartDataByUnit.sheet),
+      lot: markHolidays(viewData.chartDataByUnit.lot),
     };
-  }, [filteredTableRows]);
+  }, [viewData, holidaySet]);
+
+  const chartData = chartDataByUnit[summaryUnit];
+  const availableProducts = viewData?.availableProducts ?? [];
+  const availableCurrentProcesses = viewData?.availableCurrentProcesses ?? [];
+  const filteredTableRows = viewData?.rows ?? [];
+  const tableStats = viewData?.tableStats ?? emptyTableStats();
+  const totalRows = viewData?.totalRows ?? filteredTableRows.length;
+  const totalPages = viewData?.totalPages ?? Math.max(1, Math.ceil(totalRows / PAGE_SIZE));
+  const hasData = viewData?.hasData ?? false;
 
   // Handlers
+  const setStatusFilter = useCallback((status: GateStatusFilter) => {
+    setStatusFilterState(status);
+    setPage(1);
+  }, []);
+
+  const setLotStatusFilter = useCallback((status: LotStatusFilter) => {
+    setLotStatusFilterState(status);
+    setPage(1);
+  }, []);
+
+  const setCurrentProcessFilter = useCallback((process: string) => {
+    setCurrentProcessFilterState(process);
+    setPage(1);
+  }, []);
+
+  const setSort = useCallback((nextKey: string, nextDirection: "asc" | "desc") => {
+    setSortKey(nextKey);
+    setSortDirection(nextDirection);
+    setPage(1);
+  }, []);
+
   const setCategory = useCallback((cat: ProcessGroupFilter) => {
-    setCurrentProcessFilter("");
+    setCurrentProcessFilterState("");
+    setPage(1);
     setFilters((prev) => ({
       ...prev,
       category: cat,
@@ -507,27 +418,33 @@ export const usePlanningSummaryGate = () => {
   }, []);
 
   const setPlanWindow = useCallback((pw: PlanWindow) => {
+    setPage(1);
     setFilters((prev) => ({ ...prev, planWindow: pw, selectedDate: null }));
   }, []);
 
   const setSelectedProduct = useCallback((prd: string) => {
+    setPage(1);
     setFilters((prev) => ({ ...prev, selectedProduct: prd }));
   }, []);
 
   const setSearch = useCallback((val: string) => {
+    setPage(1);
     setFilters((prev) => ({ ...prev, search: val }));
   }, []);
 
   const selectGate = useCallback((gName: string) => {
-    if (gName !== filters.selectedGate) setCurrentProcessFilter("");
+    if (gName !== filters.selectedGate) setCurrentProcessFilterState("");
+    setPage(1);
     setFilters((prev) => ({ ...prev, selectedGate: gName, selectedDate: null }));
   }, [filters.selectedGate]);
 
   const selectDate = useCallback((dateStr: string | null) => {
+    setPage(1);
     setFilters((prev) => ({ ...prev, selectedDate: dateStr }));
   }, []);
 
   const setActionTab = useCallback((tab: "all" | "today" | "in_gate" | "need_wip") => {
+    setPage(1);
     setFilters((prev) => ({ ...prev, actionTab: tab, selectedDate: null }));
   }, []);
 
@@ -536,7 +453,8 @@ export const usePlanningSummaryGate = () => {
     refreshing,
     error: error || calendar.error,
     refreshWarning: refreshWarning || calendar.warning,
-    rows: baseRows,
+    hasData,
+    rows: filteredTableRows,
     lastUpdated,
     filters,
     todayStr,
@@ -552,6 +470,13 @@ export const usePlanningSummaryGate = () => {
     summaryUnit,
     filteredTableRows,
     tableStats,
+    page: viewData?.page ?? page,
+    setPage,
+    totalRows,
+    totalPages,
+    sortKey,
+    sortDirection,
+    setSort,
     statusFilter,
     setStatusFilter,
     lotStatusFilter,

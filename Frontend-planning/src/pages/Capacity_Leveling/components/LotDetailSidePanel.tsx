@@ -10,7 +10,7 @@ import {
   ArrowRight,
 } from "lucide-react";
 import type { CapacityDay, LotItem, LotNoteEntry, DayGateLoad, MoveHistoryEntry, LevelingData, ProcessCategory } from "../types";
-import { adjacentGateDates, expandBoardLots, occupancyWindow, buildGrid, cellPct, formatMinutes, lotKind, moveWarning, plannedArrivalDate, WARNING_TEXT, ZERO_LOAD_TEXT, zeroLoadReason } from "../utils/levelingCalculations";
+import { adjacentGateDates, expandBoardLots, occupancyWindow, buildGrid, cellPct, formatMinutes, lotKind, moveWarning, plannedArrivalDate, WARNING_TEXT, zeroLoadReason } from "../utils/levelingCalculations";
 import { DatePickerPopover } from "./DatePickerPopover";
 import { LotNoteBox } from "./LotNoteBox";
 import { mergeMoveHistory } from "../utils/moveHistory";
@@ -31,6 +31,7 @@ interface LotDetailSidePanelProps {
   queuePosition?: { position: number; total: number };
   onReorderToPosition?: (lot: LotItem, targetPosition: number) => void;
   isDraggingCard?: boolean;
+  lotNotes?: Readonly<Record<string, LotNoteEntry>>;
   onLotNoteChange?: (lotNo: string, entry: LotNoteEntry | null) => void;
 }
 
@@ -58,6 +59,7 @@ const LotDetailSidePanelView: React.FC<LotDetailSidePanelProps> = ({
   onReorderToPosition,
   isDraggingCard = false,
   readOnly = false,
+  lotNotes,
   onLotNoteChange,
 }) => {
   const panelRef = useRef<HTMLElement>(null);
@@ -594,7 +596,14 @@ const LotDetailSidePanelView: React.FC<LotDetailSidePanelProps> = ({
 
           {/* Section 4: Lot Note */}
           <div className="px-5 py-3.5">
-            <LotNoteBox key={noteLotNo ?? activeLot.id} lotNo={noteLotNo} readOnly={readOnly} onNoteChange={onLotNoteChange} flat />
+            <LotNoteBox
+              key={noteLotNo ?? activeLot.id}
+              lotNo={noteLotNo}
+              readOnly={readOnly}
+              externalEntry={noteLotNo && lotNotes ? (lotNotes[noteLotNo] ?? null) : undefined}
+              onNoteChange={onLotNoteChange}
+              flat
+            />
           </div>
 
           {/* Section 5: Move History */}

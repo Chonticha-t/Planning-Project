@@ -939,12 +939,32 @@ const resolveBoardCardOrder = (groups, cards, today, strict = false) => {
   return groups.flatMap((group) => {
     if (!group || !Array.isArray(group.cardIds) || group.date < today) return [];
     const cardIds = group.cardIds.filter((id) => {
-      if (!allowed.has(id)) return false;
-      // The identity itself must belong to the submitted gate/day, not another group.
-      const identity = JSON.parse(id);
-      return identity[0] === group.gate && identity[1] === group.date;
+      let identity;
+      try {
+        identity = JSON.parse(id);
+      } catch {
+        if (strict) {
+          throw new ValidationError("Board cards or arrival dates changed. Reload before saving their order.");
+        }
+        return false;
+      }
+      const matchesGroup =
+        Array.isArray(identity) &&
+        identity.length === 4 &&
+        identity[0] === group.gate &&
+        identity[1] === group.date &&
+        typeof identity[2] === "string" &&
+        typeof identity[3] === "string" &&
+        identity[3].length > 0;
+      if (!matchesGroup) {
+        if (strict) {
+          throw new ValidationError("Board cards or arrival dates changed. Reload before saving their order.");
+        }
+        return false;
+      }
+      return allowed.has(id);
     });
-    if (strict && cardIds.length !== group.cardIds.length) {
+    if (strict === true && cardIds.length !== group.cardIds.length) {
       throw new ValidationError("Board cards or arrival dates changed. Reload before saving their order.");
     }
     return cardIds.length ? [{ gate: group.gate, date: group.date, cardIds }] : [];

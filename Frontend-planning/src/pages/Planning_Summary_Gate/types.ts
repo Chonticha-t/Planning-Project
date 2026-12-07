@@ -1,3 +1,12 @@
+export interface GateRouteStepNode {
+  gateRaw: string;
+  gateLabel: string;
+  dateFull: string;
+  leadDays: number | null;
+  isCurrentGate: boolean;
+  isSelectedGate: boolean;
+}
+
 export interface PlanningSummaryGateRow {
   pri: number;
   prd_name: string;
@@ -48,6 +57,7 @@ export interface PlanningSummaryGateRow {
   on_time?: boolean | null;
   today_action?: string | null;
   updated_at?: string | null;
+  route_steps?: GateRouteStepNode[];
 }
 
 export interface GateKpiSummary {
@@ -135,5 +145,37 @@ export interface GateDailyChartData {
   isHoliday: boolean;
   isLate?: boolean;
   isToday?: boolean;
+}
+
+export interface GateViewPayload {
+  hasData: boolean;
+  todayStr: string;
+  availableGates: string[];
+  selectedGate: string;
+  availableProducts: string[];
+  availableCurrentProcesses: string[];
+  calendarDays: {
+    dateStr: string;
+    dayName: string;
+    dateDisplay: string;
+    isToday: boolean;
+    isHoliday: boolean;
+  }[];
+  gateFlowList: GateFlowSummary[];
+  matrixRows: MatrixGateRow[];
+  chartDataByUnit: Record<GateUnit, GateDailyChartData[]>;
+  tableStats: {
+    quantities: GateQuantitySummary;
+    inGateLots: number;
+    comingLots: number;
+    needWipLots: number;
+    totalLots: number;
+    totalPcs: number | null;
+  };
+  rows: PlanningSummaryGateRow[];
+  totalRows: number;
+  totalPages: number;
+  page: number;
+  pageSize: number;
 }
 

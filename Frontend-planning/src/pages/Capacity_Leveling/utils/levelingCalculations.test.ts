@@ -3,8 +3,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { summarizeGateQuantities } from "../../Planning_Summary_Gate/gateUnits.ts";
-import { allocateBoardShifts } from "./boardShiftAllocation.ts";
-import { applyBoardCardOrder, readBoardCardOrder, reorderBoardCards, serializeBoardCardOrder } from "./boardCardOrder.ts";
+import { allocateBoardShifts, allocatePreviewMoveShifts } from "./boardShiftAllocation.ts";
+import { applyBoardCardOrder, readBoardCardOrder, reorderBoardCards, serializeBoardCardOrder, type BoardCardOrder } from "./boardCardOrder.ts";
 import { appendMoveHistory, mergeMoveHistory, reorderMoveHistory } from "./moveHistory.ts";
 import type { ApiCard, CapacityDay, GateArrivalRow, LevelingData, ShiftConfig } from "../types";
 import {
@@ -1082,4 +1082,43 @@ test("adjacentGateDates and moveWarning link real-lot sibling gates even when pe
   assert.equal(adjacentGateDates(lots[1], index).previous, "2026-11-18");
   // Pushing FVAC onto 2026-11-18 finishes after FADL's 2026-11-18 arrival -> order warning.
   assert.equal(moveWarning(lots[0], "2026-11-18", index, source), "order");
+});
+
+test("allocatePreviewMoveShifts matches full-board allocation across gates and merged physical lots", () => {
+  const c1 = card({
+    id: "fvac-1", workKey: "LOT|L1|2026-11-16", gate: "FVAC", lotNo: "L1", loadMin: 300,
+    arriveBy: "2026-11-16", mustOut: "2026-11-18", baseDate: "2026-11-16", plannedDate: "2026-11-16",
+  });
+  const c2 = card({
+    id: "fvac-2", workKey: "LOT|L2|2026-11-17", gate: "FVAC", lotNo: "L2", loadMin: 300,
+    arriveBy: "2026-11-17", mustOut: "2026-11-19", baseDate: "2026-11-17", plannedDate: "2026-11-17",
+  });
+  const c3 = card({
+    id: "fadl-1", workKey: "LOT|L1|2026-11-18", gate: "FADL", lotNo: "L1", loadMin: 300,
+    arriveBy: "2026-11-18", mustOut: "2026-11-20", baseDate: "2026-11-18", plannedDate: "2026-11-18",
+  });
+  const source = data([c1, c2, c3]);
+  const lots = source.cards.map(toLotItem);
+  const emptyOrder: BoardCardOrder = new Map();
+  const baseBoard = applyBoardCardOrder(buildBoardLots(source, lots, "ALL"), emptyOrder);
+  const baseShifts = allocateBoardShifts(source, baseBoard, { excludePassed: true });
+
+  const incremental = allocatePreviewMoveShifts(
+    source,
+    lots,
+    new Set(["fvac-1"]),
+    "2026-11-17",
+    emptyOrder,
+    baseShifts,
+  );
+  const projectedLots = lots.map((lot) => lot.id === "fvac-1" ? { ...lot, plannedDate: "2026-11-17" } : lot);
+  const projectedBoard = applyBoardCardOrder(buildBoardLots(source, projectedLots, "ALL"), emptyOrder);
+  const full = allocateBoardShifts(source, projectedBoard, { excludePassed: true });
+
+  for (const lot of projectedBoard) {
+    assert.deepEqual(incremental.get(lot.id), full.get(lot.id));
+    for (const srcId of lot.sourceIds ?? []) {
+      assert.deepEqual(incremental.get(srcId), full.get(srcId));
+    }
+  }
 });

@@ -20,6 +20,13 @@ interface GateActionTableProps {
   gateName: string;
   rows: PlanningSummaryGateRow[];
   allRows?: PlanningSummaryGateRow[];
+  totalRows?: number;
+  totalPages?: number;
+  page?: number;
+  onPageChange?: (page: number) => void;
+  sortKey?: string;
+  sortDirection?: "asc" | "desc";
+  onSortChange?: (sortKey: string, sortDirection: "asc" | "desc") => void;
   actionTab: "all" | "today" | "in_gate" | "need_wip";
   onTabChange: (tab: "all" | "today" | "in_gate" | "need_wip") => void;
   statusFilter: GateStatusFilter;
@@ -556,6 +563,13 @@ export const GateActionTable: React.FC<GateActionTableProps> = memo(({
   gateName,
   rows,
   allRows,
+  totalRows: totalRowsProp,
+  totalPages: totalPagesProp,
+  page: pageProp,
+  onPageChange,
+  sortKey: sortKeyProp,
+  sortDirection: sortDirectionProp,
+  onSortChange,
   actionTab,
   onTabChange,
   statusFilter,
@@ -567,9 +581,20 @@ export const GateActionTable: React.FC<GateActionTableProps> = memo(({
   availableCurrentProcesses,
   stats,
 }) => {
-  const [page, setPage] = useState(1);
-  const [sortKey, setSortKey] = useState<SortKey>("default");
-  const [sortDirection, setSortDirection] = useState<"asc" | "desc">("desc");
+  const [localPage, setLocalPage] = useState(1);
+  const [localSortKey, setLocalSortKey] = useState<SortKey>("default");
+  const [localSortDirection, setLocalSortDirection] = useState<"asc" | "desc">("desc");
+  const isServerPaged = Boolean(onPageChange);
+  const page = isServerPaged ? (pageProp ?? 1) : localPage;
+  const sortKey: SortKey = onSortChange
+    ? (SORT_OPTIONS.some((o) => o.key === sortKeyProp) ? (sortKeyProp as SortKey) : "default")
+    : localSortKey;
+  const sortDirection = onSortChange ? (sortDirectionProp ?? "desc") : localSortDirection;
+  const setPage = (updater: number | ((prev: number) => number)) => {
+    const next = typeof updater === "function" ? updater(page) : updater;
+    if (onPageChange) onPageChange(next);
+    else setLocalPage(next);
+  };
   const [activePopover, setActivePopover] = useState<{
     rowKey: string;
     row: PlanningSummaryGateRow;
@@ -578,11 +603,11 @@ export const GateActionTable: React.FC<GateActionTableProps> = memo(({
   } | null>(null);
   const popoverRef = useRef<HTMLDivElement>(null);
 
-  // Reset to page 1 when gate, tab, or row count changes
+  // Reset local page on client mode and close popover whenever data/filter changes
   useEffect(() => {
-    setPage(1);
+    if (!isServerPaged) setLocalPage(1);
     setActivePopover(null);
-  }, [gateName, actionTab, statusFilter, lotStatusFilter, currentProcessFilter, rows.length]);
+  }, [isServerPaged, gateName, actionTab, statusFilter, lotStatusFilter, currentProcessFilter, rows.length, page]);
 
   // Close floating popover on outside click, Escape, scroll, or resize
   useEffect(() => {
@@ -610,10 +635,13 @@ export const GateActionTable: React.FC<GateActionTableProps> = memo(({
     };
   }, [activePopover]);
 
-  const totalPages = Math.max(1, Math.ceil(rows.length / PAGE_SIZE));
+  const effectiveTotalRows = isServerPaged ? (totalRowsProp ?? rows.length) : rows.length;
+  const totalPages = isServerPaged
+    ? (totalPagesProp ?? Math.max(1, Math.ceil(effectiveTotalRows / PAGE_SIZE)))
+    : Math.max(1, Math.ceil(rows.length / PAGE_SIZE));
 
   const sortedRows = useMemo(() => {
-    if (sortKey === "default") return rows;
+    if (isServerPaged || sortKey === "default") return rows;
     const direction = sortDirection === "asc" ? 1 : -1;
     return [...rows].sort((a, b) => {
       const left = getSortValue(a, sortKey);
@@ -624,12 +652,13 @@ export const GateActionTable: React.FC<GateActionTableProps> = memo(({
         ? left - right
         : textCollator.compare(String(left), String(right)));
     });
-  }, [rows, sortKey, sortDirection]);
+  }, [isServerPaged, rows, sortKey, sortDirection]);
 
   const visibleRows = useMemo(() => {
+    if (isServerPaged) return sortedRows;
     const start = (page - 1) * PAGE_SIZE;
     return sortedRows.slice(start, start + PAGE_SIZE);
-  }, [sortedRows, page]);
+  }, [isServerPaged, sortedRows, page]);
 
   const sourcePool = allRows && allRows.length > 0 ? allRows : rows;
 
@@ -676,9 +705,15 @@ export const GateActionTable: React.FC<GateActionTableProps> = memo(({
             onSortModelChange={(model) => {
               const selected = model[0];
               const option = SORT_OPTIONS.find((item) => item.key === selected?.field);
-              setSortKey(option?.key ?? "default");
-              setSortDirection(selected?.sort === "asc" ? "asc" : "desc");
-              setPage(1);
+              const nextKey = option?.key ?? "default";
+              const nextDir = selected?.sort === "asc" ? "asc" : "desc";
+              if (onSortChange) {
+                onSortChange(nextKey, nextDir);
+              } else {
+                setLocalSortKey(nextKey);
+                setLocalSortDirection(nextDir);
+                setPage(1);
+              }
             }}
           />
 
@@ -743,7 +778,7 @@ export const GateActionTable: React.FC<GateActionTableProps> = memo(({
 
           {/* Total Counter Badge */}
           <div className="badge badge-sm badge-ghost font-bold text-xs tabular-nums text-base-content/80">
-            {stats.totalLots.toLocaleString()} actual lots • {formatGateQuantity(stats.quantities.total[unit], unit)} {GATE_UNIT_LABELS[unit]} • {rows.length.toLocaleString()} rows
+            {stats.totalLots.toLocaleString()} actual lots • {formatGateQuantity(stats.quantities.total[unit], unit)} {GATE_UNIT_LABELS[unit]} • {effectiveTotalRows.toLocaleString()} rows
           </div>
         </div>
 
@@ -994,7 +1029,7 @@ export const GateActionTable: React.FC<GateActionTableProps> = memo(({
         {totalPages > 1 && (
           <div className="flex items-center gap-2 text-xs">
             <span className="text-base-content/60 font-medium tabular-nums">
-              Showing {(page - 1) * PAGE_SIZE + 1}-{Math.min(page * PAGE_SIZE, rows.length)} of {rows.length}
+              Showing {(page - 1) * PAGE_SIZE + 1}-{Math.min(page * PAGE_SIZE, effectiveTotalRows)} of {effectiveTotalRows}
             </span>
             <div className="join border border-base-content/9 rounded-lg">
               <button
@@ -1023,7 +1058,7 @@ export const GateActionTable: React.FC<GateActionTableProps> = memo(({
         typeof document !== "undefined" &&
         createPortal(
           (() => {
-            const routeSteps = buildLotRouteSteps(activePopover.row, sourcePool, gateName);
+            const routeSteps = activePopover.row.route_steps ?? buildLotRouteSteps(activePopover.row, sourcePool, gateName);
             return (
               <div
                 ref={popoverRef}
