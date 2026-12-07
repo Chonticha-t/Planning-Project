@@ -10,7 +10,7 @@ import {
   ArrowRight,
 } from "lucide-react";
 import type { CapacityDay, LotItem, LotNoteEntry, DayGateLoad, MoveHistoryEntry, LevelingData, ProcessCategory } from "../types";
-import { adjacentGateDates, expandBoardLots, occupancyWindow, buildGrid, cellPct, formatMinutes, lotKind, moveWarning, plannedArrivalDate, WARNING_TEXT, zeroLoadReason } from "../utils/levelingCalculations";
+import { adjacentGateDates, expandBoardLots, occupancyWindow, buildGrid, cellPct, formatMinutes, lotKind, moveWarning, plannedArrivalDate, WARNING_TEXT, ZERO_LOAD_TEXT, zeroLoadReason } from "../utils/levelingCalculations";
 import { DatePickerPopover } from "./DatePickerPopover";
 import { LotNoteBox } from "./LotNoteBox";
 import { mergeMoveHistory } from "../utils/moveHistory";
@@ -556,10 +556,14 @@ const LotDetailSidePanelView: React.FC<LotDetailSidePanelProps> = ({
                 <div className="flex items-center justify-between py-0.5">
                   <span className="text-slate-600 font-normal">Lot work</span>
                   <span className="font-bold text-slate-900">
-                    {isNeed ? "0 min" : noLoad ? "0 min" : lotMinutes ? `${Math.round(lotMinutes).toLocaleString()} min` : "-"}
-                    {activeLot.routeLeadDays ? (
+                    {noLoad
+                      ? `0 min (${ZERO_LOAD_TEXT[noLoad].short})`
+                      : lotMinutes
+                        ? `${lotMinutes < 1 ? lotMinutes.toFixed(2) : Math.round(lotMinutes).toLocaleString()} min`
+                        : isNeed ? "0 min" : "-"}
+                    {!noLoad && lotMinutes && lotMinutes >= 6 ? (
                       <span className="ml-1.5 font-normal text-slate-500 text-[12px]">
-                        ({activeLot.routeLeadDays}d / {activeLot.routeTotalProc ?? 1} proc)
+                        ({(lotMinutes / 60).toFixed(1)} hr)
                       </span>
                     ) : null}
                   </span>

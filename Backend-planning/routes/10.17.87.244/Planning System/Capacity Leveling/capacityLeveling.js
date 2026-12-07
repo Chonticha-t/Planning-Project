@@ -15,9 +15,9 @@ const SPECIAL_ACTIONS = ["ot", "work", "off"];
 const NORMAL_VALID_FROM = "1900-01-01";
 const NORMAL_VALID_TO = "9999-12-31";
 
-// 720-minute shift = 540 regular + 180 OT. OT starts closed; MC is entered later.
+// 720-minute shift = 540 regular + 180 OT. Default baseline: 1 MC, 1 manpower, OT closed (475 min/shift = 950 min/day).
 const DEFAULT_SHIFT = Object.freeze({
-  settingId: null, enabled: true, mcLines: null, manpower: null, minPerShift: 540,
+  settingId: null, enabled: true, mcLines: 1, manpower: 1, minPerShift: 540,
   otEnabled: false, otMinutes: 180, break1: true, break1Min: 10, break2: true, break2Min: 10,
   lunch: true, lunchMin: 45, efficiency: 1,
 });
@@ -48,16 +48,10 @@ const positiveInt = (value, max = 10000) => {
   return Number.isInteger(num) && num > 0 && num <= max ? num : null;
 };
 
-const calculateLotLoadMin = (leadDays, totalProcInGate, normalMin) => {
-  if (leadDays === null || normalMin <= 0) return null;
-  const lotDays = totalProcInGate !== null ? leadDays / totalProcInGate : 1;
-  return round2(lotDays * normalMin);
-};
-
 // The routing master names some gates differently from Summary Gate.
 const { ROUTE_GATE_ALIASES } = require("../Planning Summary Gate/routedGates");
 
-// Product routing gates under Summary Gate names. Routing rows are the gate groups a product really visits.
+// Product routing gates under Summary Gate names, with total runtime (minutes/lot) and pcs_lot per (prd_name, gate_name).
 const buildRouteIndex = (routeRows) => {
   const products = new Set();
   const gates = new Map();
@@ -65,13 +59,19 @@ const buildRouteIndex = (routeRows) => {
     if (typeof route.prd_name !== "string" || typeof route.gate_name !== "string") continue;
     products.add(route.prd_name);
     const key = JSON.stringify([route.prd_name, ROUTE_GATE_ALIASES[route.gate_name] ?? route.gate_name]);
-    const lead = Number(route.gate_lead_days);
-    const valid = route.gate_lead_days != null && Number.isFinite(lead) && lead >= 0;
-    const total = positiveInt(route.total_proc_in_gate);
+    const rawHr = route.runtime_per_hr;
+    const hr = rawHr != null && rawHr !== "" ? Number(rawHr) : null;
+    const validHr = hr !== null && Number.isFinite(hr) && hr > 0;
+    const rawPcsLot = route.pcs_lot;
+    const pcsLotVal = rawPcsLot != null && rawPcsLot !== "" ? Number(rawPcsLot) : null;
+    const validPcsLot = pcsLotVal !== null && Number.isFinite(pcsLotVal) && pcsLotVal > 0;
     const existing = gates.get(key);
+    const totalHr = validHr ? (existing?.runtimeHr ?? 0) + hr : (existing?.runtimeHr ?? null);
+    const pcsLot = validPcsLot ? Math.max(existing?.pcsLot ?? 0, pcsLotVal) : (existing?.pcsLot ?? null);
     gates.set(key, {
-      lead: valid ? Math.max(existing?.lead ?? 0, lead) : existing?.lead ?? null,
-      total: Math.max(existing?.total ?? 0, total ?? 0) || null,
+      runtimeHr: totalHr,
+      runtimeMin: totalHr !== null ? round2(totalHr * 60) : null,
+      pcsLot,
     });
   }
   return { products, gates };
@@ -82,13 +82,26 @@ const buildRouteIndex = (routeRows) => {
 const isUnroutedGate = (index, prdName, gate) =>
   index.products.has(prdName) && !index.gates.has(JSON.stringify([prdName, gate]));
 
-// Routing gate_lead_days is the lead time of the arrow INTO a gate, so it pairs with that gate's
-// processes; the first gate of a route has 0. Products without any routing keep every row with null.
-const attachRouteLeads = (rows, routeRows) => {
+// Attach total runtime (minutes/lot) = SUM(runtime_per_hr) * 60 across all steps in the gate.
+// For Need WIP rows, scale by (qty / pcs_lot) when pcs_lot is available.
+// Products without any routing keep every row with route_runtime_min = null.
+const attachRouteRuntimes = (rows, routeRows) => {
   const index = buildRouteIndex(routeRows);
   return rows.filter((row) => !isUnroutedGate(index, row.prd_name, row.gate_name)).map((row) => {
     const route = index.gates.get(JSON.stringify([row.prd_name, row.gate_name]));
-    return { ...row, route_lead_days: route ? route.lead : null, route_total_proc: route ? route.total : null };
+    const lotStr = typeof row.lot_no === "string" ? row.lot_no.trim() : "";
+    const isNeed = row.gate_state === "need_wip" || lotStr.toUpperCase() === "NEED WIP";
+    let runtimeMin = route ? route.runtimeMin : null;
+    if (isNeed && runtimeMin !== null && route?.pcsLot) {
+      const qty = Number(row.qty);
+      runtimeMin = Number.isFinite(qty) && qty > 0 ? round2((qty / route.pcsLot) * runtimeMin) : 0;
+    }
+    return {
+      ...row,
+      route_runtime_min: runtimeMin,
+      route_pcs_lot: route ? route.pcsLot : null,
+      route_load_reason: !route ? "not_in_routing" : route.runtimeMin !== null ? "runtime" : "missing_uph",
+    };
   });
 };
 
@@ -103,21 +116,22 @@ const dropUnroutedFromSnapshot = (snapshotData, routeRows) => {
   };
 };
 
-// Rows saved before routing lead times were attached have no route_lead_days and keep the old rule.
-const routeLoadBasis = (rows) => {
-  if (!rows.length || !rows.every((row) => Object.hasOwn(row, "route_lead_days"))) return null;
+// Derive lot load (minutes/lot) from attached routing runtime.
+// Missing UPH or missing routing returns 0 min with an explicit reason so the UI can flag it.
+const routeRuntimeBasis = (rows) => {
+  if (!rows.length) return { runtimeMin: 0, reason: "not_in_routing" };
   let best = null;
-  let firstGate = false;
+  let sawMissingUph = false;
   for (const row of rows) {
-    const lead = row.route_lead_days;
-    if (lead === null || lead === undefined) continue;
-    if (lead === 0) { firstGate = true; continue; }
-    const total = positiveInt(row.route_total_proc);
-    const lotDays = total !== null ? lead / total : 1;
-    if (!best || lotDays > best.lotDays) best = { lotDays, routeLeadDays: lead, routeTotalProc: total };
+    const rt = row.route_runtime_min;
+    if (typeof rt === "number" && Number.isFinite(rt) && rt > 0) {
+      if (best === null || rt > best) best = rt;
+    } else if (row.route_load_reason === "missing_uph") {
+      sawMissingUph = true;
+    }
   }
-  if (best) return { ...best, reason: "routing" };
-  return { lotDays: 0, routeLeadDays: firstGate ? 0 : null, routeTotalProc: null, reason: firstGate ? "first_gate" : "not_in_routing" };
+  if (best !== null) return { runtimeMin: round2(best), reason: "runtime" };
+  return { runtimeMin: 0, reason: sawMissingUph ? "missing_uph" : "not_in_routing" };
 };
 
 // Minutes one machine can run in the shift: regular - enabled breaks (+ OT when open).
@@ -498,11 +512,8 @@ const buildArrivalCards = (rows, moves, today, config = buildCapacityConfig([]))
     const leadDays = durations.every((value) => Number.isInteger(value) && value > 0 && value <= 366) ? Math.max(...durations) : null;
     const procCounts = allocations.map((item) => positiveInt(item.total_proc_in_gate)).filter((v) => v !== null);
     const totalProcInGate = procCounts.length > 0 ? Math.max(...procCounts) : null;
-    const normal = standardShiftMin.day + standardShiftMin.night;
-    const route = kind === "lot" ? routeLoadBasis(allocations) : null;
-    const loadMin = kind !== "lot" ? 0
-      : route ? (normal > 0 ? round2(route.lotDays * normal) : null)
-      : calculateLotLoadMin(leadDays, totalProcInGate, normal);
+    const route = kind === "lot" || kind === "need" ? routeRuntimeBasis(allocations) : null;
+    const loadMin = kind === "lot" || kind === "need" ? route.runtimeMin : 0;
     const deadlines = allocations.map((item) => item.must_out).filter(isDate).sort();
     const dueDates = allocations.map((item) => item.due_date).filter(isDate).sort();
     const activeRow = allocations.find((item) => item.gate_state === "in_gate") || row;
@@ -520,7 +531,8 @@ const buildArrivalCards = (rows, moves, today, config = buildCapacityConfig([]))
       sourceChanged: Boolean(move) && move.original_date !== row.arrive_by, overdue: row.arrive_by < today,
       prevGate: row.prev_gate, prevDate: row.prev_must_out, nextGate: row.next_gate, nextDate: row.next_arrive_by,
       leadDays, totalProcInGate, standardShiftMin, loadMin,
-      loadReason: route?.reason ?? null, routeLeadDays: route?.routeLeadDays ?? null, routeTotalProc: route?.routeTotalProc ?? null,
+      loadReason: route?.reason ?? null,
+      routeRuntimeMin: route?.reason === "runtime" ? route.runtimeMin : null,
       kind, allocations, sourceIds: [id],
     };
   });
@@ -712,18 +724,15 @@ const applyCapacityConfigToSnapshot = (snapshotData, config, extraCalendarDays =
     const standardShiftMin = Object.fromEntries(
       SHIFTS.map((code) => [code, shiftMinutesPerMachine(gateCfg.shifts[code], false)])
     );
-    const normal = standardShiftMin.day + standardShiftMin.night;
     let loadMin;
-    if (card.kind !== "lot") {
+    if (card.kind !== "lot" && card.kind !== "need") {
       loadMin = 0;
-    } else if (card.loadReason === "first_gate" || card.loadReason === "not_in_routing") {
-      loadMin = normal > 0 ? 0 : null;
-    } else if (card.loadReason === "routing") {
-      const total = positiveInt(card.routeTotalProc);
-      const lotDays = total !== null && typeof card.routeLeadDays === "number" ? card.routeLeadDays / total : 1;
-      loadMin = normal > 0 ? round2(lotDays * normal) : null;
+    } else if (card.loadReason === "missing_uph" || card.loadReason === "not_in_routing") {
+      loadMin = 0;
+    } else if (typeof card.routeRuntimeMin === "number" && Number.isFinite(card.routeRuntimeMin)) {
+      loadMin = round2(card.routeRuntimeMin);
     } else {
-      loadMin = calculateLotLoadMin(card.leadDays, positiveInt(card.totalProcInGate), normal);
+      loadMin = typeof card.loadMin === "number" && Number.isFinite(card.loadMin) ? round2(card.loadMin) : 0;
     }
     return { ...card, standardShiftMin, loadMin };
   });
@@ -762,60 +771,6 @@ const arrivalEndDate = (arrival, leadDays, calendar) => {
     if (remaining === 0) return date;
   }
   return null;
-};
-
-// One card per work item and gate. A saved move replaces the must_out date for that gate only.
-const buildCards = (rows, moves, today, config = buildCapacityConfig([])) => {
-  const moveByKey = new Map(moves.map((move) => [`${move.work_key}|${move.gate_name}`, move]));
-  const used = new Set();
-  const seen = new Map();
-  const cards = [];
-  let undated = 0;
-  let duplicates = 0;
-  const standards = new Map(config.map(({ gate, shifts }) => [gate,
-    Object.fromEntries(SHIFTS.map((code) => [code, shiftMinutesPerMachine(shifts[code], false)])),
-  ]));
-  for (const row of rows) {
-    if (!isDate(row.must_out)) { undated += 1; continue; }
-    const key = workKey(row);
-    const moveKey = `${key}|${row.gate_name}`;
-    if (seen.has(moveKey)) { duplicates += 1; continue; }
-    seen.set(moveKey, true);
-    const move = moveByKey.get(moveKey);
-    if (move) used.add(moveKey);
-    // Work that is already overdue still has to be done, so it loads today.
-    const baseDate = row.must_out < today ? today : row.must_out;
-    const target = move ? move.planned_date : baseDate;
-    // Bound calendar expansion and flag bad/missing master values instead of inventing a duration.
-    const leadDays = positiveInt(row.lead_days, 366);
-    const totalProcInGate = positiveInt(row.total_proc_in_gate);
-    const standardShiftMin = standards.get(row.gate_name) ?? { day: 0, night: 0 };
-    const standardMin = round2(standardShiftMin.day + standardShiftMin.night);
-    cards.push({
-      id: moveKey,
-      workKey: key, gate: row.gate_name,
-      prdName: row.prd_name, item: row.item, lotNo: row.lot_no, dueDate: row.due_date,
-      status: row.status, qty: Number(row.qty) || 0, sheets: row.sheets === null ? null : Number(row.sheets),
-      gateState: row.gate_state, processGroup: row.process_group, prdCategory: row.prd_category,
-      currentGate: row.current_gate, currentProc: row.proc_disp,
-      isHold: row.is_hold === true,
-      arriveBy: row.arrive_by, mustOut: row.must_out, baseDate,
-      plannedDate: target < today ? today : target,
-      moved: Boolean(move),
-      // The source date differs from the one the planner saw when the move was saved.
-      sourceChanged: Boolean(move) && move.original_date !== row.must_out,
-      overdue: row.must_out < today,
-      prevGate: row.prev_gate, prevDate: row.prev_must_out,
-      nextGate: row.next_gate, nextDate: row.next_must_out,
-      leadDays, totalProcInGate, standardShiftMin,
-      loadMin: calculateLotLoadMin(leadDays, totalProcInGate, standardMin),
-    });
-  }
-  const orphanMoves = moves.filter((move) => !used.has(`${move.work_key}|${move.gate_name}`)).map((move) => ({
-    workKey: move.work_key, gate: move.gate_name, prdName: move.prd_name, lotNo: move.lot_no,
-    dueDate: move.due_date, originalDate: move.original_date, plannedDate: move.planned_date,
-  }));
-  return { cards, orphanMoves, undated, duplicates };
 };
 
 // A bounded calendar also covers cards released after the visible range whose occupancy overlaps it.
@@ -975,8 +930,8 @@ module.exports = {
   LEVELING_GATES, GATE_GROUP, CAPACITY_RESOURCE_GROUPS, VALID_RESOURCE_GROUPS, SHIFTS, SPECIAL_ACTIONS, NORMAL_VALID_FROM, NORMAL_VALID_TO, DEFAULT_SHIFT,
   ValidationError, isDate, dateRange, shiftMinutesPerMachine, effectiveShift, dayCapacity, capacityGrid, capacityGridsByGroup,
   loadStatus, buildCapacityConfig, buildCapacityConfigByGroup, parseSettingsPayload, sameShift,
-  workKey, buildCards, occupancyCalendarRange, parsePlanPayload, parseGateSavePayload, arrivalWorkKey, buildArrivalCards, arrivalEndDate, resolveBoardCardOrder,
+  workKey, occupancyCalendarRange, parsePlanPayload, parseGateSavePayload, arrivalWorkKey, buildArrivalCards, arrivalEndDate, resolveBoardCardOrder,
   carryMovesToNewCards, renameMoveHistory,
   mergeLiveStatusIntoLockedRows, enrichSnapshotWithLiveStatus, applyCapacityConfigToSnapshot,
-  ROUTE_GATE_ALIASES, attachRouteLeads, routeLoadBasis, dropUnroutedFromSnapshot,
+  ROUTE_GATE_ALIASES, attachRouteRuntimes, routeRuntimeBasis, dropUnroutedFromSnapshot,
 };

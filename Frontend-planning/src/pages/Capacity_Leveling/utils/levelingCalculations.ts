@@ -137,65 +137,56 @@ const positiveInt = (value: unknown, max = 10000): number | null => {
 const isPassedRow = (row: GateArrivalRow) => row.gate_state === "passed" || row.passed_gate === true;
 
 /**
- * Same rule as the server: the routing lead time of the arrow INTO the gate ÷ that gate's processes.
- * 0 for the first gate of a route or a gate absent from the product routing.
- * undefined for rows saved before routing lead times, which keep the earlier lead_days rule.
+ * Same rule as the server: SUM(runtime_per_hr) * 60 across all steps in the gate (minutes/lot),
+ * counted once per distinct physical lot_no, plus Need WIP scaled by (qty / pcs_lot).
  */
-const routeLotDays = (row: GateArrivalRow): number | undefined => {
-  if (!Object.prototype.hasOwnProperty.call(row, "route_lead_days")) return undefined;
-  const lead = row.route_lead_days;
-  if (typeof lead !== "number" || !Number.isFinite(lead) || lead <= 0) return 0;
-  const total = positiveInt(row.route_total_proc);
-  return total !== null ? lead / total : 1;
-};
-
-const totalBucketLotDays = (rows: GateArrivalRow[], cards: Map<string, LotItem>): number => {
-  const lots = new Map<string, {
-    leadDays: number | null; hasInvalidLead: boolean; totalProcInGate: number | null;
-    routeDays: number; hasLegacyRow: boolean;
-  }>();
+const totalBucketRuntimeMin = (rows: GateArrivalRow[], cards: Map<string, LotItem>): number => {
+  const lots = new Map<string, number>();
+  const needs = new Map<string, number>();
   for (const row of rows) {
-    if (isPassedRow(row) || isGateNeedWip(row)) continue;
+    if (isPassedRow(row)) continue;
+    const card = cards.get(siblingKey(row.workKey, row.gate_name));
+    const rowRt = typeof row.route_runtime_min === "number" && Number.isFinite(row.route_runtime_min) && row.route_runtime_min > 0
+      ? row.route_runtime_min
+      : null;
+    const cardRt = typeof card?.loadMin === "number" && Number.isFinite(card.loadMin) && card.loadMin > 0
+      ? card.loadMin
+      : null;
+    const runtimeMin = rowRt ?? cardRt ?? 0;
+
+    if (isGateNeedWip(row)) {
+      const needKey = row.workKey || JSON.stringify([row.prd_name, row.item, row.due_date, row.pri]);
+      const prev = needs.get(needKey) ?? 0;
+      if (runtimeMin > prev || !needs.has(needKey)) needs.set(needKey, Math.max(prev, runtimeMin));
+      continue;
+    }
+
     const lotNo = row.lot_no?.trim() ?? "";
     if (!lotNo) continue;
-    const card = cards.get(siblingKey(row.workKey, row.gate_name));
-    const leadDays = positiveInt(row.lead_days, 366) ?? positiveInt(card?.leadDays, 366);
-    const totalProcInGate = positiveInt(row.total_proc_in_gate) ?? positiveInt(card?.totalProcInGate);
-    const entry = lots.get(lotNo) ?? { leadDays: null, hasInvalidLead: false, totalProcInGate: null, routeDays: 0, hasLegacyRow: false };
-    if (leadDays === null) entry.hasInvalidLead = true;
-    else entry.leadDays = entry.leadDays === null ? leadDays : Math.max(entry.leadDays, leadDays);
-    if (totalProcInGate !== null) {
-      entry.totalProcInGate = entry.totalProcInGate === null ? totalProcInGate : Math.max(entry.totalProcInGate, totalProcInGate);
-    }
-    const routeDays = routeLotDays(row);
-    if (routeDays === undefined) entry.hasLegacyRow = true;
-    else entry.routeDays = Math.max(entry.routeDays, routeDays);
-    lots.set(lotNo, entry);
+    const prev = lots.get(lotNo) ?? 0;
+    if (runtimeMin > prev || !lots.has(lotNo)) lots.set(lotNo, Math.max(prev, runtimeMin));
   }
   let total = 0;
-  for (const entry of lots.values()) {
-    if (!entry.hasLegacyRow) total += entry.routeDays;
-    else total += !entry.hasInvalidLead && entry.leadDays !== null && entry.totalProcInGate !== null
-      ? entry.leadDays / entry.totalProcInGate
-      : 1;
-  }
-  return total;
+  for (const mins of lots.values()) total += mins;
+  for (const mins of needs.values()) total += mins;
+  return round2(total);
 };
 
-/** Why an actual lot adds no load, or null when its load is counted normally. */
+/** Why a lot or Need WIP card adds no load, or null when its load is counted normally. */
 export const zeroLoadReason = (lot: Pick<LotItem, "kind" | "label" | "gateState" | "loadReason">) =>
-  lotKind(lot as LotItem) === "lot" && (lot.loadReason === "first_gate" || lot.loadReason === "not_in_routing")
+  (lotKind(lot as LotItem) === "lot" || lotKind(lot as LotItem) === "need") &&
+  (lot.loadReason === "missing_uph" || lot.loadReason === "not_in_routing")
     ? lot.loadReason
     : null;
 
-export const ZERO_LOAD_TEXT: Record<"first_gate" | "not_in_routing", { short: string; detail: string }> = {
-  first_gate: {
-    short: "First gate of route",
-    detail: "First gate of this product's route: no lead time leads into it, so no load is counted. The card can still be moved.",
+export const ZERO_LOAD_TEXT: Record<"missing_uph" | "not_in_routing", { short: string; detail: string }> = {
+  missing_uph: {
+    short: "No UPH / Runtime",
+    detail: "No UPH or runtime in prd_routing_master for this product/gate, so 0 min is counted. The card can still be moved.",
   },
   not_in_routing: {
     short: "Not in product routing",
-    detail: "This gate has no processes in the product routing, so no load is counted. The card can still be moved.",
+    detail: "This gate has no processes in the product routing, so 0 min is counted. The card can still be moved.",
   },
 };
 
@@ -374,7 +365,7 @@ export const buildBoardLots = (data: LevelingData, lots: LotItem[], category: Pr
     const lot: LotItem = {
       ...representative, id, plannedDate: date, product: new Set(rows.map((row) => row.prd_name)).size > 1 ? "Multiple products" : representative.product, qty: summary.total.piece, sheets: summary.total.sheet,
       kind: summary.total.lot ? "lot" : summary.needCount ? "need" : "unidentified",
-      loadMin: summary.total.lot ? representative.loadMin : 0,
+      loadMin: summary.total.lot || summary.needCount ? representative.loadMin : 0,
       status: activeRow?.status ?? representative.status,
       gateState: liveGateState,
       savedGateState,
@@ -496,14 +487,13 @@ const fillCellLoad = (
   cell.totalPcs = summary.total.piece;
   cell.totalSheets = summary.total.sheet;
   const standard = standardByGate.get(rows[0].gate_name);
-  if (!standard || !Number.isFinite(standard.day) || !Number.isFinite(standard.night) ||
-    standard.day < 0 || standard.night < 0 || standard.day + standard.night <= 0) {
-    cell.missingPlanning = cell.lotCount;
-  } else {
-    const totalLotDays = totalBucketLotDays(rows, cards);
-    cell.shiftLoadMin = { day: round2(totalLotDays * standard.day), night: round2(totalLotDays * standard.night) };
-    cell.loadMin = round2(totalLotDays * (standard.day + standard.night));
-  }
+  const totalMin = totalBucketRuntimeMin(rows, cards);
+  const totalShift = standard && Number.isFinite(standard.day) && Number.isFinite(standard.night) && standard.day + standard.night > 0
+    ? standard.day + standard.night
+    : 0;
+  const dayShare = totalShift > 0 ? standard!.day / totalShift : 0.5;
+  cell.loadMin = totalMin;
+  cell.shiftLoadMin = { day: round2(totalMin * dayShare), night: round2(totalMin * (1 - dayShare)) };
 };
 
 /** Sets the cell % and returns its status dot. */

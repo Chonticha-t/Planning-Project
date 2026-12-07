@@ -18,7 +18,7 @@ const {
   LEVELING_GATES, VALID_RESOURCE_GROUPS, SHIFTS, NORMAL_VALID_FROM, NORMAL_VALID_TO, ValidationError,
   isDate, dayCapacity, buildCapacityConfig, buildCapacityConfigByGroup, parseSettingsPayload, sameShift,
   arrivalWorkKey, buildArrivalCards, arrivalEndDate, parseGateSavePayload, resolveBoardCardOrder,
-  mergeLiveStatusIntoLockedRows, attachRouteLeads, dropUnroutedFromSnapshot, carryMovesToNewCards, renameMoveHistory,
+  mergeLiveStatusIntoLockedRows, attachRouteRuntimes, dropUnroutedFromSnapshot, carryMovesToNewCards, renameMoveHistory,
 } = require("./capacityLeveling");
 const { ROUTED_SUMMARY_GATE_SQL } = require("../Planning Summary Gate/routedGates");
 
@@ -103,20 +103,22 @@ const WORKS_SQL = `
   FROM works w
   ORDER BY w.rn`;
 
-// Gate load uses the routing lead time of the arrow into each gate, divided by that gate's processes.
+// Gate load uses total runtime (SUM(runtime_per_hr) * 60) across all steps in each gate.
 // Every gate group is read so a gate missing from a routed product is known to be never visited.
-const ROUTE_LEAD_SQL = `
-  SELECT prd_name, gate_name, MAX(gate_lead_days)::int AS gate_lead_days, MAX(total_proc_in_gate)::int AS total_proc_in_gate
+const ROUTE_RUNTIME_SQL = `
+  SELECT prd_name, gate_name,
+         SUM(runtime_per_hr)::float8 AS runtime_per_hr,
+         MAX(pcs_lot)::float8 AS pcs_lot
   FROM planning.prd_routing_master
   WHERE prd_name = ANY($1::text[])
   GROUP BY prd_name, gate_name`;
 
 const readRouteRows = async (db, prdNames) => {
   const products = [...new Set(prdNames.filter((name) => typeof name === "string" && name))];
-  return products.length ? (await db.query(ROUTE_LEAD_SQL, [products])).rows : [];
+  return products.length ? (await db.query(ROUTE_RUNTIME_SQL, [products])).rows : [];
 };
 
-const withRouteLeads = async (db, rows) => attachRouteLeads(rows, await readRouteRows(db, rows.map((row) => row.prd_name)));
+const withRouteRuntimes = async (db, rows) => attachRouteRuntimes(rows, await readRouteRows(db, rows.map((row) => row.prd_name)));
 
 const SOURCE_CHECK_SQL = `
   SELECT g.gate_name,
@@ -452,7 +454,7 @@ const createCapacityLevelingRouter = ({ pool, verifyPlanner, loadCalendar, cache
         // Saved rows at gates the product's routing no longer visits are left out of the floor view.
         const composed = composeSourceRows(state, works.rows);
         const routes = await readRouteRows(pool, composed.map((row) => row.prd_name));
-        const sourceRows = attachRouteLeads(dropUnroutedFromSnapshot({ arrivalRows: composed, cards: [] }, routes).arrivalRows, routes);
+        const sourceRows = attachRouteRuntimes(dropUnroutedFromSnapshot({ arrivalRows: composed, cards: [] }, routes).arrivalRows, routes);
         const revisions = current.map(revisionInfo);
         const view = await buildLevelingView({ sourceRows, moves: state.moves, config, configByGroup, today,
           start: addDays(today, -CURRENT_PAST_DAYS), end: addDays(today, CURRENT_FUTURE_DAYS), loadCalendar,
@@ -609,7 +611,7 @@ const createCapacityLevelingRouter = ({ pool, verifyPlanner, loadCalendar, cache
           db.query(WORKS_SQL, [LEVELING_GATES]),
           current.length ? store.readBoardState(db, current) : null,
         ]);
-        const sourceRows = await withRouteLeads(db, composeSourceRows(state, works.rows, liveGates, syncLotsByGate));
+        const sourceRows = await withRouteRuntimes(db, composeSourceRows(state, works.rows, liveGates, syncLotsByGate));
         const { moves, history } = carrySyncedMoves(state, sourceRows, new Set([...fullSyncGates, ...syncLotsByGate.keys()]));
         const view = await buildLevelingView({ sourceRows, moves, config, configByGroup, today, start, end,
           loadCalendar: force ? (from, to) => loadCalendar(from, to, { force: true }) : loadCalendar,
@@ -667,7 +669,7 @@ const createCapacityLevelingRouter = ({ pool, verifyPlanner, loadCalendar, cache
         }
 
         const liveRows = (await client.query(WORKS_SQL, [LEVELING_GATES])).rows;
-        const sourceRows = await withRouteLeads(client, composeSourceRows(state, liveRows, liveGates, syncLotsByGate));
+        const sourceRows = await withRouteRuntimes(client, composeSourceRows(state, liveRows, liveGates, syncLotsByGate));
         const { config, configByGroup } = await readConfigBundle(client);
         const { cards } = buildArrivalCards(sourceRows, [], today, config);
         const source = new Map(cards.map((card) => [`${card.workKey}|${card.gate}`, card]));
