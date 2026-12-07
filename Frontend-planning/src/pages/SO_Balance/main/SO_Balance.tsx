@@ -113,7 +113,7 @@ const SO_Balance = ({ defaultTab = "balance" }: SOBalanceProps) => {
         { header: "PRODUCT", key: "prd_name", align: "left" },
         { header: "DUE DATE", key: "due_date", align: "center" },
         { header: "SO BAL", key: "po_bal", align: "center", numFmt: "#,##0" },
-        { header: "SO RETURN QTY", key: "so_return_bal", align: "center", numFmt: "#,##0" },
+        { header: "PO RETURN QTY", key: "so_return_bal", align: "center", numFmt: "#,##0" },
         { header: "UNMOVEMENT", key: "unmovement", group: "INVENTORY", align: "center", numFmt: "#,##0" },
         { header: "REM UNMOVE", key: "rem_unmovement", group: "INVENTORY", align: "center", numFmt: "#,##0" },
         { header: "F/G", key: "f_g", group: "INVENTORY", align: "center", numFmt: "#,##0" },

@@ -608,7 +608,7 @@ const checkStockSkipEligibility = async (runner, prd_name, due_date) => {
       ok: false,
       httpStatus: 409,
       code: "NOTHING_TO_SKIP",
-      message: "This due date has only SO Return (2Z) lines, which are not calculated already.",
+      message: "This due date has only PO Return (2Z) lines, which are not calculated already.",
       assignedLots: [],
     };
   }

@@ -63,8 +63,13 @@ export const KpiMetric = ({
   valueClass?: string;
 }) => (
   <div className={`min-w-0 ${align === "right" ? "text-right" : align === "center" ? "text-center" : ""}`}>
-    <div className="text-[10px] font-semibold uppercase tracking-wider text-base-content/50 leading-tight">{label}</div>
-    <div className={`text-[13px] font-bold tabular-nums truncate leading-tight ${valueClass}`}>{value}</div>
+    <div className="text-[10px] font-semibold uppercase tracking-wider text-base-content/50 leading-tight truncate">{label}</div>
+    <div
+      title={typeof value === "string" || typeof value === "number" ? String(value) : undefined}
+      className={`text-[13px] font-bold tabular-nums truncate leading-tight ${valueClass}`}
+    >
+      {value}
+    </div>
   </div>
 );
 
@@ -77,10 +82,20 @@ export const KpiRow = ({ value, children }: { value: ReactNode; children?: React
 );
 
 /** ส่วนท้ายการ์ด (มีเส้นคั่นด้านบน) */
-export const KpiFooter = ({ children, cols = 2 }: { children: ReactNode; cols?: 1 | 2 | 3 }) => (
+export const KpiFooter = ({
+  children,
+  cols = 2,
+  layout = "grid",
+}: {
+  children: ReactNode;
+  cols?: 1 | 2 | 3;
+  layout?: "grid" | "flex";
+}) => (
   <div
-    className={`mt-auto grid gap-2 border-t border-base-300 pt-1.5 ${
-      cols === 3 ? "grid-cols-3" : cols === 2 ? "grid-cols-2" : "grid-cols-1"
+    className={`mt-auto gap-2 border-t border-base-300 pt-1.5 ${
+      layout === "flex"
+        ? "flex items-end justify-between"
+        : `grid ${cols === 3 ? "grid-cols-3" : cols === 2 ? "grid-cols-2" : "grid-cols-1"}`
     }`}
   >
     {children}

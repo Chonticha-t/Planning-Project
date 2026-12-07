@@ -65,17 +65,18 @@ const SummaryCards = ({
     "-";
   const hasUpdated = updatedAt !== "-";
 
-  const cardBorder = "border-base-content/9! [&_.border-t]:border-base-content/8";
+  const cardBorder = "border-base-content/9! [&_.border-t]:border-base-content/8 px-3!";
+  const metricSize = "text-[11.5px]! xl:text-[12.5px]!";
 
   return (
-    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-5 gap-3">
+    <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-[minmax(0,0.9fr)_minmax(0,1.15fr)_minmax(0,1.28fr)_minmax(0,0.92fr)_minmax(0,0.75fr)] 2xl:grid-cols-5 gap-2.5">
       {/* ── Total SO ── */}
       <KpiCard className={cardBorder}>
         <KpiHeader icon={Package} tone="blue" title="Total SO" />
         <KpiValue value={fmt(totalRows)} unit="SO lines" tone="blue" />
-        <KpiFooter>
-          <KpiMetric label="SO Balance" value={`${fmt(totalPo)} pcs`} />
-          <KpiMetric label="Products" value={fmt(totalProducts)} align="right" />
+        <KpiFooter layout="flex">
+          <KpiMetric label="SO Balance" value={`${fmt(totalPo)} pcs`} valueClass={`text-base-content ${metricSize}`} />
+          <KpiMetric label="Products" value={fmt(totalProducts)} align="right" valueClass={`text-base-content ${metricSize}`} />
         </KpiFooter>
       </KpiCard>
 
@@ -95,13 +96,13 @@ const SummaryCards = ({
           ]}
           className="[&>div:last-child]:bg-transparent"
         />
-        <KpiFooter>
-          <KpiMetric label="Ready" value={`${fmt(ready?.po_bal ?? 0)} pcs`} valueClass="text-emerald-600" />
+        <KpiFooter layout="flex">
+          <KpiMetric label="Ready" value={`${fmt(ready?.po_bal ?? 0)} pcs`} valueClass={`text-emerald-600 ${metricSize}`} />
           <KpiMetric
             label="W/H F/G"
             value={`${fmtMoney(ready?.wh_fg_amount ?? 0)} THB`}
             align="right"
-            valueClass="text-emerald-600"
+            valueClass={`text-emerald-600 ${metricSize}`}
           />
         </KpiFooter>
       </KpiCard>
@@ -122,17 +123,17 @@ const SummaryCards = ({
           ]}
           className="[&>div:last-child]:bg-transparent"
         />
-        <KpiFooter>
+        <KpiFooter layout="flex">
           <KpiMetric
             label="Net Req"
             value={`${fmt(plan?.net_required_pcs ?? 0)} pcs`}
-            valueClass="text-rose-600"
+            valueClass={`text-rose-600 ${metricSize}`}
           />
           <KpiMetric
             label="Output"
             value={`${fmtMoney(plan?.output_amount ?? 0)} THB`}
             align="right"
-            valueClass="text-rose-600"
+            valueClass={`text-rose-600 ${metricSize}`}
           />
         </KpiFooter>
       </KpiCard>
@@ -145,22 +146,23 @@ const SummaryCards = ({
           title="Not Calculated"
           right={
             pendingTotal > 0 ? (
-              <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10.5px] font-bold leading-none text-amber-800 border border-amber-200 tabular-nums">
+              <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10.5px] font-bold leading-none text-amber-800 border border-amber-200 tabular-nums shrink-0">
                 {pendingTotal} pending
               </span>
             ) : undefined
           }
         />
         <KpiValue value={fmt(excludedRows)} unit="SO lines" />
-        <KpiFooter>
+        <KpiFooter layout="flex">
           <KpiMetric
             label={`Skipped (${fmt(skippedRows)})`}
             value={`${fmt(skippedPo)} pcs`}
+            valueClass={`text-base-content ${metricSize}`}
           />
           <KpiMetric
-            label={`SO Return (${fmt(returnOnlyRows)})`}
+            label={`PO Return (${fmt(returnOnlyRows)})`}
             value={`${fmt(totalReturn)} pcs`}
-            valueClass="text-violet-600"
+            valueClass={`text-violet-600 ${metricSize}`}
             align="right"
           />
         </KpiFooter>
@@ -170,12 +172,13 @@ const SummaryCards = ({
       <KpiCard className={cardBorder}>
         <KpiHeader icon={Clock} tone="blue" title="Last Calculated" />
         <KpiValue value={hasUpdated ? updatedAt.slice(11, 16) : "-"} />
-        <KpiFooter>
-          <KpiMetric label="Date" value={hasUpdated ? toDMY(updatedAt) : "No data yet"} />
+        <KpiFooter layout="flex">
+          <KpiMetric label="Date" value={hasUpdated ? toDMY(updatedAt) : "No data yet"} valueClass={`text-base-content ${metricSize}`} />
           <KpiMetric
             label="Day"
             value={hasUpdated ? dayjs(updatedAt.slice(0, 10)).format("dddd") : "-"}
             align="right"
+            valueClass={`text-base-content ${metricSize}`}
           />
         </KpiFooter>
       </KpiCard>
