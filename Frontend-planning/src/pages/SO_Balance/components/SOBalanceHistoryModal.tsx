@@ -85,7 +85,7 @@ const LineHistoryCard: React.FC<{ group: SOBalanceHistoryLineGroup }> = ({ group
           <span className="font-mono font-bold text-base-content">{group.po_no || "-"}</span>
           {group.isSoReturn && (
             <span
-              className="inline-flex h-5 items-center rounded-md border border-violet-300 bg-violet-50 px-1.5 text-[10.5px] font-bold text-violet-700"
+              className="inline-flex h-5 items-center rounded-md bg-violet-600 px-1.5 text-[10.5px] font-bold text-white"
               title="SO No. ขึ้นต้นด้วย 2Z"
             >
               PO Return
@@ -127,7 +127,15 @@ const LineHistoryCard: React.FC<{ group: SOBalanceHistoryLineGroup }> = ({ group
 
         <div className="text-xs text-base-content/65 tabular-nums">
           {group.isActive ? "Current:" : "Last saved:"}{" "}
-          <strong className={`font-bold ${group.isActive ? "text-primary" : "text-base-content/70"}`}>
+          <strong
+            className={`font-bold ${
+              group.isSoReturn
+                ? "text-violet-700"
+                : group.isActive
+                  ? "text-primary"
+                  : "text-base-content/70"
+            }`}
+          >
             {num(group.latestPoBal)}
           </strong>{" "}
           pcs
@@ -199,11 +207,13 @@ const LineHistoryCard: React.FC<{ group: SOBalanceHistoryLineGroup }> = ({ group
                   <td className="px-3 py-2.5 text-right whitespace-nowrap">
                     <span
                       className={`text-[14px] font-bold tabular-nums ${
-                        item.isCurrent && group.isActive
-                          ? "text-primary"
-                          : group.isActive
-                            ? "text-base-content"
-                            : "text-base-content/65"
+                        group.isSoReturn
+                          ? "text-violet-700"
+                          : item.isCurrent && group.isActive
+                            ? "text-primary"
+                            : group.isActive
+                              ? "text-base-content"
+                              : "text-base-content/65"
                       }`}
                     >
                       {num(item.po_bal)}

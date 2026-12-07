@@ -7,6 +7,7 @@ import {
 } from "@mui/x-data-grid";
 import {
   CheckSquare,
+  ChevronDown,
   CircleDollarSign,
   FileSpreadsheet,
   SkipForward,
@@ -77,13 +78,51 @@ const NumberCell = ({
   </span>
 );
 
+// Synthetic sub-row injected right under a mixed due date (regular SO + PO Return 2Z) when expanded.
+type TableRow = PlanningRow & {
+  __isReturnSubRow?: boolean;
+  __parentRow?: PlanningRow;
+};
+
+const ABS_SORT_FIELDS = new Set(["net_required_pcs", "output_amount"]);
+const STRING_SORT_FIELDS = new Set(["prd_name", "due_date", "status"]);
+
+const sortPlanningRows = (rows: PlanningRow[], sortModel: GridSortModel): PlanningRow[] => {
+  const active = sortModel[0];
+  if (!active || !active.sort) return rows;
+  const dir = active.sort === "desc" ? -1 : 1;
+  const field = active.field as keyof PlanningRow;
+  const isAbs = ABS_SORT_FIELDS.has(active.field);
+  const isStr = STRING_SORT_FIELDS.has(active.field);
+  return [...rows].sort((a, b) => {
+    if (isStr) {
+      return String(a[field] ?? "").localeCompare(String(b[field] ?? "")) * dir;
+    }
+    const rawA = field === "po_bal" && a.status === "so return" ? a.so_return_bal : a[field];
+    const rawB = field === "po_bal" && b.status === "so return" ? b.so_return_bal : b[field];
+    if (isAbs) {
+      return absSortComparator(rawA as number | null, rawB as number | null) * dir;
+    }
+    const numA = rawA == null ? -Infinity : Number(rawA);
+    const numB = rawB == null ? -Infinity : Number(rawB);
+    return (numA - numB) * dir;
+  });
+};
+
+const isReturnOnlyRow = (row: TableRow) =>
+  Boolean(row.__isReturnSubRow || row.status === "so return");
+
+const SubRowDash = () => (
+  <span className="tabular-nums text-[13px] text-base-content/30 select-none">—</span>
+);
+
 const numberCol = (
   field: keyof PlanningRow,
   headerName: string,
   strong = false,
   transform?: (value: number) => number,
   ignoreSign = false,
-): GridColDef<PlanningRow> => ({
+): GridColDef<TableRow> => ({
   field,
   headerName,
   type: "number",
@@ -95,7 +134,8 @@ const numberCol = (
   ...(transform && {
     valueGetter: (value: number) => (value == null ? value : transform(value)),
   }),
-  renderCell: ({ value }) => <NumberCell value={value} strong={strong} />,
+  renderCell: ({ row, value }) =>
+    isReturnOnlyRow(row) ? <SubRowDash /> : <NumberCell value={value} strong={strong} />,
 });
 
 // Inventory columns — แนวเดิมที่ชอบ มี edge สำหรับจัดกรุ๊ป
@@ -103,7 +143,7 @@ const invCol = (
   field: keyof PlanningRow,
   headerName: string,
   edge?: "inv-first" | "inv-last",
-): GridColDef<PlanningRow> => ({
+): GridColDef<TableRow> => ({
   ...numberCol(field, headerName),
   headerClassName: edge ? `inv-header ${edge}` : "inv-header",
 });
@@ -124,13 +164,16 @@ const amountCol = (
   headerName: string,
   colorClass?: string,
   ignoreSign = false,
-): GridColDef<PlanningRow> => ({
+): GridColDef<TableRow> => ({
   ...numberCol(field, headerName),
   minWidth: 135,
   ...(ignoreSign && { sortComparator: absSortComparator }),
-  renderCell: ({ value }) => (
-    <NumberCell value={value} decimals={2} colorClass={colorClass} weightClass="font-semibold" />
-  ),
+  renderCell: ({ row, value }) =>
+    isReturnOnlyRow(row) ? (
+      <SubRowDash />
+    ) : (
+      <NumberCell value={value} decimals={2} colorClass={colorClass} weightClass="font-semibold" />
+    ),
 });
 
 export const netDisplay = (v: number) => v;
@@ -148,8 +191,8 @@ const STATUS_PILL: Record<PlanningStatus, { label: string; pill: string; dot: st
   },
   "so return": {
     label: "PO Return",
-    pill: "bg-violet-50 text-violet-700 border-violet-200",
-    dot: "bg-violet-500",
+    pill: "bg-base-100 text-violet-700 border-violet-400",
+    dot: "bg-violet-600",
     title: "This due date contains only PO Return (SO No. starting with 2Z); stock and Net Required are not calculated.",
   },
   skipped: {
@@ -254,16 +297,6 @@ const StatusPill = ({
   );
 };
 
-// ยอด SO Return (2Z) ที่ไม่ได้นำมาคำนวณ แสดงต่อท้ายยอด SO Bal
-const SoReturnBadge = ({ qty }: { qty: number }) => (
-  <span
-    className="inline-flex h-5 shrink-0 items-center rounded-md border border-violet-300 bg-violet-50 px-1.5 text-[10.5px] font-bold text-violet-700 tabular-nums whitespace-nowrap"
-    title={`PO Return ${qty.toLocaleString("en-US")} pcs (SO No. starting with 2Z) — excluded from stock and Net Required`}
-  >
-    +{qty.toLocaleString("en-US")} Return
-  </span>
-);
-
 // Inline Skip / Undo pill shown on the right of OPR product names
 const StockSkipInlineAction = ({
   row,
@@ -323,8 +356,10 @@ const getColumns = (
   bulkMode = false,
   selectedKeys?: ReadonlySet<string>,
   onToggleRow?: (row: PlanningRow) => void,
-): GridColDef<PlanningRow>[] => {
-  const selectCol: GridColDef<PlanningRow> = {
+  collapsedReturnKeys?: ReadonlySet<string>,
+  onToggleExpandReturn?: (key: string) => void,
+): GridColDef<TableRow>[] => {
+  const selectCol: GridColDef<TableRow> = {
     field: "__select",
     headerName: "",
     width: 44,
@@ -335,6 +370,7 @@ const getColumns = (
     headerAlign: "center",
     renderHeader: () => null,
     renderCell: ({ row }) => {
+      if (row.__isReturnSubRow) return null;
       const action = stockSkipAction(row);
       if (!action) return null;
       const checked = Boolean(selectedKeys?.has(rowKey(row)));
@@ -361,74 +397,123 @@ const getColumns = (
       headerAlign: "center",
       flex: 1.15,
       minWidth: 190,
-      renderCell: ({ row, value }) => (
-        <div className="flex items-center justify-between gap-2 w-full h-full min-w-0">
-          <span
-            className="font-bold text-base-content text-[13.5px] tracking-tight truncate min-w-0"
-            title={value}
-          >
-            {value}
-          </span>
-          <StockSkipInlineAction row={row} onStockSkip={onStockSkip} />
-        </div>
-      ),
+      renderCell: ({ row, value }) => {
+        if (row.__isReturnSubRow) {
+          return (
+            <div className="flex items-center gap-2 w-full h-full pl-3 min-w-0">
+              <span
+                aria-hidden="true"
+                className="w-2.5 h-3 -mt-2 shrink-0 border-l border-b border-slate-300 rounded-bl-[3px]"
+              />
+              <span className="text-[12.5px] font-medium text-slate-700 truncate">
+                PO Return
+              </span>
+              <span className="inline-flex h-4 items-center rounded bg-slate-200/80 px-1.5 font-mono text-[10px] font-semibold text-slate-600 shrink-0">
+                2Z
+              </span>
+            </div>
+          );
+        }
+        const key = rowKey(row);
+        const returnQty = Number(row.so_return_bal) || 0;
+        const hasExpandableReturn = row.status !== "so return" && returnQty > 0;
+        const isExpanded = !collapsedReturnKeys?.has(key);
+        return (
+          <div className="flex items-center justify-between gap-2 w-full h-full min-w-0">
+            <span
+              className="font-bold text-base-content text-[13.5px] tracking-tight truncate min-w-0"
+              title={value}
+            >
+              {value}
+            </span>
+            <div className="flex items-center gap-1.5 shrink-0">
+              {hasExpandableReturn && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onToggleExpandReturn?.(key);
+                  }}
+                  aria-expanded={isExpanded}
+                  aria-label={`${isExpanded ? "Hide" : "Show"} PO Return (${returnQty.toLocaleString("en-US")} pcs) for ${row.prd_name}`}
+                  title={`PO Return: ${returnQty.toLocaleString("en-US")} pcs — click to ${isExpanded ? "collapse" : "expand"}`}
+                  className="inline-flex items-center gap-0.5 px-1 py-0.5 rounded text-[11px] font-semibold text-violet-700 hover:text-violet-900 hover:bg-slate-100 transition-colors cursor-pointer shrink-0"
+                >
+                  <span>PO Return</span>
+                  <ChevronDown
+                    size={12}
+                    strokeWidth={2.25}
+                    className={`shrink-0 transition-transform duration-150 ${
+                      isExpanded ? "rotate-180" : ""
+                    }`}
+                  />
+                </button>
+              )}
+              <StockSkipInlineAction row={row} onStockSkip={onStockSkip} />
+            </div>
+          </div>
+        );
+      },
     },
   {
     field: "due_date",
     headerName: "Due Date",
     align: "center",
     headerAlign: "center",
-    flex: 1,
-    minWidth: 150,
+    flex: 0.9,
+    minWidth: 118,
     renderCell: ({ row, value }) => (
-      <div className="flex items-center justify-center gap-1.5 w-full h-full">
-        <span className="font-semibold tabular-nums text-base-content/85 text-[13.5px] whitespace-nowrap">
-          {toDMY(value)}
-        </span>
-        {row.is_so_return && (
-          <span
-            className="inline-flex h-5 items-center rounded-md border border-violet-300 bg-violet-50 px-1.5 text-[10.5px] font-bold text-violet-700 whitespace-nowrap"
-            title="Due date has PO Return (SO No. starting with 2Z)"
-          >
-            PO Return
-          </span>
-        )}
-      </div>
+      <span
+        className={`font-semibold tabular-nums text-[13.5px] whitespace-nowrap ${
+          row.__isReturnSubRow ? "text-base-content/50" : "text-base-content/85"
+        }`}
+      >
+        {toDMY(value)}
+      </span>
     ),
   },
   {
     field: "po_bal",
     headerName: "PO Bal",
     type: "number",
-    flex: 1.15,
-    minWidth: 230,
+    flex: 1.05,
+    minWidth: 170,
     align: "center",
     headerAlign: "center",
     renderCell: ({ row, value }) => {
-      const val = value == null ? "" : Number(value).toLocaleString("en-US");
+      const displayQty =
+        row.__isReturnSubRow || row.status === "so return"
+          ? Number(row.so_return_bal) || 0
+          : value;
+      const val = displayQty == null ? "" : Number(displayQty).toLocaleString("en-US");
       if (!val) {
         return <span className="tabular-nums text-[13.5px] text-base-content/30">-</span>;
       }
-      const returnQty = Number(row.so_return_bal) || 0;
+      const historyTarget = row.__parentRow ?? row;
       return (
-        <div className="inline-flex items-center gap-1">
-          <div className="inline-flex items-center justify-end w-[136px] gap-2 whitespace-nowrap px-2 py-0.5 text-[13.5px] tabular-nums font-bold text-base-content">
-            <span className="flex-1 text-right">{val}</span>
-            {/* Click Rev button to view history */}
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                onViewHistory?.(row);
-              }}
-              className="inline-flex h-5 w-11 shrink-0 items-center justify-center rounded-md text-[10.5px] font-bold bg-base-100 text-[#4f46e5] border border-base-300 hover:bg-[#4f46e5] hover:text-white hover:border-[#4f46e5] transition-colors cursor-pointer shadow-2xs"
-              title="View SO History"
-              aria-label={`View SO history for ${row.prd_name} due ${toDMY(row.due_date)}`}
-            >
-              {row.source_rev == null ? "Rev -" : `Rev ${row.source_rev}`}
-            </button>
-          </div>
-          {returnQty > 0 && <SoReturnBadge qty={returnQty} />}
+        <div className="inline-flex items-center justify-end w-[136px] gap-2 whitespace-nowrap px-2 py-0.5 text-[13.5px] tabular-nums font-bold">
+          <span
+            className={`flex-1 text-right ${
+              row.__isReturnSubRow || row.status === "so return"
+                ? "text-violet-700"
+                : "text-base-content"
+            }`}
+          >
+            {val}
+          </span>
+          {/* Click Rev button to view history */}
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onViewHistory?.(historyTarget);
+            }}
+            className="inline-flex h-5 w-11 shrink-0 items-center justify-center rounded-md text-[10.5px] font-bold bg-base-100 text-[#4f46e5] border border-base-300 hover:bg-[#4f46e5] hover:text-white hover:border-[#4f46e5] transition-colors cursor-pointer shadow-2xs"
+            title="View SO History"
+            aria-label={`View SO history for ${historyTarget.prd_name} due ${toDMY(historyTarget.due_date)}`}
+          >
+            {historyTarget.source_rev == null ? "Rev -" : `Rev ${historyTarget.source_rev}`}
+          </button>
         </div>
       );
     },
@@ -496,6 +581,45 @@ const SOBalanceTable = ({
 }: SOBalanceTableProps) => {
   const [bulkMode, setBulkMode] = useState(false);
   const [selectedKeys, setSelectedKeys] = useState<Set<string>>(() => new Set());
+  // Mixed rows (regular SO + PO Return 2Z) start expanded by default; clicking toggles them collapsed.
+  const [collapsedReturnKeys, setCollapsedReturnKeys] = useState<Set<string>>(() => new Set());
+
+  const handleToggleExpandReturn = useCallback((key: string) => {
+    setCollapsedReturnKeys((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  }, []);
+
+  const displayRows = useMemo<TableRow[]>(() => {
+    const sorted = sortPlanningRows(rows, sortModel);
+    const out: TableRow[] = [];
+    for (const r of sorted) {
+      out.push(r);
+      const key = rowKey(r);
+      if (r.status !== "so return" && Number(r.so_return_bal) > 0 && !collapsedReturnKeys.has(key)) {
+        out.push({
+          ...r,
+          po_bal: 0,
+          unmovement: 0,
+          rem_unmovement: 0,
+          f_g: 0,
+          rem_fg: 0,
+          net_required_pcs: 0,
+          wh_fg_amount: 0,
+          output_amount: 0,
+          status: "so return",
+          stock_skip_set: false,
+          stock_skip_pending: false,
+          __isReturnSubRow: true,
+          __parentRow: r,
+        });
+      }
+    }
+    return out;
+  }, [rows, sortModel, collapsedReturnKeys]);
 
   const selectableRows = useMemo(
     () => rows.filter((r) => stockSkipAction(r) !== null),
@@ -540,8 +664,18 @@ const SOBalanceTable = ({
         bulkMode,
         selectedKeys,
         handleToggleRow,
+        collapsedReturnKeys,
+        handleToggleExpandReturn,
       ),
-    [onViewHistory, onStockSkip, bulkMode, selectedKeys, handleToggleRow],
+    [
+      onViewHistory,
+      onStockSkip,
+      bulkMode,
+      selectedKeys,
+      handleToggleRow,
+      collapsedReturnKeys,
+      handleToggleExpandReturn,
+    ],
   );
 
   return (
@@ -673,11 +807,15 @@ const SOBalanceTable = ({
         }}
       >
         <DataGrid
-          rows={rows}
+          rows={displayRows}
           columns={columns}
           columnGroupingModel={columnGroupingModel}
           loading={false}
-          getRowId={(r) => `${r.prd_name}|${r.due_date}`}
+          getRowId={(r) =>
+            r.__isReturnSubRow ? `${r.prd_name}|${r.due_date}|__po_return__` : `${r.prd_name}|${r.due_date}`
+          }
+          getRowClassName={(params) => (params.row.__isReturnSubRow ? "po-return-subrow" : "")}
+          sortingMode="server"
           rowHeight={43}
           resizeThrottleMs={0}
           columnHeaderHeight={36}
@@ -785,6 +923,12 @@ const SOBalanceTable = ({
             "& .MuiDataGrid-row:nth-of-type(even)": {
               backgroundColor:
                 "color-mix(in oklab, var(--color-base-content) 1.5%, transparent)",
+            },
+            "& .MuiDataGrid-row.po-return-subrow": {
+              backgroundColor: "#f8fafc",
+              "& .MuiDataGrid-cell:first-of-type": {
+                boxShadow: "inset 2px 0 0 0 #cbd5e1",
+              },
             },
             "& .MuiDataGrid-row:hover": {
               backgroundColor:
