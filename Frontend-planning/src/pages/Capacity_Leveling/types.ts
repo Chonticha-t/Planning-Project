@@ -147,6 +147,7 @@ export interface GateArrivalRow extends PlanningSummaryGateRow {
   passed_gate?: boolean;
   /** Total runtime (minutes/lot) from prd_routing_master; null when UPH or routing is missing. */
   route_runtime_min?: number | null;
+  route_pcs_lot?: number | null;
   route_load_reason?: LoadReason | null;
 }
 
