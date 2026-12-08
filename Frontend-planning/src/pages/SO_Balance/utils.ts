@@ -135,3 +135,110 @@ export const estimateSkipWaterfallImpact = <
     remainingUnabsorbed: remaining,
   };
 };
+
+// Matches smartfactory so_balance.py scheduler.every(2).minutes.do(self.run)
+export const DEFAULT_SO_BALANCE_RECALC_INTERVAL_SEC = 120;
+// Short grace period past the nominal interval while so_balance.py runs on primary/mirror and SSE polls
+export const RECALC_RUNNING_GRACE_SEC = 60;
+
+export interface RecalcMeta {
+  lastUpdatedAt: string | null;
+  elapsedSec: number | null;
+  intervalSec: number;
+  /** Client epoch ms when elapsedSec was received from the server */
+  syncedAtMs: number;
+}
+
+export type RecalcCountdownPhase = "counting" | "recalculating" | "delayed" | "unknown";
+
+export interface RecalcCountdownState {
+  phase: RecalcCountdownPhase;
+  remainingSec: number;
+  intervalSec: number;
+  lastUpdatedAt: string | null;
+}
+
+export const parseLocalTimestampMs = (value: string | null | undefined): number | null => {
+  if (!value) return null;
+  const m = /^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2}):(\d{2})/.exec(value.trim());
+  if (!m) return null;
+  const ms = new Date(
+    Number(m[1]),
+    Number(m[2]) - 1,
+    Number(m[3]),
+    Number(m[4]),
+    Number(m[5]),
+    Number(m[6]),
+  ).getTime();
+  return Number.isFinite(ms) ? ms : null;
+};
+
+export const getRecalcCountdown = (
+  meta: RecalcMeta | null | undefined,
+  nowMs = Date.now(),
+): RecalcCountdownState => {
+  const intervalSec =
+    meta && Number.isFinite(meta.intervalSec) && meta.intervalSec > 0
+      ? Math.round(meta.intervalSec)
+      : DEFAULT_SO_BALANCE_RECALC_INTERVAL_SEC;
+
+  if (!meta || meta.elapsedSec == null || !Number.isFinite(meta.elapsedSec)) {
+    return {
+      phase: "unknown",
+      remainingSec: 0,
+      intervalSec,
+      lastUpdatedAt: meta?.lastUpdatedAt ?? null,
+    };
+  }
+
+  const deltaSec = Math.max(0, (nowMs - meta.syncedAtMs) / 1000);
+  const elapsedNow = Math.max(0, meta.elapsedSec) + deltaSec;
+  const remainingExact = intervalSec - elapsedNow;
+
+  if (remainingExact > 0) {
+    return {
+      phase: "counting",
+      remainingSec: Math.min(intervalSec, Math.ceil(remainingExact)),
+      intervalSec,
+      lastUpdatedAt: meta.lastUpdatedAt,
+    };
+  }
+
+  if (elapsedNow <= intervalSec + RECALC_RUNNING_GRACE_SEC) {
+    return {
+      phase: "recalculating",
+      remainingSec: 0,
+      intervalSec,
+      lastUpdatedAt: meta.lastUpdatedAt,
+    };
+  }
+
+  return {
+    phase: "delayed",
+    remainingSec: 0,
+    intervalSec,
+    lastUpdatedAt: meta.lastUpdatedAt,
+  };
+};
+
+export const formatWaitDuration = (totalSeconds: number): string => {
+  const sec = Math.max(0, Math.ceil(totalSeconds));
+  if (sec < 60) return `${sec}s`;
+  if (sec < 3600) {
+    const m = Math.floor(sec / 60);
+    const s = sec % 60;
+    return `${m}m ${String(s).padStart(2, "0")}s`;
+  }
+  const h = Math.floor(sec / 3600);
+  const m = Math.floor((sec % 3600) / 60);
+  return `${h}h ${String(m).padStart(2, "0")}m`;
+};
+
+export const formatIntervalLabel = (intervalSec: number): string => {
+  const sec = Math.max(1, Math.round(intervalSec));
+  if (sec % 60 === 0) {
+    const mins = sec / 60;
+    return `${mins} min`;
+  }
+  return `${sec}s`;
+};

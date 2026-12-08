@@ -2,10 +2,15 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  DEFAULT_SO_BALANCE_RECALC_INTERVAL_SEC,
   estimateSkipWaterfallImpact,
+  formatIntervalLabel,
+  formatWaitDuration,
+  getRecalcCountdown,
   getStockSkipState,
   isOprProduct,
   isSkipPastDue,
+  parseLocalTimestampMs,
   stockSkipAction,
 } from "./utils.ts";
 
@@ -58,4 +63,55 @@ test("estimateSkipWaterfallImpact cascades freed stock across later active due d
     { due_date: "2026-12-15", beforeNetReq: 600, absorbedStock: 200, afterNetReq: 400 },
   ]);
   assert.equal(impact.remainingUnabsorbed, 0);
+});
+
+test("getRecalcCountdown counts down from DB elapsed time, transitions to recalculating, then delayed", () => {
+  const baseMs = 1_700_000_000_000;
+  const meta = {
+    lastUpdatedAt: "2026-12-08 13:10:00",
+    elapsedSec: 40,
+    intervalSec: 120,
+    syncedAtMs: baseMs,
+  };
+
+  // Immediately after sync: 80s remaining
+  assert.deepEqual(getRecalcCountdown(meta, baseMs), {
+    phase: "counting",
+    remainingSec: 80,
+    intervalSec: 120,
+    lastUpdatedAt: "2026-12-08 13:10:00",
+  });
+
+  // 79.2s later -> 0.8s remaining -> rounds up to 1s
+  assert.equal(getRecalcCountdown(meta, baseMs + 79_200).remainingSec, 1);
+
+  // At 80s later (elapsed = 120s) -> recalculating phase during grace window
+  assert.equal(getRecalcCountdown(meta, baseMs + 80_000).phase, "recalculating");
+  assert.equal(getRecalcCountdown(meta, baseMs + 135_000).phase, "recalculating");
+
+  // Past interval + grace window (> 180s elapsed) -> delayed
+  assert.equal(getRecalcCountdown(meta, baseMs + 145_000).phase, "delayed");
+
+  // Missing metadata -> unknown with default 120s interval
+  const unknown = getRecalcCountdown(null, baseMs);
+  assert.equal(unknown.phase, "unknown");
+  assert.equal(unknown.intervalSec, DEFAULT_SO_BALANCE_RECALC_INTERVAL_SEC);
+});
+
+test("formatWaitDuration, formatIntervalLabel, and parseLocalTimestampMs format English waiting times", () => {
+  assert.equal(formatWaitDuration(120), "2m 00s");
+  assert.equal(formatWaitDuration(84), "1m 24s");
+  assert.equal(formatWaitDuration(60), "1m 00s");
+  assert.equal(formatWaitDuration(59), "59s");
+  assert.equal(formatWaitDuration(5), "5s");
+  assert.equal(formatWaitDuration(0), "0s");
+  assert.equal(formatWaitDuration(3660), "1h 01m");
+
+  assert.equal(formatIntervalLabel(120), "2 min");
+  assert.equal(formatIntervalLabel(60), "1 min");
+  assert.equal(formatIntervalLabel(90), "90s");
+
+  assert.ok(parseLocalTimestampMs("2026-12-08 13:10:00") !== null);
+  assert.equal(parseLocalTimestampMs("invalid"), null);
+  assert.equal(parseLocalTimestampMs(null), null);
 });

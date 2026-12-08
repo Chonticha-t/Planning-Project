@@ -445,3 +445,53 @@ test("POST /stock_skip/bulk and /stock_skip/bulk_undo validate, deduplicate, and
     assert.equal(queries.filter((q) => q.sql.includes("DELETE FROM planning.so_balance_stock_skip")).length, 2);
   });
 });
+
+test("table returns recalculation timing metadata computed on the database clock", async () => {
+  const respond = (sql) => {
+    if (sql.includes("to_regclass('planning.so_balance_stock_skip')")) return [{ ready: true }];
+    if (sql.includes("EXTRACT(EPOCH FROM (LOCALTIMESTAMP - MAX(updated_at)))")) {
+      return [{ last_updated_at: "2026-12-08 13:10:00", elapsed_sec: 42.5 }];
+    }
+    return [];
+  };
+  await withSOBalanceApi({ respond }, async (get) => {
+    const res = await get("/table");
+    assert.equal(res.status, 200);
+    assert.deepEqual(res.body.recalc, {
+      last_updated_at: "2026-12-08 13:10:00",
+      elapsed_sec: 42.5,
+      interval_sec: 120,
+    });
+  });
+
+  // Clamps sub-zero clock jitter to 0 and handles an empty table cleanly
+  const negativeRespond = (sql) => {
+    if (sql.includes("to_regclass('planning.so_balance_stock_skip')")) return [{ ready: true }];
+    if (sql.includes("EXTRACT(EPOCH FROM (LOCALTIMESTAMP - MAX(updated_at)))")) {
+      return [{ last_updated_at: "2026-12-08 13:10:00", elapsed_sec: -0.4 }];
+    }
+    return [];
+  };
+  await withSOBalanceApi({ respond: negativeRespond }, async (get) => {
+    const res = await get("/table");
+    assert.equal(res.status, 200);
+    assert.equal(res.body.recalc.elapsed_sec, 0);
+  });
+
+  const emptyRespond = (sql) => {
+    if (sql.includes("to_regclass('planning.so_balance_stock_skip')")) return [{ ready: true }];
+    if (sql.includes("EXTRACT(EPOCH FROM (LOCALTIMESTAMP - MAX(updated_at)))")) {
+      return [{ last_updated_at: null, elapsed_sec: null }];
+    }
+    return [];
+  };
+  await withSOBalanceApi({ respond: emptyRespond }, async (get) => {
+    const res = await get("/table");
+    assert.equal(res.status, 200);
+    assert.deepEqual(res.body.recalc, {
+      last_updated_at: null,
+      elapsed_sec: null,
+      interval_sec: 120,
+    });
+  });
+});

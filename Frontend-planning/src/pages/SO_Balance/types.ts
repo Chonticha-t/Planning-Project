@@ -81,6 +81,16 @@ export interface ApiResponse<T> {
   message: string;
 }
 
+export interface SOBalanceRecalcApiMeta {
+  last_updated_at: string | null;
+  elapsed_sec: number | null;
+  interval_sec: number;
+}
+
+export interface SOBalanceTableResponse extends ApiResponse<PlanningRow[]> {
+  recalc?: SOBalanceRecalcApiMeta;
+}
+
 export interface SOBalanceHistoryRow {
   source_update_at: string | null;
   source_rev: number;

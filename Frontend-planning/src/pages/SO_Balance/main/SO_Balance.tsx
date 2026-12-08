@@ -38,7 +38,7 @@ const SO_Balance = ({ defaultTab = "balance" }: SOBalanceProps) => {
     bulkRows?: PlanningRow[];
     mode: StockSkipMode;
   } | null>(null);
-  const { rows, summary, products, lastUpdatedAt, loading, fetchData, dbVersion } = useSOBalance();
+  const { rows, summary, products, lastUpdatedAt, recalcMeta, loading, fetchData, dbVersion } = useSOBalance();
   const { requirePlanner } = useAuth();
 
   // Skip Stock is a planner action: ask for login first when needed (viewing/editing still checked on save)
@@ -240,6 +240,7 @@ const SO_Balance = ({ defaultTab = "balance" }: SOBalanceProps) => {
             onScopeFilterChange={setScopeFilter}
             oprCount={oprCount}
             pendingCount={pendingCount}
+            recalcMeta={recalcMeta}
             onExport={handleExport}
             onOpenExchangeRate={handleOpenExchangeRate}
           />

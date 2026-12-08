@@ -11,6 +11,30 @@ const realtimePollMs = () => {
   return Number.isFinite(value) && value > 0 ? Math.max(1000, value) : 2500;
 };
 
+/** Scheduled smartfactory so_balance.py refresh interval in seconds (SO_BALANCE_RECALC_INTERVAL_SEC, default 120). */
+const recalcIntervalSec = () => {
+  const value = Number(process.env.SO_BALANCE_RECALC_INTERVAL_SEC);
+  return Number.isFinite(value) && value > 0 ? Math.round(value) : 120;
+};
+
+const RECALC_STATUS_SQL =
+  "SELECT to_char(MAX(updated_at), 'YYYY-MM-DD HH24:MI:SS') AS last_updated_at, EXTRACT(EPOCH FROM (LOCALTIMESTAMP - MAX(updated_at)))::float8 AS elapsed_sec FROM planning.so_balance";
+
+const buildRecalcMeta = (metaRow) => {
+  const intervalSec = recalcIntervalSec();
+  const lastUpdatedAt = metaRow?.last_updated_at ?? null;
+  const rawElapsed = metaRow?.elapsed_sec;
+  const elapsedSec =
+    lastUpdatedAt && rawElapsed != null && Number.isFinite(Number(rawElapsed))
+      ? Math.max(0, Number(rawElapsed))
+      : null;
+  return {
+    last_updated_at: lastUpdatedAt,
+    elapsed_sec: elapsedSec,
+    interval_sec: intervalSec,
+  };
+};
+
 // ป้องกัน Browser หรือ Proxy จำค่าเก่าเวลาดึงข้อมูลผ่าน AJAX
 const setNoCache = (res) => {
   res.set({
@@ -309,11 +333,17 @@ router.get("/table", async (req, res) => {
       ORDER BY v.due_date, v.prd_name
     `;
 
-    const { rows } = await query(queryStr, params);
+    const [tableRes, metaRes] = await Promise.all([
+      query(queryStr, params),
+      query(RECALC_STATUS_SQL),
+    ]);
+    const rows = tableRes.rows;
+    const recalc = buildRecalcMeta(metaRes.rows[0]);
 
     return res.json({
       status: "OK",
       data: rows,
+      recalc,
       message: rows.length > 0 ? "Data found." : "No data found.",
     });
   } catch (err) {
@@ -667,7 +697,7 @@ router.get("/stock_skip/check", async (req, res) => {
 });
 
 // POST /api_p1/planning/stock_skip — Skip Stock: an OPR due date cuts no stock and needs nothing
-// body: { prd_name, due_date, reason }. so_balance applies it on its next run (every 5 minutes).
+// body: { prd_name, due_date, reason }. so_balance applies it on its next run (every 2 minutes).
 router.post("/stock_skip", verifyPlanner, async (req, res) => {
   setNoCache(res);
   const prd_name = asStr(req.body?.prd_name);

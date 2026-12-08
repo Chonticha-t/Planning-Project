@@ -1,4 +1,4 @@
-import { memo, useCallback, useMemo, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useState } from "react";
 import {
   DataGrid,
   GridColDef,
@@ -9,7 +9,9 @@ import {
   CheckSquare,
   ChevronDown,
   CircleDollarSign,
+  Clock,
   FileSpreadsheet,
+  RefreshCw,
   SkipForward,
   Undo2,
   X,
@@ -17,10 +19,14 @@ import {
 import { SORT_OPTIONS, type PlanningRow, type PlanningStatus } from "../types";
 import type { StockSkipMode } from "./StockSkipModal";
 import {
+  formatIntervalLabel,
+  formatWaitDuration,
+  getRecalcCountdown,
   getStockSkipState,
   isOprProduct,
   stockSkipAction,
   toDMY,
+  type RecalcMeta,
 } from "../utils";
 
 export { SORT_OPTIONS };
@@ -40,6 +46,7 @@ interface SOBalanceTableProps {
   onScopeFilterChange?: (scope: TableScopeFilter) => void;
   oprCount?: number;
   pendingCount?: number;
+  recalcMeta?: RecalcMeta | null;
   onExport?: () => void;
   onOpenExchangeRate?: () => void;
 }
@@ -565,6 +572,66 @@ const invGroupBg = "#1e40af";
 const headerText = "#ffffff";
 const headerBorder = "rgba(255, 255, 255, 0.2)";
 
+const RecalcCountdownBadge = memo(({ recalcMeta }: { recalcMeta?: RecalcMeta | null }) => {
+  const [nowMs, setNowMs] = useState(() => Date.now());
+
+  useEffect(() => {
+    if (!recalcMeta || recalcMeta.elapsedSec == null) return;
+    if (getRecalcCountdown(recalcMeta, Date.now()).phase === "delayed") return;
+    const id = window.setInterval(() => {
+      const now = Date.now();
+      setNowMs(now);
+      if (getRecalcCountdown(recalcMeta, now).phase === "delayed") {
+        window.clearInterval(id);
+      }
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [recalcMeta]);
+
+  const effectiveNowMs = Math.max(nowMs, recalcMeta?.syncedAtMs ?? 0);
+  const { phase, remainingSec, intervalSec, lastUpdatedAt } = getRecalcCountdown(
+    recalcMeta,
+    effectiveNowMs,
+  );
+  const intervalLabel = formatIntervalLabel(intervalSec);
+  const lastCalcText = lastUpdatedAt
+    ? `${toDMY(lastUpdatedAt)} ${lastUpdatedAt.slice(11, 19)}`
+    : null;
+  const tooltip = `Skip Stock changes apply on the next SO Balance recalculation (every ${intervalLabel}).${
+    lastCalcText ? `\nLast calculated: ${lastCalcText}` : ""
+  }`;
+
+  return (
+    <span
+      role="status"
+      aria-live="off"
+      title={tooltip}
+      className="inline-flex h-7 items-center gap-1.5 rounded-lg border border-amber-300 bg-amber-50 px-2.5 text-[11px] font-semibold text-amber-800 whitespace-nowrap select-none"
+    >
+      {phase === "recalculating" ? (
+        <RefreshCw size={12} className="shrink-0 animate-spin text-amber-600" />
+      ) : (
+        <Clock size={12} className="shrink-0 text-amber-600" />
+      )}
+
+      {phase === "counting" ? (
+        <span>
+          Recalculating in{" "}
+          <strong className="font-bold tabular-nums text-amber-900">
+            {formatWaitDuration(remainingSec)}
+          </strong>
+        </span>
+      ) : phase === "recalculating" ? (
+        <span>Recalculating now...</span>
+      ) : phase === "delayed" ? (
+        <span>Waiting for recalculation...</span>
+      ) : (
+        <span>Recalculates every {intervalLabel}</span>
+      )}
+    </span>
+  );
+});
+
 const SOBalanceTable = ({
   rows,
   sortModel,
@@ -576,6 +643,7 @@ const SOBalanceTable = ({
   onScopeFilterChange,
   oprCount = 0,
   pendingCount = 0,
+  recalcMeta = null,
   onExport,
   onOpenExchangeRate,
 }: SOBalanceTableProps) => {
@@ -739,6 +807,10 @@ const SOBalanceTable = ({
                 </button>
               )}
             </div>
+          )}
+
+          {onScopeFilterChange && scopeFilter === "opr" && pendingCount > 0 && (
+            <RecalcCountdownBadge recalcMeta={recalcMeta} />
           )}
         </div>
         <div className="flex items-center gap-2">

@@ -7,7 +7,19 @@ import {
   SO_BALANCE_STREAM_API,
   SO_BALANCE_TABLE_API,
 } from "./api";
-import type { ApiResponse, PlanningFilter, PlanningRow, PlanningStatus, PlanningSummaryRow } from "../types";
+import type {
+  ApiResponse,
+  PlanningFilter,
+  PlanningRow,
+  PlanningStatus,
+  PlanningSummaryRow,
+  SOBalanceTableResponse,
+} from "../types";
+import {
+  DEFAULT_SO_BALANCE_RECALC_INTERVAL_SEC,
+  parseLocalTimestampMs,
+  type RecalcMeta,
+} from "../utils";
 
 export const EMPTY_FILTER: PlanningFilter = {
   status: "",
@@ -81,6 +93,7 @@ const useSOBalance = () => {
   const [summary, setSummary] = useState<PlanningSummaryRow[]>([]);
   const [products, setProducts] = useState<string[]>([]);
   const [lastUpdatedAt, setLastUpdatedAt] = useState<string>("-");
+  const [recalcMeta, setRecalcMeta] = useState<RecalcMeta | null>(null);
   const [loading, setLoading] = useState(false);
   const [dbVersion, setDbVersion] = useState(0);
 
@@ -143,16 +156,47 @@ const useSOBalance = () => {
         const filterParams = Object.fromEntries(Object.entries(f).filter(([, v]) => v !== ""));
         const params = { ...filterParams, _t: Date.now() };
 
-        const table = await axios.get<ApiResponse<PlanningRow[]>>(SO_BALANCE_TABLE_API, {
+        const table = await axios.get<SOBalanceTableResponse>(SO_BALANCE_TABLE_API, {
           params,
           timeout: AJAX_TIMEOUT_MS,
           signal: controller.signal,
         });
 
+        const receivedAtMs = Date.now();
         const rawData = table.data.data ?? [];
         const tableData = f.item_prefix
           ? rawData.filter((r) => !r.item || r.item.trim().startsWith(f.item_prefix))
           : rawData;
+
+        // Always sync recalculation timing even when filtered rows are unchanged or empty
+        const apiRecalc = table.data.recalc;
+        if (apiRecalc) {
+          setRecalcMeta({
+            lastUpdatedAt: apiRecalc.last_updated_at ?? null,
+            elapsedSec: apiRecalc.elapsed_sec ?? null,
+            intervalSec: apiRecalc.interval_sec || DEFAULT_SO_BALANCE_RECALC_INTERVAL_SEC,
+            syncedAtMs: receivedAtMs,
+          });
+          if (apiRecalc.last_updated_at) {
+            setLastUpdatedAt(apiRecalc.last_updated_at);
+          }
+        } else {
+          const maxRowUpdated = tableData
+            .map((r) => r.updated_at)
+            .filter(Boolean)
+            .sort()
+            .pop();
+          if (maxRowUpdated) {
+            const parsedMs = parseLocalTimestampMs(maxRowUpdated);
+            setRecalcMeta({
+              lastUpdatedAt: maxRowUpdated,
+              elapsedSec: parsedMs == null ? null : Math.max(0, (receivedAtMs - parsedMs) / 1000),
+              intervalSec: DEFAULT_SO_BALANCE_RECALC_INTERVAL_SEC,
+              syncedAtMs: receivedAtMs,
+            });
+          }
+        }
+
         const nextJson = JSON.stringify(tableData);
 
         // อัปเดต State เฉพาะเมื่อข้อมูลในตารางมีการเปลี่ยนแปลงจริง หรือเป็นการกดค้นหาใหม่
@@ -252,7 +296,7 @@ const useSOBalance = () => {
     };
   }, [fetchData]);
 
-  return { rows, summary, products, lastUpdatedAt, loading, fetchData, dbVersion };
+  return { rows, summary, products, lastUpdatedAt, recalcMeta, loading, fetchData, dbVersion };
 };
 
 export default useSOBalance;
