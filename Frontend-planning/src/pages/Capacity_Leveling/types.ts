@@ -216,7 +216,8 @@ export interface OrphanMove {
 
 export interface LevelingData {
   today: string;
-  days: { date: string; isWorking: boolean }[];
+  /** `shifts` is tbl_date's own result per shift (absent in revisions saved before it was sent). */
+  days: { date: string; isWorking: boolean; shifts?: Record<Shift, boolean> }[];
   calendarDays: { date: string; isWorking: boolean }[];
   gates: GateInfo[];
   capacity: Record<string, Record<string, CapacityDay>>;

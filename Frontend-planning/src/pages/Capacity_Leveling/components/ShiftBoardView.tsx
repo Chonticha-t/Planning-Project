@@ -18,6 +18,7 @@ import {
   loadStatus,
   lotKind,
 } from "../utils/levelingCalculations";
+import { shiftOff, type ShiftOff } from "../utils/shiftCalendar";
 import { shiftNoteKey } from "../hooks/api";
 import {
   cardPresenceKey,
@@ -99,6 +100,16 @@ const GroupCheckbox: React.FC<{
     />
   );
 };
+
+// A closed shift takes no work: say so on its header instead of leaving an empty section.
+const ShiftOffBadge: React.FC<{ off: ShiftOff }> = ({ off }) => (
+  <span
+    title={off.reason}
+    className="rounded border border-slate-300 bg-slate-100 px-1 text-[10px] font-semibold leading-4 text-slate-500"
+  >
+    {off.label}
+  </span>
+);
 
 const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
   data,
@@ -642,6 +653,8 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
         const nightCapMin = colCap?.shifts?.night?.open
           ? colCap.shifts.night.capacityMin
           : 0;
+        const dayOff = shiftOff(data, colCap, col.date, "day");
+        const nightOff = shiftOff(data, colCap, col.date, "night");
 
         const actualLotCount = activeColLots.filter(
           (lot) => lotKind(lot) === "lot"
@@ -794,6 +807,8 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
                   title={
                     isEditMode && dayLots.length > 0
                       ? `Select all Day Shift lots (${dayLots.length})`
+                      : dayOff
+                      ? dayOff.reason
                       : dayCapMin !== null
                       ? `Day Shift: ${Math.round(dayUsedMin).toLocaleString()} / ${Math.round(dayCapMin).toLocaleString()} min`
                       : "Day Shift capacity not set"
@@ -810,6 +825,7 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
                     )}
                     <Sun size={11} className="text-amber-500 shrink-0" />
                     <span>Day Shift</span>
+                    {dayOff && <ShiftOffBadge off={dayOff} />}
                   </span>
                   <span className="font-semibold tabular-nums text-base-content/55">
                     {dayLots.length} lot
@@ -841,6 +857,8 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
                   title={
                     isEditMode && nightLots.length > 0
                       ? `Select all Night Shift lots (${nightLots.length})`
+                      : nightOff
+                      ? nightOff.reason
                       : nightCapMin !== null
                       ? `Night Shift: ${Math.round(nightUsedMin).toLocaleString()} / ${Math.round(nightCapMin).toLocaleString()} min`
                       : "Night Shift capacity not set"
@@ -857,6 +875,7 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
                     )}
                     <Moon size={11} className="text-indigo-500 shrink-0" />
                     <span>Night Shift</span>
+                    {nightOff && <ShiftOffBadge off={nightOff} />}
                   </span>
                   <span className="font-semibold tabular-nums text-base-content/55">
                     {nightLots.length} lot
