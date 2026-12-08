@@ -232,10 +232,7 @@ export const LevelingHeader: React.FC<LevelingHeaderProps> = ({
             aria-label="Reload data"
             className="btn btn-xs h-8 w-8 p-0 rounded-lg bg-base-100 border border-base-content/9 hover:bg-base-200 text-base-content flex items-center justify-center cursor-pointer shadow-2xs transition-colors"
           >
-            <RefreshCw
-              size={13}
-              className={`text-base-content/70 ${isLoading ? "animate-spin" : ""}`}
-            />
+            <RefreshCw size={13} className="text-base-content/70" />
           </button>
         </div>
 

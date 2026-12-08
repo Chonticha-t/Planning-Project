@@ -143,16 +143,17 @@ const shiftMinutesPerMachine = (shift, otOn = shift.otEnabled) => {
 
 // A special day replaces the calendar and the shift switch for that date and shift only.
 // When includeOt is false (Required baseline), both default OT and Special-Day OT overrides are omitted.
-const effectiveShift = (shift, { isWorkingDay, special }, { includeOt = true } = {}) => {
+const effectiveShift = (shift, { isWorkingDay, special, mcOverride }, { includeOt = true } = {}) => {
   let open = shift.enabled && isWorkingDay;
   let otOn = includeOt ? shift.otEnabled : false;
   if (special === "off") open = false;
   if (special === "ot" && includeOt) { open = true; otOn = true; }
   if (special === "work") { open = true; otOn = false; }
   if (!open) return { open: false, otOn: false, capacityMin: 0, isDefaultMc: false };
+  const hasMcOverride = mcOverride !== undefined && mcOverride !== null;
   // Unconfigured machine count defaults to 1 MC for calculation without persisting 1 to DB.
-  const isDefaultMc = shift.mcLines === null;
-  const mc = isDefaultMc ? 1 : shift.mcLines;
+  const isDefaultMc = !hasMcOverride && shift.mcLines === null;
+  const mc = hasMcOverride ? mcOverride : isDefaultMc ? 1 : shift.mcLines;
   const capacityMin = round2(mc * shift.efficiency * shiftMinutesPerMachine(shift, otOn));
   return { open: true, otOn, capacityMin, isDefaultMc };
 };
@@ -161,7 +162,11 @@ const dayCapacity = (gateConfig, date, isWorkingDay, options) => {
   const shifts = {};
   for (const code of SHIFTS) {
     const shift = gateConfig.shifts[code];
-    shifts[code] = effectiveShift(shift, { isWorkingDay, special: shift.specialDays[date] }, options);
+    shifts[code] = effectiveShift(
+      shift,
+      { isWorkingDay, special: shift.specialDays?.[date], mcOverride: shift.specialMc?.[date] },
+      options
+    );
   }
   const open = SHIFTS.map((code) => shifts[code]).filter((shift) => shift.open);
   const configured = open.every((shift) => shift.capacityMin !== null);
@@ -280,6 +285,11 @@ const buildCapacityConfig = (rows, resourceGroup = "ALL") => LEVELING_GATES.map(
       // Only expose settingId when it belongs to this exact resourceGroup so saving never retires 'ALL'.
       settingId: ownNormal ? ownNormal.setting_id : null,
       specialDays: Object.fromEntries(exceptionRows.map((row) => [row.valid_from, specialFromRow(row)])),
+      specialMc: Object.fromEntries(
+        exceptionRows
+          .filter((row) => row.resource_count !== null && row.resource_count !== undefined)
+          .map((row) => [row.valid_from, Number(row.resource_count)])
+      ),
     };
   }
   return { gate, group: GATE_GROUP[gate], resourceGroup, hasOwnGroupRows, shifts };
@@ -342,6 +352,22 @@ const parseShift = (input, label) => {
       throw new ValidationError(`${label} special days must be valid dates set to OT, normal or day off.`);
     }
     shift.specialDays = Object.fromEntries(entries);
+  }
+  // Optional: per-date MC overrides (whole number >= 0) for this shift.
+  if (input.specialMc !== undefined) {
+    const entries = Object.entries(input.specialMc ?? {});
+    if (input.specialMc === null || typeof input.specialMc !== "object" || entries.length > 400) {
+      throw new ValidationError(`${label} daily MC overrides must be valid dates with whole numbers of zero or more.`);
+    }
+    const parsedMc = {};
+    for (const [date, value] of entries) {
+      if (!isDate(date)) {
+        throw new ValidationError(`${label} daily MC overrides must use valid YYYY-MM-DD dates.`);
+      }
+      const count = optionalCount(value, `${label} ${date} MC`);
+      if (count !== null) parsedMc[date] = count;
+    }
+    shift.specialMc = parsedMc;
   }
   return shift;
 };

@@ -499,7 +499,7 @@ const createCapacityLevelingRouter = ({ pool, verifyPlanner, loadCalendar, cache
           const existing = current.find((item) => item.gate === gate.gate);
           for (const code of SHIFTS) {
             const before = existing.shifts[code];
-            const { specialDays, ...after } = gate.shifts[code];
+            const { specialDays, specialMc, ...after } = gate.shifts[code];
             if (!before.settingId || !sameShift(before, after)) {
               if (before.settingId) {
                 await client.query(`UPDATE planning.capacity_setting SET is_active = false, updated_at = CURRENT_TIMESTAMP
@@ -508,13 +508,23 @@ const createCapacityLevelingRouter = ({ pool, verifyPlanner, loadCalendar, cache
               await client.query(INSERT_SETTING_SQL, settingParams(
                 gate.gate, code, "normal", NORMAL_VALID_FROM, NORMAL_VALID_TO, after, actorOf(req), resourceGroup));
             }
-            if (!specialDays) continue;
-            const changed = [...new Set([...Object.keys(before.specialDays), ...Object.keys(specialDays)])]
-              .filter((date) => before.specialDays[date] !== specialDays[date]);
-            // When saving a group for the first time (migrating from 'ALL' fallback), persist all active specialDays for this group.
+            if (!specialDays && !specialMc) continue;
+            const beforeDays = before.specialDays || {};
+            const beforeMc = before.specialMc || {};
+            const nextDays = specialDays ?? beforeDays;
+            const nextMc = specialMc ?? beforeMc;
+            const allDates = [...new Set([
+              ...Object.keys(beforeDays), ...Object.keys(beforeMc),
+              ...Object.keys(nextDays), ...Object.keys(nextMc),
+            ])];
+            const changed = allDates.filter((date) =>
+              beforeDays[date] !== nextDays[date] || beforeMc[date] !== nextMc[date]
+            );
+            const hasException = (day) => nextDays[day] !== undefined || nextMc[day] !== undefined;
+            // When saving a group for the first time (migrating from 'ALL' fallback), persist all active exceptions for this group.
             const datesToWrite = before.settingId
-              ? changed.filter((day) => specialDays[day])
-              : Object.keys(specialDays).filter((day) => specialDays[day]);
+              ? changed.filter(hasException)
+              : allDates.filter(hasException);
             if (changed.length) {
               if (resourceGroup === "ALL") {
                 await client.query(`UPDATE planning.capacity_setting SET is_active = false, updated_at = CURRENT_TIMESTAMP
@@ -527,8 +537,12 @@ const createCapacityLevelingRouter = ({ pool, verifyPlanner, loadCalendar, cache
               }
             }
             for (const date of datesToWrite) {
-              // The table needs a complete row; only the day type is read back from it.
-              const row = { ...after, enabled: specialDays[date] !== "off", otEnabled: specialDays[date] === "ot" };
+              const dayType = nextDays[date];
+              const enabled = dayType === "off" ? false : (dayType === "ot" || dayType === "work") ? true : after.enabled;
+              const otEnabled = dayType === "ot" ? true : (dayType === "work" || dayType === "off") ? false : after.otEnabled;
+              // Null resource_count means "inherit normal MC"; an integer overrides MC for that specific date only.
+              const mcOverride = nextMc[date] !== undefined ? nextMc[date] : null;
+              const row = { ...after, enabled, otEnabled, mcLines: mcOverride };
               await client.query(INSERT_SETTING_SQL, settingParams(gate.gate, code, "exception", date, date, row, actorOf(req), resourceGroup));
             }
           }

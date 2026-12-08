@@ -312,6 +312,8 @@ export interface ShiftConfig {
   lunchMin: number;
   efficiency: number;
   specialDays: Record<string, SpecialDay>;
+  /** Optional per-date MC overrides (whole number >= 0); absent dates inherit mcLines. */
+  specialMc?: Record<string, number>;
 }
 
 export interface GateShiftConfig {

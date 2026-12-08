@@ -59,19 +59,23 @@ const row = (overrides = {}) => ({
   lunch_enabled: true, lunch_minutes: 45, efficiency: 1, ...overrides,
 });
 
-test("settings cover only leveled gates and special days carry just the day type", () => {
+test("settings cover only leveled gates and special days support optional per-date MC overrides", () => {
   const config = buildCapacityConfig([
     row({ resource_count: 3 }),
-    row({ setting_id: "x1", setting_kind: "exception", valid_from: "2026-11-21", ot_enabled: true, resource_count: 9 }),
-    row({ setting_id: "x2", setting_kind: "exception", valid_from: "2026-11-22", is_working_day: false }),
+    row({ setting_id: "x1", setting_kind: "exception", valid_from: "2026-11-21", ot_enabled: true, resource_count: null }),
+    row({ setting_id: "x2", setting_kind: "exception", valid_from: "2026-11-22", is_working_day: false, resource_count: null }),
+    row({ setting_id: "x3", setting_kind: "exception", valid_from: "2026-11-23", ot_enabled: true, resource_count: 9 }),
   ]);
   assert.deepEqual(config.map((item) => item.gate), LEVELING_GATES);
   assert.ok(!config.some((item) => ["FFPC", "MFPC", "W/H", "MW/H"].includes(item.gate)));
   const fadl = config.find((item) => item.gate === "FADL");
-  assert.deepEqual(fadl.shifts.day.specialDays, { "2026-11-21": "ot", "2026-11-22": "off" });
-  // The exception row's stale MC is ignored; the current normal setting applies.
+  assert.deepEqual(fadl.shifts.day.specialDays, { "2026-11-21": "ot", "2026-11-22": "off", "2026-11-23": "ot" });
+  assert.deepEqual(fadl.shifts.day.specialMc, { "2026-11-23": 9 });
+  // Null resource_count on an exception row inherits the current normal MC.
   assert.equal(dayCapacity(fadl, "2026-11-21", false).shifts.day.capacityMin, 3 * 655);
-  // Gates without a saved row fall back to the default with OT closed and no MC.
+  // Explicit resource_count on an exception row overrides MC for that date only.
+  assert.equal(dayCapacity(fadl, "2026-11-23", false).shifts.day.capacityMin, 9 * 655);
+  // Gates without a saved row fall back to the default with OT closed and 1 MC.
   assert.deepEqual([fadl.shifts.night.otEnabled, fadl.shifts.night.mcLines, fadl.shifts.night.manpower, fadl.shifts.night.settingId], [false, 1, 1, null]);
 });
 
