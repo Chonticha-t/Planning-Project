@@ -123,7 +123,10 @@ const ShiftNoteSlotView: React.FC<ShiftNoteSlotProps> = ({
     }
   };
 
-  // Inline editor state — minimal crisp monochrome box (real border so overflow-y-auto never clips it)
+  // The slot is a row of the board's table: one line under it, its icon in the lot rows' queue-number
+  // column and its text in line with their product names.
+
+  // Inline editor: a row holding the text box (a real border, so overflow-y-auto never clips it)
   if (editing) {
     return (
       <div
@@ -131,7 +134,7 @@ const ShiftNoteSlotView: React.FC<ShiftNoteSlotProps> = ({
         data-shift-note
         onClick={(e) => e.stopPropagation()}
         onMouseDown={(e) => e.stopPropagation()}
-        className="mt-1 rounded-lg border border-slate-500 focus-within:border-slate-800 bg-base-100 p-2 shadow-2xs flex flex-col gap-1.5 transition-colors"
+        className="flex flex-col gap-1.5 border-b border-slate-100 border-l-2 border-l-sky-300 bg-sky-50/60 pl-2.5 pr-3 py-2"
       >
         <textarea
           ref={textareaRef}
@@ -143,9 +146,9 @@ const ShiftNoteSlotView: React.FC<ShiftNoteSlotProps> = ({
           rows={3}
           aria-label={`${shift === "day" ? "Day" : "Night"} shift note for ${date}`}
           placeholder={shift === "day" ? "Add day shift note…" : "Add night shift note…"}
-          className="w-full resize-y bg-transparent text-[13px] leading-[1.45] text-slate-900 placeholder:text-slate-400 focus:outline-none"
+          className="w-full resize-y rounded-md border border-slate-300 bg-base-100 px-2 py-1.5 text-[12px] leading-[1.45] text-slate-900 placeholder:text-slate-400 transition-colors focus:border-[#4f46e5] focus:outline-none"
         />
-        <div className="flex items-center justify-between gap-1 pt-1.5 border-t border-slate-200">
+        <div className="flex items-center justify-between gap-1">
           {entry ? (
             <button
               type="button"
@@ -171,7 +174,7 @@ const ShiftNoteSlotView: React.FC<ShiftNoteSlotProps> = ({
               type="button"
               disabled={!canSave}
               onClick={() => void commitSave(draft)}
-              className="px-2 py-0.5 rounded bg-slate-900 hover:bg-slate-800 disabled:bg-slate-200 disabled:text-slate-400 text-white text-[11px] font-semibold transition-colors cursor-pointer"
+              className="px-2 py-0.5 rounded bg-[#4f46e5] hover:bg-[#4338ca] disabled:bg-slate-200 disabled:text-slate-400 text-white text-[11px] font-semibold transition-colors cursor-pointer"
             >
               {saving ? "…" : "Save"}
             </button>
@@ -181,7 +184,7 @@ const ShiftNoteSlotView: React.FC<ShiftNoteSlotProps> = ({
     );
   }
 
-  // Saved note display — minimal matte monochrome card with crisp border
+  // Saved note: a faint sky row with a soft sky edge, apart from the lots and the grey shift headers without outshining them
   if (entry) {
     return (
       <div
@@ -203,26 +206,28 @@ const ShiftNoteSlotView: React.FC<ShiftNoteSlotProps> = ({
             ? `${entry.note}\n— ${entry.updatedBy} · ${dayjs(entry.updatedAt).format("DD/MM/YY HH:mm")} (click to edit)`
             : `${entry.note}\n— ${entry.updatedBy} · ${dayjs(entry.updatedAt).format("DD/MM/YY HH:mm")}`
         }
-        className={`group/snote mt-1 rounded-lg border border-slate-400 bg-slate-50 px-2.5 py-2 text-left transition-colors ${
-          canEdit ? "hover:bg-slate-100/80 hover:border-slate-600 cursor-pointer" : ""
+        className={`group/snote flex items-start gap-2 border-b border-slate-100 border-l-2 border-l-sky-300 bg-sky-50/60 pl-2.5 pr-3 py-[7px] text-left transition-colors ${
+          canEdit ? "hover:bg-sky-100/60 cursor-pointer" : ""
         }`}
       >
-        <div className="text-[12.5px] leading-[1.45] text-slate-900 whitespace-pre-wrap break-words">
-          {entry.note}
-        </div>
-        <div className="mt-1.5 pt-1 border-t border-slate-200 flex items-center justify-between gap-1.5 text-[11px] text-slate-500 tabular-nums">
-          <span className="inline-flex items-center gap-1 truncate">
-            <FileText size={10} className="shrink-0 text-slate-500" />
+        <span className="flex w-4 shrink-0 justify-center pt-px">
+          <FileText size={12} className="text-blue-500" aria-hidden="true" />
+        </span>
+        <div className="min-w-0 flex-1">
+          <div className="text-[11.5px] leading-snug text-slate-700 whitespace-pre-wrap break-words">
+            {entry.note}
+          </div>
+          <div className="mt-0.5 flex items-center justify-between gap-1.5 text-[10.5px] text-slate-500 tabular-nums">
             <span className="truncate">
               {entry.updatedBy} · {dayjs(entry.updatedAt).format("DD/MM HH:mm")}
             </span>
-          </span>
-          {canEdit && (
-            <Pencil
-              size={10}
-              className="shrink-0 opacity-0 group-hover/snote:opacity-100 text-slate-600 transition-opacity"
-            />
-          )}
+            {canEdit && (
+              <Pencil
+                size={10}
+                className="shrink-0 opacity-0 group-hover/snote:opacity-100 text-slate-600 transition-opacity"
+              />
+            )}
+          </div>
         </div>
       </div>
     );
@@ -239,9 +244,11 @@ const ShiftNoteSlotView: React.FC<ShiftNoteSlotProps> = ({
         e.stopPropagation();
         openEditor();
       }}
-      className="mt-0.5 w-full rounded-md px-1.5 py-1 text-[10.5px] font-medium text-slate-500 hover:text-slate-800 hover:bg-slate-100 inline-flex items-center gap-1 transition-colors cursor-pointer"
+      className="w-full border-b border-slate-100 border-l-2 border-l-transparent pl-2.5 pr-3 py-1.5 text-[10.5px] font-medium text-slate-500 hover:text-slate-800 hover:bg-slate-50 inline-flex items-center gap-2 transition-colors cursor-pointer"
     >
-      <Plus size={10} className="shrink-0" />
+      <span className="flex w-4 shrink-0 justify-center">
+        <Plus size={10} />
+      </span>
       <span>Note</span>
     </button>
   );

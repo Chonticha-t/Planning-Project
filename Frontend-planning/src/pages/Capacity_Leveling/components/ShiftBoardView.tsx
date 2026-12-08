@@ -111,6 +111,14 @@ const ShiftOffBadge: React.FC<{ off: ShiftOff }> = ({ off }) => (
   </span>
 );
 
+// The empty, hatched row under a closed shift that holds no lots.
+const ClosedShiftRow: React.FC = () => (
+  <div
+    aria-hidden="true"
+    className="h-7 shrink-0 border-b border-slate-100 bg-[repeating-linear-gradient(-45deg,#ffffff,#ffffff_6px,#f1f5f9_6px,#f1f5f9_12px)]"
+  />
+);
+
 const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
   data,
   boardGate,
@@ -247,9 +255,6 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
   ) => {
     // The lot already passed this gate: shown for reference only (no drag, no selection, no load).
     const passed = variant === "passed";
-    // Day, Night, Overflow and Passed cards share one flat shape; Day/Night/Overflow keep their colour
-    // on the left edge and their queue number, Passed keeps its check mark instead.
-    const flat = passed || variant === "day" || variant === "night" || variant === "over";
     const isExactSelected = activeCardId === lot.id;
     const isSameProduct =
       highlightedProduct !== null && lot.product === highlightedProduct;
@@ -290,29 +295,28 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
     const isDarkCard = isExactSelected || isSameProduct || isPeerFilled;
     const peerReorders = peerIndex?.byReorderCardKey.get(presenceKey) ?? EMPTY_REORDERS;
 
+    // Each card is a row of the board's table: one line under it and the shift colour on its left edge.
+    // The selected and highlighted states keep the same borders so the rows never change height.
     let cardStyle = isNew
-      ? `border border-sky-600 ${shiftLeftBorder} bg-base-100 text-base-content hover:border-sky-700 shadow-xs`
-      : flat
-      ? `border border-transparent ${shiftLeftBorder} bg-slate-50 text-slate-600 hover:bg-slate-100`
-      : `border border-slate-300 ${shiftLeftBorder} bg-base-100 text-base-content hover:border-slate-400 shadow-[0_1px_2px_rgba(15,23,42,0.04)]`;
+      ? `border-b border-slate-100 ${shiftLeftBorder} bg-sky-50 text-base-content hover:bg-sky-100/70`
+      : `border-b border-slate-100 ${shiftLeftBorder} bg-base-100 text-base-content hover:bg-slate-50`;
     if (isExactSelected) {
       cardStyle =
-        "border-2 border-[#1e1b4b] bg-[#4f46e5] text-white shadow-sm";
+        "border-b border-[#1e1b4b] border-l-2 border-l-[#1e1b4b] bg-[#4f46e5] text-white ring-2 ring-inset ring-[#1e1b4b]";
     } else if (isSameProduct) {
       cardStyle =
-        "border border-[#4f46e5] bg-[#4f46e5] text-white shadow-xs";
+        "border-b border-slate-100 border-l-2 border-l-[#1e1b4b] bg-[#4f46e5] text-white";
     } else if (isPeerFilled) {
       cardStyle = isPeerDragging
-        ? "border-2 text-white shadow-sm opacity-90"
-        : "border-2 text-white shadow-sm";
+        ? "border-b border-l-2 text-white opacity-90"
+        : "border-b border-l-2 text-white";
     } else if (isBatchSelected) {
       cardStyle =
-        "border-[1.5px] border-[#4f46e5] bg-[#eef2ff] text-base-content";
-    } else if (!isNew && variant === "other") {
-      cardStyle = `border border-slate-300 ${shiftLeftBorder} bg-base-100 text-base-content hover:border-slate-400 shadow-[0_1px_2px_rgba(15,23,42,0.04)]`;
+        "border-b border-slate-100 border-l-2 border-l-[#4f46e5] bg-[#eef2ff] text-base-content";
     } else if (passed) {
-      // Same flat card without the shift colour: the check mark says the lot is done here.
-      cardStyle = "border border-transparent bg-slate-50 text-slate-600 hover:bg-slate-100";
+      // No shift colour: the check mark says the lot is done here.
+      cardStyle =
+        "border-b border-slate-100 border-l-2 border-l-transparent bg-base-100 text-slate-600 hover:bg-slate-50";
     }
     const passedText = passed
       ? `PASSED ${lot.gate}${lot.currentGate ? ` · now at ${lot.currentGate}${lot.currentProc ? ` (${lot.currentProc})` : ""}` : ""}`
@@ -334,14 +338,15 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
         })()
       : null;
 
+    // Outlines sit inside the row: the column clips anything drawn past its edges.
     const peerInlineStyle: React.CSSProperties | undefined =
       isPeerFilled && peerColor
         ? isPeerDragging
           ? {
               backgroundColor: peerColor.solid,
               borderColor: peerColor.solid,
-              outline: `2px dashed ${peerColor.solid}`,
-              outlineOffset: "1px",
+              outline: "2px dashed rgba(255,255,255,0.85)",
+              outlineOffset: "-4px",
             }
           : {
               backgroundColor: peerColor.solid,
@@ -350,7 +355,7 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
         : peerColor
         ? {
             outline: `2px ${isPeerDragging ? "dashed" : "solid"} ${peerColor.solid}`,
-            outlineOffset: "1px",
+            outlineOffset: "-2px",
           }
         : undefined;
 
@@ -458,50 +463,11 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
           }}
           title={tooltipParts.join(" | ")}
           style={peerInlineStyle}
-          className={`relative group flex items-center justify-between gap-1.5 rounded-lg ${
-            primaryPeer ? "rounded-tl-none" : ""
-          } px-2.5 ${flat ? "py-1" : "py-1.5"} text-xs transition-all select-none ${
+          className={`relative group flex items-center justify-between gap-2 pl-2.5 pr-3 py-[7px] text-xs transition-colors select-none ${
             readOnly || passed ? "cursor-pointer" : "cursor-grab active:cursor-grabbing"
           } ${isDragging ? "opacity-45 border-dashed" : ""} ${cardStyle}`}
         >
-          {lotNote && (
-            <span
-              aria-label={`Has note: ${lotNote.note}`}
-              title={`Note (${lotNote.updatedBy}): ${lotNote.note}`}
-              className="pointer-events-none absolute -top-1 -right-1 z-10 inline-flex items-center justify-center"
-            >
-              <svg
-                width="14"
-                height="15"
-                viewBox="0 0 14 16"
-                fill="none"
-                aria-hidden="true"
-                className="rotate-12"
-              >
-                <path
-                  d="M2.5 1.5H8.8L12.5 5.2V13.5C12.5 14.05 12.05 14.5 11.5 14.5H2.5C1.95 14.5 1.5 14.05 1.5 13.5V2.5C1.5 1.95 1.95 1.5 2.5 1.5Z"
-                  fill={isDarkCard ? "#dbeafe" : "#2563eb"}
-                  stroke={isDarkCard ? "#1e3a8a" : "#1d4ed8"}
-                  strokeWidth="1.2"
-                  strokeLinejoin="round"
-                />
-                <path
-                  d="M8.8 1.5V5.2H12.5"
-                  fill={isDarkCard ? "#93c5fd" : "#93c5fd"}
-                  stroke={isDarkCard ? "#1e3a8a" : "#1d4ed8"}
-                  strokeWidth="1.1"
-                  strokeLinejoin="round"
-                />
-                <path
-                  d="M4 7.8H10M4 10.2H10M4 12.4H7.6"
-                  stroke={isDarkCard ? "#1d4ed8" : "#ffffff"}
-                  strokeWidth="1.15"
-                  strokeLinecap="round"
-                />
-              </svg>
-            </span>
-          )}
-          <div className="flex items-center gap-1.5 min-w-0">
+          <div className="flex items-center gap-2 min-w-0">
             {isEditMode && !passed && (
               <input
                 type="checkbox"
@@ -514,7 +480,7 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
             )}
             {queuePos !== undefined && (
               <span
-                className={`text-[10px] font-mono font-semibold tabular-nums shrink-0 ${
+                className={`w-4 text-center text-[10px] font-mono font-semibold tabular-nums shrink-0 ${
                   isDarkCard
                     ? "text-white/80"
                     : "text-base-content/40"
@@ -530,7 +496,7 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
                 viewBox="0 0 24 24"
                 role="img"
                 aria-label={passedText ?? undefined}
-                className="shrink-0"
+                className="shrink-0 mx-[1.5px]"
               >
                 <circle cx="12" cy="12" r="11" fill={isDarkCard ? "#ffffff" : "#059669"} />
                 <path
@@ -566,38 +532,71 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
                 NEW
               </span>
             )}
-            <span className={`${flat ? "font-medium" : "font-semibold"} text-[11.5px] leading-tight truncate`}>
+            <span className={`${passed ? "font-medium" : "font-semibold"} text-[11.5px] leading-tight truncate`}>
               {lot.product}
             </span>
           </div>
-          <span
-            className={`text-[10.5px] font-mono tabular-nums shrink-0 ${
-              isExactSelected || isPeerFilled
-                ? "text-white font-semibold"
-                : isSameProduct
-                ? "text-white/85"
-                : variant === "other"
-                ? "text-base-content/75 font-medium"
-                : flat
-                ? "text-slate-600"
-                : "text-base-content/60"
-            }`}
-          >
-            {lot.label}
-          </span>
+          <div className="flex items-center gap-1 shrink-0">
+            {lotNote && (
+              <span
+                aria-label={`Has note: ${lotNote.note}`}
+                title={`Note (${lotNote.updatedBy}): ${lotNote.note}`}
+                className="pointer-events-none inline-flex items-center justify-center"
+              >
+                <svg width="12" height="13" viewBox="0 0 14 16" fill="none" aria-hidden="true">
+                  <path
+                    d="M2.5 1.5H8.8L12.5 5.2V13.5C12.5 14.05 12.05 14.5 11.5 14.5H2.5C1.95 14.5 1.5 14.05 1.5 13.5V2.5C1.5 1.95 1.95 1.5 2.5 1.5Z"
+                    fill={isDarkCard ? "#dbeafe" : "#2563eb"}
+                    stroke={isDarkCard ? "#1e3a8a" : "#1d4ed8"}
+                    strokeWidth="1.2"
+                    strokeLinejoin="round"
+                  />
+                  <path
+                    d="M8.8 1.5V5.2H12.5"
+                    fill="#93c5fd"
+                    stroke={isDarkCard ? "#1e3a8a" : "#1d4ed8"}
+                    strokeWidth="1.1"
+                    strokeLinejoin="round"
+                  />
+                  <path
+                    d="M4 7.8H10M4 10.2H10M4 12.4H7.6"
+                    stroke={isDarkCard ? "#1d4ed8" : "#ffffff"}
+                    strokeWidth="1.15"
+                    strokeLinecap="round"
+                  />
+                </svg>
+              </span>
+            )}
+            <span
+              className={`text-[10.5px] font-mono tabular-nums ${
+                isExactSelected || isPeerFilled
+                  ? "text-white font-semibold"
+                  : isSameProduct
+                  ? "text-white/85"
+                  : variant === "other"
+                  ? "text-base-content/75 font-medium"
+                  : passed
+                  ? "text-slate-600"
+                  : "text-base-content/60"
+              }`}
+            >
+              {lot.label}
+            </span>
+          </div>
         </div>
       </div>
     );
   };
 
+  // The board is one table: a single outer border, one line between date columns and one under each row.
   return (
     <div
       ref={scrollContainerRef}
-      className={`flex overflow-x-auto gap-2 pb-2 min-h-[480px] ${
+      className={`flex w-fit max-w-full overflow-x-auto rounded-[10px] border border-slate-300 bg-base-100 min-h-[480px] ${
         draggedLot ? "" : "scroll-smooth"
       } ${isFullscreen ? "flex-1 min-h-0" : ""}`}
     >
-      {boardDays.map((col) => {
+      {boardDays.map((col, colIndex) => {
         const colLots = lotsByDate.get(col.date) ?? EMPTY_LOTS;
         const cell = col.gates[boardGate];
         const colPct = cellPct(cell);
@@ -692,29 +691,35 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
             data-day-col={col.date}
             onDragOver={(e) => onColDragOver(e, col.date)}
             onDrop={(e) => onColDrop(e, col.date)}
-            style={
-              !isTargetCol && primaryTargetColor
-                ? {
-                    borderColor: primaryTargetColor.solid,
-                    borderStyle: "dashed",
-                    borderWidth: "1.5px",
-                  }
-                : undefined
-            }
-            className={`w-[228px] shrink-0 flex flex-col rounded-xl p-2.5 transition-all ${
-              isFullscreen ? "h-full" : "max-h-[680px]"
-            } ${
+            className={`relative w-[228px] shrink-0 flex flex-col transition-colors ${
+              colIndex < boardDays.length - 1 ? "border-r border-slate-200" : ""
+            } ${isFullscreen ? "h-full" : "max-h-[680px]"} ${
               isTargetCol
-                ? "border-[1.5px] border-dashed border-[#4f46e5] bg-[#eef2ff]/30"
+                ? "bg-[#eef2ff]/30"
                 : isFocusedCol
-                ? "border-2 border-[#4f46e5] bg-[#eef2ff]/20 shadow-xs"
+                ? "bg-[#eef2ff]/20"
                 : isAfterMustStart
-                ? "border border-rose-200 bg-[repeating-linear-gradient(-45deg,#fff8f8,#fff8f8_7px,#fee2e2_7px,#fee2e2_14px)]"
-                : "border border-slate-300 bg-base-100 shadow-2xs"
+                ? "bg-[repeating-linear-gradient(-45deg,#fff8f8,#fff8f8_7px,#fee2e2_7px,#fee2e2_14px)]"
+                : "bg-base-100"
             }`}
           >
+            {/* Target / focus frame, drawn over the rows so the column's single line stays put */}
+            {(isTargetCol || isFocusedCol || primaryTargetColor) && (
+              <div
+                aria-hidden="true"
+                style={
+                  !isTargetCol && primaryTargetColor
+                    ? { borderColor: primaryTargetColor.solid, borderStyle: "dashed" }
+                    : undefined
+                }
+                className={`pointer-events-none absolute inset-0 z-30 border-2 ${
+                  isTargetCol ? "border-dashed border-[#4f46e5]" : "border-[#4f46e5]"
+                }`}
+              />
+            )}
+
             {/* Column Header */}
-            <div className="pb-2 mb-2 border-b border-slate-200 shrink-0">
+            <div className="px-3 py-2.5 bg-slate-50 border-b border-slate-200 shrink-0">
               <div className="flex items-center justify-between gap-1">
                 <div
                   className={`flex items-center gap-1.5 min-w-0 ${
@@ -794,17 +799,17 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
             {/* Scrollable Shift Sections */}
             <div
               data-day-scroll-body={col.date}
-              className="flex-1 flex flex-col gap-2 overflow-y-auto pt-1.5 pb-1 pl-1 pr-1.5 min-h-0 thin-scrollbar"
+              className="flex-1 flex flex-col overflow-y-auto pb-2 min-h-0 thin-scrollbar"
             >
               {/* Day Shift Section */}
-              <div className="flex flex-col gap-1">
+              <div className="flex flex-col">
                 <div
                   onClick={() => {
                     if (isEditMode && dayLots.length > 0) toggleGroupSelection(dayLots);
                   }}
-                  className={`flex items-center justify-between text-[11px] px-0.5 text-base-content/75 ${
+                  className={`flex items-center justify-between text-[11px] px-3 py-1.5 bg-slate-50/80 border-b border-slate-200 text-base-content/75 ${
                     isEditMode && dayLots.length > 0
-                      ? "cursor-pointer select-none rounded hover:bg-base-200/60 py-0.5"
+                      ? "cursor-pointer select-none hover:bg-slate-100"
                       : ""
                   }`}
                   title={
@@ -835,6 +840,7 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
                   </span>
                 </div>
                 {dayLots.map((lot) => renderLotRow(lot, "day"))}
+                {dayOff && dayLots.length === 0 && <ClosedShiftRow />}
                 <ShiftNoteSlot
                   gate={boardGate}
                   date={col.date}
@@ -847,14 +853,14 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
               </div>
 
               {/* Night Shift Section */}
-              <div className="flex flex-col gap-1 pt-2 border-t border-slate-200">
+              <div className="flex flex-col">
                 <div
                   onClick={() => {
                     if (isEditMode && nightLots.length > 0) toggleGroupSelection(nightLots);
                   }}
-                  className={`flex items-center justify-between text-[11px] px-0.5 text-base-content/75 ${
+                  className={`flex items-center justify-between text-[11px] px-3 py-1.5 bg-slate-50/80 border-b border-slate-200 text-base-content/75 ${
                     isEditMode && nightLots.length > 0
-                      ? "cursor-pointer select-none rounded hover:bg-base-200/60 py-0.5"
+                      ? "cursor-pointer select-none hover:bg-slate-100"
                       : ""
                   }`}
                   title={
@@ -885,6 +891,7 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
                   </span>
                 </div>
                 {nightLots.map((lot) => renderLotRow(lot, "night"))}
+                {nightOff && nightLots.length === 0 && <ClosedShiftRow />}
                 <ShiftNoteSlot
                   gate={boardGate}
                   date={col.date}
@@ -898,14 +905,14 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
 
               {/* Overflow Section */}
               {overLots.length > 0 && (
-                <div className="flex flex-col gap-1 pt-2 border-t border-slate-200">
+                <div className="flex flex-col">
                   <div
                     onClick={() => {
                       if (isEditMode) toggleGroupSelection(overLots);
                     }}
-                    className={`flex items-center justify-between text-[11px] px-0.5 text-rose-600 ${
+                    className={`flex items-center justify-between text-[11px] px-3 py-1.5 bg-rose-50/80 border-b border-slate-200 text-rose-600 ${
                       isEditMode
-                        ? "cursor-pointer select-none rounded hover:bg-rose-50/70 py-0.5"
+                        ? "cursor-pointer select-none hover:bg-rose-100/70"
                         : ""
                     }`}
                     title={
@@ -935,14 +942,14 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
 
               {/* Other / Need WIP / Pending Section */}
               {otherLots.length > 0 && (
-                <div className="flex flex-col gap-1 pt-2 border-t border-slate-200">
+                <div className="flex flex-col">
                   <div
                     onClick={() => {
                       if (isEditMode) toggleGroupSelection(otherLots);
                     }}
-                    className={`flex items-center justify-between text-[11px] px-0.5 text-base-content/75 ${
+                    className={`flex items-center justify-between text-[11px] px-3 py-1.5 bg-slate-50/80 border-b border-slate-200 text-base-content/75 ${
                       isEditMode
-                        ? "cursor-pointer select-none rounded hover:bg-base-200/60 py-0.5"
+                        ? "cursor-pointer select-none hover:bg-slate-100"
                         : ""
                     }`}
                     title={
@@ -972,9 +979,9 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
 
               {/* Passed Gate Section: lots of the saved plan that already passed this gate */}
               {passedLots.length > 0 && (
-                <div className="flex flex-col gap-[3px] pt-2 border-t border-dashed border-slate-300">
+                <div className="flex flex-col">
                   <div
-                    className="flex items-center justify-between text-[11px] px-0.5 pb-px text-slate-600"
+                    className="flex items-center justify-between text-[11px] px-3 py-1.5 bg-slate-50/80 border-b border-slate-200 text-slate-600"
                     title={`Lots in the saved plan that already passed ${boardGate}. They take no capacity and cannot be moved.`}
                   >
                     <span className="font-semibold">Passed {boardGate}</span>
@@ -1000,7 +1007,7 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
                       backgroundColor: color.softBg,
                       color: color.text,
                     }}
-                    className="pointer-events-none mt-0.5 rounded-xl border-[1.5px] border-dashed px-2 py-2 text-center text-[11px] font-semibold leading-snug shrink-0"
+                    className="pointer-events-none mx-2 mt-2 rounded-lg border-[1.5px] border-dashed px-2 py-2 text-center text-[11px] font-semibold leading-snug shrink-0"
                   >
                     <div className="inline-flex items-center justify-center gap-1.5 max-w-full">
                       <span
@@ -1021,7 +1028,7 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
                 <button
                   type="button"
                   onClick={() => onMoveLots(activeMovingLots, col.date)}
-                  className="mt-0.5 rounded-xl border-[1.5px] border-dashed border-[#4f46e5] bg-[#eef2ff] px-2 py-2.5 text-center text-xs font-semibold text-[#4f46e5] leading-snug cursor-pointer hover:bg-indigo-100/80 transition-colors shrink-0"
+                  className="mx-2 mt-2 rounded-lg border-[1.5px] border-dashed border-[#4f46e5] bg-[#eef2ff] px-2 py-2.5 text-center text-xs font-semibold text-[#4f46e5] leading-snug cursor-pointer hover:bg-indigo-100/80 transition-colors shrink-0"
                 >
                   <div>Move {activeMovingLots.length} card(s) here</div>
                   <div className="tabular-nums mt-0.5">
@@ -1032,7 +1039,7 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
 
               {/* After Must Out Warning */}
               {isAfterMustStart && (
-                <div className="mt-1 px-1 text-center text-[11px] font-semibold text-rose-700 leading-snug shrink-0">
+                <div className="mt-1.5 px-2.5 text-center text-[11px] font-semibold text-rose-700 leading-snug shrink-0">
                   Projected completion is after must-out or overlaps another gate
                 </div>
               )}
