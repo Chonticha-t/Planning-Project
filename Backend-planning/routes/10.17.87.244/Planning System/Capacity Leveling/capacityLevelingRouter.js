@@ -140,6 +140,33 @@ const SOURCE_CHECK_SQL = `
   GROUP BY g.gate_name, TRIM(g.lot_no), g.arrive_by
   ORDER BY g.arrive_by ASC, g.gate_name ASC, TRIM(g.lot_no) ASC`;
 
+// WORKS_SQL leaves out the gates a lot already passed. Saved cards still need those rows: a lot past
+// its last leveled gate (FIN, AT-FIN, MFIN) has no later live row, so only its 'passed' row tells
+// mergeLiveStatusIntoLockedRows that it passed. Read for the saved gates and lots only.
+const PASSED_ROWS_SQL = `
+  SELECT g.gate_name, TRIM(g.lot_no) AS lot_no, g.prd_name, g.item, to_jsonb(g)->>'po_no' AS po_no,
+         to_char(g.due_date, 'YYYY-MM-DD') AS due_date, g.gate_state, g.current_gate, g.proc_disp, g.is_hold
+  FROM (${ROUTED_SUMMARY_GATE_SQL}) g
+  WHERE g.gate_state = 'passed'
+    AND g.gate_name = ANY($1::text[])
+    AND TRIM(g.lot_no) = ANY($2::text[])`;
+
+const readPassedRows = async (db, state) => {
+  if (!state?.lockedRows?.length) return [];
+  const gates = new Set();
+  const lots = new Set();
+  for (const row of state.lockedRows) {
+    const lot = String(row.lot_no ?? "").trim();
+    if (!lot || row.gate_state === "need_wip" || lot.toUpperCase() === "NEED WIP") continue;
+    gates.add(row.gate_name);
+    lots.add(lot);
+  }
+  if (!lots.size) return [];
+  const { rows } = await db.query(PASSED_ROWS_SQL, [[...gates], [...lots]]);
+  // The merge reads any other row as live status, so keep only rows Summary Gate marks passed.
+  return rows.filter((row) => row.gate_state === "passed");
+};
+
 // Public shape of one gate revision: one save of that gate.
 const revisionInfo = (row) => ({
   gate: row.gate_name,
@@ -167,7 +194,8 @@ const publicMoves = (moves) => moves.map((move) => ({ workKey: move.work_key, ga
 // never been saved, or is listed in liveGates (Reset to Required / full Update Lots), reads live rows.
 // A gate listed in syncLotsByGate keeps its locked baseline rows except for the chosen lot numbers,
 // which are replaced/added from live Summary Gate rows (selective per-lot Update Lots).
-const composeSourceRows = (state, liveRows, liveGates = new Set(), syncLotsByGate = new Map()) => {
+// passedRows (readPassedRows) only mark locked rows as passed; they never become source rows.
+const composeSourceRows = (state, liveRows, liveGates = new Set(), syncLotsByGate = new Map(), passedRows = []) => {
   if (!state || state.gates.size === 0) return liveRows;
   const trimmedLotOf = (row) => String(row?.lot_no ?? "").trim();
   const lockedRows = state.lockedRows.filter((row) => {
@@ -179,7 +207,7 @@ const composeSourceRows = (state, liveRows, liveGates = new Set(), syncLotsByGat
     }
     return true;
   });
-  const locked = mergeLiveStatusIntoLockedRows(lockedRows, liveRows);
+  const locked = mergeLiveStatusIntoLockedRows(lockedRows, passedRows.length ? [...liveRows, ...passedRows] : liveRows);
   const unlocked = liveRows.filter((row) => {
     if (!state.gates.has(row.gate_name) || liveGates.has(row.gate_name)) return true;
     const selected = syncLotsByGate.get(row.gate_name);
@@ -447,12 +475,15 @@ const createCapacityLevelingRouter = ({ pool, verifyPlanner, loadCalendar, cache
       const today = todayResult.rows[0].today;
       const key = JSON.stringify(["current", today, capacityRevision({ config, configByGroup }), revisionFingerprint(current), compact]);
       const cached = await livePlanCache.read(key, async () => {
-        const [works, state] = await Promise.all([
-          pool.query(WORKS_SQL, [LEVELING_GATES]),
-          store.readBoardState(pool, current),
+        const worksPromise = pool.query(WORKS_SQL, [LEVELING_GATES]);
+        const statePromise = store.readBoardState(pool, current);
+        const [works, state, passedRows] = await Promise.all([
+          worksPromise,
+          statePromise,
+          statePromise.then((board) => readPassedRows(pool, board)),
         ]);
         // Saved rows at gates the product's routing no longer visits are left out of the floor view.
-        const composed = composeSourceRows(state, works.rows);
+        const composed = composeSourceRows(state, works.rows, undefined, undefined, passedRows);
         const routes = await readRouteRows(pool, composed.map((row) => row.prd_name));
         const sourceRows = attachRouteRuntimes(dropUnroutedFromSnapshot({ arrivalRows: composed, cards: [] }, routes).arrivalRows, routes);
         const revisions = current.map(revisionInfo);
@@ -607,11 +638,15 @@ const createCapacityLevelingRouter = ({ pool, verifyPlanner, loadCalendar, cache
       const reading = performance.now();
       const cached = await loadCache.read(key, async () => {
         // Saved moves, order and history still apply after Update Lots; only the source rows go live.
-        const [works, state] = await Promise.all([
-          db.query(WORKS_SQL, [LEVELING_GATES]),
-          current.length ? store.readBoardState(db, current) : null,
+        const worksPromise = db.query(WORKS_SQL, [LEVELING_GATES]);
+        const statePromise = current.length ? store.readBoardState(db, current) : Promise.resolve(null);
+        const [works, state, passedRows] = await Promise.all([
+          worksPromise,
+          statePromise,
+          statePromise.then((board) => readPassedRows(db, board)),
         ]);
-        const sourceRows = await withRouteRuntimes(db, composeSourceRows(state, works.rows, liveGates, syncLotsByGate));
+        const sourceRows = await withRouteRuntimes(db,
+          composeSourceRows(state, works.rows, liveGates, syncLotsByGate, passedRows));
         const { moves, history } = carrySyncedMoves(state, sourceRows, new Set([...fullSyncGates, ...syncLotsByGate.keys()]));
         const view = await buildLevelingView({ sourceRows, moves, config, configByGroup, today, start, end,
           loadCalendar: force ? (from, to) => loadCalendar(from, to, { force: true }) : loadCalendar,
@@ -669,7 +704,9 @@ const createCapacityLevelingRouter = ({ pool, verifyPlanner, loadCalendar, cache
         }
 
         const liveRows = (await client.query(WORKS_SQL, [LEVELING_GATES])).rows;
-        const sourceRows = await withRouteRuntimes(client, composeSourceRows(state, liveRows, liveGates, syncLotsByGate));
+        const passedRows = await readPassedRows(client, state);
+        const sourceRows = await withRouteRuntimes(client,
+          composeSourceRows(state, liveRows, liveGates, syncLotsByGate, passedRows));
         const { config, configByGroup } = await readConfigBundle(client);
         const { cards } = buildArrivalCards(sourceRows, [], today, config);
         const source = new Map(cards.map((card) => [`${card.workKey}|${card.gate}`, card]));

@@ -1549,6 +1549,8 @@ test("edge cases: concurrent /current calls coalesce into one load, a failed liv
   const pool = fakePool([
     [/CURRENT_DATE::text/, () => [{ today: "2026-11-12" }]],
     [/FROM planning\.capacity_setting/, () => [row({ gate_name: "FVAC", resource_count: 2 })]],
+    // Passed rows of the saved lots (PASSED_ROWS_SQL) are a separate, smaller read; count the live load only.
+    [/gate_state = 'passed'/, () => []],
     [/planning_summary_gate/, () => {
       worksCalls++;
       if (failWorks) throw new Error("Simulated Summary Gate outage");
@@ -1591,6 +1593,56 @@ test("edge cases: concurrent /current calls coalesce into one load, a failed liv
     const older = (await (await api("/gates/FVAC/revisions/1")).json()).data;
     assert.equal(older.revision.isCurrent, false);
   });
+});
+
+test("a saved lot past its last leveled gate is marked passed from its Summary Gate 'passed' row, which adds no source row", async () => {
+  const rowBase = { gate_name: "FIN", arrive_by: "2026-11-14", prev_gate: "FADL", next_gate: null, next_must_out: null };
+  const saved = [
+    work({ ...rowBase, lot_no: "LOT-DONE", gate_state: "in_gate", current_gate: "FIN", proc_disp: "FTPK", pri: 1 }),
+    work({ ...rowBase, lot_no: "LOT-WAIT", gate_state: "coming", current_gate: "FADL", proc_disp: "FADL", pri: 2 }),
+  ];
+  const passedRow = (overrides) => ({ gate_name: "FIN", lot_no: "LOT-DONE", prd_name: "PRD-A", item: "94-1", po_no: null,
+    due_date: "2026-11-25", gate_state: "passed", current_gate: "AFTER_WH", proc_disp: "WH", is_hold: false, ...overrides });
+  let live = saved;
+  let passed = [];
+  const passedParams = [];
+  const pool = fakePool([
+    [/CURRENT_DATE::text/, [{ today: "2026-11-12" }]],
+    [/gate_state = 'passed'/, (params) => (passedParams.push(params), passed)],
+    [/planning_summary_gate/, () => live],
+  ]);
+  await withApi(pool, async (api) => {
+    assert.equal((await api("/save", { method: "POST", body: saveBody({ gates: ["FIN"] }) })).status, 200);
+    // LOT-DONE went past FIN, its last leveled gate: the live rows no longer show it at any leveled gate.
+    live = [saved[1]];
+    const url = "/load?startdate=2026-11-12&stopdate=2026-11-20";
+    const cardOf = (data, lot) => data.cards.find((card) => card.lotNo === lot);
+    // Without its 'passed' row nothing shows that LOT-DONE passed FIN.
+    const before = (await (await api(url)).json()).data;
+    assert.equal(cardOf(before, "LOT-DONE").passedGate, false);
+
+    passed = [passedRow(), passedRow({ lot_no: "LOT-WAIT", gate_state: "coming" })];
+    const loaded = (await (await api(`${url}&refresh=true`)).json()).data;
+    assert.deepEqual(passedParams.at(-1).map((list) => [...list].sort()), [["FIN"], ["LOT-DONE", "LOT-WAIT"]]);
+    assert.equal(cardOf(loaded, "LOT-DONE").passedGate, true);
+    assert.equal(cardOf(loaded, "LOT-DONE").currentGate, "AFTER_WH");
+    // A row that is not 'passed' never marks a card, and passed rows never become source rows.
+    assert.equal(cardOf(loaded, "LOT-WAIT").passedGate, false);
+    assert.deepEqual(loaded.arrivalRows.map((item) => item.lot_no).sort(), ["LOT-DONE", "LOT-WAIT"]);
+
+    // Planning In Gate reads the same state through /current.
+    const current = (await (await api("/current")).json()).data;
+    assert.equal(current.snapshot.cards.find((card) => card.lotNo === "LOT-DONE").passedGate, true);
+    assert.equal(current.snapshot.cards.find((card) => card.lotNo === "LOT-WAIT").passedGate, false);
+  });
+});
+
+test("passed rows are read only for saved gates: a board with no saved gate skips the query", async () => {
+  const pool = fakePool([[/CURRENT_DATE::text/, [{ today: "2026-11-12" }]], [/planning_summary_gate/, [work()]]]);
+  await withApi(pool, async (api) => {
+    assert.equal((await api("/load?startdate=2026-11-12&stopdate=2026-11-20")).status, 200);
+  });
+  assert.ok(!pool.log.some((entry) => /gate_state = 'passed'/.test(entry.sql)));
 });
 
 test("edge case: a moved Need WIP card is stored without a lot or item and with zero quantity", async () => {
