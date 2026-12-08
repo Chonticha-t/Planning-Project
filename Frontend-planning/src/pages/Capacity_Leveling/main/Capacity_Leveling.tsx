@@ -729,8 +729,9 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
     () => !data ? [] : category === "ALL" ? allCategoryBoardLots : applyBoardCardOrder(buildBoardLots(data, lots, category), effectiveBoardCardOrder),
     [data, lots, category, effectiveBoardCardOrder, allCategoryBoardLots]
   );
+  // Includes cards whose lot already passed the gate: the board shows them marked as passed.
   const gateLots = useMemo(
-    () => allBoardLots.filter((lot) => lot.gate === boardGate && !lot.passedGate),
+    () => allBoardLots.filter((lot) => lot.gate === boardGate),
     [allBoardLots, boardGate]
   );
   const boardLots = useMemo(
@@ -1253,6 +1254,8 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
   const handleStageReorder = useCallback((movingIds: string[], targetId: string, position: "before" | "after") => {
     if (saving || loading || readOnly || !data) return;
     const board = buildBoardLots(data, lots);
+    const passedIds = new Set(board.filter((lot) => lot.passedGate).map((lot) => lot.id));
+    if (passedIds.has(targetId) || movingIds.some((id) => passedIds.has(id))) return;
     const next = reorderBoardCards(board, effectiveBoardCardOrder, movingIds, targetId, position);
     if (next === effectiveBoardCardOrder) return;
     const target = board.find((lot) => lot.id === targetId)!;
@@ -1368,6 +1371,10 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
       if (readOnly) return;
       setDraggedLot(null);
       setHoverTargetDate(null);
+      if (lotsToStage.some((lot) => lot.passedGate)) {
+        toast.error("A lot that already passed this gate cannot be moved.");
+        return;
+      }
       const ids = new Set(lotsToStage.flatMap((lot) => lot.sourceIds || [lot.id]));
       const currentLots = expandBoardLots(lots, lotsToStage);
       if (currentLots.length !== ids.size || new Set(currentLots.map((lot) => lot.gate)).size > 1 ||
@@ -1652,6 +1659,7 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
     let beyond = 0;
     let past = 0;
     for (const lot of gateLots) {
+      if (lot.passedGate) continue;
       if (lot.plannedDate > last) beyond++;
       else if (lot.plannedDate < first) past++;
     }

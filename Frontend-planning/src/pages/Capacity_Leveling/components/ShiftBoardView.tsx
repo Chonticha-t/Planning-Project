@@ -232,8 +232,10 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
 
   const renderLotRow = (
     lot: LotItem,
-    variant: "day" | "night" | "over" | "other"
+    variant: "day" | "night" | "over" | "other" | "passed"
   ) => {
+    // The lot already passed this gate: shown for reference only (no drag, no selection, no load).
+    const passed = variant === "passed";
     const isExactSelected = activeCardId === lot.id;
     const isSameProduct =
       highlightedProduct !== null && lot.product === highlightedProduct;
@@ -294,7 +296,13 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
       cardStyle = `border border-slate-300 ${shiftLeftBorder} bg-base-100 text-base-content hover:border-rose-400 shadow-[0_1px_2px_rgba(15,23,42,0.04)]`;
     } else if (!isNew && variant === "other") {
       cardStyle = `border border-slate-300 ${shiftLeftBorder} bg-base-100 text-base-content hover:border-slate-400 shadow-[0_1px_2px_rgba(15,23,42,0.04)]`;
+    } else if (passed) {
+      // Quiet card: no border or shift colour, so the eye goes to the work still to do.
+      cardStyle = "border border-transparent bg-slate-100 text-slate-600 hover:bg-slate-200/70";
     }
+    const passedText = passed
+      ? `PASSED ${lot.gate}${lot.currentGate ? ` · now at ${lot.currentGate}${lot.currentProc ? ` (${lot.currentProc})` : ""}` : ""}`
+      : null;
 
     const peerTagText = primaryPeer
       ? (() => {
@@ -345,15 +353,20 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
             })
             .join(" · ")
         : null,
+      passedText,
       isNew ? "NEW (Just pulled from Summary Gate)" : null,
       `${lot.product} · ${lot.label}`,
-      lot.loadMin !== null ? `Load: ${formatMinutes(lot.loadMin)}` : null,
+      lot.loadMin !== null && !passed ? `Load: ${formatMinutes(lot.loadMin)}` : null,
       alloc?.reason ? alloc.reason : null,
       moved
         ? `Moved from ${dayjs(lot.baseDate).format("DD/MM/YYYY")}`
         : null,
       lotNote ? `Note (${lotNote.updatedBy}): ${lotNote.note}` : null,
-      isEditMode
+      passed
+        ? isEditMode
+          ? "Already passed this gate · cannot be moved"
+          : "No load counted · Double-click for details"
+        : isEditMode
         ? "Click to select / deselect"
         : "Click to highlight · Double-click for details",
     ].filter(Boolean);
@@ -404,12 +417,13 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
         <div
           data-lot-id={lot.id}
           data-planned-shift={alloc?.status}
-          draggable={!readOnly}
+          data-passed-gate={passed ? "true" : undefined}
+          draggable={!readOnly && !passed}
           onDragStart={(e) => onDragStart(e, lot)}
           onDragEnd={onDragEnd}
           onClick={() => {
             if (isEditMode) {
-              onToggleSelection(lot.id);
+              if (!passed) onToggleSelection(lot.id);
               return;
             }
             if (selectedLot) {
@@ -432,8 +446,8 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
           style={peerInlineStyle}
           className={`relative group flex items-center justify-between gap-1.5 rounded-lg ${
             primaryPeer ? "rounded-tl-none" : ""
-          } px-2.5 py-1.5 text-xs transition-all select-none ${
-            readOnly ? "cursor-pointer" : "cursor-grab active:cursor-grabbing"
+          } px-2.5 ${passed ? "py-1" : "py-1.5"} text-xs transition-all select-none ${
+            readOnly || passed ? "cursor-pointer" : "cursor-grab active:cursor-grabbing"
           } ${isDragging ? "opacity-45 border-dashed" : ""} ${cardStyle}`}
         >
           {lotNote && (
@@ -474,7 +488,7 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
             </span>
           )}
           <div className="flex items-center gap-1.5 min-w-0">
-            {isEditMode && (
+            {isEditMode && !passed && (
               <input
                 type="checkbox"
                 aria-label={`Select ${lot.product} ${lot.label}`}
@@ -495,7 +509,27 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
                 {queuePos}
               </span>
             )}
-            {moved && (
+            {passed && (
+              <svg
+                width="13"
+                height="13"
+                viewBox="0 0 24 24"
+                role="img"
+                aria-label={passedText ?? undefined}
+                className="shrink-0"
+              >
+                <circle cx="12" cy="12" r="11" fill={isDarkCard ? "#ffffff" : "#059669"} />
+                <path
+                  d="m7.5 12.5 3 3 6-6"
+                  fill="none"
+                  stroke={isDarkCard ? "#059669" : "#ffffff"}
+                  strokeWidth="2.6"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              </svg>
+            )}
+            {moved && !passed && (
               <span
                 aria-label={isLate ? "Moved (Late)" : isEarly ? "Moved (Early · Coming)" : "Moved (On time)"}
                 title={`Moved from ${dayjs(lot.baseDate).format("DD/MM/YYYY")}${
@@ -518,7 +552,7 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
                 NEW
               </span>
             )}
-            <span className="font-semibold text-[11.5px] leading-tight truncate">
+            <span className={`${passed ? "font-medium" : "font-semibold"} text-[11.5px] leading-tight truncate`}>
               {lot.product}
             </span>
           </div>
@@ -530,6 +564,8 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
                 ? "text-white/85"
                 : variant === "other"
                 ? "text-base-content/75 font-medium"
+                : passed
+                ? "text-slate-600"
                 : "text-base-content/60"
             }`}
           >
@@ -572,11 +608,19 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
         const nightLots: LotItem[] = [];
         const overLots: LotItem[] = [];
         const otherLots: LotItem[] = [];
+        // Passed cards have no shift (they take no capacity); they get their own section.
+        const passedLots: LotItem[] = [];
+        const activeColLots: LotItem[] = [];
 
         let dayUsedMin = 0;
         let nightUsedMin = 0;
 
         for (const lot of colLots) {
+          if (lot.passedGate) {
+            passedLots.push(lot);
+            continue;
+          }
+          activeColLots.push(lot);
           const alloc = shiftAllocations.get(lot.sourceIds?.[0] ?? lot.id);
           const shiftStatus = alloc?.status ?? "unassigned";
           if (shiftStatus === "day") {
@@ -599,7 +643,7 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
           ? colCap.shifts.night.capacityMin
           : 0;
 
-        const actualLotCount = colLots.filter(
+        const actualLotCount = activeColLots.filter(
           (lot) => lotKind(lot) === "lot"
         ).length;
         const loadMinText = Math.round(cell?.loadMin ?? 0).toLocaleString();
@@ -658,20 +702,20 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
               <div className="flex items-center justify-between gap-1">
                 <div
                   className={`flex items-center gap-1.5 min-w-0 ${
-                    isEditMode && colLots.length > 0 ? "cursor-pointer select-none" : ""
+                    isEditMode && activeColLots.length > 0 ? "cursor-pointer select-none" : ""
                   }`}
                   onClick={() => {
-                    if (isEditMode && colLots.length > 0) toggleGroupSelection(colLots);
+                    if (isEditMode && activeColLots.length > 0) toggleGroupSelection(activeColLots);
                   }}
                   title={
-                    isEditMode && colLots.length > 0
+                    isEditMode && activeColLots.length > 0
                       ? `Select all lots on ${col.dayLabel} ${col.displayDate}`
                       : undefined
                   }
                 >
-                  {isEditMode && colLots.length > 0 && (
+                  {isEditMode && activeColLots.length > 0 && (
                     <GroupCheckbox
-                      lots={colLots}
+                      lots={activeColLots}
                       selectedLotIds={selectedLotIds}
                       onToggle={toggleGroupSelection}
                       ariaLabel={`Select all lots on ${col.dayLabel} ${col.displayDate}`}
@@ -901,6 +945,22 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
                     </span>
                   </div>
                   {otherLots.map((lot) => renderLotRow(lot, "other"))}
+                </div>
+              )}
+
+              {/* Passed Gate Section: lots of the saved plan that already passed this gate */}
+              {passedLots.length > 0 && (
+                <div className="flex flex-col gap-[3px] pt-2 border-t border-dashed border-slate-300">
+                  <div
+                    className="flex items-center justify-between text-[11px] px-0.5 pb-px text-slate-600"
+                    title={`Lots in the saved plan that already passed ${boardGate}. They take no capacity and cannot be moved.`}
+                  >
+                    <span className="font-semibold">Passed {boardGate}</span>
+                    <span className="font-semibold tabular-nums text-slate-500">
+                      {passedLots.length} lot · no load
+                    </span>
+                  </div>
+                  {passedLots.map((lot) => renderLotRow(lot, "passed"))}
                 </div>
               )}
 

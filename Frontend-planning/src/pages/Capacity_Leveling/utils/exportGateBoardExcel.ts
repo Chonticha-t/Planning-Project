@@ -132,6 +132,7 @@ const formatGateStateLabel = (gateState: string): string => {
   if (gateState === "in_gate") return "In Gate";
   if (gateState === "coming") return "Coming";
   if (gateState === "need_wip") return "Need WIP";
+  if (gateState === "passed") return "Passed Gate";
   return gateState || "";
 };
 

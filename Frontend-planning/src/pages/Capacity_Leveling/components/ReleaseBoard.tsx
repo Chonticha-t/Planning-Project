@@ -104,7 +104,7 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
   boardGate,
   onBoardGateChange,
   dirtyGates,
-  lots: rawLots,
+  lots,
   shiftAllocations,
   beyondRangeCount,
   pastArrivalCount,
@@ -145,7 +145,10 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
   onFocusedLotItemChange,
   onReorderHoverChange,
 }) => {
-  const lots = useMemo(() => rawLots.filter((lot) => !lot.passedGate), [rawLots]);
+  // Cards whose lot already passed this gate (saved gates only) stay on the board, marked as passed;
+  // they take no capacity and cannot be moved, reordered or selected.
+  const activeLots = useMemo(() => lots.filter((lot) => !lot.passedGate), [lots]);
+  const passedCount = lots.length - activeLots.length;
   const [searchQuery, setSearchQuery] = useState("");
   const [searchDropdownOpen, setSearchDropdownOpen] = useState(false);
   const searchDropdownRef = useRef<HTMLDivElement>(null);
@@ -249,6 +252,12 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
         if (!matchLotNo && !matchProduct && !matchItem) return false;
       }
 
+      // A passed card keeps its saved gate state, so the other status filters leave it out explicitly.
+      if (gateStateFilter === "passed") {
+        if (!lot.passedGate) return false;
+      } else if (gateStateFilter !== "ALL" && lot.passedGate) {
+        return false;
+      }
       if (gateStateFilter === "in_gate" && lot.gateState !== "in_gate") {
         return false;
       }
@@ -405,15 +414,21 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
     });
   }, [visibleDays, boardGate, filteredLots, notesOnlyFilter, dayHasShiftNote]);
 
-  // Cards per day, built once instead of filtering every column on each render.
-  const lotsByDate = useMemo(() => {
-    const byDate = new Map<string, LotItem[]>();
-    for (const lot of filteredLots) {
+  // Cards per day, built once instead of filtering every column on each render. The Excel export
+  // lists work still to do, so it gets the same map without passed cards.
+  const { lotsByDate, activeLotsByDate } = useMemo(() => {
+    const all = new Map<string, LotItem[]>();
+    const active = new Map<string, LotItem[]>();
+    const add = (byDate: Map<string, LotItem[]>, lot: LotItem) => {
       const list = byDate.get(lot.plannedDate);
       if (list) list.push(lot);
       else byDate.set(lot.plannedDate, [lot]);
+    };
+    for (const lot of filteredLots) {
+      add(all, lot);
+      if (!lot.passedGate) add(active, lot);
     }
-    return byDate;
+    return { lotsByDate: all, activeLotsByDate: active };
   }, [filteredLots]);
 
   const warnings = useMemo(
@@ -440,7 +455,7 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
   const selectedLots = useMemo(() => filteredLots.filter((lot) => selectedLotIds.has(lot.id)), [filteredLots, selectedLotIds]);
   const movingIds = useMemo(() => new Set(activeMovingLots.map((lot) => lot.id)), [activeMovingLots]);
   const planningDates = useMemo(() => new Set(planningDays.map((day) => day.date)), [planningDays]);
-  const selectableLots = filteredLots;
+  const selectableLots = useMemo(() => filteredLots.filter((lot) => !lot.passedGate), [filteredLots]);
   const currentTargetDate = hoverTargetDate || activePreviewTargetDate;
 
   const scrollBoard = (dir: "left" | "right") => {
@@ -464,7 +479,7 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
         isDraftModified,
         data,
         boardDays,
-        lotsByDate,
+        lotsByDate: activeLotsByDate,
         shiftAllocations,
         warnings,
         dayPositions,
@@ -492,7 +507,7 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
     gateRevision,
     isDraftModified,
     data,
-    lotsByDate,
+    activeLotsByDate,
     shiftAllocations,
     warnings,
     dayPositions,
@@ -508,7 +523,7 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
 
   const handleCardDragStart = useCallback(
     (e: React.DragEvent<HTMLElement>, lot: LotItem) => {
-      if (readOnly) {
+      if (readOnly || lot.passedGate) {
         e.preventDefault();
         return;
       }
@@ -608,7 +623,9 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
     return e.clientY < bounds.top + bounds.height / 2 ? "before" : "after";
   };
 
+  // A passed card is not a reorder target; the drag falls through to its day column.
   const handleCardDragOver = (e: React.DragEvent<HTMLElement>, target: LotItem) => {
+    if (target.passedGate) return;
     const moving = getSameDayMovingLots(target);
     if (!moving.length) return;
     e.preventDefault();
@@ -627,6 +644,7 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
   };
 
   const handleCardDrop = (e: React.DragEvent<HTMLElement>, target: LotItem) => {
+    if (target.passedGate) return;
     const moving = getSameDayMovingLots(target);
     if (!moving.length) return;
     e.preventDefault();
@@ -816,6 +834,7 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
         <option value="in_gate">In Gate</option>
         <option value="coming">Coming</option>
         <option value="need_wip">Need WIP</option>
+        <option value="passed">Passed Gate</option>
       </select>
 
       {/* Shift Filter */}
@@ -996,9 +1015,10 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
           ) : (
             <span
               className="badge badge-sm bg-base-200 text-base-content/65 border-base-300 font-semibold tabular-nums text-[11px] shrink-0"
-              title={`${pastArrivalCount > 0 ? `${pastArrivalCount} earlier arrivals. ` : ""}${beyondRangeCount > 0 ? `+${beyondRangeCount} after this period.` : ""}`}
+              title={`${passedCount > 0 ? `${passedCount} card(s) already passed ${boardGate}. ` : ""}${pastArrivalCount > 0 ? `${pastArrivalCount} earlier arrivals. ` : ""}${beyondRangeCount > 0 ? `+${beyondRangeCount} after this period.` : ""}`}
             >
-              {boardCountLabel(lots)}
+              {boardCountLabel(activeLots)}
+              {passedCount > 0 ? ` / ${passedCount} passed` : ""}
             </span>
           )}
 

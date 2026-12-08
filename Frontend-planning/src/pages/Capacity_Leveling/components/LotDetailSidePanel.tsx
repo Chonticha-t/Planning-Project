@@ -223,6 +223,7 @@ const LotDetailSidePanelView: React.FC<LotDetailSidePanelProps> = ({
   const needLotCount = isNeed && needPcsLot && activeLot.qty && activeLot.qty > 0 ? activeLot.qty / needPcsLot : null;
   const noLoad = zeroLoadReason(activeLot);
   const isLate = warning === "late" || warning === "order";
+  const canMove = !readOnly && !activeLot.passedGate;
   const projectedEnd = occupancyWindow(data, activeLot)?.endDate;
   const diffDays = projectedEnd && activeLot.mustOut ? dayjs(activeLot.mustOut).diff(dayjs(projectedEnd), "day") : null;
   const openDays = gridData.filter((day) => day.date >= today && !day.gates[activeLot.gate]?.off);
@@ -284,10 +285,18 @@ const LotDetailSidePanelView: React.FC<LotDetailSidePanelProps> = ({
               <span className="px-2 py-0.5 rounded text-[10.5px] font-bold bg-indigo-600 text-white">
                 {activeLot.gate}
               </span>
-              <span className="px-2 py-0.5 rounded text-[10.5px] font-semibold bg-slate-700 text-white">
-                {activeLot.gateState === "in_gate" ? "In gate" : activeLot.gateState === "need_wip" ? "Need WIP" : "Coming"}
-                {activeLot.currentProc ? ` · ${activeLot.currentProc}` : ""}
-              </span>
+              {activeLot.passedGate ? (
+                <span className="px-2 py-0.5 rounded text-[10.5px] font-semibold bg-emerald-600 text-white">
+                  Passed {activeLot.gate}
+                  {activeLot.currentGate ? ` · now at ${activeLot.currentGate}` : ""}
+                  {activeLot.currentProc ? ` · ${activeLot.currentProc}` : ""}
+                </span>
+              ) : (
+                <span className="px-2 py-0.5 rounded text-[10.5px] font-semibold bg-slate-700 text-white">
+                  {activeLot.gateState === "in_gate" ? "In gate" : activeLot.gateState === "need_wip" ? "Need WIP" : "Coming"}
+                  {activeLot.currentProc ? ` · ${activeLot.currentProc}` : ""}
+                </span>
+              )}
               {activeLot.isHold && (
                 <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-rose-600 text-white">HOLD</span>
               )}
@@ -344,26 +353,39 @@ const LotDetailSidePanelView: React.FC<LotDetailSidePanelProps> = ({
               <span className="text-slate-600 font-normal shrink-0">Arrival date</span>
               <div
                 ref={releaseBoxRef}
-                onClick={() => { if (!readOnly) setPopoverOpen((prev) => !prev); }}
-                className="inline-flex items-center gap-2 h-8.5 border border-slate-300 rounded-lg px-2.5 bg-base-100 cursor-pointer hover:border-primary transition-colors select-none"
+                onClick={() => { if (canMove) setPopoverOpen((prev) => !prev); }}
+                className={`inline-flex items-center gap-2 h-8.5 border border-slate-300 rounded-lg px-2.5 bg-base-100 transition-colors select-none ${
+                  canMove ? "cursor-pointer hover:border-primary" : "cursor-default"
+                }`}
               >
                 <CalendarIcon size={14} className="text-primary shrink-0" />
                 <span className="font-bold text-slate-900 text-[13px]">
                   {formatDate(activeLot.plannedDate)}
                 </span>
-                <span
-                  className={`px-2 py-0.5 rounded text-[11px] font-semibold text-white ${
-                    isLate
-                      ? "bg-rose-600"
-                      : warning === "early"
-                      ? "bg-amber-600"
-                      : "bg-emerald-600"
-                  }`}
-                >
-                  {diffDays === null ? "Check" : warning === "order" ? "gate order" : isLate ? `late ${diffDays}d` : warning === "early" ? "early" : `on time · +${diffDays}d`}
-                </span>
+                {activeLot.passedGate ? (
+                  <span className="px-2 py-0.5 rounded text-[11px] font-semibold text-white bg-emerald-600">
+                    passed
+                  </span>
+                ) : (
+                  <span
+                    className={`px-2 py-0.5 rounded text-[11px] font-semibold text-white ${
+                      isLate
+                        ? "bg-rose-600"
+                        : warning === "early"
+                        ? "bg-amber-600"
+                        : "bg-emerald-600"
+                    }`}
+                  >
+                    {diffDays === null ? "Check" : warning === "order" ? "gate order" : isLate ? `late ${diffDays}d` : warning === "early" ? "early" : `on time · +${diffDays}d`}
+                  </span>
+                )}
               </div>
             </div>
+            {activeLot.passedGate && (
+              <div className="text-[12px] font-medium leading-snug text-emerald-700">
+                This lot already passed {activeLot.gate}. It stays on the board for reference; it takes no capacity and cannot be moved.
+              </div>
+            )}
 
             {/* Queue Position row */}
             {!readOnly && queuePosition && queuePosition.total > 1 && onReorderToPosition && (
@@ -416,7 +438,7 @@ const LotDetailSidePanelView: React.FC<LotDetailSidePanelProps> = ({
               </form>
             )}
 
-            {warning !== "none" && (
+            {warning !== "none" && !activeLot.passedGate && (
               <div className={`text-[12px] font-medium leading-snug ${isLate ? "text-rose-600" : "text-amber-700"}`}>
                 {WARNING_TEXT[warning]}.
               </div>
