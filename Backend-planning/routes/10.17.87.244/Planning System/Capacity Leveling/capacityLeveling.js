@@ -247,7 +247,14 @@ const capacityGridsByGroup = (configByGroup, fallbackConfig, days, options) => {
 // Green up to 80%, yellow up to 90%, red above.
 const loadStatus = (pct) => (pct > 90 ? "red" : pct > 80 ? "yellow" : "green");
 
-const specialFromRow = (row) => (!row.is_working_day ? "off" : row.ot_enabled ? "ot" : "work");
+// The Special Day an exception row sets, or undefined for an MC-only row. Rows saved before the
+// day_type column (NULL) take it from is_working_day / ot_enabled, as they always did.
+const SPECIAL_DAY_TYPES = new Set(["off", "ot", "work"]);
+const specialFromRow = (row) => {
+  if (row.day_type === "mc") return undefined;
+  if (SPECIAL_DAY_TYPES.has(row.day_type)) return row.day_type;
+  return !row.is_working_day ? "off" : row.ot_enabled ? "ot" : "work";
+};
 
 const shiftFromRow = (row) => ({
   settingId: row.setting_id,
@@ -287,7 +294,11 @@ const buildCapacityConfig = (rows, resourceGroup = "ALL") => LEVELING_GATES.map(
       ...(normalRow ? shiftFromRow(normalRow) : DEFAULT_SHIFT),
       // Only expose settingId when it belongs to this exact resourceGroup so saving never retires 'ALL'.
       settingId: ownNormal ? ownNormal.setting_id : null,
-      specialDays: Object.fromEntries(exceptionRows.map((row) => [row.valid_from, specialFromRow(row)])),
+      specialDays: Object.fromEntries(
+        exceptionRows
+          .map((row) => [row.valid_from, specialFromRow(row)])
+          .filter(([, special]) => special !== undefined)
+      ),
       specialMc: Object.fromEntries(
         exceptionRows
           .filter((row) => row.resource_count !== null && row.resource_count !== undefined)

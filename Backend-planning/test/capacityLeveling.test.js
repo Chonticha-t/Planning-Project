@@ -666,6 +666,7 @@ test("special days are saved with the settings for that gate and shift only; wri
   assert.equal(inserts.length, 1);
   // exception row, night shift, closed for the day.
   assert.deepEqual(inserts[0].params.slice(1, 7), ["FADL", "exception", "2026-11-23", "2026-11-23", "night", false]);
+  assert.equal(inserts[0].params[21], "off");
   const blocked = fakePool([]);
   await withApi(blocked, async (api) => {
     assert.equal((await api("/capacity", { method: "PUT", body: {} })).status, 401);
@@ -673,6 +674,38 @@ test("special days are saved with the settings for that gate and shift only; wri
     assert.equal((await api("/gates/FADL/revisions/1/restore", { method: "POST", body: {} })).status, 401);
   }, { admin: false });
   assert.equal(blocked.log.length, 0);
+});
+
+test("an MC-only date is saved as day_type mc and never reopens a holiday shift", async () => {
+  const pool = fakePool([[/FROM planning\.capacity_setting/, [
+    row({ gate_name: "FADL", resource_count: 2 }), row({ setting_id: "s2", gate_name: "FADL", shift_code: "night", resource_count: 2 }),
+  ]]]);
+  await withApi(pool, async (api) => {
+    const body = { gates: [{ gate: "FADL", shifts: {
+      day: { ...shiftInput, specialMc: { "2026-12-19": 5 }, specialDays: { "2026-12-20": "work" } },
+      night: shiftInput } }] };
+    assert.equal((await api("/capacity", { method: "PUT", body })).status, 200);
+  });
+  const inserts = pool.log.filter((entry) => entry.sql.startsWith("INSERT INTO planning.capacity_setting"));
+  const byDate = Object.fromEntries(inserts.map((entry) => [entry.params[3], entry.params]));
+  // The MC-only date keeps the normal switch values and is marked "mc"; a Special Day keeps its own type.
+  assert.deepEqual([byDate["2026-12-19"][7], byDate["2026-12-19"][21]], [5, "mc"]);
+  assert.deepEqual([byDate["2026-12-20"][7], byDate["2026-12-20"][21]], [null, "work"]);
+
+  const config = buildCapacityConfig([
+    row({ resource_count: 2 }),
+    row({ setting_id: "m1", setting_kind: "exception", valid_from: "2026-12-19", resource_count: 5, day_type: "mc" }),
+    row({ setting_id: "m2", setting_kind: "exception", valid_from: "2026-12-20", resource_count: 5, day_type: "mc" }),
+    row({ setting_id: "w1", setting_kind: "exception", valid_from: "2026-12-21", resource_count: null, day_type: "work" }),
+  ]);
+  const fadl = config.find((item) => item.gate === "FADL");
+  assert.deepEqual(fadl.shifts.day.specialDays, { "2026-12-21": "work" });
+  assert.deepEqual(fadl.shifts.day.specialMc, { "2026-12-19": 5, "2026-12-20": 5 });
+  // Holiday: the MC override does not open the shift. Working day: it sets the machine count.
+  assert.equal(dayCapacity(fadl, "2026-12-19", { day: false, night: false }).shifts.day.open, false);
+  assert.equal(dayCapacity(fadl, "2026-12-20", { day: true, night: true }).shifts.day.capacityMin, 5 * 475);
+  // A saved "work" Special Day still opens a holiday.
+  assert.equal(dayCapacity(fadl, "2026-12-21", { day: false, night: false }).shifts.day.capacityMin, 2 * 475);
 });
 
 test("saving a gate creates its next revision with who saved it and only the moved cards", async () => {
