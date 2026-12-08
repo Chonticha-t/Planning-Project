@@ -247,6 +247,9 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
   ) => {
     // The lot already passed this gate: shown for reference only (no drag, no selection, no load).
     const passed = variant === "passed";
+    // Day, Night, Overflow and Passed cards share one flat shape; Day/Night/Overflow keep their colour
+    // on the left edge and their queue number, Passed keeps its check mark instead.
+    const flat = passed || variant === "day" || variant === "night" || variant === "over";
     const isExactSelected = activeCardId === lot.id;
     const isSameProduct =
       highlightedProduct !== null && lot.product === highlightedProduct;
@@ -289,6 +292,8 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
 
     let cardStyle = isNew
       ? `border border-sky-600 ${shiftLeftBorder} bg-base-100 text-base-content hover:border-sky-700 shadow-xs`
+      : flat
+      ? `border border-transparent ${shiftLeftBorder} bg-slate-50 text-slate-600 hover:bg-slate-100`
       : `border border-slate-300 ${shiftLeftBorder} bg-base-100 text-base-content hover:border-slate-400 shadow-[0_1px_2px_rgba(15,23,42,0.04)]`;
     if (isExactSelected) {
       cardStyle =
@@ -303,13 +308,11 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
     } else if (isBatchSelected) {
       cardStyle =
         "border-[1.5px] border-[#4f46e5] bg-[#eef2ff] text-base-content";
-    } else if (!isNew && variant === "over") {
-      cardStyle = `border border-slate-300 ${shiftLeftBorder} bg-base-100 text-base-content hover:border-rose-400 shadow-[0_1px_2px_rgba(15,23,42,0.04)]`;
     } else if (!isNew && variant === "other") {
       cardStyle = `border border-slate-300 ${shiftLeftBorder} bg-base-100 text-base-content hover:border-slate-400 shadow-[0_1px_2px_rgba(15,23,42,0.04)]`;
     } else if (passed) {
-      // Quiet card: no border or shift colour, so the eye goes to the work still to do.
-      cardStyle = "border border-transparent bg-slate-100 text-slate-600 hover:bg-slate-200/70";
+      // Same flat card without the shift colour: the check mark says the lot is done here.
+      cardStyle = "border border-transparent bg-slate-50 text-slate-600 hover:bg-slate-100";
     }
     const passedText = passed
       ? `PASSED ${lot.gate}${lot.currentGate ? ` · now at ${lot.currentGate}${lot.currentProc ? ` (${lot.currentProc})` : ""}` : ""}`
@@ -457,7 +460,7 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
           style={peerInlineStyle}
           className={`relative group flex items-center justify-between gap-1.5 rounded-lg ${
             primaryPeer ? "rounded-tl-none" : ""
-          } px-2.5 ${passed ? "py-1" : "py-1.5"} text-xs transition-all select-none ${
+          } px-2.5 ${flat ? "py-1" : "py-1.5"} text-xs transition-all select-none ${
             readOnly || passed ? "cursor-pointer" : "cursor-grab active:cursor-grabbing"
           } ${isDragging ? "opacity-45 border-dashed" : ""} ${cardStyle}`}
         >
@@ -563,7 +566,7 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
                 NEW
               </span>
             )}
-            <span className={`${passed ? "font-medium" : "font-semibold"} text-[11.5px] leading-tight truncate`}>
+            <span className={`${flat ? "font-medium" : "font-semibold"} text-[11.5px] leading-tight truncate`}>
               {lot.product}
             </span>
           </div>
@@ -575,7 +578,7 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
                 ? "text-white/85"
                 : variant === "other"
                 ? "text-base-content/75 font-medium"
-                : passed
+                : flat
                 ? "text-slate-600"
                 : "text-base-content/60"
             }`}
