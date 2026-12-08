@@ -5,7 +5,16 @@ import assert from "node:assert/strict";
 import { summarizeGateQuantities } from "../../Planning_Summary_Gate/gateUnits.ts";
 import { allocateBoardShifts, allocatePreviewMoveShifts } from "./boardShiftAllocation.ts";
 import { applyBoardCardOrder, readBoardCardOrder, reorderBoardCards, serializeBoardCardOrder, type BoardCardOrder } from "./boardCardOrder.ts";
-import { appendMoveHistory, mergeMoveHistory, reorderMoveHistory } from "./moveHistory.ts";
+import {
+  appendMoveHistory,
+  countMoveHistoryKinds,
+  filterMoveHistory,
+  formatHistoryActor,
+  keepRecentRevisionsHistory,
+  meaningfulHistoryNote,
+  mergeMoveHistory,
+  reorderMoveHistory,
+} from "./moveHistory.ts";
 import type { ApiCard, CapacityDay, GateArrivalRow, LevelingData, ShiftConfig } from "../types";
 import {
   adjacentGateDates,
@@ -171,6 +180,51 @@ test("merged board cards preserve all members' histories without duplicating a s
   assert.deepEqual(mergeMoveHistory([earlier], [event]).map(entry => entry.id), ["shared", "earlier"]);
   // API adaptation must preserve saved history, including server actor and version.
   assert.deepEqual(toLotItem({ ...source.cards[0], moveHistory: [earlier] }).moveHistory, [earlier]);
+});
+
+test("move history helpers filter kinds, format revision/draft actors, and hide boilerplate notes", () => {
+  const entries = [
+    { id: "d1", kind: "date" as const, fromDate: "2026-12-05", toDate: "2026-12-08", changedAt: "2026-12-07T09:34:00Z", changedBy: "Tong", revision: 14, note: "Customer urgent" },
+    { id: "r1", kind: "reorder" as const, fromDate: "2026-12-08", toDate: "2026-12-08", fromPosition: 24, toPosition: 17, changedAt: "2026-12-07T09:00:00Z", changedBy: "yo · Draft", note: "Reordered within the same day" },
+    { id: "mh-saved-plan", fromDate: "2026-12-04", toDate: "2026-12-05", changedAt: "", changedBy: "Saved FADL r3" },
+  ];
+  assert.deepEqual(countMoveHistoryKinds(entries), { all: 3, date: 2, reorder: 1 });
+  assert.deepEqual(filterMoveHistory(entries, "all").map(e => e.id), ["d1", "r1", "mh-saved-plan"]);
+  assert.deepEqual(filterMoveHistory(entries, "date").map(e => e.id), ["d1", "mh-saved-plan"]);
+  assert.deepEqual(filterMoveHistory(entries, "reorder").map(e => e.id), ["r1"]);
+
+  assert.deepEqual(formatHistoryActor(entries[0]), { name: "Tong", badge: "r14", isDraft: false });
+  assert.deepEqual(formatHistoryActor(entries[1]), { name: "yo", badge: "Draft", isDraft: true });
+  assert.deepEqual(formatHistoryActor(entries[2]), { name: "Saved FADL r3", badge: null, isDraft: false });
+  assert.deepEqual(formatHistoryActor({ id: "x", changedBy: "Planner - Draft" }), { name: "Planner", badge: "Draft", isDraft: true });
+
+  assert.equal(meaningfulHistoryNote("Reordered within the same day"), null);
+  assert.equal(meaningfulHistoryNote("Arrival date changed"), null);
+  assert.equal(meaningfulHistoryNote("Pulled 2d earlier"), null);
+  assert.equal(meaningfulHistoryNote("Pushed +3d later"), null);
+  assert.equal(meaningfulHistoryNote("   "), null);
+  assert.equal(meaningfulHistoryNote("  Customer urgent  "), "Customer urgent");
+  assert.equal(meaningfulHistoryNote("Restored from FVAC r3"), "Restored from FVAC r3");
+
+  // Keep saved entries from the gate's current revision and 2 prior revisions (e.g. r10-r12), plus active drafts.
+  const multiRev = [
+    { id: "draft-1", kind: "reorder" as const, fromDate: "2026-12-08", toDate: "2026-12-08", fromPosition: 5, toPosition: 2, changedAt: "2026-12-08T05:00:00Z", changedBy: "Tong · Draft" },
+    { id: "r12", kind: "reorder" as const, fromDate: "2026-12-08", toDate: "2026-12-08", fromPosition: 16, toPosition: 15, changedAt: "2026-12-07T09:34:00Z", changedBy: "Tong", revision: 12 },
+    { id: "r11", kind: "reorder" as const, fromDate: "2026-12-08", toDate: "2026-12-08", fromPosition: 17, toPosition: 16, changedAt: "2026-12-06T09:34:00Z", changedBy: "Tong", revision: 11 },
+    { id: "r10", kind: "date" as const, fromDate: "2026-12-05", toDate: "2026-12-08", changedAt: "2026-12-05T09:34:00Z", changedBy: "yo", revision: 10 },
+    { id: "r9", kind: "reorder" as const, fromDate: "2026-12-05", toDate: "2026-12-05", fromPosition: 24, toPosition: 17, changedAt: "2026-12-04T09:39:00Z", changedBy: "yo", revision: 9 },
+    { id: "mh-saved-plan", fromDate: "2026-12-05", toDate: "2026-12-08", changedAt: "", changedBy: "Saved FADL r12" },
+  ];
+  assert.deepEqual(keepRecentRevisionsHistory(multiRev, 12).map(e => e.id), ["draft-1", "r12", "r11", "r10"]);
+  assert.deepEqual(keepRecentRevisionsHistory(multiRev.slice(1), 12).map(e => e.id), ["r12", "r11", "r10"]);
+  // When the gate moves to r14, r12 stays inside r12-r14 while r11 and older are hidden.
+  assert.deepEqual(keepRecentRevisionsHistory(multiRev.slice(1), 14).map(e => e.id), ["r12"]);
+  // When the gate moves to r15, r12 and older are all outside r13-r15; drafts still show.
+  assert.deepEqual(keepRecentRevisionsHistory(multiRev, 15).map(e => e.id), ["draft-1"]);
+  assert.deepEqual(keepRecentRevisionsHistory(multiRev.slice(1), 15), []);
+  // Unsaved gate (no revision yet) keeps drafts and fallback entries.
+  assert.deepEqual(keepRecentRevisionsHistory([multiRev[0], multiRev[5]], null).map(e => e.id), ["draft-1", "mh-saved-plan"]);
+  assert.deepEqual(keepRecentRevisionsHistory([], 12), []);
 });
 
 test("batch reordering preserves the visible selection order and rejects cross-day, cross-gate and stale selections", () => {

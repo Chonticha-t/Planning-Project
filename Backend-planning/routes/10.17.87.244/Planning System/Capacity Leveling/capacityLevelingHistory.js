@@ -28,7 +28,8 @@ const boardPositions = (cards, order = []) => {
     groups.set(groupKey, group);
   }
   const overrides = new Map(order.map((group) => [JSON.stringify([group.gate, group.date]), group.cardIds]));
-  const result = new Map();
+  const positions = new Map();
+  const orderedGroups = new Map();
   for (const [key, group] of groups) {
     const ids = overrides.get(key) ?? [];
     const ranks = new Map(ids.map((id, index) => [id, index]));
@@ -37,11 +38,61 @@ const boardPositions = (cards, order = []) => {
       || comparePriority(a.priority, b.priority)
       || Number(a.kind !== "lot") - Number(b.kind !== "lot")
       || a.label.localeCompare(b.label) || a.id.localeCompare(b.id));
+    orderedGroups.set(key, sorted.map((item) => item.id));
     sorted.forEach((item, index) => {
-      for (const id of item.sourceIds) result.set(id, { boardId: item.id, position: index + 1 });
+      for (const id of item.sourceIds) positions.set(id, { boardId: item.id, position: index + 1 });
     });
   }
-  return result;
+  return { positions, groups: orderedGroups };
+};
+
+/**
+ * Return the minimal set of board IDs that changed relative order within their (gate, date) group.
+ * Cards that only shifted because another card entered, left, or jumped past them belong to the
+ * Longest Increasing Subsequence (LIS) of the staying cards and are excluded as ripple shifts.
+ */
+const findReorderedBoardIds = (beforeGroups, afterGroups) => {
+  const reordered = new Set();
+  for (const [groupKey, afterIds] of afterGroups) {
+    const beforeIds = beforeGroups.get(groupKey);
+    if (!beforeIds || beforeIds.length < 2 || afterIds.length < 2) continue;
+    const afterSet = new Set(afterIds);
+    const oldRank = new Map();
+    let rank = 0;
+    for (const id of beforeIds) {
+      if (afterSet.has(id)) oldRank.set(id, rank++);
+    }
+    if (rank < 2) continue;
+    const stayingAfter = afterIds.filter((id) => oldRank.has(id));
+    const seq = stayingAfter.map((id) => oldRank.get(id));
+
+    // Patience sorting LIS on oldRank indices: replacing tails[pos] with a smaller oldRank breaks
+    // adjacent-swap ties in favour of attributing the reorder to the card promoted upward.
+    const tails = [];
+    const prev = new Int32Array(seq.length).fill(-1);
+    for (let i = 0; i < seq.length; i++) {
+      const value = seq[i];
+      let lo = 0;
+      let hi = tails.length;
+      while (lo < hi) {
+        const mid = (lo + hi) >> 1;
+        if (seq[tails[mid]] < value) lo = mid + 1;
+        else hi = mid;
+      }
+      if (lo > 0) prev[i] = tails[lo - 1];
+      tails[lo] = i;
+    }
+    if (tails.length === stayingAfter.length) continue;
+
+    const kept = new Set();
+    for (let i = tails[tails.length - 1]; i !== -1; i = prev[i]) {
+      kept.add(stayingAfter[i]);
+    }
+    for (const id of stayingAfter) {
+      if (!kept.has(id)) reordered.add(id);
+    }
+  }
+  return reordered;
 };
 
 /**
@@ -50,16 +101,17 @@ const boardPositions = (cards, order = []) => {
  */
 const buildSavedMoveHistory = (before, after, beforeOrder, afterOrder, previousHistory, metadata) => {
   const previous = new Map(before.map((card) => [card.id, card]));
-  const oldPositions = boardPositions(before, beforeOrder);
-  const newPositions = boardPositions(after, afterOrder);
+  const oldBoard = boardPositions(before, beforeOrder);
+  const newBoard = boardPositions(after, afterOrder);
+  const reorderedIds = findReorderedBoardIds(oldBoard.groups, newBoard.groups);
   const history = Object.create(null);
   for (const card of after) {
     const older = Array.isArray(previousHistory?.[card.id]) ? previousHistory[card.id] : [];
     const old = previous.get(card.id);
-    const from = oldPositions.get(card.id);
-    const to = newPositions.get(card.id);
+    const from = oldBoard.positions.get(card.id);
+    const to = newBoard.positions.get(card.id);
     const kind = old && old.plannedDate !== card.plannedDate ? "date"
-      : from && to && from.position !== to.position ? "reorder" : null;
+      : from && to && from.position !== to.position && reorderedIds.has(to.boardId) ? "reorder" : null;
     const entries = kind ? [{
       id: `${metadata.eventId}:${kind}:${from.boardId}:${to.boardId}`,
       kind, fromDate: old.plannedDate, toDate: card.plannedDate,
@@ -72,4 +124,4 @@ const buildSavedMoveHistory = (before, after, beforeOrder, afterOrder, previousH
   return history;
 };
 
-module.exports = { buildSavedMoveHistory, HISTORY_LIMIT };
+module.exports = { buildSavedMoveHistory, findReorderedBoardIds, HISTORY_LIMIT };

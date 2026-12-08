@@ -7,7 +7,7 @@ const {
   attachRouteRuntimes, routeRuntimeBasis, carryMovesToNewCards, renameMoveHistory,
 } = require("../routes/10.17.87.244/Planning System/Capacity Leveling/capacityLeveling");
 const { createCapacityLevelingRouter, PLAN_METHOD } = require("../routes/10.17.87.244/Planning System/Capacity Leveling/capacityLevelingRouter");
-const { buildSavedMoveHistory, HISTORY_LIMIT } = require("../routes/10.17.87.244/Planning System/Capacity Leveling/capacityLevelingHistory");
+const { buildSavedMoveHistory, findReorderedBoardIds, HISTORY_LIMIT } = require("../routes/10.17.87.244/Planning System/Capacity Leveling/capacityLevelingHistory");
 const { createPlanStore, createMemoryPlanQueries } = require("../routes/10.17.87.244/Planning System/Capacity Leveling/capacityLevelingStore");
 const {
   buildRevisionCards, cardsSignature, cardRowsById, baselineRowsFor, restoreChanges, gateView,
@@ -301,6 +301,70 @@ test("history respects source priority and merged physical cards, bounds saved e
   const mergedHistory = buildSavedMoveHistory(merged, merged, [], reordered, {}, meta);
   assert.equal(mergedHistory[cards[0].id][0].id, mergedHistory[duplicate.id][0].id);
   assert.deepEqual([mergedHistory[cards[0].id][0].fromPosition, mergedHistory[cards[0].id][0].toPosition], [2, 1]);
+});
+
+test("saved history excludes ripple shifts when other cards enter, leave, or jump past on the same day", () => {
+  const rows = ["L001", "L002", "L003", "L004", "L005"].map((lot_no, index) => work({ lot_no, pri: index + 1 }));
+  const cards = buildArrivalCards(rows, [], "2026-11-12").cards;
+  const meta = { eventId: "FADL:r1", revision: 1, changedBy: "planner", changedAt: "2026-11-12T03:00:00Z", note: "" };
+
+  // 1. Moving L001 to another day shifts L002..L005 up by 1, but none of them were reordered.
+  const leftDay = cards.map((card, index) => (index === 0 ? { ...card, plannedDate: "2026-11-18" } : card));
+  const afterLeave = buildSavedMoveHistory(cards, leftDay, [], [], {}, meta);
+  assert.deepEqual(Object.keys(afterLeave), [cards[0].id]);
+  assert.equal(afterLeave[cards[0].id][0].kind, "date");
+
+  // 2. Moving L001 back onto the top of 2026-11-16 shifts L002..L005 down by 1 without recording reorders.
+  const afterEnter = buildSavedMoveHistory(leftDay, cards, [], [], {}, { ...meta, eventId: "FADL:r2", revision: 2 });
+  assert.deepEqual(Object.keys(afterEnter), [cards[0].id]);
+  assert.equal(afterEnter[cards[0].id][0].kind, "date");
+
+  // 3. Dragging L005 up from #5 to #2 records reorder only for L005 (not L002..L004).
+  const dragUp = [{ gate: "FADL", date: "2026-11-16", cardIds: [rows[0], rows[4], rows[1], rows[2], rows[3]].map((r) => orderId(r)) }];
+  const upHistory = buildSavedMoveHistory(cards, cards, [], dragUp, {}, meta);
+  assert.deepEqual(Object.keys(upHistory), [cards[4].id]);
+  assert.deepEqual([upHistory[cards[4].id][0].kind, upHistory[cards[4].id][0].fromPosition, upHistory[cards[4].id][0].toPosition], ["reorder", 5, 2]);
+
+  // 4. Dragging L001 down from #1 to #4 records reorder only for L001 (not L002..L004).
+  const dragDown = [{ gate: "FADL", date: "2026-11-16", cardIds: [rows[1], rows[2], rows[3], rows[0], rows[4]].map((r) => orderId(r)) }];
+  const downHistory = buildSavedMoveHistory(cards, cards, [], dragDown, {}, meta);
+  assert.deepEqual(Object.keys(downHistory), [cards[0].id]);
+  assert.deepEqual([downHistory[cards[0].id][0].kind, downHistory[cards[0].id][0].fromPosition, downHistory[cards[0].id][0].toPosition], ["reorder", 1, 4]);
+
+  // 5. Batch dragging L004 + L005 before L002 records reorder only for L004 and L005.
+  const batchOrder = [{ gate: "FADL", date: "2026-11-16", cardIds: [rows[0], rows[3], rows[4], rows[1], rows[2]].map((r) => orderId(r)) }];
+  const batchHistory = buildSavedMoveHistory(cards, cards, [], batchOrder, {}, meta);
+  assert.deepEqual(Object.keys(batchHistory).sort(), [cards[3].id, cards[4].id].sort());
+  assert.deepEqual([batchHistory[cards[3].id][0].fromPosition, batchHistory[cards[3].id][0].toPosition], [4, 2]);
+  assert.deepEqual([batchHistory[cards[4].id][0].fromPosition, batchHistory[cards[4].id][0].toPosition], [5, 3]);
+
+  // 6. Moving L001 away AND dragging L005 to #1 in the same save records date for L001 and reorder only for L005.
+  const combinedOrder = [{ gate: "FADL", date: "2026-11-16", cardIds: [rows[4], rows[1], rows[2], rows[3]].map((r) => orderId(r)) }];
+  const combinedHistory = buildSavedMoveHistory(cards, leftDay, [], combinedOrder, {}, meta);
+  assert.deepEqual(Object.keys(combinedHistory).sort(), [cards[0].id, cards[4].id].sort());
+  assert.equal(combinedHistory[cards[0].id][0].kind, "date");
+  assert.deepEqual([combinedHistory[cards[4].id][0].kind, combinedHistory[cards[4].id][0].fromPosition, combinedHistory[cards[4].id][0].toPosition], ["reorder", 5, 1]);
+
+  // 7. Never emit a no-op N -> N reorder if an entering card cancels out an adjacent swap's absolute position.
+  const extraRow = work({ lot_no: "L000", pri: 0, arrive_by: "2026-11-18" });
+  const beforeWithExtra = buildArrivalCards([extraRow, ...rows.slice(0, 3)], [], "2026-11-12").cards;
+  const afterEnterAndSwap = beforeWithExtra.map((card, index) => (index === 0 ? { ...card, plannedDate: "2026-11-16" } : card));
+  const enterSwapOrder = [{ gate: "FADL", date: "2026-11-16", cardIds: [
+    orderId(extraRow, "2026-11-16"), orderId(rows[1]), orderId(rows[0]), orderId(rows[2]),
+  ] }];
+  const enterSwapHistory = buildSavedMoveHistory(beforeWithExtra, afterEnterAndSwap, [], enterSwapOrder, {}, meta);
+  for (const entries of Object.values(enterSwapHistory)) {
+    for (const entry of entries) {
+      if (entry.kind === "reorder") assert.notEqual(entry.fromPosition, entry.toPosition);
+    }
+  }
+
+  // Direct unit check on findReorderedBoardIds.
+  const direct = findReorderedBoardIds(
+    new Map([["g", ["a", "b", "c", "d"]]]),
+    new Map([["g", ["a", "d", "b", "c"]]]),
+  );
+  assert.deepEqual([...direct], ["d"]);
 });
 
 test("same-day order saves as the gate's first revision and reloads in another session without date moves", async () => {

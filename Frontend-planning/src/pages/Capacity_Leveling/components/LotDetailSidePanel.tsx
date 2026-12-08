@@ -13,7 +13,17 @@ import type { CapacityDay, LotItem, LotNoteEntry, DayGateLoad, MoveHistoryEntry,
 import { adjacentGateDates, expandBoardLots, occupancyWindow, buildGrid, cellPct, formatMinutes, lotKind, moveWarning, plannedArrivalDate, WARNING_TEXT, ZERO_LOAD_TEXT, zeroLoadReason } from "../utils/levelingCalculations";
 import { DatePickerPopover } from "./DatePickerPopover";
 import { LotNoteBox } from "./LotNoteBox";
-import { mergeMoveHistory } from "../utils/moveHistory";
+import {
+  countMoveHistoryKinds,
+  filterMoveHistory,
+  formatHistoryActor,
+  isReorderHistoryEntry,
+  keepRecentRevisionsHistory,
+  meaningfulHistoryNote,
+  mergeMoveHistory,
+  RECENT_REVISION_PREVIOUS_COUNT,
+  type MoveHistoryFilter,
+} from "../utils/moveHistory";
 
 interface LotDetailSidePanelProps {
   readOnly?: boolean;
@@ -36,6 +46,7 @@ interface LotDetailSidePanelProps {
 }
 
 const formatDate = (value: string | null) => (value ? dayjs(value).format("DD/MM/YYYY") : "-");
+const INITIAL_VISIBLE_HISTORY = 5;
 
 const solidPctBadge = (val: number) => {
   if (val > 90) return "bg-rose-600 text-white font-bold";
@@ -67,6 +78,11 @@ const LotDetailSidePanelView: React.FC<LotDetailSidePanelProps> = ({
   const [popoverOpen, setPopoverOpen] = useState(false);
   const [posDraft, setPosDraft] = useState<{ key: string; value: string } | null>(null);
   const [expandedDueState, setExpandedDueState] = useState<{ lotId: string; dueDate: string } | null>(null);
+  const [historyFilterState, setHistoryFilterState] = useState<{ lotId: string; filter: MoveHistoryFilter }>({
+    lotId: "",
+    filter: "all",
+  });
+  const [historyExpandedLotId, setHistoryExpandedLotId] = useState<string | null>(null);
 
   // Keep last non-null lot so the drawer can animate sliding out smoothly
   const [renderedLot, setRenderedLot] = useState<LotItem | null>(lot);
@@ -240,31 +256,37 @@ const LotDetailSidePanelView: React.FC<LotDetailSidePanelProps> = ({
   const lotPct = pctWithout !== null ? Math.max(0, pct - pctWithout) : null;
   const { next: nextPlanned } = adjacentGateDates(activeLot, plannedIndex);
 
-  const savedOrderId = JSON.stringify([activeLot.gate, activeLot.savedDate, lotKind(activeLot),
-    lotKind(activeLot) === "lot" ? activeLot.label.trim() : activeLot.workKey]);
-  const savedOrder = data.boardCardOrder?.find((group) => group.gate === activeLot.gate && group.date === activeLot.savedDate);
-  const savedPosition = (savedOrder?.cardIds.indexOf(savedOrderId) ?? -1) + 1;
   const noteLotNo = lotKind(activeLot) === "lot" ? activeLot.label.trim() || null : null;
-  // The gate's current revision. Saved moves without an audit event are labelled explicitly.
+  // The gate's current revision. Show changes from the current revision and 2 prior revisions, plus active drafts.
   const gateRevision = data.revisions?.find((item) => item.gate === activeLot.gate) ?? null;
+  const minShownRevision = gateRevision ? Math.max(1, gateRevision.revision - RECENT_REVISION_PREVIOUS_COUNT) : null;
   const savedLabel = gateRevision ? `Saved ${activeLot.gate} r${gateRevision.revision}` : "Saved plan";
-  const historyEntries: MoveHistoryEntry[] = mergeMoveHistory(
-    activeLot.moveHistory,
-    activeLot.savedDate !== activeLot.baseDate && !activeLot.moveHistory?.some((entry) => entry.revision && entry.kind !== "reorder")
-      ? [{
-          id: "mh-saved-plan",
-          fromDate: activeLot.baseDate,
-          toDate: activeLot.savedDate,
-          changedAt: "",
-          changedBy: savedLabel,
-        }]
-      : [],
-    savedPosition > 0 && !activeLot.moveHistory?.some((entry) => entry.revision && entry.kind === "reorder")
-      ? [{ id: "mh-saved-order", kind: "reorder", fromDate: activeLot.savedDate, toDate: activeLot.savedDate,
-          toPosition: savedPosition, changedAt: gateRevision?.savedAt ?? "", changedBy: gateRevision?.savedByName ?? savedLabel,
-          revision: gateRevision?.revision, note: "Saved order snapshot; earlier changes were not recorded" }]
-      : []
+  const historyEntries: MoveHistoryEntry[] = keepRecentRevisionsHistory(
+    mergeMoveHistory(
+      activeLot.moveHistory,
+      activeLot.savedDate !== activeLot.baseDate && !activeLot.moveHistory?.some((entry) => entry.revision && entry.kind !== "reorder")
+        ? [{
+            id: "mh-saved-plan",
+            fromDate: activeLot.baseDate,
+            toDate: activeLot.savedDate,
+            changedAt: "",
+            changedBy: savedLabel,
+          }]
+        : []
+    ),
+    gateRevision?.revision,
+    RECENT_REVISION_PREVIOUS_COUNT
   );
+  const historyCounts = countMoveHistoryKinds(historyEntries);
+  const showHistoryFilter = historyCounts.date > 0 && historyCounts.reorder > 0;
+  const historyFilter: MoveHistoryFilter =
+    showHistoryFilter && historyFilterState.lotId === activeLot.id ? historyFilterState.filter : "all";
+  const filteredHistoryEntries = filterMoveHistory(historyEntries, historyFilter);
+  const historyExpanded = historyExpandedLotId === activeLot.id;
+  const visibleHistoryEntries = historyExpanded
+    ? filteredHistoryEntries
+    : filteredHistoryEntries.slice(0, INITIAL_VISIBLE_HISTORY);
+  const hiddenHistoryCount = Math.max(0, filteredHistoryEntries.length - visibleHistoryEntries.length);
 
   return createPortal(
     <>
@@ -652,46 +674,162 @@ const LotDetailSidePanelView: React.FC<LotDetailSidePanelProps> = ({
 
           {/* Section 5: Move History */}
           <div className="px-5 py-3.5 flex flex-col gap-2">
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-2">
               <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
                 Move History
               </span>
-              <span className="text-slate-500 font-normal text-[12px]">
+              <span className="text-slate-500 font-normal text-[12px] tabular-nums">
                 {historyEntries.length} {historyEntries.length === 1 ? "change" : "changes"}
               </span>
             </div>
 
             {historyEntries.length === 0 ? (
               <div className="text-slate-500 text-[12.5px]">
-                No changes recorded (Base: {formatDate(activeLot.baseDate)})
+                {gateRevision && minShownRevision !== null
+                  ? minShownRevision < gateRevision.revision
+                    ? `No changes in r${minShownRevision}–r${gateRevision.revision} (Base: ${formatDate(activeLot.baseDate)})`
+                    : `No changes in r${gateRevision.revision} (Base: ${formatDate(activeLot.baseDate)})`
+                  : `No changes recorded (Base: ${formatDate(activeLot.baseDate)})`}
               </div>
             ) : (
-              <div className="flex flex-col gap-1.5">
-                {historyEntries.map((entry) => {
-                  const delta = dayjs(entry.toDate).diff(dayjs(entry.fromDate), "day");
-                  const isReorder = entry.kind === "reorder";
-                  return (
-                    <div key={entry.id} className="px-2.5 py-2 rounded-lg bg-slate-50/90 border border-slate-200/80 flex flex-col gap-0.5 text-[12px]">
-                      <div className="flex items-center justify-between font-medium">
-                        <div className="flex items-center gap-1 text-slate-900">
-                          <span>{isReorder ? entry.fromPosition : formatDate(entry.fromDate)}</span>
-                          <ArrowRight size={11} className="text-slate-400" />
-                          <span className="text-primary font-semibold">{isReorder ? entry.toPosition : formatDate(entry.toDate)}</span>
+              <>
+                {showHistoryFilter && (
+                  <div className="inline-flex items-center gap-0.5 p-0.5 rounded-lg bg-slate-100 border border-slate-200/80 self-start">
+                    {(
+                      [
+                        { key: "all", label: "All", count: historyCounts.all },
+                        { key: "date", label: "Date", count: historyCounts.date },
+                        { key: "reorder", label: "Reorder", count: historyCounts.reorder },
+                      ] as const
+                    ).map((tab) => {
+                      const active = historyFilter === tab.key;
+                      return (
+                        <button
+                          key={tab.key}
+                          type="button"
+                          onClick={() => {
+                            setHistoryFilterState({ lotId: activeLot.id, filter: tab.key });
+                            setHistoryExpandedLotId(null);
+                          }}
+                          className={`px-2 py-0.5 rounded-md text-[11px] font-medium transition-colors cursor-pointer tabular-nums ${
+                            active
+                              ? "bg-white text-slate-900 shadow-xs font-semibold"
+                              : "text-slate-600 hover:text-slate-900"
+                          }`}
+                        >
+                          {tab.label} {tab.count}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {visibleHistoryEntries.length === 0 ? (
+                  <div className="text-slate-500 text-[12px] py-1">
+                    {historyFilter === "date" ? "No date changes recorded" : "No same-day reorders recorded"}
+                  </div>
+                ) : (
+                  <div className="flex flex-col gap-1.5">
+                    {visibleHistoryEntries.map((entry) => {
+                      const delta = dayjs(entry.toDate).diff(dayjs(entry.fromDate), "day");
+                      const isReorder = isReorderHistoryEntry(entry);
+                      const actor = formatHistoryActor(entry);
+                      const customNote = meaningfulHistoryNote(entry.note);
+                      const formattedTime =
+                        entry.changedAt && dayjs(entry.changedAt).isValid()
+                          ? dayjs(entry.changedAt).format("DD/MM/YY HH:mm")
+                          : "";
+                      return (
+                        <div
+                          key={entry.id}
+                          className="px-2.5 py-2 rounded-lg bg-slate-50/90 border border-slate-200/80 flex flex-col gap-1 text-[12px]"
+                        >
+                          <div className="flex items-center justify-between gap-2 font-medium">
+                            <div
+                              className="flex items-center gap-1 text-slate-900 min-w-0 flex-wrap"
+                              title={isReorder ? "Queue position within the same arrival day" : undefined}
+                            >
+                              {isReorder ? (
+                                <>
+                                  {typeof entry.fromPosition === "number" && (
+                                    <>
+                                      <span className="tabular-nums">#{entry.fromPosition}</span>
+                                      <ArrowRight size={11} className="text-slate-400 shrink-0" />
+                                    </>
+                                  )}
+                                  <span className="text-primary font-semibold tabular-nums">
+                                    #{entry.toPosition ?? "-"}
+                                  </span>
+                                  {entry.toDate && dayjs(entry.toDate).isValid() && (
+                                    <span className="text-[11px] font-normal text-slate-500 ml-0.5 tabular-nums">
+                                      · {dayjs(entry.toDate).format("DD/MM/YY")}
+                                    </span>
+                                  )}
+                                </>
+                              ) : (
+                                <>
+                                  <span className="tabular-nums">{formatDate(entry.fromDate)}</span>
+                                  <ArrowRight size={11} className="text-slate-400 shrink-0" />
+                                  <span className="text-primary font-semibold tabular-nums">
+                                    {formatDate(entry.toDate)}
+                                  </span>
+                                </>
+                              )}
+                            </div>
+                            <span
+                              className={`px-1.5 py-0.5 rounded text-[10.5px] font-semibold shrink-0 leading-none ${
+                                isReorder
+                                  ? "bg-indigo-50 text-indigo-700 border border-indigo-200/80"
+                                  : delta < 0
+                                    ? "bg-indigo-600 text-white"
+                                    : "bg-amber-600 text-white"
+                              }`}
+                            >
+                              {isReorder ? "Reorder" : delta < 0 ? `${delta}d` : `+${delta}d`}
+                            </span>
+                          </div>
+
+                          <div className="flex items-center justify-between gap-2 text-[11.5px] text-slate-500">
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              <span className="truncate">{actor.name}</span>
+                              {actor.badge && (
+                                <span
+                                  className={`px-1.5 py-0.5 rounded text-[10px] font-semibold leading-none shrink-0 tabular-nums ${
+                                    actor.isDraft
+                                      ? "bg-amber-100 text-amber-800"
+                                      : "bg-slate-200/80 text-slate-700"
+                                  }`}
+                                >
+                                  {actor.badge}
+                                </span>
+                              )}
+                            </div>
+                            <span className="shrink-0 tabular-nums">{formattedTime}</span>
+                          </div>
+
+                          {customNote && (
+                            <div className="text-[11px] text-slate-600 pt-1 border-t border-slate-200/60 break-words">
+                              {customNote}
+                            </div>
+                          )}
                         </div>
-                        <span className={`px-1.5 py-0.5 rounded text-[10.5px] font-semibold text-white ${
-                          isReorder || delta < 0 ? "bg-indigo-600" : "bg-amber-600"
-                        }`}>
-                          {isReorder ? "Reorder" : delta < 0 ? `${delta}d` : `+${delta}d`}
-                        </span>
-                      </div>
-                      <div className="flex items-center justify-between text-[11.5px] text-slate-500">
-                        <span>{entry.changedBy}</span>
-                        <span>{entry.changedAt ? dayjs(entry.changedAt).format("DD/MM/YY HH:mm") : ""}</span>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {(hiddenHistoryCount > 0 || (historyExpanded && filteredHistoryEntries.length > INITIAL_VISIBLE_HISTORY)) && (
+                  <button
+                    type="button"
+                    onClick={() => setHistoryExpandedLotId(historyExpanded ? null : activeLot.id)}
+                    className="w-full py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-[11.5px] font-medium text-slate-600 hover:text-slate-900 transition-colors cursor-pointer"
+                  >
+                    {historyExpanded
+                      ? "Show less"
+                      : `Show ${hiddenHistoryCount} more ${hiddenHistoryCount === 1 ? "change" : "changes"}`}
+                  </button>
+                )}
+              </>
             )}
           </div>
 

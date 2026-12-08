@@ -1,5 +1,82 @@
 import type { LotItem, MoveHistoryEntry } from "../types";
 
+export type MoveHistoryFilter = "all" | "date" | "reorder";
+
+const DEFAULT_HISTORY_NOTES = new Set([
+  "Reordered within the same day",
+  "Arrival date changed",
+]);
+const AUTO_SHIFT_NOTE_PATTERN = /^(Pulled \d+d earlier|Pushed \+\d+d later)$/;
+const DRAFT_SUFFIX_PATTERN = /\s*[·-]\s*Draft$/i;
+
+export const isReorderHistoryEntry = (entry: Pick<MoveHistoryEntry, "kind">): boolean =>
+  entry.kind === "reorder";
+
+export const filterMoveHistory = (
+  entries: readonly MoveHistoryEntry[],
+  filter: MoveHistoryFilter,
+): MoveHistoryEntry[] => {
+  if (filter === "date") return entries.filter((entry) => !isReorderHistoryEntry(entry));
+  if (filter === "reorder") return entries.filter((entry) => isReorderHistoryEntry(entry));
+  return [...entries];
+};
+
+export const RECENT_REVISION_PREVIOUS_COUNT = 2;
+
+/** Keep saved entries from the gate's current revision and up to `previousCount` earlier revisions, plus active drafts. */
+export const keepRecentRevisionsHistory = (
+  entries: readonly MoveHistoryEntry[],
+  currentRevision: number | null | undefined,
+  previousCount = RECENT_REVISION_PREVIOUS_COUNT,
+): MoveHistoryEntry[] => {
+  const targetRevision = typeof currentRevision === "number" && currentRevision > 0 ? currentRevision : null;
+  const minRevision = targetRevision !== null ? Math.max(1, targetRevision - Math.max(0, previousCount)) : null;
+  return entries.filter((entry) => {
+    if (entry.id === "mh-saved-plan") return targetRevision === null;
+    if (typeof entry.revision === "number" && entry.revision > 0) {
+      return (
+        targetRevision !== null &&
+        minRevision !== null &&
+        entry.revision >= minRevision &&
+        entry.revision <= targetRevision
+      );
+    }
+    return true;
+  });
+};
+
+export const countMoveHistoryKinds = (
+  entries: readonly MoveHistoryEntry[],
+): { all: number; date: number; reorder: number } => {
+  let reorder = 0;
+  for (const entry of entries) {
+    if (isReorderHistoryEntry(entry)) reorder += 1;
+  }
+  return { all: entries.length, date: entries.length - reorder, reorder };
+};
+
+export const formatHistoryActor = (
+  entry: Pick<MoveHistoryEntry, "id" | "changedBy" | "revision">,
+): { name: string; badge: string | null; isDraft: boolean } => {
+  const raw = (entry.changedBy ?? "").trim();
+  if (typeof entry.revision === "number" && entry.revision > 0) {
+    return { name: raw || "Planner", badge: `r${entry.revision}`, isDraft: false };
+  }
+  if (entry.id === "mh-saved-plan") {
+    return { name: raw || "Saved plan", badge: null, isDraft: false };
+  }
+  const cleaned = raw.replace(DRAFT_SUFFIX_PATTERN, "").trim();
+  return { name: cleaned || "Planner", badge: "Draft", isDraft: true };
+};
+
+export const meaningfulHistoryNote = (note?: string | null): string | null => {
+  const trimmed = (note ?? "").trim();
+  if (!trimmed || DEFAULT_HISTORY_NOTES.has(trimmed) || AUTO_SHIFT_NOTE_PATTERN.test(trimmed)) {
+    return null;
+  }
+  return trimmed;
+};
+
 export const mergeMoveHistory = (...histories: (readonly MoveHistoryEntry[] | undefined)[]): MoveHistoryEntry[] => {
   const entries = new Map<string, MoveHistoryEntry>();
   for (const history of histories) {
