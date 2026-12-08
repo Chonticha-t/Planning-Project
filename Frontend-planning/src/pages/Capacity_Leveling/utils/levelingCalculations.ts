@@ -718,9 +718,13 @@ export const shiftMinutesPerMachine = (cfg: ShiftConfig, otOn = cfg.otEnabled) =
 };
 
 /** Shift capacity in minutes; defaults to 1 MC while MC is not entered, 0 when the shift is off. */
-export const shiftCapacityMin = (cfg: ShiftConfig, otOn = cfg.otEnabled): number | null => {
+export const shiftCapacityMin = (
+  cfg: ShiftConfig,
+  otOn = cfg.otEnabled,
+  mcOverride?: number | null
+): number | null => {
   if (!cfg.enabled) return 0;
-  const mc = cfg.mcLines ?? 1;
+  const mc = mcOverride !== undefined && mcOverride !== null ? mcOverride : (cfg.mcLines ?? 1);
   return round2(mc * cfg.efficiency * shiftMinutesPerMachine(cfg, otOn));
 };
 

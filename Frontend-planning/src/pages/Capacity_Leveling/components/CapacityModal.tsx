@@ -5,18 +5,26 @@ import {
   X,
   ChevronLeft,
   ChevronRight,
+  ChevronDown,
+  Check,
   Sliders,
   Table2,
-  Folder,
-  Users,
   Sun,
   Moon,
   Gauge,
   CalendarDays,
+  RotateCcw,
 } from "lucide-react";
 
 import { useAuth } from "@/context/AuthContext";
-import type { CapacityResourceGroup, GateShiftConfig, ProcessCategory, Shift, ShiftConfig, SpecialDay } from "../types";
+import type {
+  CapacityResourceGroup,
+  GateShiftConfig,
+  ProcessCategory,
+  Shift,
+  ShiftConfig,
+  SpecialDay,
+} from "../types";
 import { fetchCapacity, saveCapacity, toApiFailure } from "../hooks/api";
 import { formatMinutes, shiftCapacityMin } from "../utils/levelingCalculations";
 import type { EditingScope } from "../utils/editingPresence";
@@ -34,56 +42,11 @@ interface CapacityModalProps {
   initialDate?: string | null;
 }
 
-/**
- * The lines shown in the gate list. Each gate is one line (FVAC/FADL/FIN = FPC-GEN, the AT- gates =
- * FPC-AUTO), so every gate is listed once and all settings are stored as resource group 'ALL'.
- */
 const RESOURCE_GROUP_OPTIONS: { id: CapacityResourceGroup; label: string; gateGroup: "FPC" | "SMT" }[] = [
   { id: "EFPC_GEN", label: "FPC-GEN", gateGroup: "FPC" },
   { id: "EFPC_AUTO", label: "FPC-AUTO", gateGroup: "FPC" },
   { id: "SMT", label: "SMT", gateGroup: "SMT" },
 ];
-
-/** The line to open on: the line of the requested gate, otherwise the page's process group. */
-const toResourceGroup = (category?: ProcessCategory, gate?: string | null): CapacityResourceGroup => {
-  if (gate) return FPC_AUTO_GATES.has(gate) ? "EFPC_AUTO" : SMT_GATES.has(gate) ? "SMT" : "EFPC_GEN";
-  return category === "EFPC_AUTO" || category === "SMT" ? category : "EFPC_GEN";
-};
-
-const SHIFTS = [
-  { id: "day", label: "Day Shift", Icon: Sun },
-  { id: "night", label: "Night Shift", Icon: Moon },
-] as const;
-
-/** Day capacity of a gate; defaults unconfigured active shifts to 1 MC. */
-const calcGateCapacityMin = (cfg: GateShiftConfig, forceOt?: boolean): number | null => {
-  const shifts = [cfg.shifts.day, cfg.shifts.night].map((shift) => shiftCapacityMin(shift, forceOt ?? shift.otEnabled));
-  return shifts.some((value) => value === null) ? null : Math.round(shifts.reduce<number>((sum, value) => sum + (value ?? 0), 0));
-};
-
-const isGateDefaultMc = (gCfg: GateShiftConfig) =>
-  (gCfg.shifts.day.enabled && gCfg.shifts.day.mcLines === null) ||
-  (gCfg.shifts.night.enabled && gCfg.shifts.night.mcLines === null);
-
-type OverrideTarget = Shift | "both";
-type SpecialAction = SpecialDay | "clear";
-
-const OVERRIDE_TARGETS: { id: OverrideTarget; label: string }[] = [
-  { id: "day", label: "Day Shift" },
-  { id: "night", label: "Night Shift" },
-  { id: "both", label: "Both Shifts" },
-];
-
-type GateScope = "gate" | "EFPC_GEN" | "EFPC_AUTO" | "SMT" | "all";
-type GateEntry = { resourceGroup: CapacityResourceGroup; gate: string };
-type ConfigsByGroup = Record<CapacityResourceGroup, Record<string, GateShiftConfig>>;
-
-/** Gate settings grouped by the line each gate belongs to; a gate of no line is left out. */
-const splitByLine = (gates: GateShiftConfig[]): Record<CapacityResourceGroup, GateShiftConfig[]> => ({
-  EFPC_GEN: gates.filter((g) => gateInCategory(g.gate, g.group, "EFPC_GEN")),
-  EFPC_AUTO: gates.filter((g) => gateInCategory(g.gate, g.group, "EFPC_AUTO")),
-  SMT: gates.filter((g) => gateInCategory(g.gate, g.group, "SMT")),
-});
 
 const RESOURCE_GROUP_LABEL: Record<CapacityResourceGroup, string> = {
   EFPC_GEN: "FPC-GEN",
@@ -91,9 +54,99 @@ const RESOURCE_GROUP_LABEL: Record<CapacityResourceGroup, string> = {
   SMT: "SMT",
 };
 
+type OverrideTarget = Shift | "both";
+type SpecialAction = SpecialDay | "mc" | "clear";
+type GateScope = "gate" | "EFPC_GEN" | "EFPC_AUTO" | "SMT" | "all";
+type GateEntry = { resourceGroup: CapacityResourceGroup; gate: string };
+type ConfigsByGroup = Record<CapacityResourceGroup, Record<string, GateShiftConfig>>;
+
 const SPECIAL_LABEL: Record<SpecialDay, string> = { ot: "OT", work: "Normal", off: "Off" };
 
+const SHIFT_THEME: Record<
+  OverrideTarget,
+  {
+    solidBg: string;
+    solidText: string;
+    subText: string;
+    accentText: string;
+    accentDot: string;
+    accentHex: string;
+    focusBorder: string;
+    cssVars: React.CSSProperties;
+  }
+> = {
+  day: {
+    solidBg: "bg-[#facc15]",
+    solidText: "text-[#422006]",
+    subText: "text-[#422006]/75",
+    accentText: "text-[#a16207]",
+    accentDot: "bg-[#eab308]",
+    accentHex: "#ca8a04",
+    focusBorder: "focus-within:border-[#eab308]",
+    cssVars: {
+      "--color-primary": "#facc15",
+      "--color-primary-content": "#422006",
+    } as React.CSSProperties,
+  },
+  night: {
+    solidBg: "bg-[#4f46e5]",
+    solidText: "text-white",
+    subText: "text-white/85",
+    accentText: "text-[#4f46e5]",
+    accentDot: "bg-[#4f46e5]",
+    accentHex: "#4f46e5",
+    focusBorder: "focus-within:border-[#4f46e5]",
+    cssVars: {
+      "--color-primary": "#4f46e5",
+      "--color-primary-content": "#ffffff",
+    } as React.CSSProperties,
+  },
+  both: {
+    solidBg: "bg-[#2563eb]",
+    solidText: "text-white",
+    subText: "text-white/85",
+    accentText: "text-[#2563eb]",
+    accentDot: "bg-[#2563eb]",
+    accentHex: "#2563eb",
+    focusBorder: "focus-within:border-[#2563eb]",
+    cssVars: {
+      "--color-primary": "#2563eb",
+      "--color-primary-content": "#ffffff",
+    } as React.CSSProperties,
+  },
+};
+
+const splitByLine = (gates: GateShiftConfig[]): Record<CapacityResourceGroup, GateShiftConfig[]> => ({
+  EFPC_GEN: gates.filter((g) => gateInCategory(g.gate, g.group, "EFPC_GEN")),
+  EFPC_AUTO: gates.filter((g) => gateInCategory(g.gate, g.group, "EFPC_AUTO")),
+  SMT: gates.filter((g) => gateInCategory(g.gate, g.group, "SMT")),
+});
+
+const toResourceGroup = (category?: ProcessCategory, gate?: string | null): CapacityResourceGroup => {
+  if (gate) return FPC_AUTO_GATES.has(gate) ? "EFPC_AUTO" : SMT_GATES.has(gate) ? "SMT" : "EFPC_GEN";
+  return category === "EFPC_AUTO" || category === "SMT" ? category : "EFPC_GEN";
+};
+
+const calcGateDayMin = (cfg: GateShiftConfig): number | null => {
+  const vals = [cfg.shifts.day, cfg.shifts.night].map((s) => shiftCapacityMin(s, s.otEnabled));
+  return vals.some((v) => v === null) ? null : Math.round(vals.reduce<number>((sum, v) => sum + (v ?? 0), 0));
+};
+
 const shortCap = (value: number | null) => (value === null ? "Set MC" : `${value.toLocaleString()}m`);
+
+const optionalInt = (raw: string): number | null => {
+  if (raw.trim() === "") return null;
+  const n = Number(raw);
+  if (!Number.isFinite(n)) return null;
+  return Math.max(0, Math.floor(n));
+};
+
+const nonNegMin = (raw: string): number | null => {
+  if (raw.trim() === "") return 0;
+  const n = Number(raw);
+  if (!Number.isFinite(n)) return null;
+  return Math.max(0, Math.min(1440, n));
+};
 
 export const CapacityModal: React.FC<CapacityModalProps> = ({
   isOpen,
@@ -106,20 +159,32 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
   initialDate,
 }) => {
   const { requirePlanner } = useAuth();
-  const [resourceGroup, setResourceGroup] = useState<CapacityResourceGroup>(() => toResourceGroup(initialCategory, initialGate));
-  const [selectedGate, setSelectedGate] = useState(initialGate || "FADL");
   const [activeTab, setActiveTab] = useState<"standard" | "special" | "table">(initialTab || "standard");
-  const [selectedShift, setSelectedShift] = useState<Shift>("day");
-  const [monthOffset, setMonthOffset] = useState(0); // 0 = current month
-  const [configsByGroup, setConfigsByGroup] = useState<ConfigsByGroup | null>(null);
-  const [loadError, setLoadError] = useState<string | null>(null);
-  const [specialAction, setSpecialAction] = useState<SpecialAction>("ot");
-  // Which shift(s) a date override is written to (independent of the settings tab)
-  const [overrideTarget, setOverrideTarget] = useState<OverrideTarget>("day");
-  // Which gate(s) a date override is written to: the selected gate, a whole group, or every gate
+  const [resourceGroup, setResourceGroup] = useState<CapacityResourceGroup>(() => toResourceGroup(initialCategory, initialGate));
+  const [selectedGate, setSelectedGate] = useState(initialGate || "FVAC");
+  const [selectedShift, setSelectedShift] = useState<OverrideTarget>("day");
+  const [editingShiftMin, setEditingShiftMin] = useState(false);
+
+  // Special days & Daily MC paint state
   const [gateScope, setGateScope] = useState<GateScope>("gate");
-  // Click-and-drag painting on the calendar: "set" writes the action, "clear" removes it
+  const [overrideTarget, setOverrideTarget] = useState<OverrideTarget>("day");
+  const [specialAction, setSpecialAction] = useState<SpecialAction>("mc");
+  const [customMcValue, setCustomMcValue] = useState<number>(1);
+  const [customMcWithOt, setCustomMcWithOt] = useState<boolean>(false);
+  const [monthOffset, setMonthOffset] = useState(0);
+  const [summaryMode, setSummaryMode] = useState<"standard" | "overrides">("standard");
+  const [gateMenuOpen, setGateMenuOpen] = useState(false);
+  const gateMenuRef = useRef<HTMLDivElement>(null);
   const paintModeRef = useRef<"set" | "clear" | null>(null);
+
+  // Config & save state
+  const [configsByGroup, setConfigsByGroup] = useState<ConfigsByGroup | null>(null);
+  const [originalByGroup, setOriginalByGroup] = useState<Record<CapacityResourceGroup, GateShiftConfig[]> | null>(null);
+  const [revision, setRevision] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [isDirty, setIsDirty] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
+  const [conflict, setConflict] = useState(false);
 
   useEffect(() => {
     const stop = () => {
@@ -128,12 +193,17 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
     window.addEventListener("mouseup", stop);
     return () => window.removeEventListener("mouseup", stop);
   }, []);
-  const [isDirty, setIsDirty] = useState(false);
-  const [isSaving, setIsSaving] = useState(false);
-  const [originalByGroup, setOriginalByGroup] = useState<Record<CapacityResourceGroup, GateShiftConfig[]> | null>(null);
-  // Revision of the stored 'ALL' settings the edits are based on.
-  const [revision, setRevision] = useState<string | null>(null);
-  const [conflict, setConflict] = useState(false);
+
+  useEffect(() => {
+    if (!gateMenuOpen) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (gateMenuRef.current && !gateMenuRef.current.contains(e.target as Node)) {
+        setGateMenuOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", onPointerDown);
+    return () => document.removeEventListener("mousedown", onPointerDown);
+  }, [gateMenuOpen]);
 
   useEffect(() => {
     if (!isOpen || !isDirty || !configsByGroup || !originalByGroup) {
@@ -177,14 +247,12 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
     }
   }, []);
 
-  // Preload all 3 machine groups on mount so the modal opens immediately.
   useEffect(() => {
     const controller = new AbortController();
     void loadAllConfigs(controller.signal);
     return () => controller.abort();
   }, [loadAllConfigs]);
 
-  // Reset to stored settings and refresh in the background whenever the modal opens.
   useEffect(() => {
     if (!isOpen) return;
     const nextGroup = toResourceGroup(initialCategory, initialGate);
@@ -202,6 +270,7 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
     });
     setIsDirty(false);
     setConflict(false);
+    setEditingShiftMin(false);
     if (initialGate) setSelectedGate(initialGate);
     if (initialTab) setActiveTab(initialTab);
     if (initialDate) {
@@ -220,19 +289,33 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
   if (!configsByGroup) {
     return (
       <div className="planning-summary-gate fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 p-4">
-        <div role="dialog" aria-modal="true" aria-label="Capacity Configuration"
-          className="bg-base-100 rounded-2xl shadow-2xl border border-base-300 w-full max-w-[460px] p-6 text-base-content flex flex-col gap-4">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Capacity Configuration"
+          className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-[440px] p-6 text-slate-800 flex flex-col gap-4"
+        >
           <div className="text-sm font-bold">Capacity Configuration</div>
-          <div className={`text-sm ${loadError ? "text-rose-700" : "text-base-content/60"}`} role={loadError ? "alert" : "status"}>
+          <div className={`text-sm ${loadError ? "text-rose-700" : "text-slate-500"}`} role={loadError ? "alert" : "status"}>
             {loadError ?? "Loading capacity settings..."}
           </div>
           <div className="flex justify-end gap-2">
             {loadError && (
-              <button type="button" onClick={() => void loadAllConfigs()}
-                className="btn btn-sm h-8 px-4 btn-primary text-xs font-semibold rounded-lg">Try again</button>
+              <button
+                type="button"
+                onClick={() => void loadAllConfigs()}
+                className="btn btn-sm h-8 px-4 bg-[#4f46e5] text-white border-0 text-xs font-semibold rounded-lg"
+              >
+                Try again
+              </button>
             )}
-            <button type="button" onClick={onClose}
-              className="btn btn-sm h-8 px-4 bg-base-100 border border-base-300 hover:bg-base-200 text-base-content text-xs font-semibold rounded-lg">Close</button>
+            <button
+              type="button"
+              onClick={onClose}
+              className="btn btn-sm h-8 px-4 bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-semibold rounded-lg"
+            >
+              Close
+            </button>
           </div>
         </div>
       </div>
@@ -244,77 +327,66 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
       .filter((g) => g.group === opt.gateGroup)
       .map((g) => ({ resourceGroup: opt.id, gate: g.gate }))
   );
+
   const activeGroupConfigs = configsByGroup[resourceGroup];
   const activeGateGroup: "FPC" | "SMT" = resourceGroup === "SMT" ? "SMT" : "FPC";
   const activeGroupGateNames = Object.keys(activeGroupConfigs).filter((g) => activeGroupConfigs[g].group === activeGateGroup);
-  const currentMonth = dayjs().startOf("month").add(monthOffset, "month");
-  const daysInMonth = currentMonth.daysInMonth();
-  const firstDayDow = currentMonth.day(); // 0 = Sun, 1 = Mon ...
-  const leadingEmptySlots = firstDayDow === 0 ? 6 : firstDayDow - 1;
-
   const gateCfg =
     (activeGroupConfigs[selectedGate]?.group === activeGateGroup ? activeGroupConfigs[selectedGate] : null) ||
     activeGroupConfigs[activeGroupGateNames[0]] ||
     Object.values(activeGroupConfigs)[0];
   const activeGate = gateCfg.gate;
-  const cfg = gateCfg.shifts[selectedShift];
-  const shiftLabel = selectedShift === "day" ? "Day Shift" : "Night Shift";
-  // Keep shift colors scoped below the modal header.
-  const shiftTheme = {
-    ...(selectedShift === "day" ? {
-      "--color-primary": "#facc15",
-      "--color-primary-content": "#422006",
-    } : {}),
-    "--shift-label-color": selectedShift === "day"
-      ? "color-mix(in oklab, var(--color-primary) 35%, var(--color-base-content))"
-      : "var(--color-primary)",
-    "--shift-accent-text": selectedShift === "day"
-      ? "var(--shift-label-color)" : "#4f46e5",
-    "--shift-accent-soft": selectedShift === "day"
-      ? "color-mix(in oklab, var(--color-primary) 12%, var(--color-base-100))" : "#eef2ff",
-    "--shift-accent-border": selectedShift === "day"
-      ? "color-mix(in oklab, var(--color-primary) 45%, var(--color-base-300))" : "#c7d2fe",
-  } as React.CSSProperties;
+  const cfg = selectedShift === "night" ? gateCfg.shifts.night : gateCfg.shifts.day;
+  const dayNightDiffer =
+    gateCfg.shifts.day.enabled !== gateCfg.shifts.night.enabled ||
+    gateCfg.shifts.day.mcLines !== gateCfg.shifts.night.mcLines ||
+    gateCfg.shifts.day.manpower !== gateCfg.shifts.night.manpower ||
+    gateCfg.shifts.day.minPerShift !== gateCfg.shifts.night.minPerShift ||
+    gateCfg.shifts.day.otEnabled !== gateCfg.shifts.night.otEnabled ||
+    gateCfg.shifts.day.otMinutes !== gateCfg.shifts.night.otMinutes ||
+    gateCfg.shifts.day.break1 !== gateCfg.shifts.night.break1 ||
+    gateCfg.shifts.day.break1Min !== gateCfg.shifts.night.break1Min ||
+    gateCfg.shifts.day.break2 !== gateCfg.shifts.night.break2 ||
+    gateCfg.shifts.day.break2Min !== gateCfg.shifts.night.break2Min ||
+    gateCfg.shifts.day.lunch !== gateCfg.shifts.night.lunch ||
+    gateCfg.shifts.day.lunchMin !== gateCfg.shifts.night.lunchMin;
+  const shiftCapMin = shiftCapacityMin(cfg, cfg.otEnabled);
+  const activeCapMin = calcGateDayMin(gateCfg);
 
   const updateCurrentShift = (patch: Partial<ShiftConfig>) => {
-    const validatedPatch = { ...patch };
-    // MC and manpower may stay empty (null) until they are known.
-    for (const key of ["mcLines", "manpower"] as const) {
-      const value = validatedPatch[key];
-      if (value !== undefined && value !== null) {
-        if (!Number.isFinite(value)) return;
-        validatedPatch[key] = Math.max(0, Math.floor(value));
-      }
-    }
-    for (const key of ["minPerShift", "otMinutes", "break1Min", "break2Min", "lunchMin"] as const) {
-      const value = validatedPatch[key];
-      if (value !== undefined) {
-        if (!Number.isFinite(value)) return;
-        validatedPatch[key] = Math.max(0, value);
-      }
-    }
-    setConfigsByGroup((prev) => prev && ({
-      ...prev,
-      [resourceGroup]: {
-        ...prev[resourceGroup],
-        [activeGate]: {
-          ...prev[resourceGroup][activeGate],
-          shifts: {
-            ...prev[resourceGroup][activeGate].shifts,
-            [selectedShift]: { ...prev[resourceGroup][activeGate].shifts[selectedShift], ...validatedPatch },
+    setConfigsByGroup((prev) => {
+      if (!prev) return prev;
+      const curShifts = prev[resourceGroup][activeGate].shifts;
+      const nextShifts =
+        selectedShift === "both"
+          ? {
+              day: { ...curShifts.day, ...patch },
+              night: { ...curShifts.night, ...patch },
+            }
+          : {
+              ...curShifts,
+              [selectedShift]: { ...curShifts[selectedShift], ...patch },
+            };
+      return {
+        ...prev,
+        [resourceGroup]: {
+          ...prev[resourceGroup],
+          [activeGate]: {
+            ...prev[resourceGroup][activeGate],
+            shifts: nextShifts,
           },
         },
-      },
-    }));
+      };
+    });
     setIsDirty(true);
   };
 
-  const optionalNumber = (value: string) => (value.trim() === "" ? null : Number(value));
+  // ---- Monthly Calendar paint logic ----
+  const currentMonth = dayjs().startOf("month").add(monthOffset, "month");
+  const daysInMonth = currentMonth.daysInMonth();
+  const firstDayDow = currentMonth.day();
+  const leadingEmptySlots = firstDayDow === 0 ? 6 : firstDayDow - 1;
 
-  const activeCapMin = calcGateCapacityMin(gateCfg);
-  const shiftCapMin = shiftCapacityMin(cfg);
-
-  // ---- Special days: pick an action, then click (or drag over) dates ----
   const targetShifts: Shift[] = overrideTarget === "both" ? ["day", "night"] : [overrideTarget];
   const targetEntries: GateEntry[] =
     gateScope === "gate"
@@ -330,17 +402,21 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
       ? `All groups (${targetEntries.length})`
       : `All ${RESOURCE_GROUP_LABEL[gateScope]} (${targetEntries.length})`;
 
-  // Capacity a shift would have on an override date. Uses enabled=true: an override opens
-  // the shift on that date even when it is off by default (same rule as the backend).
-  const overrideCapMin = (otOn: boolean): number | null => {
-    const values = targetShifts.map((s) => shiftCapacityMin({ ...gateCfg.shifts[s], enabled: true }, otOn));
+  const overrideCapMin = (otOn: boolean, mcOverride?: number): number | null => {
+    const values = targetShifts.map((s) => shiftCapacityMin({ ...gateCfg.shifts[s], enabled: true }, otOn, mcOverride));
     return values.some((v) => v === null) ? null : values.reduce<number>((sum, v) => sum + (v ?? 0), 0);
   };
 
-  /** Override of a date for the current target: a value, undefined (none) or "mix" (shifts differ) */
   const overrideFor = (date: string): SpecialDay | undefined | "mix" => {
     const values = targetEntries.flatMap(({ resourceGroup: rg, gate: g }) =>
       targetShifts.map((s) => configsByGroup[rg][g].shifts[s].specialDays[date])
+    );
+    return values.every((v) => v === values[0]) ? values[0] : "mix";
+  };
+
+  const mcOverrideFor = (date: string): number | undefined | "mix" => {
+    const values = targetEntries.flatMap(({ resourceGroup: rg, gate: g }) =>
+      targetShifts.map((s) => configsByGroup[rg][g].shifts[s].specialMc?.[date])
     );
     return values.every((v) => v === values[0]) ? values[0] : "mix";
   };
@@ -358,9 +434,18 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
         const shifts = { ...gate.shifts };
         for (const s of targetShifts) {
           const special = { ...shifts[s].specialDays };
-          if (mode === "clear") delete special[date];
-          else if (specialAction !== "clear") special[date] = specialAction;
-          shifts[s] = { ...shifts[s], specialDays: special };
+          const specialMc = { ...(shifts[s].specialMc || {}) };
+          if (mode === "clear") {
+            delete special[date];
+            delete specialMc[date];
+          } else if (specialAction === "mc") {
+            special[date] = customMcWithOt ? "ot" : "work";
+            specialMc[date] = Math.max(0, Math.floor(customMcValue));
+          } else if (specialAction !== "clear") {
+            special[date] = specialAction;
+            if (specialAction === "off") delete specialMc[date];
+          }
+          shifts[s] = { ...shifts[s], specialDays: special, specialMc };
         }
         next[rg][g] = { ...gate, shifts };
       }
@@ -369,9 +454,13 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
     setIsDirty(true);
   };
 
-  // First date decides the mode: clicking a date that already has this action removes it
   const startPaint = (date: string) => {
-    const already = specialAction !== "clear" && overrideFor(date) === specialAction;
+    const curDay = overrideFor(date);
+    const curMc = mcOverrideFor(date);
+    const already =
+      specialAction === "mc"
+        ? curMc === Math.max(0, Math.floor(customMcValue)) && curDay === (customMcWithOt ? "ot" : "work")
+        : specialAction !== "clear" && curDay === specialAction && curMc === undefined;
     const mode = specialAction === "clear" || already ? "clear" : "set";
     paintModeRef.current = mode;
     writeOverride(date, mode);
@@ -381,16 +470,34 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
     if (paintModeRef.current) writeOverride(date, paintModeRef.current);
   };
 
-  const monthOverrideCount = Array.from({ length: daysInMonth }, (_, i) =>
-    overrideFor(currentMonth.date(i + 1).format("YYYY-MM-DD"))
-  ).filter(Boolean).length;
+  const totalOverrideCount = (() => {
+    let total = 0;
+    for (const { resourceGroup: rg, gate } of allEntries) {
+      for (const s of ["day", "night"] as const) {
+        const sh = configsByGroup[rg][gate].shifts[s];
+        total += new Set([...Object.keys(sh.specialDays || {}), ...Object.keys(sh.specialMc || {})]).size;
+      }
+    }
+    return total;
+  })();
+
+  const monthOverrideCount = Array.from({ length: daysInMonth }, (_, i) => {
+    const d = currentMonth.date(i + 1).format("YYYY-MM-DD");
+    return Boolean(overrideFor(d) || mcOverrideFor(d) !== undefined);
+  }).filter(Boolean).length;
+
   const offTargets = targetEntries.flatMap(({ resourceGroup: rg, gate: g }) =>
     targetShifts
       .filter((s) => !configsByGroup[rg][g].shifts[s].enabled)
-      .map((s) => (isMultiGate ? `${g} (${RESOURCE_GROUP_LABEL[rg]}) ${s === "day" ? "Day" : "Night"}` : s === "day" ? "Day Shift" : "Night Shift"))
+      .map((s) =>
+        isMultiGate
+          ? `${g} (${RESOURCE_GROUP_LABEL[rg]}) ${s === "day" ? "Day" : "Night"}`
+          : s === "day"
+          ? "Day Shift"
+          : "Night Shift"
+      )
   );
 
-  // One save of every gate as 'ALL'; the backend stores only the shifts and dates that changed.
   const handleSave = async () => {
     if (isSaving || !revision || !originalByGroup) return;
     await requirePlanner(async () => {
@@ -410,112 +517,113 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
     });
   };
 
-  // Tabs: one job per tab
-  const TABS = [
-    { id: "standard", step: "1", label: "Standard Capacity", Icon: Gauge },
-    { id: "special", step: "2", label: "Special Days", Icon: CalendarDays },
-    { id: "table", step: "", label: "All Gates Summary", Icon: Table2 },
-  ] as const;
-
-  const shiftSwitch = (
-    <div role="group" aria-label="Shift selection" className="inline-flex items-center gap-0.5 rounded-lg border border-base-300 bg-base-200/60 p-0.5">
-      {SHIFTS.map(({ id, label, Icon }) => (
-        <button
-          key={id}
-          type="button"
-          aria-pressed={selectedShift === id}
-          onClick={() => setSelectedShift(id)}
-          className={`flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
-            selectedShift === id ? "bg-primary text-primary-content shadow-xs" : "text-base-content/65 hover:bg-base-100 hover:text-base-content"
-          }`}
-        >
-          <Icon size={13} />
-          {label}
-        </button>
-      ))}
-    </div>
-  );
-
-  const stepTitle = (n: string, title: string, hint?: string) => (
-    <div className="mb-2 flex items-center gap-2">
-      <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[#4f46e5] text-[10px] font-bold text-white">{n}</span>
-      <span className="text-xs font-bold text-base-content">{title}</span>
-      {hint && <span className="text-[11px] text-base-content/50">{hint}</span>}
-    </div>
-  );
+  const stdTheme = SHIFT_THEME[selectedShift];
+  const dailyTheme = SHIFT_THEME[overrideTarget];
 
   const segBtn = (active: boolean) =>
-    `rounded-md px-2.5 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
-      active ? "bg-[#4f46e5] text-white shadow-xs" : "text-base-content/70 hover:bg-base-200"
+    `rounded-md px-2 py-1 text-[11px] font-semibold transition-colors cursor-pointer ${
+      active ? `${dailyTheme.solidBg} ${dailyTheme.solidText}` : "text-slate-600 hover:bg-slate-200/70 hover:text-slate-900"
     }`;
 
   return (
-    <div className="planning-summary-gate fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 p-4 overflow-y-auto">
-      <div className="bg-base-100 rounded-2xl shadow-2xl border border-base-300 w-full max-w-[980px] flex flex-col max-h-[90vh] overflow-hidden text-base-content">
-        {conflict && <div role="alert" className="flex items-center justify-between gap-3 border-b border-amber-300 bg-amber-50 px-5 py-3 text-xs text-amber-900">
-          <span>มีผู้ใช้บันทึก Capacity ใหม่แล้ว กรุณาโหลดค่าล่าสุดและตรวจสอบก่อนแก้ไขอีกครั้ง</span>
-          <button type="button" disabled={isSaving} className="btn btn-xs shrink-0" onClick={() => void loadAllConfigs()}>โหลดค่าล่าสุด (แทนที่ค่าที่ยังไม่บันทึก)</button>
-        </div>}
+    <div className="planning-summary-gate fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 p-3 sm:p-4 overflow-y-auto">
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="Capacity Configuration"
+        className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-[1040px] min-h-[640px] flex flex-col max-h-[92vh] overflow-hidden text-slate-800"
+      >
+        {conflict && (
+          <div role="alert" className="flex items-center justify-between gap-3 border-b border-amber-300 bg-amber-50 px-5 py-2.5 text-xs text-amber-900">
+            <span>มีผู้ใช้บันทึก Capacity ใหม่แล้ว กรุณาโหลดค่าล่าสุดก่อนแก้ไขอีกครั้ง</span>
+            <button type="button" disabled={isSaving} className="btn btn-xs shrink-0" onClick={() => void loadAllConfigs()}>
+              โหลดค่าล่าสุด
+            </button>
+          </div>
+        )}
 
-        {/* Header: title + tabs + close */}
-        <div className="flex items-center justify-between gap-3 px-5 pt-3.5 border-b border-base-300 bg-base-100">
-          <div className="flex min-w-0 flex-col gap-2.5">
+        {/* Header */}
+        <div className="flex items-center justify-between gap-3 px-5 pt-4 border-b border-slate-200 bg-white">
+          <div className="flex min-w-0 flex-col gap-3">
             <div className="flex items-center gap-2.5">
               <div className="w-8 h-8 rounded-lg bg-[#eef2ff] flex items-center justify-center text-[#4f46e5]">
-                <Sliders size={16} />
+                <Sliders size={15} />
               </div>
-              <div className="leading-tight">
-                <div className="text-sm font-bold text-base-content">Capacity Configuration</div>
-                <div className="text-[11px] text-base-content/50">Set normal capacity per gate, then mark special days</div>
-              </div>
+              <div className="text-sm font-bold text-slate-900">Capacity Configuration</div>
             </div>
             <div role="tablist" className="flex gap-1">
-              {TABS.map(({ id, step, label, Icon }) => (
-                <button
-                  key={id}
-                  type="button"
-                  role="tab"
-                  aria-selected={activeTab === id}
-                  onClick={() => setActiveTab(id)}
-                  className={`-mb-px flex items-center gap-1.5 border-b-2 px-3 pb-2 pt-1 text-xs font-semibold transition-colors cursor-pointer ${
-                    activeTab === id
-                      ? "border-[#4f46e5] text-[#4f46e5]"
-                      : "border-transparent text-base-content/55 hover:text-base-content"
-                  }`}
-                >
-                  {step ? (
-                    <span className={`flex h-4 w-4 items-center justify-center rounded-full text-[9px] font-bold ${activeTab === id ? "bg-[#4f46e5] text-white" : "bg-base-300 text-base-content/70"}`}>{step}</span>
-                  ) : (
-                    <Icon size={13} />
-                  )}
-                  {label}
-                </button>
-              ))}
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeTab === "standard"}
+                onClick={() => setActiveTab("standard")}
+                className={`-mb-px flex items-center gap-1.5 border-b-2 px-3 pb-2.5 pt-1 text-xs font-semibold transition-colors cursor-pointer ${
+                  activeTab === "standard"
+                    ? "border-[#4f46e5] text-[#4f46e5]"
+                    : "border-transparent text-slate-500 hover:text-slate-800"
+                }`}
+              >
+                <Gauge size={13} />
+                Standard Capacity
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeTab === "special"}
+                onClick={() => setActiveTab("special")}
+                className={`-mb-px flex items-center gap-1.5 border-b-2 px-3 pb-2.5 pt-1 text-xs font-semibold transition-colors cursor-pointer ${
+                  activeTab === "special"
+                    ? "border-[#4f46e5] text-[#4f46e5]"
+                    : "border-transparent text-slate-500 hover:text-slate-800"
+                }`}
+              >
+                <CalendarDays size={13} />
+                Special Days & Daily MC
+                {totalOverrideCount > 0 && (
+                  <span className="ml-0.5 rounded-full bg-[#eef2ff] px-1.5 py-0.5 text-[10px] font-bold text-[#4f46e5] tabular-nums">
+                    {totalOverrideCount}
+                  </span>
+                )}
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeTab === "table"}
+                onClick={() => setActiveTab("table")}
+                className={`-mb-px flex items-center gap-1.5 border-b-2 px-3 pb-2.5 pt-1 text-xs font-semibold transition-colors cursor-pointer ${
+                  activeTab === "table"
+                    ? "border-[#4f46e5] text-[#4f46e5]"
+                    : "border-transparent text-slate-500 hover:text-slate-800"
+                }`}
+              >
+                <Table2 size={13} />
+                All Gates
+              </button>
             </div>
           </div>
           <button
             type="button"
             onClick={onClose}
             aria-label="Close"
-            className="self-start btn btn-xs btn-ghost btn-square h-8 w-8 rounded-lg text-base-content/60 hover:text-base-content cursor-pointer"
+            className="self-start inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-700 cursor-pointer"
           >
             <X size={16} />
           </button>
         </div>
 
         {/* =========================================================
-            TAB 1: STANDARD CAPACITY — one gate, one shift at a time
+            TAB 1: STANDARD CAPACITY — Clean gate sidebar + uncluttered flat form
            ========================================================= */}
         {activeTab === "standard" && (
-          <div className="flex flex-1 min-h-0 overflow-hidden bg-base-200/30" style={shiftTheme} data-capacity-shift={selectedShift}>
-            {/* Gate list grouped cleanly by FPC-GEN / FPC-AUTO / SMT */}
-            <div className="w-[184px] shrink-0 overflow-y-auto border-r border-base-300 bg-base-100 p-3 space-y-3">
+          <div className="flex flex-1 min-h-0 overflow-hidden bg-slate-50/70 tabular-nums" style={stdTheme.cssVars}>
+            {/* Left Gate Sidebar */}
+            <aside className="w-[206px] shrink-0 overflow-y-auto border-r border-slate-200 bg-white p-3.5 space-y-3.5">
               {RESOURCE_GROUP_OPTIONS.map((opt) => {
                 const groupMap = configsByGroup[opt.id];
                 const gatesInGroup = Object.keys(groupMap).filter((g) => groupMap[g].group === opt.gateGroup);
                 return (
                   <div key={opt.id}>
-                    <div className="px-2 mb-1 text-[10px] font-bold uppercase tracking-wider text-base-content/45">
+                    <div className="px-2.5 mb-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
                       {opt.label}
                     </div>
                     <div className="space-y-0.5">
@@ -529,26 +637,15 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
                               setResourceGroup(opt.id);
                               setSelectedGate(g);
                             }}
-                            className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer tabular-nums ${
-                              isActive ? "bg-primary text-primary-content shadow-xs" : "text-base-content/80 hover:bg-base-200"
+                            className={`w-full flex items-center justify-between px-2.5 py-2 rounded-lg text-xs transition-colors cursor-pointer ${
+                              isActive
+                                ? `${stdTheme.solidBg} ${stdTheme.solidText} font-bold shadow-xs`
+                                : "text-slate-700 font-medium hover:bg-slate-100"
                             }`}
                           >
-                            <span className="inline-flex items-center gap-1">
-                              <span>{g}</span>
-                              {isGateDefaultMc(groupMap[g]) && (
-                                <span
-                                  className={`px-1 py-0.5 rounded text-[9px] font-semibold leading-none border ${
-                                    isActive
-                                      ? "bg-white/20 text-primary-content border-white/30"
-                                      : "bg-amber-100 text-amber-800 border-amber-300"
-                                  }`}
-                                >
-                                  default
-                                </span>
-                              )}
-                            </span>
-                            <span className={`text-[10.5px] font-semibold ${isActive ? "text-primary-content/85" : "text-base-content/45"}`}>
-                              {shortCap(calcGateCapacityMin(groupMap[g]))}
+                            <span>{g}</span>
+                            <span className={`text-[11px] ${isActive ? `${stdTheme.subText} font-semibold` : "text-slate-400"}`}>
+                              {shortCap(calcGateDayMin(groupMap[g]))}
                             </span>
                           </button>
                         );
@@ -557,245 +654,552 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
                   </div>
                 );
               })}
-            </div>
+            </aside>
 
-            {/* Settings */}
-            <div className="flex-1 overflow-y-auto p-5 space-y-4 tabular-nums">
-              {/* Gate header: name + group badge + shift + capacity */}
+            {/* Right Gate Form */}
+            <div className="flex-1 overflow-y-auto p-6 space-y-6">
+              {/* Top Bar: Gate title + Shift Switch + Capacity Summary */}
               <div className="flex flex-wrap items-center justify-between gap-3">
-                <div className="flex items-center gap-2.5">
-                  <div className="text-lg font-extrabold text-base-content">{activeGate}</div>
-                  <span className="px-2 py-0.5 rounded-md bg-base-200 border border-base-300 text-[11px] font-bold text-base-content/75">
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <h2 className="text-xl font-bold text-slate-900">{activeGate}</h2>
+                  <span className="rounded-md bg-slate-200/70 px-2.5 py-0.5 text-xs font-semibold text-slate-600">
                     {RESOURCE_GROUP_LABEL[resourceGroup]}
                   </span>
-                  {shiftSwitch}
-                </div>
-                <div className="flex items-center gap-4 rounded-xl border border-[var(--shift-accent-border)] bg-[var(--shift-accent-soft)] px-4 py-2 text-right">
-                  <div>
-                    <div className="text-[10px] font-bold uppercase text-[color:var(--shift-accent-text)] opacity-80">{shiftLabel}</div>
-                    <div className="text-sm font-extrabold text-[color:var(--shift-accent-text)]">{cfg.enabled ? formatMinutes(shiftCapMin) : "Off"}</div>
+                  <div role="group" aria-label="Shift selection" className="inline-flex items-center gap-0.5 rounded-lg border border-slate-200 bg-white p-0.5">
+                    {(
+                      [
+                        { id: "day" as OverrideTarget, label: "Day", Icon: Sun, activeCls: "bg-[#facc15] text-[#422006]" },
+                        { id: "night" as OverrideTarget, label: "Night", Icon: Moon, activeCls: "bg-[#4f46e5] text-white" },
+                        { id: "both" as OverrideTarget, label: "Both", Icon: null, activeCls: "bg-[#2563eb] text-white" },
+                      ] as const
+                    ).map(({ id, label, Icon, activeCls }) => (
+                      <button
+                        key={id}
+                        type="button"
+                        aria-pressed={selectedShift === id}
+                        onClick={() => setSelectedShift(id)}
+                        className={`inline-flex items-center gap-1.5 rounded-md px-3.5 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
+                          selectedShift === id
+                            ? activeCls
+                            : "text-slate-600 hover:text-slate-900"
+                        }`}
+                      >
+                        {Icon && <Icon size={13} />}
+                        {label}
+                      </button>
+                    ))}
                   </div>
-                  <div className="h-8 w-px bg-[var(--shift-accent-border)]" />
+                </div>
+
+                {/* Clean summary numbers */}
+                <div className="flex items-center gap-5 text-right">
+                  {selectedShift !== "both" && (
+                    <>
+                      <div>
+                        <div className="text-[10.5px] font-semibold uppercase tracking-wide text-slate-400">
+                          {selectedShift === "day" ? "Day shift" : "Night shift"}
+                        </div>
+                        <div className="text-base font-bold text-slate-800">
+                          {cfg.enabled ? formatMinutes(shiftCapMin) : "Off"}
+                        </div>
+                      </div>
+                      <div className="h-8 w-px bg-slate-200" />
+                    </>
+                  )}
                   <div>
-                    <div className="text-[10px] font-bold uppercase text-[color:var(--shift-accent-text)] opacity-80">Gate total / day</div>
-                    <div className="text-base font-extrabold text-[color:var(--shift-accent-text)]">{formatMinutes(activeCapMin)}</div>
+                    <div className="text-[10.5px] font-semibold uppercase tracking-wide text-slate-400">Gate / day</div>
+                    <div className={`text-base font-bold ${stdTheme.accentText}`}>{formatMinutes(activeCapMin)}</div>
                   </div>
                 </div>
               </div>
 
-              {/* Section: Breaks */}
-              <section className="rounded-2xl border border-base-300 bg-base-100 p-4">
-                <div className="mb-3">
-                  <div className="text-sm font-bold">Breaks</div>
-                  <div className="text-[11px] text-base-content/50">Turned-on breaks are deducted from every shift</div>
-                </div>
-                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
-                  <NumField
-                    label="Break 1"
-                    unit="min"
-                    toggle={{ checked: cfg.break1, onChange: (c) => updateCurrentShift({ break1: c }) }}
-                    value={cfg.break1Min}
-                    onChange={(v) => updateCurrentShift({ break1Min: Number(v) })}
-                  />
-                  <NumField
-                    label="Break 2"
-                    unit="min"
-                    toggle={{ checked: cfg.break2, onChange: (c) => updateCurrentShift({ break2: c }) }}
-                    value={cfg.break2Min}
-                    onChange={(v) => updateCurrentShift({ break2Min: Number(v) })}
-                  />
-                  <NumField
-                    label="Lunch"
-                    unit="min"
-                    toggle={{ checked: cfg.lunch, onChange: (c) => updateCurrentShift({ lunch: c }) }}
-                    value={cfg.lunchMin}
-                    onChange={(v) => updateCurrentShift({ lunchMin: Number(v) })}
-                  />
-                </div>
-              </section>
-
-              {/* Section: Overtime */}
-              <section className="rounded-2xl border border-base-300 bg-base-100 p-4">
-                <div className="mb-3">
-                  <div className="text-sm font-bold">Overtime (OT)</div>
-                  <div className="text-[11px] text-base-content/50">
-                    Default for every day · open OT on single dates in <button type="button" className="font-semibold text-[#4f46e5] underline-offset-2 hover:underline cursor-pointer" onClick={() => setActiveTab("special")}>② Special Days</button>
+              {/* Unified Clean Settings Card (no nested box-in-box clutter) */}
+              <div className="rounded-xl border border-slate-200 bg-white overflow-hidden divide-y divide-slate-100">
+                {selectedShift === "both" && dayNightDiffer && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 bg-slate-50/90 px-5 py-2.5 text-[11px]">
+                    <div className="flex flex-wrap items-center gap-2 text-slate-600">
+                      <span className={`h-1.5 w-1.5 rounded-full ${stdTheme.accentDot}`} />
+                      <span className="font-semibold text-slate-700">
+                        Day: {gateCfg.shifts.day.enabled ? `${gateCfg.shifts.day.mcLines ?? 1} MC${gateCfg.shifts.day.otEnabled ? " + OT" : ""}` : "Off"}
+                      </span>
+                      <span className="text-slate-300">·</span>
+                      <span className="font-semibold text-slate-700">
+                        Night: {gateCfg.shifts.night.enabled ? `${gateCfg.shifts.night.mcLines ?? 1} MC${gateCfg.shifts.night.otEnabled ? " + OT" : ""}` : "Off"}
+                      </span>
+                      <span className="text-slate-400">— edits below apply to both</span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const d = gateCfg.shifts.day;
+                        updateCurrentShift({
+                          enabled: d.enabled,
+                          mcLines: d.mcLines,
+                          manpower: d.manpower,
+                          minPerShift: d.minPerShift,
+                          otEnabled: d.otEnabled,
+                          otMinutes: d.otMinutes,
+                          break1: d.break1,
+                          break1Min: d.break1Min,
+                          break2: d.break2,
+                          break2Min: d.break2Min,
+                          lunch: d.lunch,
+                          lunchMin: d.lunchMin,
+                        });
+                      }}
+                      className={`font-semibold ${stdTheme.accentText} hover:underline cursor-pointer whitespace-nowrap`}
+                    >
+                      Match Night to Day
+                    </button>
                   </div>
-                </div>
-                <div className="max-w-xs sm:max-w-sm">
-                  <NumField
-                    label={cfg.otEnabled ? "Daily OT (Open)" : "Daily OT (Closed)"}
-                    unit="min"
-                    toggle={{ checked: cfg.otEnabled, onChange: (c) => updateCurrentShift({ otEnabled: c }) }}
-                    value={cfg.otMinutes}
-                    onChange={(v) => updateCurrentShift({ otMinutes: Number(v) })}
-                  />
-                </div>
-              </section>
-
-              {/* Section: Shift */}
-              <section className="rounded-2xl border border-base-300 bg-base-100 p-4">
-                <div className="mb-3 flex items-center justify-between">
-                  <div>
-                    <div className="text-sm font-bold">Shift</div>
-                    <div className="text-[11px] text-base-content/50">Machines, people and working time of the {shiftLabel.toLowerCase()}</div>
+                )}
+                {/* Row 1: Machines & Manpower */}
+                <div className="p-5 space-y-4">
+                  <div className="flex items-center justify-between">
+                    <div className="text-[13px] font-bold text-slate-900">Machines & Manpower</div>
+                    <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-600 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        aria-label="Enable selected shift"
+                        checked={cfg.enabled}
+                        onChange={(e) => updateCurrentShift({ enabled: e.target.checked })}
+                        className="toggle toggle-sm toggle-primary"
+                      />
+                      {cfg.enabled ? "Active" : "Off"}
+                    </label>
                   </div>
-                  <label className="flex cursor-pointer items-center gap-2 text-xs font-semibold">
-                    <input
-                      type="checkbox"
-                      aria-label="Enable selected shift"
-                      checked={cfg.enabled}
-                      onChange={(e) => updateCurrentShift({ enabled: e.target.checked })}
-                      className="toggle toggle-sm toggle-primary"
+
+                  <div className={`grid grid-cols-1 sm:grid-cols-2 gap-4 ${cfg.enabled ? "" : "opacity-45 pointer-events-none"}`}>
+                    <CleanField
+                      label="MC (lines)"
+                      value={cfg.mcLines}
+                      placeholder="1"
+                      focusBorder={stdTheme.focusBorder}
+                      onChange={(v) => updateCurrentShift({ mcLines: optionalInt(v) })}
+                      suffix="MC"
                     />
-                    {cfg.enabled ? "Shift active" : "Shift off"}
-                  </label>
+                    <CleanField
+                      label="Manpower"
+                      hint="ref only"
+                      value={cfg.manpower}
+                      placeholder="-"
+                      focusBorder={stdTheme.focusBorder}
+                      onChange={(v) => updateCurrentShift({ manpower: optionalInt(v) })}
+                      suffix="ppl"
+                    />
+                  </div>
                 </div>
-                <div className={`grid grid-cols-1 gap-2.5 sm:grid-cols-3 ${cfg.enabled ? "" : "opacity-60"}`}>
-                  <NumField
-                    label="MC (lines)"
-                    icon={<Folder size={13} />}
-                    hint={cfg.mcLines === null ? "Default: 1 MC (not set)" : "Empty until known"}
-                    value={cfg.mcLines}
-                    onChange={(v) => updateCurrentShift({ mcLines: optionalNumber(v) })}
-                  />
-                  <NumField
-                    label="Manpower"
-                    icon={<Users size={13} />}
-                    value={cfg.manpower}
-                    onChange={(v) => updateCurrentShift({ manpower: optionalNumber(v) })}
-                  />
-                  <NumField
-                    label="Minutes / shift"
-                    unit="min"
-                    value={cfg.minPerShift}
-                    onChange={(v) => updateCurrentShift({ minPerShift: Number(v) })}
-                  />
+
+                {/* Row 2: Overtime */}
+                <div className={`p-5 flex flex-wrap items-center justify-between gap-4 ${cfg.enabled ? "" : "opacity-45 pointer-events-none"}`}>
+                  <div>
+                    <div className="text-[13px] font-bold text-slate-900">Default Overtime (OT)</div>
+                    <div className="text-[11px] text-slate-400 mt-0.5">
+                      Applies every day · for single dates, use{" "}
+                      <button
+                        type="button"
+                        onClick={() => setActiveTab("special")}
+                        className={`font-semibold ${stdTheme.accentText} hover:underline cursor-pointer`}
+                      >
+                        Special Days & Daily MC
+                      </button>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-3">
+                    <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-600 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        aria-label="Enable Daily OT"
+                        checked={cfg.otEnabled}
+                        onChange={(e) => updateCurrentShift({ otEnabled: e.target.checked })}
+                        className="toggle toggle-sm toggle-primary"
+                      />
+                      {cfg.otEnabled ? "Open" : "Closed"}
+                    </label>
+                    <div className={`flex items-center rounded-lg border border-slate-200 bg-white px-3 py-2 ${stdTheme.focusBorder} ${cfg.otEnabled ? "" : "opacity-50"}`}>
+                      <input
+                        type="number"
+                        min={0}
+                        max={1440}
+                        aria-label="OT minutes"
+                        value={cfg.otMinutes}
+                        onChange={(e) => {
+                          const n = nonNegMin(e.target.value);
+                          if (n !== null) updateCurrentShift({ otMinutes: n });
+                        }}
+                        className="w-14 bg-transparent text-right text-sm font-bold text-slate-800 outline-none"
+                      />
+                      <span className="ml-1.5 text-[11px] text-slate-400">min</span>
+                    </div>
+                  </div>
                 </div>
-              </section>
+
+                {/* Row 3: Breaks & Shift Time */}
+                <div className={`p-5 space-y-3.5 ${cfg.enabled ? "" : "opacity-45 pointer-events-none"}`}>
+                  {(() => {
+                    const totalBreaks =
+                      (cfg.break1 ? cfg.break1Min : 0) +
+                      (cfg.break2 ? cfg.break2Min : 0) +
+                      (cfg.lunch ? cfg.lunchMin : 0);
+                    const netPerMc = Math.max(0, cfg.minPerShift - totalBreaks);
+                    return (
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="text-[13px] font-bold text-slate-900">Breaks</div>
+                        {editingShiftMin ? (
+                          <div className="inline-flex items-center gap-2 text-xs">
+                            <span className="text-slate-500">Shift time:</span>
+                            <div className={`inline-flex items-center rounded-lg border border-slate-200 bg-white px-2 py-0.5 ${stdTheme.focusBorder}`}>
+                              <input
+                                type="number"
+                                min={0}
+                                max={1440}
+                                aria-label="Minutes per shift"
+                                value={cfg.minPerShift}
+                                onChange={(e) => {
+                                  const n = nonNegMin(e.target.value);
+                                  if (n !== null) updateCurrentShift({ minPerShift: n });
+                                }}
+                                className="w-12 bg-transparent text-right text-xs font-bold text-slate-900 outline-none"
+                              />
+                              <span className="ml-1 text-[10.5px] text-slate-400">min</span>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => setEditingShiftMin(false)}
+                              className={`text-[11px] font-semibold ${stdTheme.accentText} hover:underline cursor-pointer`}
+                            >
+                              Done
+                            </button>
+                          </div>
+                        ) : (
+                          <div className="inline-flex items-center gap-2 text-[11.5px] text-slate-500">
+                            <span>
+                              Shift <strong className="font-semibold text-slate-700">{cfg.minPerShift}m</strong> − {totalBreaks}m ={" "}
+                              <strong className="font-semibold text-slate-800">{netPerMc} min/shift</strong>
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => setEditingShiftMin(true)}
+                              className={`text-[11px] font-semibold ${stdTheme.accentText} hover:underline cursor-pointer`}
+                            >
+                              Edit
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })()}
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <BreakField
+                      label="Break 1"
+                      checked={cfg.break1}
+                      focusBorder={stdTheme.focusBorder}
+                      onToggle={(c) => updateCurrentShift({ break1: c })}
+                      value={cfg.break1Min}
+                      onChange={(v) => updateCurrentShift({ break1Min: v })}
+                    />
+                    <BreakField
+                      label="Break 2"
+                      checked={cfg.break2}
+                      focusBorder={stdTheme.focusBorder}
+                      onToggle={(c) => updateCurrentShift({ break2: c })}
+                      value={cfg.break2Min}
+                      onChange={(v) => updateCurrentShift({ break2Min: v })}
+                    />
+                    <BreakField
+                      label="Lunch"
+                      checked={cfg.lunch}
+                      focusBorder={stdTheme.focusBorder}
+                      onToggle={(c) => updateCurrentShift({ lunch: c })}
+                      value={cfg.lunchMin}
+                      onChange={(v) => updateCurrentShift({ lunchMin: v })}
+                    />
+                  </div>
+                </div>
+              </div>
             </div>
           </div>
         )}
 
         {/* =========================================================
-            TAB 2: SPECIAL DAYS — gates → shifts → action → click dates
+            TAB 2: SPECIAL DAYS & DAILY MC — Airy left controls + custom dropdown + clean monthly calendar
            ========================================================= */}
         {activeTab === "special" && (
-          <div className="flex-1 min-h-0 overflow-y-auto bg-base-200/30 p-5 space-y-4 tabular-nums">
-            {/* Steps 1–3 */}
-            <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
-              <section className="rounded-2xl border border-base-300 bg-base-100 p-3.5">
-                {stepTitle("1", "Gates")}
-                <div role="group" aria-label="Override target gates" className="grid grid-cols-5 gap-0.5 rounded-lg border border-base-300 bg-base-200/50 p-0.5">
+          <div className="flex-1 min-h-0 flex flex-col md:flex-row overflow-hidden bg-white tabular-nums" style={dailyTheme.cssVars}>
+            {/* Left Controls */}
+            <aside className="w-full md:w-[290px] shrink-0 overflow-y-auto border-b md:border-b-0 md:border-r border-slate-200 bg-slate-50/50 p-5 space-y-5">
+              {/* Gate scope + custom dropdown */}
+              <div className="space-y-2">
+                <div className="text-[10.5px] font-bold uppercase tracking-wider text-slate-400">Gate</div>
+                <div role="group" aria-label="Override target gates" className="flex items-center gap-0.5 rounded-lg border border-slate-200/80 bg-white p-0.5">
                   {(
                     [
-                      { id: "gate", label: "Single" },
+                      { id: "gate", label: "One Gate" },
                       { id: "EFPC_GEN", label: "GEN" },
                       { id: "EFPC_AUTO", label: "AUTO" },
                       { id: "SMT", label: "SMT" },
                       { id: "all", label: "All" },
                     ] as const
                   ).map((t) => (
-                    <button key={t.id} type="button" aria-pressed={gateScope === t.id} onClick={() => setGateScope(t.id)} className={segBtn(gateScope === t.id)}>
+                    <button
+                      key={t.id}
+                      type="button"
+                      aria-pressed={gateScope === t.id}
+                      onClick={() => setGateScope(t.id)}
+                      className={`${segBtn(gateScope === t.id)} flex-1 whitespace-nowrap`}
+                    >
                       {t.label}
                     </button>
                   ))}
                 </div>
+
                 {gateScope === "gate" ? (
-                  <select
-                    aria-label="Gate"
-                    value={`${resourceGroup}|${activeGate}`}
-                    onChange={(e) => {
-                      const [rg, g] = e.target.value.split("|") as [CapacityResourceGroup, string];
-                      setResourceGroup(rg);
-                      setSelectedGate(g);
-                    }}
-                    className="mt-2 h-8 w-full cursor-pointer rounded-lg border border-base-300 bg-base-100 px-2 text-xs font-semibold outline-none focus:border-[#4f46e5]"
-                  >
-                    {RESOURCE_GROUP_OPTIONS.map((opt) => (
-                      <optgroup key={opt.id} label={opt.label}>
-                        {Object.keys(configsByGroup[opt.id])
-                          .filter((g) => configsByGroup[opt.id][g].group === opt.gateGroup)
-                          .map((g) => (
-                            <option key={`${opt.id}|${g}`} value={`${opt.id}|${g}`}>
-                              {g} · {opt.label}
-                            </option>
-                          ))}
-                      </optgroup>
-                    ))}
-                  </select>
+                  <div className="relative" ref={gateMenuRef}>
+                    <button
+                      type="button"
+                      aria-haspopup="listbox"
+                      aria-expanded={gateMenuOpen}
+                      onClick={() => setGateMenuOpen((v) => !v)}
+                      className="w-full flex items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-800 hover:border-slate-300 transition-colors cursor-pointer"
+                    >
+                      <span className="flex items-center gap-2 truncate">
+                        <span className="font-bold text-slate-900">{activeGate}</span>
+                        <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-500">
+                          {RESOURCE_GROUP_LABEL[resourceGroup]}
+                        </span>
+                      </span>
+                      <ChevronDown size={14} className={`text-slate-400 transition-transform ${gateMenuOpen ? "rotate-180" : ""}`} />
+                    </button>
+
+                    {gateMenuOpen && (
+                      <div
+                        role="listbox"
+                        className="absolute left-0 right-0 top-full mt-1.5 max-h-64 overflow-y-auto rounded-xl border border-slate-200 bg-white p-1.5 shadow-lg z-50 space-y-2"
+                      >
+                        {RESOURCE_GROUP_OPTIONS.map((opt) => {
+                          const gatesInGroup = Object.keys(configsByGroup[opt.id]).filter(
+                            (g) => configsByGroup[opt.id][g].group === opt.gateGroup
+                          );
+                          if (gatesInGroup.length === 0) return null;
+                          return (
+                            <div key={opt.id}>
+                              <div className="px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                                {opt.label}
+                              </div>
+                              <div className="space-y-0.5">
+                                {gatesInGroup.map((g) => {
+                                  const selected = resourceGroup === opt.id && activeGate === g;
+                                  return (
+                                    <button
+                                      key={`${opt.id}|${g}`}
+                                      type="button"
+                                      role="option"
+                                      aria-selected={selected}
+                                      onClick={() => {
+                                        setResourceGroup(opt.id);
+                                        setSelectedGate(g);
+                                        const nextBase =
+                                          configsByGroup[opt.id][g]?.shifts[overrideTarget === "night" ? "night" : "day"]?.mcLines ?? 1;
+                                        setCustomMcValue(nextBase);
+                                        setGateMenuOpen(false);
+                                      }}
+                                      className={`w-full flex items-center justify-between rounded-lg px-2.5 py-1.5 text-xs transition-colors cursor-pointer ${
+                                        selected
+                                          ? `${dailyTheme.solidBg} ${dailyTheme.solidText} font-bold`
+                                          : "text-slate-700 font-medium hover:bg-slate-100"
+                                      }`}
+                                    >
+                                      <span>{g}</span>
+                                      {selected && <Check size={13} />}
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
                 ) : (
-                  <div className="mt-2 text-[11px] leading-snug text-base-content/60">
-                    {targetEntries.map((e) => `${e.gate} (${RESOURCE_GROUP_LABEL[e.resourceGroup]})`).join(", ")}
+                  <div className="px-1 text-[11px] leading-relaxed text-slate-500">
+                    {targetEntries.map((e) => e.gate).join(", ")}
                   </div>
                 )}
-              </section>
+              </div>
 
-              <section className="rounded-2xl border border-base-300 bg-base-100 p-3.5">
-                {stepTitle("2", "Shifts")}
-                <div role="group" aria-label="Override target shift" className="grid grid-cols-3 gap-0.5 rounded-lg border border-base-300 bg-base-200/50 p-0.5">
-                  {OVERRIDE_TARGETS.map((t) => (
-                    <button key={t.id} type="button" aria-pressed={overrideTarget === t.id} onClick={() => setOverrideTarget(t.id)} className={segBtn(overrideTarget === t.id)}>
-                      {t.id === "both" ? "Both" : t.id === "day" ? "Day" : "Night"}
+              {/* Target Shift */}
+              <div className="space-y-2">
+                <div className="text-[10.5px] font-bold uppercase tracking-wider text-slate-400">Shift</div>
+                <div role="group" aria-label="Override target shift" className="grid grid-cols-3 gap-0.5 rounded-lg border border-slate-200/80 bg-white p-0.5">
+                  {(
+                    [
+                      { id: "day" as OverrideTarget, label: "Day", Icon: Sun, activeCls: "bg-[#facc15] text-[#422006]" },
+                      { id: "night" as OverrideTarget, label: "Night", Icon: Moon, activeCls: "bg-[#4f46e5] text-white" },
+                      { id: "both" as OverrideTarget, label: "Both", Icon: null, activeCls: "bg-[#2563eb] text-white" },
+                    ] as const
+                  ).map((t) => (
+                    <button
+                      key={t.id}
+                      type="button"
+                      aria-pressed={overrideTarget === t.id}
+                      onClick={() => setOverrideTarget(t.id)}
+                      className={`inline-flex items-center justify-center gap-1 rounded-md px-2 py-1.5 text-[11px] font-semibold transition-colors cursor-pointer ${
+                        overrideTarget === t.id
+                          ? t.activeCls
+                          : "text-slate-600 hover:bg-slate-100 hover:text-slate-900"
+                      }`}
+                    >
+                      {t.Icon && <t.Icon size={11} />}
+                      {t.label}
                     </button>
                   ))}
                 </div>
                 {offTargets.length > 0 && specialAction !== "off" && specialAction !== "clear" && (
-                  <div className="mt-2 text-[11px] leading-snug text-amber-800">
-                    {offTargets.join(", ")} {offTargets.length === 1 ? "is" : "are"} off by default — this opens it on the chosen dates only.
+                  <div className="text-[11px] leading-snug text-amber-700">
+                    {offTargets.join(", ")} {offTargets.length === 1 ? "is" : "are"} off by default — opens on selected dates only.
                   </div>
                 )}
-              </section>
+              </div>
 
-              <section className="rounded-2xl border border-base-300 bg-base-100 p-3.5">
-                {stepTitle("3", "Action")}
-                <div className="grid grid-cols-2 gap-1.5">
+              {/* Clean Airy Action List */}
+              <div className="space-y-2">
+                <div className="text-[10.5px] font-bold uppercase tracking-wider text-slate-400">Action</div>
+                <div className="space-y-1.5">
+                  {/* Custom MC row */}
+                  <div
+                    onClick={() => {
+                      if (specialAction !== "mc") {
+                        const base = gateCfg.shifts[overrideTarget === "night" ? "night" : "day"].mcLines ?? 1;
+                        setCustomMcValue(base);
+                        setSpecialAction("mc");
+                      }
+                    }}
+                    className={`rounded-xl border transition-all cursor-pointer ${
+                      specialAction === "mc"
+                        ? "border-[#4f46e5] bg-white shadow-xs"
+                        : "border-slate-200/80 bg-white/70 hover:bg-white hover:border-slate-300"
+                    }`}
+                  >
+                    <div className="flex items-center justify-between px-3 py-2.5">
+                      <span className="inline-flex items-center gap-2 text-xs font-semibold text-slate-800">
+                        <span className="h-2 w-2 rounded-full bg-[#4f46e5]" />
+                        Custom MC
+                      </span>
+                      <span className="text-[11px] font-medium text-slate-400">
+                        {isMultiGate
+                          ? `${targetEntries.length} gates`
+                          : formatMinutes(overrideCapMin(customMcWithOt, customMcValue))}
+                      </span>
+                    </div>
+                    {specialAction === "mc" && (
+                      <div
+                        className="flex items-center justify-between gap-2 border-t border-slate-100 px-3 py-2 bg-slate-50/70 rounded-b-xl"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <div className="flex items-center rounded-lg border border-slate-200 bg-white px-2 py-1 focus-within:border-[#4f46e5]">
+                          <input
+                            type="number"
+                            min={0}
+                            aria-label="Custom MC count"
+                            value={customMcValue}
+                            onChange={(e) => {
+                              const n = Number(e.target.value);
+                              if (Number.isFinite(n)) setCustomMcValue(Math.max(0, Math.floor(n)));
+                            }}
+                            className="w-12 bg-transparent text-right text-xs font-bold text-slate-900 outline-none"
+                          />
+                          <span className="ml-1 text-[10.5px] font-medium text-slate-400">MC</span>
+                        </div>
+                        <label className="inline-flex items-center gap-1.5 text-[11px] font-medium text-slate-600 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={customMcWithOt}
+                            onChange={(e) => setCustomMcWithOt(e.target.checked)}
+                            className="toggle toggle-xs toggle-primary"
+                          />
+                          With OT
+                        </label>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Quick actions */}
                   {(
                     [
-                      { id: "ot", label: "Open OT", sub: isMultiGate ? `${targetEntries.length} gates` : formatMinutes(overrideCapMin(true)), cls: "bg-amber-100 text-amber-900 border-amber-300" },
-                      { id: "work", label: "Normal", sub: isMultiGate ? `${targetEntries.length} gates` : formatMinutes(overrideCapMin(false)), cls: "bg-emerald-50 text-emerald-800 border-emerald-300" },
-                      { id: "off", label: "Day Off", sub: "0 min", cls: "bg-slate-100 text-slate-500 border-slate-300" },
-                      { id: "clear", label: "Clear", sub: "Back to normal", cls: "bg-base-100 text-base-content/70 border-base-300" },
+                      { id: "ot", label: "Open OT", dot: "bg-amber-400", sub: isMultiGate ? `${targetEntries.length} gates` : formatMinutes(overrideCapMin(true)) },
+                      { id: "work", label: "Normal", dot: "bg-emerald-500", sub: isMultiGate ? `${targetEntries.length} gates` : formatMinutes(overrideCapMin(false)) },
+                      { id: "off", label: "Day Off", dot: "bg-slate-400", sub: "0 min" },
+                      { id: "clear", label: "Clear", dot: "", sub: "Reset to base" },
                     ] as const
-                  ).map((item) => (
-                    <button
-                      key={item.id}
-                      type="button"
-                      aria-pressed={specialAction === item.id}
-                      onClick={() => setSpecialAction(item.id)}
-                      className={`rounded-lg border px-2.5 py-1.5 text-left transition-all cursor-pointer ${item.cls} ${
-                        specialAction === item.id ? "ring-2 ring-[#4f46e5] ring-offset-1" : "opacity-75 hover:opacity-100"
-                      }`}
-                    >
-                      <div className="text-xs font-bold">{item.label}</div>
-                      <div className="text-[10px] opacity-75">{item.sub}</div>
-                    </button>
-                  ))}
+                  ).map((item) => {
+                    const active = specialAction === item.id;
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => setSpecialAction(item.id)}
+                        className={`w-full flex items-center justify-between rounded-xl border px-3 py-2.5 text-left transition-all cursor-pointer ${
+                          active
+                            ? "border-[#4f46e5] bg-white shadow-xs"
+                            : "border-slate-200/80 bg-white/70 hover:bg-white hover:border-slate-300"
+                        }`}
+                      >
+                        <span className="inline-flex items-center gap-2 text-xs font-semibold text-slate-800">
+                          {item.dot ? (
+                            <span className={`h-2 w-2 rounded-full ${item.dot}`} />
+                          ) : (
+                            <RotateCcw size={11} className="text-slate-400" />
+                          )}
+                          {item.label}
+                        </span>
+                        <span className="text-[11px] font-medium text-slate-400">{item.sub}</span>
+                      </button>
+                    );
+                  })}
                 </div>
-              </section>
-            </div>
+              </div>
+            </aside>
 
-            {/* Step 4: calendar */}
-            <section className="rounded-2xl border border-base-300 bg-base-100 p-4">
-              <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-                {stepTitle("4", "Click dates", "click again to remove · hold and drag for several days")}
-                <div className="flex items-center gap-1 rounded-lg border border-base-300 bg-base-200/50 px-1 py-0.5">
-                  <button type="button" onClick={() => setMonthOffset((m) => m - 1)} title="Previous month" className="btn btn-xs btn-ghost btn-square h-6 w-6 rounded-md">
-                    <ChevronLeft size={14} />
+            {/* Right Airy Monthly Calendar */}
+            <div className="flex-1 min-h-0 overflow-y-auto p-6 flex flex-col bg-white">
+              <div className="mb-5 flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2.5">
+                  <span className="text-base font-bold text-slate-900">{scopeLabel}</span>
+                  <span className="text-xs text-slate-400">· Click or drag dates</span>
+                </div>
+                <div className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-1 py-0.5">
+                  <button
+                    type="button"
+                    onClick={() => setMonthOffset((m) => m - 1)}
+                    title="Previous month"
+                    className="inline-flex h-7 w-7 items-center justify-center rounded-md text-slate-500 hover:bg-slate-100 hover:text-slate-900 cursor-pointer"
+                  >
+                    <ChevronLeft size={15} />
                   </button>
-                  <span className="min-w-[110px] text-center text-xs font-bold">{currentMonth.format("MMMM YYYY")}</span>
-                  <button type="button" onClick={() => setMonthOffset((m) => m + 1)} title="Next month" className="btn btn-xs btn-ghost btn-square h-6 w-6 rounded-md">
-                    <ChevronRight size={14} />
+                  <span className="min-w-[122px] text-center text-xs font-bold text-slate-800">
+                    {currentMonth.format("MMMM YYYY")}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setMonthOffset((m) => m + 1)}
+                    title="Next month"
+                    className="inline-flex h-7 w-7 items-center justify-center rounded-md text-slate-500 hover:bg-slate-100 hover:text-slate-900 cursor-pointer"
+                  >
+                    <ChevronRight size={15} />
                   </button>
                 </div>
               </div>
 
               <div className="select-none">
-                <div className="grid grid-cols-7 gap-1.5 text-center text-[10.5px] font-bold text-base-content/45 mb-1.5">
-                  {["Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].map((d) => <span key={d}>{d}</span>)}
-                  <span className="text-rose-500">Sun</span>
+                <div className="grid grid-cols-7 gap-2 text-center text-[11px] font-semibold text-slate-400 mb-2">
+                  {["Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].map((d) => (
+                    <span key={d}>{d}</span>
+                  ))}
+                  <span className="text-rose-400">Sun</span>
                 </div>
-                <div className="grid grid-cols-7 gap-1.5 text-center text-xs" onMouseLeave={() => (paintModeRef.current = null)}>
+                <div className="grid grid-cols-7 gap-2 text-center text-xs" onMouseLeave={() => (paintModeRef.current = null)}>
                   {Array.from({ length: leadingEmptySlots }).map((_, i) => (
                     <div key={`empty-${i}`} />
                   ))}
@@ -803,15 +1207,83 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
                     const dateObj = currentMonth.date(d);
                     const date = dateObj.format("YYYY-MM-DD");
                     const isSun = dateObj.day() === 0;
+                    const isToday = date === dayjs().format("YYYY-MM-DD");
                     const ov = overrideFor(date);
+                    const mcOv = mcOverrideFor(date);
+                    const hasCustomMc = mcOv !== undefined;
                     const dayOv = isMultiGate ? undefined : gateCfg.shifts.day.specialDays[date];
                     const nightOv = isMultiGate ? undefined : gateCfg.shifts.night.specialDays[date];
+                    const dayMc = isMultiGate ? undefined : gateCfg.shifts.day.specialMc?.[date];
+                    const nightMc = isMultiGate ? undefined : gateCfg.shifts.night.specialMc?.[date];
+
+                    const tileClass =
+                      ov === "off"
+                        ? "bg-slate-100/90 text-slate-400 border border-slate-200/80"
+                        : hasCustomMc && mcOv !== "mix"
+                        ? "bg-[#eef2ff] text-[#3730a3] border border-[#c7d2fe]"
+                        : ov === "ot"
+                        ? "bg-amber-50 text-amber-900 border border-amber-200"
+                        : ov === "work"
+                        ? "bg-emerald-50 text-emerald-800 border border-emerald-200"
+                        : ov === "mix" || mcOv === "mix"
+                        ? "bg-white text-slate-700 border border-dashed border-slate-300"
+                        : isSun
+                        ? "bg-rose-100/70 text-rose-600 hover:bg-rose-100"
+                        : "bg-slate-100 hover:bg-slate-200/70 text-slate-700";
+
+                    const badgeText = (() => {
+                      if (ov === "off") return "Off";
+                      if (hasCustomMc && mcOv !== "mix") return `${mcOv} MC${ov === "ot" ? " · OT" : ""}`;
+                      if (ov === "mix" || mcOv === "mix") {
+                        // Single gate in Both mode: show exact Day / Night values instead of "MIX MC"
+                        if (!isMultiGate && overrideTarget === "both") {
+                          const dSh = gateCfg.shifts.day;
+                          const nSh = gateCfg.shifts.night;
+                          const fmtSide = (sh: ShiftConfig, dType: SpecialDay | undefined, mcVal: number | undefined) => {
+                            if (dType === "off") return "Off";
+                            if (mcVal !== undefined) return `${mcVal}${dType === "ot" ? "+OT" : ""}`;
+                            if (dType === "ot") return `${sh.mcLines ?? 1}+OT`;
+                            if (dType === "work") return `${sh.mcLines ?? 1}`;
+                            if (!sh.enabled || isSun) return "Off";
+                            return `${sh.mcLines ?? 1}`;
+                          };
+                          return `D:${fmtSide(dSh, dayOv, dayMc)} · N:${fmtSide(nSh, nightOv, nightMc)}`;
+                        }
+                        return "Mixed";
+                      }
+                      return ov ? SPECIAL_LABEL[ov] : null;
+                    })();
+
+                    // Subtle base label for normal (non-overridden) days when viewing a single gate
+                    const baseSubText = (() => {
+                      if (badgeText || isMultiGate) return null;
+                      if (isSun) return "Off";
+                      if (overrideTarget === "both") {
+                        const dSh = gateCfg.shifts.day;
+                        const nSh = gateCfg.shifts.night;
+                        if (!dSh.enabled && !nSh.enabled) return "Off";
+                        const dMc = dSh.enabled ? (dSh.mcLines ?? 1) : 0;
+                        const nMc = nSh.enabled ? (nSh.mcLines ?? 1) : 0;
+                        if (dSh.enabled === nSh.enabled && dMc === nMc && dSh.otEnabled === nSh.otEnabled) {
+                          return `${dMc} MC${dSh.otEnabled ? " · OT" : ""}`;
+                        }
+                        return `D:${dSh.enabled ? dMc : "Off"} · N:${nSh.enabled ? nMc : "Off"}`;
+                      }
+                      const sh = gateCfg.shifts[overrideTarget];
+                      if (!sh.enabled) return "Off";
+                      return `${sh.mcLines ?? 1} MC${sh.otEnabled ? " · OT" : ""}`;
+                    })();
+
                     return (
                       <button
                         key={d}
                         type="button"
-                        aria-label={`${date}${ov ? ` · ${ov === "mix" ? "mixed" : SPECIAL_LABEL[ov]}` : ""}`}
-                        title={isMultiGate ? dateObj.format("ddd DD/MM") : `${dateObj.format("ddd DD/MM")} · Day: ${dayOv ? SPECIAL_LABEL[dayOv] : "normal"} · Night: ${nightOv ? SPECIAL_LABEL[nightOv] : "normal"}`}
+                        aria-label={`${date}${badgeText ? ` · ${badgeText}` : baseSubText ? ` · base ${baseSubText}` : ""}`}
+                        title={
+                          isMultiGate
+                            ? dateObj.format("ddd DD/MM")
+                            : `${dateObj.format("ddd DD/MM")} · Day: ${dayMc !== undefined ? `${dayMc} MC ` : ""}${dayOv ? SPECIAL_LABEL[dayOv] : "normal"} · Night: ${nightMc !== undefined ? `${nightMc} MC ` : ""}${nightOv ? SPECIAL_LABEL[nightOv] : "normal"}`
+                        }
                         onMouseDown={(e) => {
                           if (e.button !== 0) return;
                           e.preventDefault();
@@ -819,152 +1291,467 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
                         }}
                         onMouseEnter={() => continuePaint(date)}
                         onClick={(e) => {
-                          // keyboard (Enter / Space) — mouse is handled by onMouseDown
                           if (e.detail === 0) startPaint(date);
                         }}
-                        className={`h-12 rounded-lg font-bold text-xs transition-colors cursor-pointer flex flex-col items-center justify-center gap-0.5 ${
-                          ov === "ot"
-                            ? "bg-amber-100 text-amber-900 border border-amber-300"
-                            : ov === "work"
-                            ? "bg-emerald-50 text-emerald-800 border border-emerald-300"
-                            : ov === "off"
-                            ? "bg-slate-100 text-slate-400 border border-slate-200"
-                            : ov === "mix"
-                            ? "bg-base-100 text-base-content border border-dashed border-base-content/40"
-                            : isSun
-                            ? "bg-rose-50/70 text-rose-500 hover:bg-rose-100/70"
-                            : "bg-base-200/40 hover:bg-base-200 text-base-content"
+                        className={`h-14 rounded-xl font-semibold text-xs transition-colors cursor-pointer flex flex-col items-center justify-center gap-0.5 ${tileClass} ${
+                          isToday ? "ring-1 ring-slate-400" : ""
                         }`}
                       >
                         <span className={ov === "off" ? "line-through" : ""}>{d}</span>
-                        {ov && (
-                          <span className="text-[9px] uppercase leading-none font-extrabold">
-                            {ov === "mix" ? "mix" : SPECIAL_LABEL[ov]}
+                        {badgeText ? (
+                          <span className="text-[9.5px] uppercase leading-none font-bold">{badgeText}</span>
+                        ) : baseSubText ? (
+                          <span className={`text-[9.5px] leading-none font-medium ${isSun ? "text-rose-400/80" : "text-slate-400"}`}>
+                            {baseSubText}
                           </span>
-                        )}
+                        ) : null}
                       </button>
                     );
                   })}
                 </div>
               </div>
 
-              <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-[11px] text-base-content/55">
-                <div className="flex flex-wrap gap-x-3 gap-y-1">
-                  <span><span className="mr-1 inline-block h-2 w-2 rounded-sm bg-amber-300" />OT</span>
-                  <span><span className="mr-1 inline-block h-2 w-2 rounded-sm bg-emerald-300" />Normal</span>
-                  <span><span className="mr-1 inline-block h-2 w-2 rounded-sm bg-slate-300" />Off</span>
+              <div className="mt-auto pt-4 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400">
+                <div className="flex flex-wrap gap-x-4 gap-y-1">
+                  <span className="inline-flex items-center gap-1.5"><span className="h-2 w-2 rounded-full bg-[#4f46e5]" />Custom MC</span>
+                  <span className="inline-flex items-center gap-1.5"><span className="h-2 w-2 rounded-full bg-amber-400" />OT</span>
+                  <span className="inline-flex items-center gap-1.5"><span className="h-2 w-2 rounded-full bg-emerald-500" />Normal</span>
+                  <span className="inline-flex items-center gap-1.5"><span className="h-2 w-2 rounded-full bg-slate-300" />Off</span>
                   {(overrideTarget === "both" || isMultiGate) && (
-                    <span><span className="mr-1 inline-block h-2 w-2 rounded-sm border border-dashed border-base-content/50" />Mix = {isMultiGate ? "gates / shifts" : "Day and Night"} differ</span>
+                    <span className="inline-flex items-center gap-1.5"><span className="h-2 w-2 rounded-full border border-dashed border-slate-400" />Mix</span>
                   )}
                 </div>
                 <span>
-                  {scopeLabel} · {overrideTarget === "both" ? "both shifts" : `${overrideTarget} shift`} · {monthOverrideCount} special date(s) this month
+                  {overrideTarget === "both" ? "Both shifts" : `${overrideTarget} shift`} · {monthOverrideCount} special date(s)
                 </span>
               </div>
-            </section>
+            </div>
           </div>
         )}
 
         {/* =========================================================
-            TAB 3: ALL GATES SUMMARY TABLE
+            TAB 3: ALL GATES SUMMARY — Standard overview + Special Dates breakdown
            ========================================================= */}
-        {activeTab === "table" && (
-          <div className="flex-1 min-h-0 overflow-y-auto bg-base-200/30 p-5 tabular-nums space-y-3" style={shiftTheme} data-capacity-shift={selectedShift}>
-            <div className="flex items-center justify-between gap-2">
-              {shiftSwitch}
-              <span className="text-[11px] text-base-content/50">Click a row to edit that gate</span>
-            </div>
-            <div className="bg-base-100 border border-base-300 rounded-xl overflow-x-auto shadow-2xs">
-              <table className="table table-sm w-full text-center border-collapse [&_th]:bg-base-200/70 [&_th]:text-xs [&_th]:font-bold [&_th]:py-3 [&_td]:py-2.5 [&_td]:text-xs [&_th:not(:last-child)]:border-r [&_th:not(:last-child)]:border-base-300 [&_td:not(:last-child)]:border-r [&_td:not(:last-child)]:border-base-300/60">
-                <thead>
-                  <tr className="border-b border-base-300">
-                    <th>GROUP</th>
-                    <th>GATE</th>
-                    <th>MC (LINES)</th>
-                    <th>MANPOWER</th>
-                    <th>SHIFT</th>
-                    <th>MIN / SHIFT</th>
-                    <th>BREAKS + LUNCH</th>
-                    <th>DEFAULT OT</th>
-                    <th>NORMAL CAP / SHIFT</th>
-                    <th>WITH OT CAP / SHIFT</th>
-                    <th>TOTAL CAP / DAY</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {allEntries.map(({ resourceGroup: rg, gate: gateName }) => {
-                    const gate = configsByGroup[rg][gateName];
-                    const gCfg = gate.shifts[selectedShift];
-                    const breaks =
-                      (gCfg.break1 ? gCfg.break1Min : 0) +
-                      (gCfg.break2 ? gCfg.break2Min : 0) +
-                      (gCfg.lunch ? gCfg.lunchMin : 0);
-                    const norm = shiftCapacityMin(gCfg, false);
-                    const withOt = shiftCapacityMin(gCfg, true);
-                    return (
-                      <tr
-                        key={`${rg}-${gate.gate}`}
-                        onClick={() => {
-                          setResourceGroup(rg);
-                          setSelectedGate(gate.gate);
-                          setActiveTab("standard");
-                        }}
-                        className="border-b border-base-200 hover:bg-base-200/40 cursor-pointer"
-                      >
-                        <td className="whitespace-nowrap">
-                          <span className="inline-block whitespace-nowrap px-2 py-0.5 rounded bg-base-200 text-[11px] font-bold">
-                            {RESOURCE_GROUP_LABEL[rg]}
+        {activeTab === "table" && (() => {
+          type OverrideItem = {
+            resourceGroup: CapacityResourceGroup;
+            gate: string;
+            date: string;
+            shift: Shift;
+            dayType?: SpecialDay;
+            mc?: number;
+            effectiveMin: number | null;
+          };
+
+          const allOverrides: OverrideItem[] = [];
+          for (const { resourceGroup: rg, gate } of allEntries) {
+            const gCfg = configsByGroup[rg][gate];
+            for (const s of ["day", "night"] as const) {
+              const sh = gCfg.shifts[s];
+              const dates = new Set([...Object.keys(sh.specialDays || {}), ...Object.keys(sh.specialMc || {})]);
+              for (const date of dates) {
+                const dayType = sh.specialDays?.[date];
+                const mc = sh.specialMc?.[date];
+                const effectiveMin =
+                  dayType === "off"
+                    ? 0
+                    : shiftCapacityMin(
+                        { ...sh, enabled: true },
+                        dayType === "ot" ? true : dayType === "work" ? false : sh.otEnabled,
+                        mc
+                      );
+                allOverrides.push({ resourceGroup: rg, gate, date, shift: s, dayType, mc, effectiveMin });
+              }
+            }
+          }
+          allOverrides.sort((a, b) => a.date.localeCompare(b.date) || a.gate.localeCompare(b.gate) || a.shift.localeCompare(b.shift));
+
+          const clearSingleOverride = (item: OverrideItem) => {
+            setConfigsByGroup((prev) => {
+              if (!prev) return prev;
+              const curGate = prev[item.resourceGroup][item.gate];
+              const curShift = curGate.shifts[item.shift];
+              const nextDays = { ...curShift.specialDays };
+              const nextMc = { ...(curShift.specialMc || {}) };
+              delete nextDays[item.date];
+              delete nextMc[item.date];
+              return {
+                ...prev,
+                [item.resourceGroup]: {
+                  ...prev[item.resourceGroup],
+                  [item.gate]: {
+                    ...curGate,
+                    shifts: {
+                      ...curGate.shifts,
+                      [item.shift]: { ...curShift, specialDays: nextDays, specialMc: nextMc },
+                    },
+                  },
+                },
+              };
+            });
+            setIsDirty(true);
+          };
+
+          return (
+            <div className="flex-1 min-h-0 overflow-y-auto bg-slate-50/70 p-5 tabular-nums space-y-4">
+              {/* Top bar: View switcher + summary metrics */}
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="inline-flex items-center gap-0.5 rounded-lg border border-slate-200 bg-white p-0.5">
+                  <button
+                    type="button"
+                    onClick={() => setSummaryMode("standard")}
+                    className={`rounded-md px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
+                      summaryMode === "standard"
+                        ? "bg-[#4f46e5] text-white"
+                        : "text-slate-600 hover:text-slate-900"
+                    }`}
+                  >
+                    Standard ({allEntries.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSummaryMode("overrides")}
+                    className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
+                      summaryMode === "overrides"
+                        ? "bg-[#4f46e5] text-white"
+                        : "text-slate-600 hover:text-slate-900"
+                    }`}
+                  >
+                    Special Dates
+                    <span
+                      className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold leading-none ${
+                        summaryMode === "overrides"
+                          ? "bg-white/20 text-white"
+                          : allOverrides.length > 0
+                          ? "bg-[#eef2ff] text-[#4f46e5]"
+                          : "bg-slate-100 text-slate-400"
+                      }`}
+                    >
+                      {allOverrides.length}
+                    </span>
+                  </button>
+                </div>
+
+                <div className="flex items-center gap-3 text-xs text-slate-500">
+                  <span>
+                    Base Day MC:{" "}
+                    <strong className="font-bold text-slate-800">
+                      {allEntries.reduce((sum, { resourceGroup: rg, gate }) => {
+                        const s = configsByGroup[rg][gate].shifts.day;
+                        return sum + (s.enabled ? (s.mcLines ?? 1) : 0);
+                      }, 0)}
+                    </strong>
+                  </span>
+                  <span className="text-slate-300">·</span>
+                  <span>
+                    Base Night MC:{" "}
+                    <strong className="font-bold text-slate-800">
+                      {allEntries.reduce((sum, { resourceGroup: rg, gate }) => {
+                        const s = configsByGroup[rg][gate].shifts.night;
+                        return sum + (s.enabled ? (s.mcLines ?? 1) : 0);
+                      }, 0)}
+                    </strong>
+                  </span>
+                </div>
+              </div>
+
+              {/* VIEW 1: STANDARD OVERVIEW (Clean 2-row grouped table — razor-sharp column alignment) */}
+              {summaryMode === "standard" && (
+                <div className="rounded-xl border border-slate-200 bg-white overflow-x-auto">
+                  <table className="w-full text-xs border-collapse">
+                    <thead>
+                      <tr className="border-b border-slate-200 text-[11px] font-bold text-slate-600 bg-slate-50/80">
+                        <th rowSpan={2} className="py-2 pl-4 pr-3 text-left w-[135px]">
+                          Gate
+                        </th>
+                        <th colSpan={3} className="py-1.5 px-3 text-center border-l border-slate-200 text-slate-700">
+                          <span className="inline-flex items-center gap-1">
+                            <Sun size={11} className="text-amber-500" /> Day Shift
                           </span>
-                        </td>
-                        <td className="font-bold text-[color:var(--shift-label-color)]">{gate.gate}</td>
-                        <td className="font-semibold">
-                          {gCfg.mcLines !== null ? (
-                            gCfg.mcLines
-                          ) : (
-                            <span className="inline-flex items-center gap-1">
-                              <span>1</span>
-                              <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-amber-100 text-amber-800 border border-amber-300">
-                                default
-                              </span>
-                            </span>
-                          )}
-                        </td>
-                        <td className="font-semibold text-base-content/75">{gCfg.manpower ?? "-"}</td>
-                        <td className="whitespace-nowrap">
-                          {shiftLabel}
-                          <div className={`text-[10px] ${gCfg.enabled ? "text-success" : "text-base-content/50"}`}>
-                            {gCfg.enabled ? "Active" : "Off"}
-                          </div>
-                        </td>
-                        <td>{gCfg.minPerShift} min</td>
-                        <td className="text-base-content/65">-{breaks} min</td>
-                        <td className="whitespace-nowrap">
-                          <span className={`inline-block whitespace-nowrap px-2 py-0.5 rounded text-[11px] font-semibold ${gCfg.otEnabled ? "bg-amber-100 text-amber-800" : "bg-base-200 text-base-content/50"}`}>
-                            {gCfg.otEnabled ? `On (${gCfg.otMinutes}m)` : "Closed"}
+                        </th>
+                        <th colSpan={3} className="py-1.5 px-3 text-center border-l border-slate-200 text-slate-700">
+                          <span className="inline-flex items-center gap-1">
+                            <Moon size={11} className="text-[#4f46e5]" /> Night Shift
                           </span>
-                        </td>
-                        <td className="font-bold text-base-content">{gCfg.enabled ? formatMinutes(norm) : "Off"}</td>
-                        <td className="font-bold text-amber-700">{gCfg.enabled ? formatMinutes(withOt) : "Off"}</td>
-                        <td className="font-bold text-[color:var(--shift-label-color)]">{formatMinutes(calcGateCapacityMin(gate))}</td>
+                        </th>
+                        <th rowSpan={2} className="py-2 px-3 text-right border-l border-slate-200 w-[115px]">
+                          Base / Day
+                        </th>
+                        <th rowSpan={2} className="py-2 pl-3 pr-4 text-left border-l border-slate-200 min-w-[140px]">
+                          Special Dates
+                        </th>
                       </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
+                      <tr className="border-b border-slate-200 text-[10.5px] font-semibold text-slate-400 bg-slate-50/80">
+                        <th className="py-1.5 px-2.5 text-right border-l border-slate-200 w-[56px]">MC</th>
+                        <th className="py-1.5 px-2 text-center w-[54px]">OT</th>
+                        <th className="py-1.5 px-2.5 text-right w-[96px]">Cap</th>
+                        <th className="py-1.5 px-2.5 text-right border-l border-slate-200 w-[56px]">MC</th>
+                        <th className="py-1.5 px-2 text-center w-[54px]">OT</th>
+                        <th className="py-1.5 px-2.5 text-right w-[96px]">Cap</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {RESOURCE_GROUP_OPTIONS.map((opt) => {
+                        const groupMap = configsByGroup[opt.id];
+                        const gatesInGroup = Object.keys(groupMap).filter((g) => groupMap[g].group === opt.gateGroup);
+                        if (gatesInGroup.length === 0) return null;
+                        return (
+                          <React.Fragment key={opt.id}>
+                            <tr className="bg-slate-50/80 border-b border-slate-100">
+                              <td colSpan={9} className="py-1.5 px-4 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                                {opt.label}
+                              </td>
+                            </tr>
+                            {gatesInGroup.map((gateName) => {
+                              const g = groupMap[gateName];
+                              const d = g.shifts.day;
+                              const n = g.shifts.night;
+                              const gateItems = allOverrides.filter((it) => it.resourceGroup === opt.id && it.gate === gateName);
+
+                              return (
+                                <tr
+                                  key={`${opt.id}-${gateName}`}
+                                  onClick={() => {
+                                    setResourceGroup(opt.id);
+                                    setSelectedGate(gateName);
+                                    setActiveTab("standard");
+                                  }}
+                                  className="group border-b border-slate-100 last:border-b-0 hover:bg-[#eef2ff]/35 cursor-pointer transition-colors"
+                                >
+                                  <td className="py-2.5 pl-4 pr-3 font-bold text-slate-900 group-hover:text-[#4f46e5] whitespace-nowrap">
+                                    {gateName}
+                                  </td>
+
+                                  {/* Day Shift: MC | OT | Cap */}
+                                  <td className="py-2.5 px-2.5 text-right font-bold text-slate-800 border-l border-slate-100 whitespace-nowrap">
+                                    {d.enabled ? (d.mcLines ?? 1) : <span className="font-normal text-slate-300">Off</span>}
+                                  </td>
+                                  <td className="py-2.5 px-2 text-center whitespace-nowrap">
+                                    {d.enabled && d.otEnabled ? (
+                                      <span className="inline-block rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-800 leading-none">
+                                        OT
+                                      </span>
+                                    ) : (
+                                      <span className="text-slate-300">—</span>
+                                    )}
+                                  </td>
+                                  <td className="py-2.5 px-2.5 text-right text-slate-600 whitespace-nowrap">
+                                    {d.enabled ? formatMinutes(shiftCapacityMin(d, d.otEnabled)) : <span className="text-slate-300">0 min</span>}
+                                  </td>
+
+                                  {/* Night Shift: MC | OT | Cap */}
+                                  <td className="py-2.5 px-2.5 text-right font-bold text-slate-800 border-l border-slate-100 whitespace-nowrap">
+                                    {n.enabled ? (n.mcLines ?? 1) : <span className="font-normal text-slate-300">Off</span>}
+                                  </td>
+                                  <td className="py-2.5 px-2 text-center whitespace-nowrap">
+                                    {n.enabled && n.otEnabled ? (
+                                      <span className="inline-block rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-800 leading-none">
+                                        OT
+                                      </span>
+                                    ) : (
+                                      <span className="text-slate-300">—</span>
+                                    )}
+                                  </td>
+                                  <td className="py-2.5 px-2.5 text-right text-slate-600 whitespace-nowrap">
+                                    {n.enabled ? formatMinutes(shiftCapacityMin(n, n.otEnabled)) : <span className="text-slate-300">0 min</span>}
+                                  </td>
+
+                                  {/* Base / Day */}
+                                  <td className="py-2.5 px-3 text-right font-bold text-[#4f46e5] border-l border-slate-100 whitespace-nowrap">
+                                    {formatMinutes(calcGateDayMin(g))}
+                                  </td>
+
+                                  {/* Special Dates */}
+                                  <td className="py-2.5 pl-3 pr-4 border-l border-slate-100" onClick={(e) => e.stopPropagation()}>
+                                    {gateItems.length === 0 ? (
+                                      <span className="text-slate-300">—</span>
+                                    ) : (
+                                      <div className="flex flex-wrap items-center gap-1">
+                                        {gateItems.slice(0, 2).map((it) => {
+                                          const label =
+                                            it.dayType === "off"
+                                              ? "Off"
+                                              : it.mc !== undefined
+                                              ? `${it.mc} MC${it.dayType === "ot" ? "·OT" : ""}`
+                                              : it.dayType
+                                              ? SPECIAL_LABEL[it.dayType]
+                                              : "";
+                                          const chipCls =
+                                            it.dayType === "off"
+                                              ? "bg-slate-100 text-slate-500"
+                                              : it.mc !== undefined
+                                              ? "bg-[#eef2ff] text-[#4f46e5]"
+                                              : it.dayType === "ot"
+                                              ? "bg-amber-50 text-amber-800"
+                                              : "bg-emerald-50 text-emerald-700";
+                                          return (
+                                            <button
+                                              key={`${it.date}-${it.shift}`}
+                                              type="button"
+                                              onClick={() => {
+                                                setResourceGroup(opt.id);
+                                                setSelectedGate(gateName);
+                                                setOverrideTarget(it.shift);
+                                                setMonthOffset(dayjs(it.date).startOf("month").diff(dayjs().startOf("month"), "month"));
+                                                setActiveTab("special");
+                                              }}
+                                              className={`inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10.5px] font-semibold cursor-pointer hover:opacity-80 ${chipCls}`}
+                                            >
+                                              <span>{dayjs(it.date).format("DD/MM")}</span>
+                                              <span className="opacity-70">{it.shift === "day" ? "D" : "N"}</span>
+                                              <span>{label}</span>
+                                            </button>
+                                          );
+                                        })}
+                                        {gateItems.length > 2 && (
+                                          <button
+                                            type="button"
+                                            onClick={() => setSummaryMode("overrides")}
+                                            className="rounded-md bg-slate-100 px-1.5 py-0.5 text-[10.5px] font-semibold text-slate-600 hover:bg-slate-200 cursor-pointer"
+                                          >
+                                            +{gateItems.length - 2}
+                                          </button>
+                                        )}
+                                      </div>
+                                    )}
+                                  </td>
+                                </tr>
+                              );
+                            })}
+                          </React.Fragment>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+
+              {/* VIEW 2: SPECIAL DATES LIST (Every per-date override broken down clearly) */}
+              {summaryMode === "overrides" && (
+                allOverrides.length === 0 ? (
+                  <div className="rounded-xl border border-slate-200 bg-white py-12 text-center space-y-2">
+                    <div className="text-sm font-semibold text-slate-600">No special dates configured</div>
+                    <div className="text-xs text-slate-400">
+                      All dates are currently using each gate&apos;s standard capacity.
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab("special")}
+                      className="mt-2 inline-flex items-center gap-1.5 rounded-lg bg-[#4f46e5] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#4338ca] cursor-pointer"
+                    >
+                      <CalendarDays size={13} />
+                      Set Special Days & Daily MC
+                    </button>
+                  </div>
+                ) : (
+                  <div className="rounded-xl border border-slate-200 bg-white overflow-x-auto">
+                    <table className="w-full text-xs border-collapse">
+                      <thead>
+                        <tr className="border-b border-slate-200 bg-slate-50/80 text-[11px] font-semibold text-slate-500">
+                          <th className="py-2.5 pl-4 pr-3 text-left">Date</th>
+                          <th className="py-2.5 px-3 text-left">Gate</th>
+                          <th className="py-2.5 px-3 text-left">Shift</th>
+                          <th className="py-2.5 px-3 text-left">Override</th>
+                          <th className="py-2.5 px-3 text-right">Shift Capacity</th>
+                          <th className="py-2.5 pl-3 pr-4 text-right w-24">Action</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {allOverrides.map((it) => {
+                          const badgeText =
+                            it.dayType === "off"
+                              ? "Day Off"
+                              : it.mc !== undefined
+                              ? `${it.mc} MC${it.dayType === "ot" ? " · OT" : ""}`
+                              : it.dayType
+                              ? SPECIAL_LABEL[it.dayType]
+                              : "Custom";
+                          const badgeCls =
+                            it.dayType === "off"
+                              ? "bg-slate-100 text-slate-500"
+                              : it.mc !== undefined
+                              ? "bg-[#eef2ff] text-[#4f46e5]"
+                              : it.dayType === "ot"
+                              ? "bg-amber-50 text-amber-800"
+                              : "bg-emerald-50 text-emerald-700";
+
+                          return (
+                            <tr key={`${it.resourceGroup}-${it.gate}-${it.date}-${it.shift}`} className="hover:bg-slate-50/70">
+                              <td className="py-2.5 pl-4 pr-3 font-semibold text-slate-800 whitespace-nowrap">
+                                {dayjs(it.date).format("DD MMM YYYY")}{" "}
+                                <span className="font-normal text-slate-400">{dayjs(it.date).format("ddd")}</span>
+                              </td>
+                              <td className="py-2.5 px-3 whitespace-nowrap">
+                                <span className="font-bold text-slate-900">{it.gate}</span>
+                                <span className="ml-1.5 text-[10.5px] text-slate-400">{RESOURCE_GROUP_LABEL[it.resourceGroup]}</span>
+                              </td>
+                              <td className="py-2.5 px-3 whitespace-nowrap">
+                                <span
+                                  className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-semibold ${
+                                    it.shift === "day"
+                                      ? "bg-[#fef9c3] text-[#854d0e]"
+                                      : "bg-[#eef2ff] text-[#4f46e5]"
+                                  }`}
+                                >
+                                  {it.shift === "day" ? <Sun size={10} /> : <Moon size={10} />}
+                                  {it.shift === "day" ? "Day" : "Night"}
+                                </span>
+                              </td>
+                              <td className="py-2.5 px-3 whitespace-nowrap">
+                                <span className={`inline-block rounded-md px-2 py-0.5 text-[11px] font-bold ${badgeCls}`}>
+                                  {badgeText}
+                                </span>
+                              </td>
+                              <td className="py-2.5 px-3 text-right font-bold text-slate-800 whitespace-nowrap">
+                                {it.dayType === "off" ? "0 min" : formatMinutes(it.effectiveMin)}
+                              </td>
+                              <td className="py-2.5 pl-3 pr-4 text-right whitespace-nowrap">
+                                <div className="inline-flex items-center gap-2">
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setResourceGroup(it.resourceGroup);
+                                      setSelectedGate(it.gate);
+                                      setOverrideTarget(it.shift);
+                                      setMonthOffset(dayjs(it.date).startOf("month").diff(dayjs().startOf("month"), "month"));
+                                      setActiveTab("special");
+                                    }}
+                                    className="text-[11px] font-semibold text-[#4f46e5] hover:underline cursor-pointer"
+                                  >
+                                    Edit
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => clearSingleOverride(it)}
+                                    title="Remove override"
+                                    className="text-[11px] font-medium text-slate-400 hover:text-rose-600 cursor-pointer"
+                                  >
+                                    Clear
+                                  </button>
+                                </div>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                )
+              )}
             </div>
-          </div>
-        )}
+          );
+        })()}
 
         {/* Footer */}
-        <div className="flex items-center justify-between px-5 py-3 border-t border-base-300 bg-base-100">
-          <span className={`text-xs ${isDirty ? "font-semibold text-amber-700" : "text-base-content/50"}`}>
-            {isDirty ? "● Unsaved changes — Save stores standard capacity and special days together" : "No changes"}
+        <div className="flex items-center justify-between px-5 py-3 border-t border-slate-200 bg-white">
+          <span className={`text-xs ${isDirty ? "font-semibold text-amber-700" : "text-slate-400"}`}>
+            {isDirty ? "Unsaved changes" : "No changes"}
           </span>
           <div className="flex items-center gap-2">
             <button
               type="button"
               onClick={onClose}
-              className="btn btn-sm h-8 px-4 bg-base-100 border border-base-300 hover:bg-base-200 text-base-content text-xs font-semibold rounded-lg cursor-pointer"
+              className="btn btn-sm h-8 px-4 bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-semibold rounded-lg cursor-pointer"
             >
               Cancel
             </button>
@@ -983,49 +1770,75 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
   );
 };
 
-/** Compact setting tile: optional on/off toggle + number input with unit */
-const NumField: React.FC<{
+/** Clean flat numeric input field with label and unit suffix */
+const CleanField: React.FC<{
   label: string;
-  value: number | null;
-  onChange: (value: string) => void;
-  unit?: string;
   hint?: string;
-  icon?: React.ReactNode;
-  toggle?: { checked: boolean; onChange: (checked: boolean) => void };
-}> = ({ label, value, onChange, unit, hint, icon, toggle }) => {
-  const off = toggle && !toggle.checked;
-  return (
-    <div className={`flex items-center justify-between gap-2 rounded-xl border border-base-300 bg-base-200/40 px-3 py-2.5 ${off ? "opacity-60" : ""}`}>
-      <div className="flex min-w-0 items-center gap-2">
-        {toggle && (
-          <input
-            type="checkbox"
-            aria-label={`Enable ${label}`}
-            checked={toggle.checked}
-            onChange={(e) => toggle.onChange(e.target.checked)}
-            className="toggle toggle-xs toggle-primary"
-          />
-        )}
-        <div className="min-w-0">
-          <div className="flex items-center gap-1.5 truncate text-xs font-bold text-base-content">
-            {icon && <span className="text-base-content/50">{icon}</span>}
-            {label}
-          </div>
-          {hint && <div className="text-[10.5px] text-base-content/45">{hint}</div>}
-        </div>
-      </div>
-      <div className="flex shrink-0 items-center gap-1 rounded-lg border border-base-300 bg-base-100 px-2 py-1">
-        <input
-          type="number"
-          min={0}
-          aria-label={label}
-          placeholder="-"
-          value={value ?? ""}
-          onChange={(e) => onChange(e.target.value)}
-          className="w-12 bg-transparent text-right text-xs font-bold focus:outline-none"
-        />
-        {unit && <span className="text-[10.5px] text-base-content/50">{unit}</span>}
-      </div>
+  value: number | null;
+  placeholder?: string;
+  suffix?: string;
+  focusBorder?: string;
+  onChange: (value: string) => void;
+}> = ({ label, hint, value, placeholder, suffix, focusBorder = "focus-within:border-[#4f46e5]", onChange }) => (
+  <label className="block space-y-1.5">
+    <div className="flex items-baseline justify-between text-[11.5px]">
+      <span className="font-semibold text-slate-600">{label}</span>
+      {hint && <span className="text-[10.5px] text-slate-400">{hint}</span>}
     </div>
-  );
-};
+    <div className={`flex items-center rounded-lg border border-slate-200 bg-white px-3 py-2 ${focusBorder}`}>
+      <input
+        type="number"
+        min={0}
+        aria-label={label}
+        placeholder={placeholder}
+        value={value ?? ""}
+        onChange={(e) => onChange(e.target.value)}
+        className="w-full bg-transparent text-sm font-bold text-slate-900 outline-none"
+      />
+      {suffix && <span className="ml-1.5 text-[11px] font-medium text-slate-400">{suffix}</span>}
+    </div>
+  </label>
+);
+
+/** Sleek inline break tile: toggle + label on left, compact minute input on right */
+const BreakField: React.FC<{
+  label: string;
+  checked: boolean;
+  focusBorder?: string;
+  onToggle: (checked: boolean) => void;
+  value: number;
+  onChange: (value: number) => void;
+}> = ({ label, checked, focusBorder = "focus-within:border-[#4f46e5]", onToggle, value, onChange }) => (
+  <div
+    className={`flex items-center justify-between gap-2 rounded-xl border border-slate-200/90 bg-slate-50/70 px-3 py-2 transition-opacity ${
+      checked ? "" : "opacity-50"
+    }`}
+  >
+    <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700 cursor-pointer select-none">
+      <input
+        type="checkbox"
+        aria-label={`Enable ${label}`}
+        checked={checked}
+        onChange={(e) => onToggle(e.target.checked)}
+        className="toggle toggle-xs toggle-primary"
+      />
+      <span>{label}</span>
+    </label>
+    <div className={`flex items-center rounded-lg border border-slate-200 bg-white px-2 py-1 ${focusBorder}`}>
+      <input
+        type="number"
+        min={0}
+        max={1440}
+        disabled={!checked}
+        aria-label={`${label} minutes`}
+        value={value}
+        onChange={(e) => {
+          const n = nonNegMin(e.target.value);
+          if (n !== null) onChange(n);
+        }}
+        className="w-10 bg-transparent text-right text-xs font-bold text-slate-900 outline-none"
+      />
+      <span className="ml-1 text-[10.5px] text-slate-400">m</span>
+    </div>
+  </div>
+);

@@ -360,7 +360,14 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
       });
 
       setData(next);
-      setPendingNewLotsList([]);
+      // Keep the existing pending-lots badge steady during plain capacity/plan reloads so the header toolbar does not jump.
+      if (
+        resetGatesRef.current.size > 0 ||
+        syncGatesRef.current.size > 0 ||
+        Object.keys(syncLotsByGateRef.current).length > 0
+      ) {
+        setPendingNewLotsList([]);
+      }
       setLots(mergedLots);
 
       if (mode === "saved") {
