@@ -21,13 +21,15 @@ async function buildLevelingView({ sourceRows, moves, config, configByGroup = nu
   const maxLead = cards.reduce((max, card) => Math.max(max, card.leadDays || 1), 1);
   range.end = new Date(Date.parse(`${range.end}T00:00:00Z`) + (maxLead * 7 + 14) * 86400000).toISOString().slice(0, 10);
   const { calendar } = await loadCalendar(range.start, range.end);
-  const days = dateRange(start, end).map((date) => ({ date, isWorking: calendar.isWorking(date) }));
+  // Capacity opens each shift by its own tbl_date result; lead-time counting (calendarDays) stays per day.
+  const calendarDay = (date) => ({ date, isWorking: calendar.isWorking(date), shifts: calendar.shiftsOpen(date) });
+  const days = dateRange(start, end).map(calendarDay);
   const calendarDays = dateRange(range.start, range.end).map((date) => ({ date, isWorking: calendar.isWorking(date) }));
   const capacityDateSet = new Set(days.map((day) => day.date));
   for (const card of cards) {
     if (isDate(card.plannedDate)) capacityDateSet.add(card.plannedDate);
   }
-  const capacityDays = [...capacityDateSet].sort().map((date) => ({ date, isWorking: calendar.isWorking(date) }));
+  const capacityDays = [...capacityDateSet].sort().map(calendarDay);
   const capResult = configByGroup
     ? capacityGridsByGroup(configByGroup, config, capacityDays)
     : { combined: capacityGrid(config, capacityDays), byGroup: null };

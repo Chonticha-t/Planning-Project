@@ -82,6 +82,15 @@ const createCalendarIndex = (rows, startDate, endDate) => {
       const shifts = dates.get(date);
       return !shifts || [...shifts.values()].includes("Working day");
     },
+    // Each shift's own result. N/S of a date is the night that starts that evening, the same night
+    // as the board's night shift of that date. A wholly absent date keeps both shifts open.
+    shiftsOpen(dateStr) {
+      const date = dayNumber(dateStr);
+      if (!ordinals.has(date)) throw new CalendarError("Calendar does not cover the requested date");
+      const shifts = dates.get(date);
+      if (!shifts) return { day: true, night: true };
+      return { day: shifts.get("D/S") === "Working day", night: shifts.get("N/S") === "Working day" };
+    },
     dayLeft(today, target) {
       const current = dayNumber(today);
       const shipping = dayNumber(target);

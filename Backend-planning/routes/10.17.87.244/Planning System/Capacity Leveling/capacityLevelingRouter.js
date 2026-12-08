@@ -739,7 +739,7 @@ const createCapacityLevelingRouter = ({ pool, verifyPlanner, loadCalendar, cache
           const { calendar } = await loadCalendar(allDates[0], calendarEnd);
           for (const move of moves) {
             const card = source.get(`${move.workKey}|${move.gate}`);
-            if (dayCapacity(gateConfig.get(move.gate), move.plannedDate, calendar.isWorking(move.plannedDate)).off) {
+            if (dayCapacity(gateConfig.get(move.gate), move.plannedDate, calendar.shiftsOpen(move.plannedDate)).off) {
               throw new ValidationError("Choose an open gate day for every planned arrival.");
             }
             if (!arrivalEndDate(move.plannedDate, card.leadDays, calendar)) {

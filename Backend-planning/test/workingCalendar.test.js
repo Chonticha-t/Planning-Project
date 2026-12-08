@@ -44,6 +44,19 @@ test("one working shift makes the whole day a working day", () => {
   assert.equal(calendar.isWorking("2026-12-02"), true);
 });
 
+test("shiftsOpen keeps each shift's own result, and a date with no rows opens both", () => {
+  const rows = [...day("07/12/2026", "Holiday", "Working day"), ...day("19/12/2026", "Working day", "Holiday"),
+    ...day("20/12/2026", "Holiday")];
+  const calendar = createCalendarIndex(rows, "2026-12-07", "2026-12-21");
+  assert.deepEqual(calendar.shiftsOpen("2026-12-19"), { day: true, night: false });
+  assert.deepEqual(calendar.shiftsOpen("2026-12-07"), { day: false, night: true });
+  assert.deepEqual(calendar.shiftsOpen("2026-12-20"), { day: false, night: false });
+  assert.deepEqual(calendar.shiftsOpen("2026-12-21"), { day: true, night: true }, "a date with no row");
+  assert.equal(calendar.isWorking("2026-12-19"), true, "the day still counts as one working day");
+  assert.throws(() => calendar.shiftsOpen("2026-12-22"), isCalendarError);
+  assert.throws(() => calendar.shiftsOpen("19/12/2026"), isCalendarError);
+});
+
 test("a day with only one shift row, conflicting rows or unknown values is rejected", () => {
   const range = ["2026-12-01", "2026-12-31"];
   const cases = {

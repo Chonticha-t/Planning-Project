@@ -157,10 +157,13 @@ const effectiveShift = (shift, { isWorkingDay, special }, { includeOt = true } =
   return { open: true, otOn, capacityMin, isDefaultMc };
 };
 
-const dayCapacity = (gateConfig, date, isWorkingDay, options) => {
+// `working` is the calendar for this date: one boolean for both shifts, or tbl_date's own
+// result per shift ({ day, night }), so a shift marked Holiday stays closed while the other runs.
+const dayCapacity = (gateConfig, date, working, options) => {
   const shifts = {};
   for (const code of SHIFTS) {
     const shift = gateConfig.shifts[code];
+    const isWorkingDay = typeof working === "boolean" ? working : working?.[code] === true;
     shifts[code] = effectiveShift(shift, { isWorkingDay, special: shift.specialDays[date] }, options);
   }
   const open = SHIFTS.map((code) => shifts[code]).filter((shift) => shift.open);
@@ -177,7 +180,7 @@ const dayCapacity = (gateConfig, date, isWorkingDay, options) => {
 
 const capacityGrid = (config, days, options) => Object.fromEntries(config.map((gate) => [
   gate.gate,
-  Object.fromEntries(days.map((day) => [day.date, dayCapacity(gate, day.date, day.isWorking, options)])),
+  Object.fromEntries(days.map((day) => [day.date, dayCapacity(gate, day.date, day.shifts ?? day.isWorking, options)])),
 ]));
 
 const sumShiftCapacity = (a, b) => {
@@ -661,7 +664,7 @@ const applyCapacityConfigToSnapshot = (snapshotData, config, extraCalendarDays =
     if (!Array.isArray(source)) continue;
     for (const entry of source) {
       if (entry && isDate(entry.date) && typeof entry.isWorking === "boolean") {
-        isWorkingByDate.set(entry.date, entry.isWorking);
+        isWorkingByDate.set(entry.date, entry);
       }
     }
   }
@@ -681,7 +684,10 @@ const applyCapacityConfigToSnapshot = (snapshotData, config, extraCalendarDays =
   const daysForCapacity = [...dateSet]
     .filter((date) => isWorkingByDate.has(date))
     .sort()
-    .map((date) => ({ date, isWorking: isWorkingByDate.get(date) }));
+    .map((date) => {
+      const { isWorking, shifts } = isWorkingByDate.get(date);
+      return { date, isWorking, ...(shifts ? { shifts } : {}) };
+    });
 
   const configByGate = new Map(config.map((item) => [item.gate, item]));
   const gates = Array.isArray(snapshotData.gates)

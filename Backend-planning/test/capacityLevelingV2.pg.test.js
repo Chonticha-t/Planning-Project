@@ -85,7 +85,10 @@ test("v2 tables: gates saved on their own, history, restore, In Gate order and o
   app.use(express.json());
   const verifyPlanner = (req, _res, next) => { req.user = { username: req.get("x-user") || "planner", full_name: "Planner Name" }; next(); };
   app.use(createCapacityLevelingRouter({ pool, verifyPlanner, cacheOptions: { ttlMs: 0 },
-    loadCalendar: async () => ({ calendar: { isWorking: (date) => new Date(`${date}T00:00:00Z`).getUTCDay() !== 0 } }) }));
+    loadCalendar: async () => {
+      const isWorking = (date) => new Date(`${date}T00:00:00Z`).getUTCDay() !== 0;
+      return { calendar: { isWorking, shiftsOpen: (date) => ({ day: isWorking(date), night: isWorking(date) }) } };
+    } }));
   app.use(createInGateOrderRouter({ pool: pg, verifyPlanner }));
   app.get("/finished", createFinishedHandler({ pool: pg }));
   app.use("/output", createMonthlyOutputRouter({ pool: pg }));

@@ -48,6 +48,16 @@ test("holidays and closed shifts are OFF; special days override one shift only",
   assert.equal(dayCapacity(gate({ otEnabled: true, specialDays: { "2026-11-17": "work" } }, { enabled: false }), "2026-11-17", true).capacityMin, 475);
 });
 
+test("a per-shift calendar closes only the Holiday shift, and special days still override it", () => {
+  const nightOff = { day: true, night: false };
+  const result = dayCapacity(gate(), "2026-12-19", nightOff);
+  assert.deepEqual([result.off, result.shifts.day.open, result.shifts.night.open, result.capacityMin], [false, true, false, 475]);
+  assert.equal(dayCapacity(gate(), "2026-12-19", { day: false, night: false }).off, true);
+  // Special Day "Normal" reopens the Holiday night; "Off" on the day closes the only open shift.
+  assert.equal(dayCapacity(gate({}, { specialDays: { "2026-12-19": "work" } }), "2026-12-19", nightOff).capacityMin, 950);
+  assert.equal(dayCapacity(gate({ specialDays: { "2026-12-19": "off" } }), "2026-12-19", nightOff).off, true);
+});
+
 test("load colors switch at 80 and 90 percent", () => {
   assert.deepEqual([80, 80.1, 90, 90.1].map(loadStatus), ["green", "yellow", "yellow", "red"]);
 });
@@ -219,6 +229,13 @@ const saveBody = ({ moves = [], boardCardOrder = [], base = {}, mode = "normal",
     moves: moves.filter((move) => move.gate === gate), boardCardOrder: boardCardOrder.filter((group) => group.gate === gate) })) };
 };
 
+const notSunday = (date) => new Date(`${date}T00:00:00Z`).getUTCDay() !== 0;
+// A stand-in for the tbl_date calendar: both shifts follow the day unless `shifts` names a date's own shift results.
+const fakeCalendar = (isWorking, shifts = {}) => ({
+  isWorking,
+  shiftsOpen: (date) => shifts[date] ?? { day: isWorking(date), night: isWorking(date) },
+});
+
 async function withApi(pool, callback, { admin = true, loadCalendar, cacheOptions, inGateCacheOptions, logLoadPerformance = () => {} } = {}) {
   const app = express();
   app.use(express.json());
@@ -226,7 +243,7 @@ async function withApi(pool, callback, { admin = true, loadCalendar, cacheOption
     pool, planStore: pool.planStore,
     cacheOptions, inGateCacheOptions, logLoadPerformance,
     verifyPlanner: (req, res, next) => (admin ? (req.user = { username: "planner" }, next()) : res.status(401).json({ status: "ERROR" })),
-    loadCalendar: loadCalendar ?? (async () => ({ calendar: { isWorking: (date) => new Date(`${date}T00:00:00Z`).getUTCDay() !== 0 } })),
+    loadCalendar: loadCalendar ?? (async () => ({ calendar: fakeCalendar(notSunday) })),
   }));
   const server = app.listen(0, "127.0.0.1");
   try {
@@ -375,8 +392,10 @@ test("load endpoint returns capacity per gate and day with cards from the latest
     const response = await api("/load?startdate=2026-11-14&stopdate=2026-11-16");
     const { data } = await response.json();
     assert.equal(response.status, 200);
+    const both = (open) => ({ day: open, night: open });
     assert.deepEqual(data.days, [
-      { date: "2026-11-14", isWorking: true }, { date: "2026-11-15", isWorking: false }, { date: "2026-11-16", isWorking: true },
+      { date: "2026-11-14", isWorking: true, shifts: both(true) }, { date: "2026-11-15", isWorking: false, shifts: both(false) },
+      { date: "2026-11-16", isWorking: true, shifts: both(true) },
     ]);
     assert.equal(data.capacity.FADL["2026-11-14"].capacityMin, 1900);
     assert.equal(data.capacity.FADL["2026-11-15"].off, true);
@@ -403,6 +422,39 @@ test("load endpoint returns capacity per gate and day with cards from the latest
   assert.match(works.sql, /w\.rem_proc_in_gate/);
   assert.match(works.sql, /w\.total_proc_in_gate/);
   assert.doesNotMatch(works.sql, /smart_pcap_std_time|SUM\(60|uph/i);
+});
+
+test("each shift opens by its own tbl_date result: a Holiday night closes while the day shift runs", async () => {
+  // 2026-11-14: D/S Working day, N/S Holiday. 2026-11-16: D/S Holiday, N/S Working day. Sunday 2026-11-15: both off.
+  const shifts = { "2026-11-14": { day: true, night: false }, "2026-11-16": { day: false, night: true } };
+  const loadCalendar = async () => ({ calendar: fakeCalendar(notSunday, shifts) });
+  const pool = fakePool([
+    [/CURRENT_DATE::text/, [{ today: "2026-11-12" }]],
+    [/FROM planning\.capacity_setting/, [row({ gate_name: "FADL", resource_count: 2 }), row({ setting_id: "s2", gate_name: "FADL", shift_code: "night", resource_count: 2 })]],
+    [/planning_summary_gate/, [work()]],
+  ]);
+  await withApi(pool, async (api) => {
+    const { data } = await (await api("/load?startdate=2026-11-14&stopdate=2026-11-16")).json();
+    assert.deepEqual(data.days.map((day) => [day.date, day.isWorking, day.shifts]), [
+      ["2026-11-14", true, { day: true, night: false }],
+      ["2026-11-15", false, { day: false, night: false }],
+      ["2026-11-16", true, { day: false, night: true }],
+    ]);
+    const saturday = data.capacity.FADL["2026-11-14"];
+    assert.deepEqual([saturday.off, saturday.shifts.day.open, saturday.shifts.night.open, saturday.capacityMin], [false, true, false, 950]);
+    const monday = data.capacity.FADL["2026-11-16"];
+    assert.deepEqual([monday.off, monday.shifts.day.open, monday.shifts.night.open, monday.capacityMin], [false, false, true, 950]);
+    assert.equal(data.requiredCapacity.FADL["2026-11-14"].shifts.night.open, false);
+    // Lead-time counting stays per day: a day with one working shift is still a working day.
+    assert.ok(data.calendarDays.every((day) => !("shifts" in day)));
+    assert.equal(data.calendarDays.find((day) => day.date === "2026-11-14").isWorking, true);
+
+    // A card may move to a date with one open shift, but not to a date with both shifts closed.
+    const move = (plannedDate, base) => api("/save", { method: "POST", body: saveBody({ ...(base ? { base } : {}),
+      moves: [{ workKey: arrivalWorkKey(work()), gate: "FADL", plannedDate }] }) });
+    assert.equal((await move("2026-11-15")).status, 400);
+    assert.equal((await move("2026-11-14")).status, 200);
+  }, { loadCalendar });
 });
 
 test("load reads routing for the shown products, drops never-visited gates and links real neighbours", async () => {
@@ -1062,7 +1114,7 @@ test("Refresh rereads external source rows and bypasses the working calendar cac
     assert.equal((await api(url)).headers.get("x-capacity-cache"), "HIT");
   }, { loadCalendar: async (_from, _to, options = {}) => {
     calendarCalls.push(options);
-    return { calendar: { isWorking: () => true } };
+    return { calendar: fakeCalendar(() => true) };
   } });
 });
 
@@ -1194,7 +1246,7 @@ test("concurrent capacity viewers share the expensive query and retry failed cal
     calendarReads++;
     await new Promise(resolve => setTimeout(resolve, 25));
     if (failCalendar) throw new Error("Synthetic calendar outage");
-    return { calendar: { isWorking: () => true } };
+    return { calendar: fakeCalendar(() => true) };
   } });
 });
 
