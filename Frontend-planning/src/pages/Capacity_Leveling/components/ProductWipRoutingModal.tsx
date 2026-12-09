@@ -243,18 +243,11 @@ export const ProductWipRoutingModal: React.FC<ProductWipRoutingModalProps> = ({
                                         }`}
                                       >
                                         <span className="font-mono font-bold select-all truncate">{item.lot}</span>
-                                        <span className="flex items-center gap-1.5 shrink-0">
-                                          {item.qty !== null && (
-                                            <span className={`text-[11px] font-medium ${isThis ? "text-white/90" : "text-slate-600"}`}>
-                                              {Math.round(item.qty).toLocaleString()} pcs
-                                            </span>
-                                          )}
-                                          {isHold && (
-                                            <span className="rounded bg-rose-600 px-1.5 py-0.5 text-[9px] font-bold text-white leading-none">
-                                              HOLD
-                                            </span>
-                                          )}
-                                        </span>
+                                        {isHold && (
+                                          <span className="shrink-0 rounded bg-rose-600 px-1.5 py-0.5 text-[9px] font-bold text-white leading-none">
+                                            HOLD
+                                          </span>
+                                        )}
                                       </div>
                                     );
                                   })}
