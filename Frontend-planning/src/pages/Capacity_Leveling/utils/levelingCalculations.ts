@@ -137,7 +137,7 @@ const positiveInt = (value: unknown, max = 10000): number | null => {
 const isPassedRow = (row: GateArrivalRow) => row.gate_state === "passed" || row.passed_gate === true;
 
 /**
- * Same rule as the server: SUM(runtime_per_hr) * 60 across all steps in the gate (minutes/lot),
+ * Same rule as the server: pcs_lot / uph * 60 of the gate's own process (minutes/lot),
  * counted once per distinct physical lot_no, plus Need WIP scaled by (qty / pcs_lot).
  */
 const totalBucketRuntimeMin = (rows: GateArrivalRow[], cards: Map<string, LotItem>): number => {
@@ -182,7 +182,7 @@ export const zeroLoadReason = (lot: Pick<LotItem, "kind" | "label" | "gateState"
 export const ZERO_LOAD_TEXT: Record<"missing_uph" | "not_in_routing", { short: string; detail: string }> = {
   missing_uph: {
     short: "No UPH / Runtime",
-    detail: "No UPH or runtime in prd_routing_master for this product/gate, so 0 min is counted. The card can still be moved.",
+    detail: "The gate's own process has no UPH in prd_routing_master for this product, so 0 min is counted. The card can still be moved.",
   },
   not_in_routing: {
     short: "Not in product routing",

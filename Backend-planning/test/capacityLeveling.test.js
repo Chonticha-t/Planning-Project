@@ -130,11 +130,11 @@ const work = (overrides = {}) => ({
   lead_days: 2, ...overrides,
 });
 
-test("routing runtime (SUM(runtime_per_hr) * 60) drives load; missing UPH and gates outside routing add 0 with reason", () => {
+test("gate process runtime (pcs_lot / uph * 60) drives load; missing UPH and gates outside routing add 0 with reason", () => {
   const routeRows = [
-    // Multiple steps in the same gate are summed; AT-FIN keeps its own name while MMOT1 maps to MMOT.
-    { prd_name: "PRD-A", gate_name: "FADL", runtime_per_hr: 2.5, pcs_lot: 2000 },
-    { prd_name: "PRD-A", gate_name: "FADL", runtime_per_hr: 1.5, pcs_lot: 2000 },
+    // One row per gate group (the gate's own process, ROUTE_RUNTIME_SQL); AT-FIN keeps its own name
+    // while MMOT1 maps to MMOT.
+    { prd_name: "PRD-A", gate_name: "FADL", runtime_per_hr: 4, pcs_lot: 2000 },
     { prd_name: "PRD-A", gate_name: "AT-FIN", runtime_per_hr: 6.15, pcs_lot: 2000 },
     { prd_name: "PRD-S", gate_name: "MMOT1", runtime_per_hr: null, pcs_lot: 2000 },
   ];
@@ -560,6 +560,10 @@ test("load reads routing for the shown products, drops never-visited gates and l
   });
   const route = pool.log.find((entry) => /prd_routing_master/.test(entry.sql) && !/planning_summary_gate/.test(entry.sql));
   assert.deepEqual(route.params, [["PRD-A", "PRD-B"]]);
+  // Load is the gate's own process with its real uph; the other steps of the gate add none.
+  assert.match(route.sql, /MAX\(pcs_lot \/ NULLIF\(uph, 0\)\) FILTER \(WHERE rem_proc_in_gate = 1\)/);
+  assert.doesNotMatch(route.sql, /SUM\(runtime_per_hr\)|uph_calc/);
+  assert.match(route.sql, /GROUP BY prd_name, gate_name/);
   // Summary Gate neighbours skip gates outside the product routing, and the next gate follows them too.
   const works = pool.log.find((entry) => /planning_summary_gate/.test(entry.sql));
   assert.match(works.sql, /rt ON rt\.prd_name = g\.prd_name WHERE rt\.prd_name IS NULL OR g\.gate_name = ANY\(rt\.gates\)/);
@@ -1563,7 +1567,7 @@ test("/current (Planning In Gate) keeps a saved gate's lots frozen and merges li
   });
 });
 
-test("board workload formula sums runtime_per_hr * 60 across all steps in the gate", () => {
+test("board workload is the gate process runtime per lot against the day's capacity", () => {
   const sampleRow = work({ gate_name: "FADL", route_runtime_min: 1200, route_load_reason: "runtime" });
   const arrival = buildArrivalCards([sampleRow], [], "2026-11-12");
   assert.equal(arrival.cards[0].loadMin, 1200);
