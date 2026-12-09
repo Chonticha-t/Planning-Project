@@ -10,9 +10,9 @@ import {
   ChevronDown,
   CircleDollarSign,
   Clock,
+  CornerUpLeft,
   FileSpreadsheet,
   RefreshCw,
-  SkipForward,
   Undo2,
   X,
 } from "lucide-react";
@@ -24,6 +24,7 @@ import {
   getRecalcCountdown,
   getStockSkipState,
   isOprProduct,
+  STATUS_LABEL,
   stockSkipAction,
   toDMY,
   type RecalcMeta,
@@ -39,7 +40,7 @@ interface SOBalanceTableProps {
   sortModel: GridSortModel;
   onSortModelChange: (model: GridSortModel) => void;
   onViewHistory?: (row: PlanningRow) => void;
-  /** Skip Stock (OPR): open the Skip, Edit, Undo, or Bulk dialog */
+  /** PO Return for OPR (Skip Stock): open the mark, Edit, Undo, or Bulk dialog */
   onStockSkip?: (row: PlanningRow, mode: StockSkipMode) => void;
   onBulkStockSkip?: (rows: PlanningRow[], mode: "bulk-skip" | "bulk-undo") => void;
   scopeFilter?: TableScopeFilter;
@@ -185,28 +186,25 @@ const amountCol = (
 
 export const netDisplay = (v: number) => v;
 
-const STATUS_PILL: Record<PlanningStatus, { label: string; pill: string; dot: string; title?: string }> = {
+// Label and tag come from STATUS_LABEL; 2Z and OPR are both "PO Return", so they share one colour.
+const STATUS_PILL: Record<PlanningStatus, { pill: string; dot: string; title?: string }> = {
   ready: {
-    label: "Ready",
     pill: "bg-emerald-50 text-emerald-700 border-emerald-200",
     dot: "bg-emerald-500",
   },
   "production plan": {
-    label: "Production Plan",
     pill: "bg-rose-50 text-rose-700 border-rose-200",
     dot: "bg-rose-500",
   },
   "so return": {
-    label: "PO Return",
     pill: "bg-base-100 text-violet-700 border-violet-400",
     dot: "bg-violet-600",
-    title: "This due date contains only PO Return (SO No. starting with 2Z); stock and Net Required are not calculated.",
+    title: "PO Return (2Z): this due date has only SO lines starting with 2Z; stock and Net Required are not calculated.",
   },
   skipped: {
-    label: "Skipped",
-    pill: "bg-slate-100 text-slate-700 border-slate-300",
-    dot: "bg-slate-500",
-    title: "Skip Stock: this due date does not consume stock and Net Required = 0.",
+    pill: "bg-base-100 text-violet-700 border-violet-400",
+    dot: "bg-violet-600",
+    title: "PO Return (OPR): a planner marked this due date as PO Return; it does not consume stock and Net Required = 0.",
   },
 };
 
@@ -215,14 +213,14 @@ const skipTitle = (row: PlanningRow) => {
   const who = row.stock_skipped_by_name || row.stock_skipped_by || "-";
   const reasonText = row.stock_skip_reason ? `\nReason: ${row.stock_skip_reason}` : "";
   if (skipState === "pending_skip") {
-    const prevLabel = STATUS_PILL[row.status]?.label ?? row.status;
-    return `Pending Skip (previously ${prevLabel})\nQueued by ${who}${reasonText}`;
+    const prevLabel = STATUS_LABEL[row.status]?.label ?? row.status;
+    return `Pending PO Return (previously ${prevLabel})\nQueued by ${who}${reasonText}`;
   }
   if (skipState === "pending_undo") {
     return "Pending Undo\nWill resume normal calculation on the next run.";
   }
   if (!row.stock_skip_set) return undefined;
-  return `Skipped by ${who}${reasonText}`;
+  return `PO Return (OPR) marked by ${who}${reasonText}`;
 };
 
 const StatusPill = ({
@@ -265,7 +263,7 @@ const StatusPill = ({
           title={`${skipTitle(row)}${canEdit ? "\n(Click to view or edit reason)" : ""}`}
         >
           <span className="size-2 rounded-full shrink-0 bg-amber-500" />
-          <span>Pending Skip</span>
+          <span>Pending PO Return</span>
         </span>
       </div>
     );
@@ -284,6 +282,7 @@ const StatusPill = ({
     );
   }
   const style = STATUS_PILL[value] ?? STATUS_PILL["production plan"];
+  const { label } = STATUS_LABEL[value] ?? STATUS_LABEL["production plan"];
   return (
     <div className="flex items-center justify-center w-full h-full">
       <span
@@ -298,13 +297,13 @@ const StatusPill = ({
         }
       >
         <span className={`size-2 rounded-full shrink-0 ${style.dot}`} />
-        <span>{style.label}</span>
+        <span>{label}</span>
       </span>
     </div>
   );
 };
 
-// Inline Skip / Undo pill shown on the right of OPR product names
+// Inline PO Return / Undo pill shown on the right of OPR product names
 const StockSkipInlineAction = ({
   row,
   onStockSkip,
@@ -325,8 +324,8 @@ const StockSkipInlineAction = ({
           onStockSkip(row, "undo");
         }}
         className="inline-flex h-5.5 shrink-0 items-center justify-center gap-1 rounded-full border border-base-300 bg-base-100 px-2.5 text-[10.5px] font-semibold text-base-content/75 hover:bg-base-content hover:text-base-100 transition-colors cursor-pointer"
-        title="Undo Skip Stock"
-        aria-label={`Undo Skip Stock ${row.prd_name} due ${toDMY(row.due_date)}`}
+        title="Undo PO Return"
+        aria-label={`Undo PO Return ${row.prd_name} due ${toDMY(row.due_date)}`}
       >
         <Undo2 size={10} />
         <span>Undo</span>
@@ -343,11 +342,11 @@ const StockSkipInlineAction = ({
           onStockSkip(row, "skip");
         }}
         className="inline-flex h-5.5 shrink-0 items-center justify-center gap-1 rounded-full border border-base-300 bg-base-100 px-2.5 text-[10.5px] font-semibold text-base-content/75 hover:bg-base-content hover:text-base-100 transition-colors cursor-pointer"
-        title="Skip Stock: exclude this due date from stock deduction and Net Required"
-        aria-label={`Skip Stock ${row.prd_name} due ${toDMY(row.due_date)}`}
+        title="PO Return: this due date will not consume stock and Net Required = 0"
+        aria-label={`Mark PO Return ${row.prd_name} due ${toDMY(row.due_date)}`}
       >
-        <SkipForward size={10} />
-        <span>Skip</span>
+        <CornerUpLeft size={10} />
+        <span>PO Return</span>
       </button>
     );
   }
@@ -499,13 +498,7 @@ const getColumns = (
       const historyTarget = row.__parentRow ?? row;
       return (
         <div className="inline-flex items-center justify-end w-[136px] gap-2 whitespace-nowrap px-2 py-0.5 text-[13.5px] tabular-nums font-bold">
-          <span
-            className={`flex-1 text-right ${
-              row.__isReturnSubRow || row.status === "so return"
-                ? "text-violet-700"
-                : "text-base-content"
-            }`}
-          >
+          <span className="flex-1 text-right text-base-content">
             {val}
           </span>
           {/* Click Rev button to view history */}
@@ -597,7 +590,7 @@ const RecalcCountdownBadge = memo(({ recalcMeta }: { recalcMeta?: RecalcMeta | n
   const lastCalcText = lastUpdatedAt
     ? `${toDMY(lastUpdatedAt)} ${lastUpdatedAt.slice(11, 19)}`
     : null;
-  const tooltip = `Skip Stock changes apply on the next SO Balance recalculation (every ${intervalLabel}).${
+  const tooltip = `PO Return changes apply on the next SO Balance recalculation (every ${intervalLabel}).${
     lastCalcText ? `\nLast calculated: ${lastCalcText}` : ""
   }`;
 
@@ -785,7 +778,7 @@ const SOBalanceTable = ({
                     ? "bg-[#4f46e5] text-white shadow-2xs"
                     : "text-base-content/65 hover:text-base-content"
                 }`}
-                title="Show only OPR products eligible for Skip Stock"
+                title="Show only OPR products, which can be marked PO Return"
               >
                 <span>OPR Only</span>
                 <span className="tabular-nums opacity-80">({oprCount})</span>
@@ -800,7 +793,7 @@ const SOBalanceTable = ({
                       ? "bg-amber-600 text-white shadow-2xs"
                       : "text-amber-800 bg-amber-100/80 hover:bg-amber-200/80"
                   }`}
-                  title="Show only Pending Skip / Pending Undo items (applied on the next SO balance run)"
+                  title="Show only Pending PO Return / Pending Undo items (applied on the next SO balance run)"
                 >
                   <span>Pending</span>
                   <span className="tabular-nums">({pendingCount})</span>
@@ -833,10 +826,10 @@ const SOBalanceTable = ({
                   ? "btn-primary"
                   : "bg-base-100 hover:bg-base-200 text-base-content/75 border border-base-300"
               }`}
-              title="Select multiple OPR rows to Skip / Undo in bulk"
+              title="Select multiple OPR rows to mark or undo PO Return in bulk"
             >
               <CheckSquare size={14} className="shrink-0" />
-              <span className="hidden sm:inline">{bulkMode ? "Done" : "Bulk Skip"}</span>
+              <span className="hidden sm:inline">{bulkMode ? "Done" : "Bulk PO Return"}</span>
             </button>
           )}
           {onOpenExchangeRate && (
@@ -1078,7 +1071,7 @@ const SOBalanceTable = ({
       {bulkMode && onBulkStockSkip && (
         <div
           role="region"
-          aria-label="Bulk Skip Stock actions"
+          aria-label="Bulk PO Return actions"
           className="fixed bottom-5 left-1/2 -translate-x-1/2 z-[110] flex flex-wrap items-center gap-2 rounded-xl border border-base-300 bg-base-100/95 backdrop-blur-sm px-3.5 py-2 shadow-xl text-xs max-w-[95vw]"
         >
           <span className="font-semibold text-base-content tabular-nums">
@@ -1096,8 +1089,8 @@ const SOBalanceTable = ({
               }}
               className="btn btn-xs h-7 px-3 rounded-lg btn-primary text-xs font-semibold gap-1 cursor-pointer"
             >
-              <SkipForward size={12} />
-              <span>Skip ({selectedSkipRows.length})</span>
+              <CornerUpLeft size={12} />
+              <span>PO Return ({selectedSkipRows.length})</span>
             </button>
           )}
 

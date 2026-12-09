@@ -39,7 +39,7 @@ async function buildLevelingView({ sourceRows, moves, config, configByGroup = nu
   return {
     today, days, calendarDays,
     gates: config.map(({ gate, group, shifts }) => ({ gate, group,
-      standardShiftMin: Object.fromEntries(SHIFTS.map((code) => [code, shiftMinutesPerMachine(shifts[code], false)])),
+      standardShiftMin: Object.fromEntries(SHIFTS.map((code) => [code, shiftMinutesPerMachine(shifts[code], code, false)])),
     })),
     capacity: capResult.combined,
     requiredCapacity: reqCapResult.combined,

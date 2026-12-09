@@ -1,6 +1,10 @@
 // "so return" = due date ที่มีแต่ SO Return (so_no ขึ้นต้นด้วย 2Z): ไม่ตัดสต็อก ไม่มี net required
-// "skipped"   = due date ของสินค้า OPR ที่ planner กด Skip Stock: ไม่ตัดสต็อก ไม่มี net required
+// "skipped"   = due date ของสินค้า OPR ที่ planner กด PO Return (Skip Stock): ไม่ตัดสต็อก ไม่มี net required
+// หน้าจอแสดงทั้งสองเป็น "PO Return" แท็ก 2Z / OPR (STATUS_LABEL ใน utils.ts)
 export type PlanningStatus = "ready" | "production plan" | "so return" | "skipped";
+
+// "po return" = filter เดียวที่รวม "so return" และ "skipped" (backend SO Balance.js)
+export type PlanningStatusFilter = "" | PlanningStatus | "po return";
 
 export type ItemUnitFilter = "" | "94" | "95";
 
@@ -32,7 +36,7 @@ export interface PlanningRow {
   so_return_bal?: number;
   // true เมื่อวันส่งนี้มียอด SO Return
   is_so_return?: boolean;
-  // Skip Stock (OPR) — มีเมื่อ backend พบตาราง planning.so_balance_stock_skip แล้ว
+  // Skip Stock (OPR) — มีเมื่อ backend พบตาราง planning.so_balance_po_return แล้ว
   stock_skip_set?: boolean;
   stock_skip_reason?: string | null;
   stock_skipped_by?: string | null;
@@ -68,7 +72,7 @@ export interface PlanningSummaryRow {
 }
 
 export interface PlanningFilter {
-  status: "" | PlanningStatus;
+  status: PlanningStatusFilter;
   prd_name: string;
   startdate: string;
   stopdate: string;

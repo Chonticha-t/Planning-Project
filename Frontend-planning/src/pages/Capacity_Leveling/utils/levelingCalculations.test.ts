@@ -30,7 +30,9 @@ import {
   occupancyWindow,
   plannedDateIndex,
   plannedArrivalDate,
+  ANTHEM_MIN,
   shiftCapacityMin,
+  shiftMinutesPerMachine,
   toLotItem,
   requiredLots,
   zeroLoadReason,
@@ -688,15 +690,21 @@ test("zero capacity with arrivals is unavailable and counts as an overloaded gat
   assert.equal(calculateKpis(grid, grid, lots, source).overloadCells, 1);
 });
 
-test("shift capacity: 475 min per machine, 655 with OT, empty MC defaults to 1 MC", () => {
+test("shift capacity: Night 475 min per machine, Day 465 after the anthem, OT on top, empty MC defaults to 1 MC", () => {
   const shift: ShiftConfig = {
     settingId: null, enabled: true, mcLines: 2, manpower: null, minPerShift: 540, otEnabled: false, otMinutes: 180,
     break1: true, break1Min: 10, break2: true, break2Min: 10, lunch: true, lunchMin: 45, efficiency: 1, specialDays: {},
   };
-  assert.equal(shiftCapacityMin(shift), 950);
-  assert.equal(shiftCapacityMin(shift, true), 1310);
-  assert.equal(shiftCapacityMin({ ...shift, mcLines: null }), 475);
-  assert.equal(shiftCapacityMin({ ...shift, enabled: false }), 0);
+  assert.deepEqual(ANTHEM_MIN, { day: 10, night: 0 });
+  assert.equal(shiftMinutesPerMachine(shift, "night"), 475);
+  assert.equal(shiftMinutesPerMachine(shift, "day"), 465);
+  assert.equal(shiftCapacityMin(shift, "night"), 950);
+  assert.equal(shiftCapacityMin(shift, "day"), 930);
+  assert.equal(shiftCapacityMin(shift, "night", true), 1310);
+  assert.equal(shiftCapacityMin(shift, "day", true), 1290);
+  assert.equal(shiftCapacityMin({ ...shift, mcLines: null }, "day"), 465);
+  assert.equal(shiftCapacityMin(shift, "day", false, 5), 2325);
+  assert.equal(shiftCapacityMin({ ...shift, enabled: false }, "day"), 0);
 });
 
 

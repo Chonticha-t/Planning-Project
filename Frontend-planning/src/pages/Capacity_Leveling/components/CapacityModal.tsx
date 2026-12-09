@@ -26,7 +26,8 @@ import type {
   SpecialDay,
 } from "../types";
 import { fetchCapacity, saveCapacity, toApiFailure } from "../hooks/api";
-import { formatMinutes, shiftCapacityMin } from "../utils/levelingCalculations";
+import { ANTHEM_MIN, formatMinutes, shiftCapacityMin } from "../utils/levelingCalculations";
+import { mcTypesLabel, mcTypesOf, sameMcTypes, withMcType } from "../utils/mcTypes";
 import type { EditingScope } from "../utils/editingPresence";
 import { fpcLineOf, gateInCategory, SMT_GATES } from "../../Planning_Summary_Gate/gateUnits";
 
@@ -131,7 +132,7 @@ const toResourceGroup = (category?: ProcessCategory, gate?: string | null): Capa
 };
 
 const calcGateDayMin = (cfg: GateShiftConfig): number | null => {
-  const vals = [cfg.shifts.day, cfg.shifts.night].map((s) => shiftCapacityMin(s, s.otEnabled));
+  const vals = (["day", "night"] as const).map((code) => shiftCapacityMin(cfg.shifts[code], code, cfg.shifts[code].otEnabled));
   return vals.some((v) => v === null) ? null : Math.round(vals.reduce<number>((sum, v) => sum + (v ?? 0), 0));
 };
 
@@ -341,10 +342,12 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
     activeGroupConfigs[activeGroupGateNames[0]] ||
     Object.values(activeGroupConfigs)[0];
   const activeGate = gateCfg.gate;
-  const cfg = selectedShift === "night" ? gateCfg.shifts.night : gateCfg.shifts.day;
+  const cfgCode: Shift = selectedShift === "night" ? "night" : "day";
+  const cfg = gateCfg.shifts[cfgCode];
   const dayNightDiffer =
     gateCfg.shifts.day.enabled !== gateCfg.shifts.night.enabled ||
     gateCfg.shifts.day.mcLines !== gateCfg.shifts.night.mcLines ||
+    !sameMcTypes(gateCfg.shifts.day.mcTypes, gateCfg.shifts.night.mcTypes) ||
     gateCfg.shifts.day.manpower !== gateCfg.shifts.night.manpower ||
     gateCfg.shifts.day.minPerShift !== gateCfg.shifts.night.minPerShift ||
     gateCfg.shifts.day.otEnabled !== gateCfg.shifts.night.otEnabled ||
@@ -355,8 +358,13 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
     gateCfg.shifts.day.break2Min !== gateCfg.shifts.night.break2Min ||
     gateCfg.shifts.day.lunch !== gateCfg.shifts.night.lunch ||
     gateCfg.shifts.day.lunchMin !== gateCfg.shifts.night.lunchMin;
-  const shiftCapMin = shiftCapacityMin(cfg, cfg.otEnabled);
+  const shiftCapMin = shiftCapacityMin(cfg, cfgCode, cfg.otEnabled);
   const activeCapMin = calcGateDayMin(gateCfg);
+  const activeMcTypes = mcTypesOf(activeGate);
+  const mcText = (shift: ShiftConfig) => {
+    const types = mcTypesLabel(activeGate, shift.mcTypes);
+    return `${shift.mcLines ?? 1} MC${types ? ` (${types})` : ""}`;
+  };
 
   const updateCurrentShift = (patch: Partial<ShiftConfig>) => {
     setConfigsByGroup((prev) => {
@@ -408,7 +416,7 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
       : `All ${RESOURCE_GROUP_LABEL[gateScope]} (${targetEntries.length})`;
 
   const overrideCapMin = (otOn: boolean, mcOverride?: number): number | null => {
-    const values = targetShifts.map((s) => shiftCapacityMin({ ...gateCfg.shifts[s], enabled: true }, otOn, mcOverride));
+    const values = targetShifts.map((s) => shiftCapacityMin({ ...gateCfg.shifts[s], enabled: true }, s, otOn, mcOverride));
     return values.some((v) => v === null) ? null : values.reduce<number>((sum, v) => sum + (v ?? 0), 0);
   };
 
@@ -726,11 +734,11 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
                     <div className="flex flex-wrap items-center gap-2 text-slate-600">
                       <span className={`h-1.5 w-1.5 rounded-full ${stdTheme.accentDot}`} />
                       <span className="font-semibold text-slate-700">
-                        Day: {gateCfg.shifts.day.enabled ? `${gateCfg.shifts.day.mcLines ?? 1} MC${gateCfg.shifts.day.otEnabled ? " + OT" : ""}` : "Off"}
+                        Day: {gateCfg.shifts.day.enabled ? `${mcText(gateCfg.shifts.day)}${gateCfg.shifts.day.otEnabled ? " + OT" : ""}` : "Off"}
                       </span>
                       <span className="text-slate-300">·</span>
                       <span className="font-semibold text-slate-700">
-                        Night: {gateCfg.shifts.night.enabled ? `${gateCfg.shifts.night.mcLines ?? 1} MC${gateCfg.shifts.night.otEnabled ? " + OT" : ""}` : "Off"}
+                        Night: {gateCfg.shifts.night.enabled ? `${mcText(gateCfg.shifts.night)}${gateCfg.shifts.night.otEnabled ? " + OT" : ""}` : "Off"}
                       </span>
                       <span className="text-slate-400">— edits below apply to both</span>
                     </div>
@@ -741,6 +749,7 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
                         updateCurrentShift({
                           enabled: d.enabled,
                           mcLines: d.mcLines,
+                          mcTypes: d.mcTypes ?? null,
                           manpower: d.manpower,
                           minPerShift: d.minPerShift,
                           otEnabled: d.otEnabled,
@@ -776,11 +785,24 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
                   </div>
 
                   <div className={`grid grid-cols-1 sm:grid-cols-2 gap-4 ${cfg.enabled ? "" : "opacity-45 pointer-events-none"}`}>
+                    {/* A gate with machine types (AT-FVAC: Q, P) takes a count per type; MC is their sum. */}
+                    {activeMcTypes?.map((type) => (
+                      <CleanField
+                        key={type.key}
+                        label={type.label}
+                        value={cfg.mcTypes?.[type.key] ?? null}
+                        placeholder="0"
+                        focusBorder={stdTheme.focusBorder}
+                        onChange={(v) => updateCurrentShift(withMcType(activeGate, cfg.mcTypes, type.key, optionalInt(v)))}
+                        suffix="MC"
+                      />
+                    ))}
                     <CleanField
                       label="MC (lines)"
                       value={cfg.mcLines}
                       placeholder="1"
                       focusBorder={stdTheme.focusBorder}
+                      readOnly={Boolean(activeMcTypes)}
                       onChange={(v) => updateCurrentShift({ mcLines: optionalInt(v) })}
                       suffix="MC"
                     />
@@ -843,11 +865,17 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
                 {/* Row 3: Breaks & Shift Time */}
                 <div className={`p-5 space-y-3.5 ${cfg.enabled ? "" : "opacity-45 pointer-events-none"}`}>
                   {(() => {
-                    const totalBreaks =
-                      (cfg.break1 ? cfg.break1Min : 0) +
-                      (cfg.break2 ? cfg.break2Min : 0) +
-                      (cfg.lunch ? cfg.lunchMin : 0);
-                    const netPerMc = Math.max(0, cfg.minPerShift - totalBreaks);
+                    const breaksOf = (s: ShiftConfig) =>
+                      (s.break1 ? s.break1Min : 0) + (s.break2 ? s.break2Min : 0) + (s.lunch ? s.lunchMin : 0);
+                    const totalBreaks = breaksOf(cfg);
+                    const anthemMin = ANTHEM_MIN[cfgCode];
+                    const netPerMc = Math.max(0, cfg.minPerShift - totalBreaks - anthemMin);
+                    // "Both" edits show the Day values; Night has no anthem, so show its own figure too.
+                    const night = gateCfg.shifts.night;
+                    const nightNetPerMc =
+                      selectedShift === "both" && night.enabled
+                        ? Math.max(0, night.minPerShift - breaksOf(night) - ANTHEM_MIN.night)
+                        : null;
                     return (
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="text-[13px] font-bold text-slate-900">Breaks</div>
@@ -880,8 +908,19 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
                         ) : (
                           <div className="inline-flex items-center gap-2 text-[11.5px] text-slate-500">
                             <span>
-                              Shift <strong className="font-semibold text-slate-700">{cfg.minPerShift}m</strong> − {totalBreaks}m ={" "}
+                              Shift <strong className="font-semibold text-slate-700">{cfg.minPerShift}m</strong> − {totalBreaks}m
+                              {anthemMin > 0 && (
+                                <span title="National anthem (เคารพธงชาติ) at 08:00: a fixed deduction on the Day shift">
+                                  {" "}− {anthemMin}m anthem
+                                </span>
+                              )}{" "}
+                              ={" "}
                               <strong className="font-semibold text-slate-800">{netPerMc} min/shift</strong>
+                              {nightNetPerMc !== null && (
+                                <>
+                                  {" "}· Night <strong className="font-semibold text-slate-800">{nightNetPerMc}</strong>
+                                </>
+                              )}
                             </span>
                             <button
                               type="button"
@@ -1364,6 +1403,7 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
                     ? 0
                     : shiftCapacityMin(
                         { ...sh, enabled: true },
+                        s,
                         dayType === "ot" ? true : dayType === "work" ? false : sh.otEnabled,
                         mc
                       );
@@ -1531,7 +1571,7 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
 
                                   {/* Day Shift: MC | OT | Cap */}
                                   <td className="py-2.5 px-2.5 text-right font-bold text-slate-800 border-l border-slate-100 whitespace-nowrap">
-                                    {d.enabled ? (d.mcLines ?? 1) : <span className="font-normal text-slate-300">Off</span>}
+                                    {d.enabled ? <McCount gate={gateName} shift={d} /> : <span className="font-normal text-slate-300">Off</span>}
                                   </td>
                                   <td className="py-2.5 px-2 text-center whitespace-nowrap">
                                     {d.enabled && d.otEnabled ? (
@@ -1543,12 +1583,12 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
                                     )}
                                   </td>
                                   <td className="py-2.5 px-2.5 text-right text-slate-600 whitespace-nowrap">
-                                    {d.enabled ? formatMinutes(shiftCapacityMin(d, d.otEnabled)) : <span className="text-slate-300">0 min</span>}
+                                    {d.enabled ? formatMinutes(shiftCapacityMin(d, "day", d.otEnabled)) : <span className="text-slate-300">0 min</span>}
                                   </td>
 
                                   {/* Night Shift: MC | OT | Cap */}
                                   <td className="py-2.5 px-2.5 text-right font-bold text-slate-800 border-l border-slate-100 whitespace-nowrap">
-                                    {n.enabled ? (n.mcLines ?? 1) : <span className="font-normal text-slate-300">Off</span>}
+                                    {n.enabled ? <McCount gate={gateName} shift={n} /> : <span className="font-normal text-slate-300">Off</span>}
                                   </td>
                                   <td className="py-2.5 px-2 text-center whitespace-nowrap">
                                     {n.enabled && n.otEnabled ? (
@@ -1560,7 +1600,7 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
                                     )}
                                   </td>
                                   <td className="py-2.5 px-2.5 text-right text-slate-600 whitespace-nowrap">
-                                    {n.enabled ? formatMinutes(shiftCapacityMin(n, n.otEnabled)) : <span className="text-slate-300">0 min</span>}
+                                    {n.enabled ? formatMinutes(shiftCapacityMin(n, "night", n.otEnabled)) : <span className="text-slate-300">0 min</span>}
                                   </td>
 
                                   {/* Base / Day */}
@@ -1777,6 +1817,17 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
   );
 };
 
+/** MC of a shift in the All Gates table, with the count per machine type where the gate has types. */
+const McCount: React.FC<{ gate: string; shift: ShiftConfig }> = ({ gate, shift }) => {
+  const types = mcTypesLabel(gate, shift.mcTypes);
+  return (
+    <>
+      {shift.mcLines ?? 1}
+      {types && <span className="ml-1 text-[10px] font-medium text-slate-400">({types})</span>}
+    </>
+  );
+};
+
 /** Clean flat numeric input field with label and unit suffix */
 const CleanField: React.FC<{
   label: string;
@@ -1785,20 +1836,24 @@ const CleanField: React.FC<{
   placeholder?: string;
   suffix?: string;
   focusBorder?: string;
+  /** Shown but computed elsewhere, e.g. MC as the sum of machine types. */
+  readOnly?: boolean;
   onChange: (value: string) => void;
-}> = ({ label, hint, value, placeholder, suffix, focusBorder = "focus-within:border-[#4f46e5]", onChange }) => (
+}> = ({ label, hint, value, placeholder, suffix, focusBorder = "focus-within:border-[#4f46e5]", readOnly = false, onChange }) => (
   <label className="block space-y-1.5">
     <div className="flex items-baseline justify-between text-[11.5px]">
       <span className="font-semibold text-slate-600">{label}</span>
       {hint && <span className="text-[10.5px] text-slate-400">{hint}</span>}
     </div>
-    <div className={`flex items-center rounded-lg border border-slate-200 bg-white px-3 py-2 ${focusBorder}`}>
+    <div className={`flex items-center rounded-lg border border-slate-200 px-3 py-2 ${readOnly ? "bg-slate-50" : `bg-white ${focusBorder}`}`}>
       <input
         type="number"
         min={0}
         aria-label={label}
         placeholder={placeholder}
         value={value ?? ""}
+        readOnly={readOnly}
+        tabIndex={readOnly ? -1 : undefined}
         onChange={(e) => onChange(e.target.value)}
         className="w-full bg-transparent text-sm font-bold text-slate-900 outline-none"
       />

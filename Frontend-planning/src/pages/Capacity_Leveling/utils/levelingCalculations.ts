@@ -12,6 +12,7 @@ import type {
   LotItem,
   MoveWarning,
   ProcessCategory,
+  Shift,
   ShiftConfig,
 } from "../types";
 
@@ -709,24 +710,29 @@ export const calculateKpis = (
   };
 };
 
-/** Minutes one machine can run in the shift: regular - enabled breaks (+ OT when open). */
-export const shiftMinutesPerMachine = (cfg: ShiftConfig, otOn = cfg.otEnabled) => {
+/** The 08:00 national anthem: a fixed 10 minutes off every Day shift, on top of its breaks. Not a
+ *  setting. Backend capacityLeveling.js has the same rule. */
+export const ANTHEM_MIN: Readonly<Record<Shift, number>> = Object.freeze({ day: 10, night: 0 });
+
+/** Minutes one machine can run in the shift: regular - enabled breaks - anthem (+ OT when open). */
+export const shiftMinutesPerMachine = (cfg: ShiftConfig, code: Shift, otOn = cfg.otEnabled) => {
   const breaks =
     (cfg.break1 ? cfg.break1Min : 0) +
     (cfg.break2 ? cfg.break2Min : 0) +
     (cfg.lunch ? cfg.lunchMin : 0);
-  return Math.max(0, cfg.minPerShift - breaks + (otOn ? cfg.otMinutes : 0));
+  return Math.max(0, cfg.minPerShift - breaks - ANTHEM_MIN[code] + (otOn ? cfg.otMinutes : 0));
 };
 
 /** Shift capacity in minutes; defaults to 1 MC while MC is not entered, 0 when the shift is off. */
 export const shiftCapacityMin = (
   cfg: ShiftConfig,
+  code: Shift,
   otOn = cfg.otEnabled,
   mcOverride?: number | null
 ): number | null => {
   if (!cfg.enabled) return 0;
   const mc = mcOverride !== undefined && mcOverride !== null ? mcOverride : (cfg.mcLines ?? 1);
-  return round2(mc * cfg.efficiency * shiftMinutesPerMachine(cfg, otOn));
+  return round2(mc * cfg.efficiency * shiftMinutesPerMachine(cfg, code, otOn));
 };
 
 export const formatMinutes = (value: number | null) =>

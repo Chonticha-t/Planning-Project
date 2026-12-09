@@ -14,7 +14,7 @@ import StockSkipModal, { type StockSkipMode } from "../components/StockSkipModal
 import { useAuth } from "@/context/AuthContext";
 import { exportToExcel } from "@/utility/Service/xlxs/exportToExcel";
 import "../../Planning_Summary_Gate/gateTheme.css";
-import { getStockSkipState, isOprProduct, toDMY } from "../utils";
+import { getStockSkipState, isOprProduct, statusText, toDMY } from "../utils";
 
 const Planning_Overview = React.lazy(
   () => import("@/pages/Planning_Overview/main/Planning_Overview")
@@ -41,7 +41,7 @@ const SO_Balance = ({ defaultTab = "balance" }: SOBalanceProps) => {
   const { rows, summary, products, lastUpdatedAt, recalcMeta, loading, fetchData, dbVersion } = useSOBalance();
   const { requirePlanner } = useAuth();
 
-  // Skip Stock is a planner action: ask for login first when needed (viewing/editing still checked on save)
+  // PO Return for OPR (Skip Stock) is a planner action: ask for login first when needed (viewing/editing still checked on save)
   const handleStockSkip = useCallback(
     (row: PlanningRow, mode: StockSkipMode) => {
       void requirePlanner(() => setStockSkip({ row, mode }));
@@ -122,10 +122,10 @@ const SO_Balance = ({ defaultTab = "balance" }: SOBalanceProps) => {
         { header: "W/H F/G", key: "wh_fg_amount", align: "center", numFmt: "#,##0.00" },
         { header: "OUTPUT AMT", key: "output_amount", align: "center", numFmt: "#,##0.00" },
         { header: "STATUS", key: "status", align: "center" },
-        { header: "SKIP STATE", key: "skip_state", align: "center" },
-        { header: "SKIP REASON", key: "skip_reason", align: "left" },
-        { header: "SKIPPED BY", key: "skipped_by", align: "center" },
-        { header: "SKIPPED AT", key: "skipped_at", align: "center" },
+        { header: "PO RETURN (OPR) STATE", key: "skip_state", align: "center" },
+        { header: "PO RETURN REASON", key: "skip_reason", align: "left" },
+        { header: "PO RETURN BY", key: "skipped_by", align: "center" },
+        { header: "PO RETURN AT", key: "skipped_at", align: "center" },
       ],
       data: visibleRows.map((r) => {
         const skipState = getStockSkipState(r);
@@ -141,14 +141,15 @@ const SO_Balance = ({ defaultTab = "balance" }: SOBalanceProps) => {
           net_required_pcs: r.net_required_pcs,
           wh_fg_amount: r.wh_fg_amount,
           output_amount: r.output_amount,
-          status: r.status,
+          // The page's status text ("PO Return (2Z)", "PO Return (OPR)", ...), not the raw value
+          status: statusText(r.status),
           skip_state:
             skipState === "pending_skip"
-              ? "Pending Skip"
+              ? "Pending PO Return"
               : skipState === "pending_undo"
               ? "Pending Undo"
               : skipState === "skipped"
-              ? "Skipped"
+              ? "PO Return"
               : "",
           skip_reason: r.stock_skip_reason ?? "",
           skipped_by: r.stock_skipped_by_name || r.stock_skipped_by || "",

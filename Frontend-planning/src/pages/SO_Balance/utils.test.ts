@@ -11,8 +11,21 @@ import {
   isOprProduct,
   isSkipPastDue,
   parseLocalTimestampMs,
+  STATUS_LABEL,
+  statusText,
   stockSkipAction,
 } from "./utils.ts";
+
+test("2Z and OPR due dates are both shown as PO Return, told apart by their tag", () => {
+  assert.equal(STATUS_LABEL["so return"].label, "PO Return");
+  assert.equal(STATUS_LABEL.skipped.label, "PO Return");
+  assert.equal(statusText("so return"), "PO Return (2Z)");
+  assert.equal(statusText("skipped"), "PO Return (OPR)");
+  assert.equal(statusText("ready"), "Ready");
+  assert.equal(statusText("production plan"), "Production Plan");
+  assert.equal(statusText("something new"), "something new");
+  assert.equal(statusText("constructor"), "constructor");
+});
 
 test("isOprProduct matches product names starting with OPR, ignoring case and spaces", () => {
   assert.equal(isOprProduct("OPR-100"), true);
