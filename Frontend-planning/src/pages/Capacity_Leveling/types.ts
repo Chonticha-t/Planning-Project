@@ -106,6 +106,8 @@ export interface LotItem {
   loadReason?: LoadReason | null;
   /** Total routing runtime in minutes per lot (null when UPH/routing is missing). */
   routeRuntimeMin?: number | null;
+  /** True when the product's routing in prd_routing_master includes process TF-2. */
+  hasTf2?: boolean;
   standardShiftMin: Record<Shift, number>;
   moveHistory?: MoveHistoryEntry[];
 }
@@ -149,6 +151,7 @@ export interface GateArrivalRow extends PlanningSummaryGateRow {
   route_runtime_min?: number | null;
   route_pcs_lot?: number | null;
   route_load_reason?: LoadReason | null;
+  route_has_tf2?: boolean;
 }
 
 /** How a gate revision was saved. */

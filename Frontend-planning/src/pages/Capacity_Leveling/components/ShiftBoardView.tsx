@@ -373,6 +373,7 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
             .join(" · ")
         : null,
       passedText,
+      lot.hasTf2 ? "TF-2" : null,
       isNew ? "NEW (Just pulled from Summary Gate)" : null,
       `${lot.product} · ${lot.label}`,
       lot.loadMin !== null && !passed ? `Load: ${formatMinutes(lot.loadMin)}` : null,
@@ -393,7 +394,7 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
     return (
       <div
         key={lot.id}
-        className={`relative shrink-0 ${primaryPeer ? "mt-3.5" : ""}`}
+        className={`relative shrink-0 ${primaryPeer ? "mt-3.5" : lot.hasTf2 ? "mt-3" : ""}`}
         onDragOver={(e) => onCardDragOver(e, lot)}
         onDrop={(e) => onCardDrop(e, lot)}
       >
@@ -431,6 +432,14 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
               <span className="size-1.5 shrink-0 rounded-full bg-white animate-pulse" />
             )}
             <span className="truncate">{peerTagText}</span>
+          </div>
+        )}
+        {lot.hasTf2 && (
+          <div
+            aria-label="Routing includes TF-2"
+            className="pointer-events-none absolute -top-[11px] right-0 z-10 inline-flex items-center rounded-t bg-[#0284c7] px-1 py-[1.5px] text-[8px] font-bold leading-none tracking-tight text-white"
+          >
+            TF-2
           </div>
         )}
         <div

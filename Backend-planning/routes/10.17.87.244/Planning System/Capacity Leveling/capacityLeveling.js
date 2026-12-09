@@ -63,8 +63,11 @@ const { ROUTE_GATE_ALIASES } = require("../Planning Summary Gate/routedGates");
 const buildRouteIndex = (routeRows) => {
   const products = new Set();
   const gates = new Map();
+  const tf2Products = new Set();
   for (const route of routeRows) {
-    if (typeof route.prd_name !== "string" || typeof route.gate_name !== "string") continue;
+    if (typeof route.prd_name !== "string") continue;
+    if (route.has_tf2 === true) tf2Products.add(route.prd_name);
+    if (typeof route.gate_name !== "string") continue;
     products.add(route.prd_name);
     const key = JSON.stringify([route.prd_name, ROUTE_GATE_ALIASES[route.gate_name] ?? route.gate_name]);
     const rawHr = route.runtime_per_hr;
@@ -82,7 +85,7 @@ const buildRouteIndex = (routeRows) => {
       pcsLot,
     });
   }
-  return { products, gates };
+  return { products, gates, tf2Products };
 };
 
 // Summary Gate applies one route per category, so a product routed FFPC -> FIN still gets FVAC and
@@ -109,6 +112,7 @@ const attachRouteRuntimes = (rows, routeRows) => {
       route_runtime_min: runtimeMin,
       route_pcs_lot: route ? route.pcsLot : null,
       route_load_reason: !route ? "not_in_routing" : route.runtimeMin !== null ? "runtime" : "missing_uph",
+      route_has_tf2: index.tf2Products.has(row.prd_name),
     };
   });
 };
@@ -119,8 +123,12 @@ const dropUnroutedFromSnapshot = (snapshotData, routeRows) => {
   const index = buildRouteIndex(routeRows);
   return {
     ...snapshotData,
-    arrivalRows: snapshotData.arrivalRows.filter((row) => !isUnroutedGate(index, row.prd_name, row.gate_name)),
-    cards: snapshotData.cards.filter((card) => !isUnroutedGate(index, card.prdName, card.gate)),
+    arrivalRows: snapshotData.arrivalRows
+      .filter((row) => !isUnroutedGate(index, row.prd_name, row.gate_name))
+      .map((row) => ({ ...row, route_has_tf2: index.tf2Products.has(row.prd_name) })),
+    cards: snapshotData.cards
+      .filter((card) => !isUnroutedGate(index, card.prdName, card.gate))
+      .map((card) => ({ ...card, hasTf2: Boolean(card.hasTf2) || index.tf2Products.has(card.prdName) })),
   };
 };
 
@@ -584,6 +592,7 @@ const buildArrivalCards = (rows, moves, today, config = buildCapacityConfig([]))
       leadDays, totalProcInGate, standardShiftMin, loadMin,
       loadReason: route?.reason ?? null,
       routeRuntimeMin: route?.reason === "runtime" ? route.runtimeMin : null,
+      hasTf2: allocations.some((item) => item.route_has_tf2 === true),
       kind, allocations, sourceIds: [id],
     };
   });

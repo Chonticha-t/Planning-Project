@@ -379,6 +379,7 @@ export const buildBoardLots = (data: LevelingData, lots: LotItem[], category: Pr
         ? rows.every((row) => row.passed_gate === true)
         : sources.every((item) => item.passedGate === true),
       sourceChanged: sources.some((lot) => lot.sourceChanged),
+      hasTf2: rows.some((row) => row.route_has_tf2 === true) || sources.some((lot) => lot.hasTf2 === true),
       mustOut: deadlines[0] || "", leadDays: durations.every((value) => value && value > 0) ? Math.max(...durations as number[]) : null,
       ...(totalProcInGate !== undefined ? { totalProcInGate } : {}),
     };
