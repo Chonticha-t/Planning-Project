@@ -344,3 +344,42 @@ export const applySharedDraftOp = async (gate: string, payload: SharedDraftOpPay
   }>(`${BASE}/drafts/${encodeURIComponent(gate)}/op`, payload);
   return data.data;
 };
+
+export interface ProductWipRoutingLot {
+  lot: string;
+  qty: number | null;
+  status: string | null;
+}
+
+export interface ProductWipRoutingRow {
+  seq: number;
+  procDisp: string;
+  factoryDesc: string;
+  gateName: string;
+  lotCount: number;
+  isCurrentLot: boolean;
+  lots: ProductWipRoutingLot[];
+}
+
+export interface ProductWipRoutingData {
+  prdName: string;
+  lotNo: string | null;
+  totalLots: number;
+  currentSeq: number | null;
+  rows: ProductWipRoutingRow[];
+}
+
+export const fetchProductWipRouting = async (
+  prdName: string,
+  lotNo?: string | null,
+  signal?: AbortSignal
+): Promise<ProductWipRoutingData> => {
+  const { data } = await axios.get<{ data: ProductWipRoutingData }>(`${BASE}/product-wip-routing`, {
+    params: {
+      prd_name: prdName,
+      ...(lotNo ? { lot_no: lotNo } : {}),
+    },
+    signal,
+  });
+  return data.data;
+};
