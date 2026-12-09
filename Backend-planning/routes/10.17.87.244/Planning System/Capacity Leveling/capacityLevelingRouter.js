@@ -33,7 +33,7 @@ const SETTINGS_SQL = `
   SELECT setting_id, gate_name, resource_group, shift_code, setting_kind, to_char(valid_from, 'YYYY-MM-DD') AS valid_from,
          is_working_day, resource_count, manpower, regular_minutes_per_shift::float8, ot_enabled,
          ot_minutes_per_shift::float8, break1_enabled, break1_minutes::float8, break2_enabled,
-         break2_minutes::float8, lunch_enabled, lunch_minutes::float8, efficiency::float8, day_type
+         break2_minutes::float8, lunch_enabled, lunch_minutes::float8, efficiency::float8, day_type, mc_types
   FROM planning.capacity_setting
   WHERE is_active AND resource_group = ANY($2) AND gate_name = ANY($1)
     AND (setting_kind = 'normal' OR valid_from >= CURRENT_DATE - ${SPECIAL_WINDOW_DAYS})`;
@@ -43,15 +43,18 @@ const INSERT_SETTING_SQL = `
     setting_id, gate_name, resource_group, resource_unit, setting_kind, valid_from, valid_to,
     shift_code, is_working_day, resource_count, manpower, regular_minutes_per_shift, ot_enabled,
     ot_minutes_per_shift, break1_enabled, break1_minutes, break2_enabled, break2_minutes,
-    lunch_enabled, lunch_minutes, efficiency, created_by, day_type
-  ) VALUES ($1, $2, $21, 'machine', $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $22)`;
+    lunch_enabled, lunch_minutes, efficiency, created_by, day_type, mc_types
+  ) VALUES ($1, $2, $21, 'machine', $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $22,
+    $23::jsonb)`;
 
 // dayType is null on a normal row; an exception row names what it overrides: a Special Day
-// (off / ot / work) or only the machine count (mc).
+// (off / ot / work) or only the machine count (mc). mcTypes (MC per machine type) is kept on
+// normal rows only.
 const settingParams = (gate, code, kind, from, to, shift, actor, resourceGroup = "ALL", dayType = null) => [
   randomUUID(), gate, kind, from, to, code, shift.enabled, shift.mcLines, shift.manpower, shift.minPerShift,
   shift.otEnabled, shift.otMinutes, shift.break1, shift.break1Min, shift.break2, shift.break2Min,
   shift.lunch, shift.lunchMin, shift.efficiency, actor, resourceGroup, dayType,
+  kind === "normal" && shift.mcTypes ? JSON.stringify(shift.mcTypes) : null,
 ];
 
 // Summary Gate already resolves the routing-specific lead time from the gate master.

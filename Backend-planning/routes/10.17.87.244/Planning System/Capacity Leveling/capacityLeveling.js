@@ -19,13 +19,17 @@ const GATE_GROUP = {
 const CAPACITY_RESOURCE_GROUPS = ["EFPC_GEN", "EFPC_AUTO", "EFPC_NON", "SMT"];
 const VALID_RESOURCE_GROUPS = ["ALL", ...CAPACITY_RESOURCE_GROUPS];
 const SHIFTS = ["day", "night"];
+// Gates whose MC is entered per machine type. MC (resource_count) is the sum of the types and is
+// still what capacity uses; the counts per type are kept in capacity_setting.mc_types.
+// Frontend Capacity_Leveling/utils/mcTypes.ts lists the same gates and keys.
+const MC_TYPE_GATES = Object.freeze({ "AT-FVAC": Object.freeze(["Q", "P"]) });
 const SPECIAL_ACTIONS = ["ot", "work", "off"];
 const NORMAL_VALID_FROM = "1900-01-01";
 const NORMAL_VALID_TO = "9999-12-31";
 
 // 720-minute shift = 540 regular + 180 OT. Default baseline: 1 MC, 1 manpower, OT closed (475 min/shift = 950 min/day).
 const DEFAULT_SHIFT = Object.freeze({
-  settingId: null, enabled: true, mcLines: 1, manpower: 1, minPerShift: 540,
+  settingId: null, enabled: true, mcLines: 1, mcTypes: null, manpower: 1, minPerShift: 540,
   otEnabled: false, otMinutes: 180, break1: true, break1Min: 10, break2: true, break2Min: 10,
   lunch: true, lunchMin: 45, efficiency: 1,
 });
@@ -277,10 +281,21 @@ const specialFromRow = (row) => {
   return !row.is_working_day ? "off" : row.ot_enabled ? "ot" : "work";
 };
 
+// MC per machine type of a gate listed in MC_TYPE_GATES, in its type order, or null.
+const mcTypesFromRow = (row) => {
+  const types = MC_TYPE_GATES[row.gate_name];
+  const stored = row.mc_types;
+  if (!types || !stored || typeof stored !== "object") return null;
+  return Object.fromEntries(types.map((type) => [
+    type, stored[type] === null || stored[type] === undefined ? null : Number(stored[type]),
+  ]));
+};
+
 const shiftFromRow = (row) => ({
   settingId: row.setting_id,
   enabled: row.is_working_day,
   mcLines: row.resource_count === null || row.resource_count === undefined ? null : Number(row.resource_count),
+  mcTypes: mcTypesFromRow(row),
   manpower: row.manpower === null || row.manpower === undefined ? null : Number(row.manpower),
   minPerShift: Number(row.regular_minutes_per_shift),
   otEnabled: row.ot_enabled,
@@ -356,11 +371,29 @@ const flag = (value, name) => {
   return value;
 };
 
-const parseShift = (input, label) => {
+// MC per machine type for a gate in MC_TYPE_GATES; null when no type is entered. Other gates
+// take no types.
+const parseMcTypes = (input, label, gate) => {
+  if (input === undefined || input === null) return null;
+  const types = MC_TYPE_GATES[gate];
+  if (!types) throw new ValidationError(`${label} MC has no machine types.`);
+  if (typeof input !== "object" || Array.isArray(input) || Object.keys(input).some((key) => !types.includes(key))) {
+    throw new ValidationError(`${label} MC per machine type must name ${types.join(" and ")} only.`);
+  }
+  const counts = Object.fromEntries(types.map((type) => [type, optionalCount(input[type], `${label} ${type} Type MC`)]));
+  return types.some((type) => counts[type] !== null) ? counts : null;
+};
+
+const parseShift = (input, label, gate) => {
   if (!input || typeof input !== "object") throw new ValidationError(`${label} settings are missing.`);
+  const mcTypes = parseMcTypes(input.mcTypes, label, gate);
   const shift = {
     enabled: flag(input.enabled, `${label} shift active`),
-    mcLines: optionalCount(input.mcLines, `${label} MC`),
+    // With machine types, MC is their sum whatever the client sent.
+    mcLines: mcTypes
+      ? Object.values(mcTypes).reduce((sum, count) => sum + (count ?? 0), 0)
+      : optionalCount(input.mcLines, `${label} MC`),
+    mcTypes,
     manpower: optionalCount(input.manpower, `${label} manpower`),
     minPerShift: minutes(input.minPerShift, `${label} minutes per shift`),
     otEnabled: flag(input.otEnabled, `${label} OT`),
@@ -416,14 +449,16 @@ const parseSettingsPayload = (body) => {
     }
     seen.add(gate.gate);
     return { gate: gate.gate, shifts: Object.fromEntries(SHIFTS.map((code) => [
-      code, parseShift(gate.shifts?.[code], `${gate.gate} ${code}`),
+      code, parseShift(gate.shifts?.[code], `${gate.gate} ${code}`, gate.gate),
     ])) };
   });
 };
 
 const SHIFT_FIELDS = ["enabled", "mcLines", "manpower", "minPerShift", "otEnabled", "otMinutes",
   "break1", "break1Min", "break2", "break2Min", "lunch", "lunchMin", "efficiency"];
-const sameShift = (a, b) => SHIFT_FIELDS.every((field) => a[field] === b[field]);
+const sameMcTypes = (a, b) => [...new Set([...Object.keys(a ?? {}), ...Object.keys(b ?? {})])]
+  .every((type) => (a?.[type] ?? null) === (b?.[type] ?? null));
+const sameShift = (a, b) => SHIFT_FIELDS.every((field) => a[field] === b[field]) && sameMcTypes(a.mcTypes, b.mcTypes);
 
 // Stable identity that survives the hourly rebuild; PRI and row order are never used.
 const workKey = (row) => {
@@ -992,7 +1027,7 @@ const resolveBoardCardOrder = (groups, cards, today, strict = false) => {
 };
 
 module.exports = {
-  LEVELING_GATES, FPC_NON_GATES, GATE_GROUP, CAPACITY_RESOURCE_GROUPS, VALID_RESOURCE_GROUPS, SHIFTS, SPECIAL_ACTIONS, NORMAL_VALID_FROM, NORMAL_VALID_TO, DEFAULT_SHIFT,
+  LEVELING_GATES, FPC_NON_GATES, GATE_GROUP, CAPACITY_RESOURCE_GROUPS, VALID_RESOURCE_GROUPS, SHIFTS, MC_TYPE_GATES, SPECIAL_ACTIONS, NORMAL_VALID_FROM, NORMAL_VALID_TO, DEFAULT_SHIFT,
   ValidationError, isDate, dateRange, shiftMinutesPerMachine, effectiveShift, dayCapacity, capacityGrid, capacityGridsByGroup,
   loadStatus, buildCapacityConfig, buildCapacityConfigByGroup, parseSettingsPayload, sameShift,
   workKey, occupancyCalendarRange, parsePlanPayload, parseGateSavePayload, arrivalWorkKey, buildArrivalCards, arrivalEndDate, resolveBoardCardOrder,

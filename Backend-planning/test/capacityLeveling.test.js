@@ -797,6 +797,37 @@ test("an MC-only date is saved as day_type mc and never reopens a holiday shift"
   assert.equal(dayCapacity(fadl, "2026-12-21", { day: false, night: false }).shifts.day.capacityMin, 2 * 475);
 });
 
+test("AT-FVAC MC is entered per machine type (Q and P) and saved as their sum", async () => {
+  const atRow = (overrides = {}) => row({ gate_name: "AT-FVAC", resource_count: 6, ...overrides });
+  const pool = fakePool([[/FROM planning\.capacity_setting/, [
+    atRow(),
+    atRow({ setting_id: "s2", shift_code: "night", resource_count: 13, mc_types: { P: 9, Q: 4 } }),
+  ]]]);
+  const types = { Q: 4, P: 9 };
+  await withApi(pool, async (api) => {
+    // MC follows the types whatever the client sent; the night row already holds the same types.
+    const body = { gates: [{ gate: "AT-FVAC", shifts: {
+      day: { ...shiftInput, mcLines: 1, mcTypes: types }, night: { ...shiftInput, mcLines: 13, mcTypes: { P: 9, Q: 4 } } } }] };
+    const saved = await api("/capacity", { method: "PUT", body });
+    assert.equal(saved.status, 200);
+    const bad = (shift) => api("/capacity", { method: "PUT", body: { gates: [{ gate: shift.gate, shifts: { day: shift.day, night: shiftInput } }] } });
+    assert.equal((await bad({ gate: "FADL", day: { ...shiftInput, mcTypes: types } })).status, 400);
+    assert.equal((await bad({ gate: "AT-FVAC", day: { ...shiftInput, mcTypes: { Q: 4, X: 1 } } })).status, 400);
+    assert.equal((await bad({ gate: "AT-FVAC", day: { ...shiftInput, mcTypes: { Q: 1.5 } } })).status, 400);
+  });
+  const inserts = pool.log.filter((entry) => entry.sql.startsWith("INSERT INTO planning.capacity_setting"));
+  // Only the day row changed (6 -> 13, with types); night keeps its row.
+  assert.equal(inserts.length, 1);
+  assert.deepEqual([inserts[0].params[5], inserts[0].params[7], JSON.parse(inserts[0].params[22])], ["day", 13, types]);
+
+  const config = buildCapacityConfig([atRow({ resource_count: 13, mc_types: { P: 9, Q: 4 } }), row({ resource_count: 2, mc_types: types })]);
+  assert.deepEqual(config.find((item) => item.gate === "AT-FVAC").shifts.day.mcTypes, types);
+  // Other gates have no types even if a row holds some.
+  assert.equal(config.find((item) => item.gate === "FADL").shifts.day.mcTypes, null);
+  assert.equal(config.find((item) => item.gate === "AT-FVAC").shifts.night.mcTypes, null);
+  assert.equal(dayCapacity(config.find((item) => item.gate === "AT-FVAC"), "2026-12-14", { day: true, night: false }).capacityMin, 13 * 475);
+});
+
 test("saving a gate creates its next revision with who saved it and only the moved cards", async () => {
   const rules = [
     [/CURRENT_DATE::text/, [{ today: "2026-11-12" }]],

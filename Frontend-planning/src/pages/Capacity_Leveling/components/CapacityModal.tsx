@@ -27,6 +27,7 @@ import type {
 } from "../types";
 import { fetchCapacity, saveCapacity, toApiFailure } from "../hooks/api";
 import { formatMinutes, shiftCapacityMin } from "../utils/levelingCalculations";
+import { mcTypesLabel, mcTypesOf, sameMcTypes, withMcType } from "../utils/mcTypes";
 import type { EditingScope } from "../utils/editingPresence";
 import { fpcLineOf, gateInCategory, SMT_GATES } from "../../Planning_Summary_Gate/gateUnits";
 
@@ -345,6 +346,7 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
   const dayNightDiffer =
     gateCfg.shifts.day.enabled !== gateCfg.shifts.night.enabled ||
     gateCfg.shifts.day.mcLines !== gateCfg.shifts.night.mcLines ||
+    !sameMcTypes(gateCfg.shifts.day.mcTypes, gateCfg.shifts.night.mcTypes) ||
     gateCfg.shifts.day.manpower !== gateCfg.shifts.night.manpower ||
     gateCfg.shifts.day.minPerShift !== gateCfg.shifts.night.minPerShift ||
     gateCfg.shifts.day.otEnabled !== gateCfg.shifts.night.otEnabled ||
@@ -357,6 +359,11 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
     gateCfg.shifts.day.lunchMin !== gateCfg.shifts.night.lunchMin;
   const shiftCapMin = shiftCapacityMin(cfg, cfg.otEnabled);
   const activeCapMin = calcGateDayMin(gateCfg);
+  const activeMcTypes = mcTypesOf(activeGate);
+  const mcText = (shift: ShiftConfig) => {
+    const types = mcTypesLabel(activeGate, shift.mcTypes);
+    return `${shift.mcLines ?? 1} MC${types ? ` (${types})` : ""}`;
+  };
 
   const updateCurrentShift = (patch: Partial<ShiftConfig>) => {
     setConfigsByGroup((prev) => {
@@ -726,11 +733,11 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
                     <div className="flex flex-wrap items-center gap-2 text-slate-600">
                       <span className={`h-1.5 w-1.5 rounded-full ${stdTheme.accentDot}`} />
                       <span className="font-semibold text-slate-700">
-                        Day: {gateCfg.shifts.day.enabled ? `${gateCfg.shifts.day.mcLines ?? 1} MC${gateCfg.shifts.day.otEnabled ? " + OT" : ""}` : "Off"}
+                        Day: {gateCfg.shifts.day.enabled ? `${mcText(gateCfg.shifts.day)}${gateCfg.shifts.day.otEnabled ? " + OT" : ""}` : "Off"}
                       </span>
                       <span className="text-slate-300">·</span>
                       <span className="font-semibold text-slate-700">
-                        Night: {gateCfg.shifts.night.enabled ? `${gateCfg.shifts.night.mcLines ?? 1} MC${gateCfg.shifts.night.otEnabled ? " + OT" : ""}` : "Off"}
+                        Night: {gateCfg.shifts.night.enabled ? `${mcText(gateCfg.shifts.night)}${gateCfg.shifts.night.otEnabled ? " + OT" : ""}` : "Off"}
                       </span>
                       <span className="text-slate-400">— edits below apply to both</span>
                     </div>
@@ -741,6 +748,7 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
                         updateCurrentShift({
                           enabled: d.enabled,
                           mcLines: d.mcLines,
+                          mcTypes: d.mcTypes ?? null,
                           manpower: d.manpower,
                           minPerShift: d.minPerShift,
                           otEnabled: d.otEnabled,
@@ -776,11 +784,24 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
                   </div>
 
                   <div className={`grid grid-cols-1 sm:grid-cols-2 gap-4 ${cfg.enabled ? "" : "opacity-45 pointer-events-none"}`}>
+                    {/* A gate with machine types (AT-FVAC: Q, P) takes a count per type; MC is their sum. */}
+                    {activeMcTypes?.map((type) => (
+                      <CleanField
+                        key={type.key}
+                        label={type.label}
+                        value={cfg.mcTypes?.[type.key] ?? null}
+                        placeholder="0"
+                        focusBorder={stdTheme.focusBorder}
+                        onChange={(v) => updateCurrentShift(withMcType(activeGate, cfg.mcTypes, type.key, optionalInt(v)))}
+                        suffix="MC"
+                      />
+                    ))}
                     <CleanField
                       label="MC (lines)"
                       value={cfg.mcLines}
                       placeholder="1"
                       focusBorder={stdTheme.focusBorder}
+                      readOnly={Boolean(activeMcTypes)}
                       onChange={(v) => updateCurrentShift({ mcLines: optionalInt(v) })}
                       suffix="MC"
                     />
@@ -1531,7 +1552,7 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
 
                                   {/* Day Shift: MC | OT | Cap */}
                                   <td className="py-2.5 px-2.5 text-right font-bold text-slate-800 border-l border-slate-100 whitespace-nowrap">
-                                    {d.enabled ? (d.mcLines ?? 1) : <span className="font-normal text-slate-300">Off</span>}
+                                    {d.enabled ? <McCount gate={gateName} shift={d} /> : <span className="font-normal text-slate-300">Off</span>}
                                   </td>
                                   <td className="py-2.5 px-2 text-center whitespace-nowrap">
                                     {d.enabled && d.otEnabled ? (
@@ -1548,7 +1569,7 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
 
                                   {/* Night Shift: MC | OT | Cap */}
                                   <td className="py-2.5 px-2.5 text-right font-bold text-slate-800 border-l border-slate-100 whitespace-nowrap">
-                                    {n.enabled ? (n.mcLines ?? 1) : <span className="font-normal text-slate-300">Off</span>}
+                                    {n.enabled ? <McCount gate={gateName} shift={n} /> : <span className="font-normal text-slate-300">Off</span>}
                                   </td>
                                   <td className="py-2.5 px-2 text-center whitespace-nowrap">
                                     {n.enabled && n.otEnabled ? (
@@ -1777,6 +1798,17 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
   );
 };
 
+/** MC of a shift in the All Gates table, with the count per machine type where the gate has types. */
+const McCount: React.FC<{ gate: string; shift: ShiftConfig }> = ({ gate, shift }) => {
+  const types = mcTypesLabel(gate, shift.mcTypes);
+  return (
+    <>
+      {shift.mcLines ?? 1}
+      {types && <span className="ml-1 text-[10px] font-medium text-slate-400">({types})</span>}
+    </>
+  );
+};
+
 /** Clean flat numeric input field with label and unit suffix */
 const CleanField: React.FC<{
   label: string;
@@ -1785,20 +1817,24 @@ const CleanField: React.FC<{
   placeholder?: string;
   suffix?: string;
   focusBorder?: string;
+  /** Shown but computed elsewhere, e.g. MC as the sum of machine types. */
+  readOnly?: boolean;
   onChange: (value: string) => void;
-}> = ({ label, hint, value, placeholder, suffix, focusBorder = "focus-within:border-[#4f46e5]", onChange }) => (
+}> = ({ label, hint, value, placeholder, suffix, focusBorder = "focus-within:border-[#4f46e5]", readOnly = false, onChange }) => (
   <label className="block space-y-1.5">
     <div className="flex items-baseline justify-between text-[11.5px]">
       <span className="font-semibold text-slate-600">{label}</span>
       {hint && <span className="text-[10.5px] text-slate-400">{hint}</span>}
     </div>
-    <div className={`flex items-center rounded-lg border border-slate-200 bg-white px-3 py-2 ${focusBorder}`}>
+    <div className={`flex items-center rounded-lg border border-slate-200 px-3 py-2 ${readOnly ? "bg-slate-50" : `bg-white ${focusBorder}`}`}>
       <input
         type="number"
         min={0}
         aria-label={label}
         placeholder={placeholder}
         value={value ?? ""}
+        readOnly={readOnly}
+        tabIndex={readOnly ? -1 : undefined}
         onChange={(e) => onChange(e.target.value)}
         className="w-full bg-transparent text-sm font-bold text-slate-900 outline-none"
       />
