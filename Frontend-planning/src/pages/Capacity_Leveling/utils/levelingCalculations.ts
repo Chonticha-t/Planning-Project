@@ -723,16 +723,25 @@ export const shiftMinutesPerMachine = (cfg: ShiftConfig, code: Shift, otOn = cfg
   return Math.max(0, cfg.minPerShift - breaks - ANTHEM_MIN[code] + (otOn ? cfg.otMinutes : 0));
 };
 
+/** Gates whose capacity also counts manpower: MC × manpower × minutes × efficiency (FPC-GEN FADL).
+ *  A shift with no manpower entered uses MC alone. Backend capacityLeveling.js has the same list. */
+export const MANPOWER_GATES: ReadonlySet<string> = new Set(["FADL"]);
+
+/** What a shift's MC is multiplied by: its manpower on a gate in MANPOWER_GATES, else 1. */
+export const manpowerFactor = (gate: string, cfg: ShiftConfig) =>
+  MANPOWER_GATES.has(gate) && cfg.manpower !== null && cfg.manpower !== undefined ? cfg.manpower : 1;
+
 /** Shift capacity in minutes; defaults to 1 MC while MC is not entered, 0 when the shift is off. */
 export const shiftCapacityMin = (
   cfg: ShiftConfig,
   code: Shift,
+  gate: string,
   otOn = cfg.otEnabled,
   mcOverride?: number | null
 ): number | null => {
   if (!cfg.enabled) return 0;
   const mc = mcOverride !== undefined && mcOverride !== null ? mcOverride : (cfg.mcLines ?? 1);
-  return round2(mc * cfg.efficiency * shiftMinutesPerMachine(cfg, code, otOn));
+  return round2(mc * manpowerFactor(gate, cfg) * cfg.efficiency * shiftMinutesPerMachine(cfg, code, otOn));
 };
 
 export const formatMinutes = (value: number | null) =>

@@ -2,7 +2,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const express = require("express");
 const {
-  LEVELING_GATES, FPC_NON_GATES, GATE_GROUP, CAPACITY_RESOURCE_GROUPS, DEFAULT_SHIFT, ANTHEM_MIN, ValidationError, shiftMinutesPerMachine, effectiveShift, dayCapacity,
+  LEVELING_GATES, FPC_NON_GATES, GATE_GROUP, CAPACITY_RESOURCE_GROUPS, DEFAULT_SHIFT, ANTHEM_MIN, MANPOWER_GATES, ValidationError, shiftMinutesPerMachine, effectiveShift, dayCapacity,
   loadStatus, buildCapacityConfig, capacityGridsByGroup, parseSettingsPayload, occupancyCalendarRange, parsePlanPayload, isDate, arrivalWorkKey, buildArrivalCards, arrivalEndDate,
   attachRouteRuntimes, routeRuntimeBasis, carryMovesToNewCards, renameMoveHistory,
 } = require("../routes/10.17.87.244/Planning System/Capacity Leveling/capacityLeveling");
@@ -42,6 +42,28 @@ test("daily capacity sums both shifts and multiplies by MC and efficiency", () =
   assert.equal(dayCapacity(gate({ efficiency: 0.85 }, { enabled: false }), "2026-11-16", true).capacityMin, 395.25);
 });
 
+test("FPC-GEN FADL multiplies MC by manpower; other gates and a shift without manpower use MC alone", () => {
+  assert.deepEqual([...MANPOWER_GATES], ["FADL"]);
+  const at = (name, day, night = day) => ({ ...gate(day, night), gate: name });
+  // FADL: 5 MC × 4 people × 465 (Day) + 5 × 4 × 475 (Night).
+  const fadl = dayCapacity(at("FADL", { mcLines: 5, manpower: 4 }), "2026-12-14", true);
+  assert.deepEqual([fadl.shifts.day.capacityMin, fadl.shifts.night.capacityMin, fadl.capacityMin], [9300, 9500, 18800]);
+  // Efficiency, OT and a Daily MC still apply on top; the Daily MC replaces MC, not manpower.
+  assert.equal(dayCapacity(at("FADL", { mcLines: 5, manpower: 4, efficiency: 0.5, otEnabled: true }, { enabled: false }), "2026-12-14", true).capacityMin, 5 * 4 * 0.5 * 645);
+  assert.equal(dayCapacity(at("FADL", { mcLines: 5, manpower: 4, specialMc: { "2026-12-14": 2 } }, { enabled: false }), "2026-12-14", true).capacityMin, 2 * 4 * 465);
+  // No manpower entered: MC alone. Manpower 0 leaves the open shift with no capacity.
+  assert.equal(dayCapacity(at("FADL", { mcLines: 5, manpower: null }, { enabled: false }), "2026-12-14", true).capacityMin, 5 * 465);
+  assert.equal(dayCapacity(at("FADL", { mcLines: 5, manpower: 0 }, { enabled: false }), "2026-12-14", true).capacityMin, 0);
+  // AT-FADL, NON-FADL and every other gate ignore manpower.
+  for (const name of ["AT-FADL", "NON-FADL", "FVAC", "FIN", "MFIN"]) {
+    assert.equal(dayCapacity(at(name, { mcLines: 5, manpower: 4 }), "2026-12-14", true).capacityMin, 5 * 940, name);
+  }
+  // From the saved rows too.
+  const rows = [row({ mc: 5, manpower: 4 }), row({ shift_code: "night", mc: 5, manpower: 4 })];
+  const grids = capacityGridsByGroup(buildCapacityConfig(rows), [{ date: "2026-12-14", isWorking: true }]);
+  assert.equal(grids.combined.FADL["2026-12-14"].capacityMin, 18800);
+});
+
 test("missing MC defaults to 1 machine and marks isDefaultMc instead of null capacity", () => {
   const result = dayCapacity(gate({ mcLines: null }), "2026-11-16", true);
   assert.equal(result.capacityMin, 940);
@@ -78,7 +100,7 @@ test("load colors switch at 80 and 90 percent", () => {
 
 // A planning.capacity_setting row (one per gate and shift) and a planning.capacity_special_day row.
 const row = (overrides = {}) => ({
-  gate_name: "FADL", shift_code: "day", is_open: true, mc: null, manpower: 4, shift_minutes: 540, ot_on: false,
+  gate_name: "FADL", shift_code: "day", is_open: true, mc: null, manpower: 1, shift_minutes: 540, ot_on: false,
   ot_minutes: 180, break1_on: true, break1_minutes: 10, break2_on: true, break2_minutes: 10,
   lunch_on: true, lunch_minutes: 45, efficiency: 1, ...overrides,
 });
@@ -712,7 +734,7 @@ test("missing tables are reported as setup required, not as zero capacity", asyn
   });
 });
 
-const shiftInput = { enabled: true, mcLines: 2, manpower: 4, minPerShift: 540, otEnabled: false, otMinutes: 180,
+const shiftInput = { enabled: true, mcLines: 2, manpower: 1, minPerShift: 540, otEnabled: false, otMinutes: 180,
   break1: true, break1Min: 10, break2: true, break2Min: 10, lunch: true, lunchMin: 45, efficiency: 1 };
 
 test("capacity saves reject a stale revision under the write lock without changing any settings", async () => {
@@ -759,7 +781,7 @@ test("saving capacity updates only the changed shift, in place", async () => {
   assert.equal(upserts.length, 1);
   assert.match(upserts[0].sql, /ON CONFLICT \(gate_name, shift_code\) DO UPDATE/);
   // gate, shift, open, MC, MC types, manpower, minutes, OT on, OT minutes ... saved by.
-  assert.deepEqual(upserts[0].params.slice(0, 9), ["FADL", "night", true, 3, null, 4, 540, true, 180]);
+  assert.deepEqual(upserts[0].params.slice(0, 9), ["FADL", "night", true, 3, null, 1, 540, true, 180]);
   assert.deepEqual(upserts[0].params.slice(16), ["planner", "planner"]);
   assert.ok(!sql.some((text) => /^(UPDATE|DELETE)/.test(text)));
   assert.deepEqual([sql[0], sql.at(-1)], ["BEGIN", "COMMIT"]);

@@ -27,7 +27,7 @@ import type {
 } from "../types";
 import { fetchCapacity, fetchFactoryCalendar, saveCapacity, toApiFailure } from "../hooks/api";
 import { calendarShiftOpen, monthRange, shiftRuns, type FactoryCalendar } from "../utils/capacityCalendar";
-import { ANTHEM_MIN, formatMinutes, shiftCapacityMin } from "../utils/levelingCalculations";
+import { ANTHEM_MIN, MANPOWER_GATES, formatMinutes, shiftCapacityMin } from "../utils/levelingCalculations";
 import { mcTypesLabel, mcTypesOf, sameMcTypes, withMcType } from "../utils/mcTypes";
 import type { EditingScope } from "../utils/editingPresence";
 import { fpcLineOf, gateInCategory, SMT_GATES } from "../../Planning_Summary_Gate/gateUnits";
@@ -133,7 +133,7 @@ const toResourceGroup = (category?: ProcessCategory, gate?: string | null): Capa
 };
 
 const calcGateDayMin = (cfg: GateShiftConfig): number | null => {
-  const vals = (["day", "night"] as const).map((code) => shiftCapacityMin(cfg.shifts[code], code, cfg.shifts[code].otEnabled));
+  const vals = (["day", "night"] as const).map((code) => shiftCapacityMin(cfg.shifts[code], code, cfg.gate, cfg.shifts[code].otEnabled));
   return vals.some((v) => v === null) ? null : Math.round(vals.reduce<number>((sum, v) => sum + (v ?? 0), 0));
 };
 
@@ -377,12 +377,14 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
     gateCfg.shifts.day.break2Min !== gateCfg.shifts.night.break2Min ||
     gateCfg.shifts.day.lunch !== gateCfg.shifts.night.lunch ||
     gateCfg.shifts.day.lunchMin !== gateCfg.shifts.night.lunchMin;
-  const shiftCapMin = shiftCapacityMin(cfg, cfgCode, cfg.otEnabled);
+  const shiftCapMin = shiftCapacityMin(cfg, cfgCode, activeGate, cfg.otEnabled);
   const activeCapMin = calcGateDayMin(gateCfg);
   const activeMcTypes = mcTypesOf(activeGate);
+  const usesManpower = MANPOWER_GATES.has(activeGate);
   const mcText = (shift: ShiftConfig) => {
     const types = mcTypesLabel(activeGate, shift.mcTypes);
-    return `${shift.mcLines ?? 1} MC${types ? ` (${types})` : ""}`;
+    const man = usesManpower && shift.manpower !== null ? ` × ${shift.manpower} man` : "";
+    return `${shift.mcLines ?? 1} MC${types ? ` (${types})` : ""}${man}`;
   };
 
   const updateCurrentShift = (patch: Partial<ShiftConfig>) => {
@@ -435,7 +437,7 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
       : `All ${RESOURCE_GROUP_LABEL[gateScope]} (${targetEntries.length})`;
 
   const overrideCapMin = (otOn: boolean, mcOverride?: number): number | null => {
-    const values = targetShifts.map((s) => shiftCapacityMin({ ...gateCfg.shifts[s], enabled: true }, s, otOn, mcOverride));
+    const values = targetShifts.map((s) => shiftCapacityMin({ ...gateCfg.shifts[s], enabled: true }, s, activeGate, otOn, mcOverride));
     return values.some((v) => v === null) ? null : values.reduce<number>((sum, v) => sum + (v ?? 0), 0);
   };
 
@@ -827,7 +829,7 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
                     />
                     <CleanField
                       label="Manpower"
-                      hint="ref only"
+                      hint={usesManpower ? "× MC in capacity" : "ref only"}
                       value={cfg.manpower}
                       placeholder="-"
                       focusBorder={stdTheme.focusBorder}
@@ -1444,6 +1446,7 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
                     : shiftCapacityMin(
                         { ...sh, enabled: true },
                         s,
+                        gate,
                         dayType === "ot" ? true : dayType === "work" ? false : sh.otEnabled,
                         mc
                       );
@@ -1623,7 +1626,7 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
                                     )}
                                   </td>
                                   <td className="py-2.5 px-2.5 text-right text-slate-600 whitespace-nowrap">
-                                    {d.enabled ? formatMinutes(shiftCapacityMin(d, "day", d.otEnabled)) : <span className="text-slate-300">0 min</span>}
+                                    {d.enabled ? formatMinutes(shiftCapacityMin(d, "day", gateName, d.otEnabled)) : <span className="text-slate-300">0 min</span>}
                                   </td>
 
                                   {/* Night Shift: MC | OT | Cap */}
@@ -1640,7 +1643,7 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
                                     )}
                                   </td>
                                   <td className="py-2.5 px-2.5 text-right text-slate-600 whitespace-nowrap">
-                                    {n.enabled ? formatMinutes(shiftCapacityMin(n, "night", n.otEnabled)) : <span className="text-slate-300">0 min</span>}
+                                    {n.enabled ? formatMinutes(shiftCapacityMin(n, "night", gateName, n.otEnabled)) : <span className="text-slate-300">0 min</span>}
                                   </td>
 
                                   {/* Base / Day */}
@@ -1857,13 +1860,16 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
   );
 };
 
-/** MC of a shift in the All Gates table, with the count per machine type where the gate has types. */
+/** MC of a shift in the All Gates table, with the count per machine type where the gate has types,
+ *  and the manpower it is multiplied by on a gate in MANPOWER_GATES. */
 const McCount: React.FC<{ gate: string; shift: ShiftConfig }> = ({ gate, shift }) => {
   const types = mcTypesLabel(gate, shift.mcTypes);
+  const man = MANPOWER_GATES.has(gate) && shift.manpower !== null ? shift.manpower : null;
   return (
     <>
       {shift.mcLines ?? 1}
       {types && <span className="ml-1 text-[10px] font-medium text-slate-400">({types})</span>}
+      {man !== null && <span className="ml-1 text-[10px] font-medium text-slate-400">× {man} man</span>}
     </>
   );
 };

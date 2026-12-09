@@ -27,6 +27,10 @@ const ANTHEM_MIN = Object.freeze({ day: 10, night: 0 });
 // is still what capacity uses; the counts per type are kept in capacity_setting.mc_types.
 // Frontend Capacity_Leveling/utils/mcTypes.ts lists the same gates and keys.
 const MC_TYPE_GATES = Object.freeze({ "AT-FVAC": Object.freeze(["Q", "P"]) });
+// Gates whose capacity also counts manpower: MC × manpower × minutes × efficiency (the user's choice
+// for FPC-GEN FADL, 2026-12-09). A shift with no manpower entered uses MC alone. On every other gate
+// manpower is for information only. Frontend levelingCalculations.ts lists the same gates.
+const MANPOWER_GATES = new Set(["FADL"]);
 const SPECIAL_ACTIONS = ["ot", "work", "off"];
 
 // 720-minute shift = 540 regular + 180 OT. Default baseline: 1 MC, 1 manpower, OT closed
@@ -168,9 +172,13 @@ const shiftDeductions = (shift, code) => (shift.break1 ? shift.break1Min : 0) +
 const shiftMinutesPerMachine = (shift, code, otOn = shift.otEnabled) =>
   Math.max(0, shift.minPerShift - shiftDeductions(shift, code) + (otOn ? shift.otMinutes : 0));
 
+// What a shift's MC is multiplied by: its manpower on a gate in MANPOWER_GATES, else 1.
+const manpowerFactor = (gate, shift) =>
+  MANPOWER_GATES.has(gate) && shift.manpower !== null && shift.manpower !== undefined ? shift.manpower : 1;
+
 // A special day replaces the calendar and the shift switch for that date and shift only.
 // When includeOt is false (Required baseline), both default OT and Special-Day OT overrides are omitted.
-const effectiveShift = (shift, { isWorkingDay, special, mcOverride, code }, { includeOt = true } = {}) => {
+const effectiveShift = (shift, { isWorkingDay, special, mcOverride, code, gate }, { includeOt = true } = {}) => {
   let open = shift.enabled && isWorkingDay;
   let otOn = includeOt ? shift.otEnabled : false;
   if (special === "off") open = false;
@@ -181,7 +189,7 @@ const effectiveShift = (shift, { isWorkingDay, special, mcOverride, code }, { in
   // Unconfigured machine count defaults to 1 MC for calculation without persisting 1 to DB.
   const isDefaultMc = !hasMcOverride && shift.mcLines === null;
   const mc = hasMcOverride ? mcOverride : isDefaultMc ? 1 : shift.mcLines;
-  const capacityMin = round2(mc * shift.efficiency * shiftMinutesPerMachine(shift, code, otOn));
+  const capacityMin = round2(mc * manpowerFactor(gate, shift) * shift.efficiency * shiftMinutesPerMachine(shift, code, otOn));
   return { open: true, otOn, capacityMin, isDefaultMc };
 };
 
@@ -194,7 +202,7 @@ const dayCapacity = (gateConfig, date, working, options) => {
     const isWorkingDay = typeof working === "boolean" ? working : working?.[code] === true;
     shifts[code] = effectiveShift(
       shift,
-      { isWorkingDay, special: shift.specialDays?.[date], mcOverride: shift.specialMc?.[date], code },
+      { isWorkingDay, special: shift.specialDays?.[date], mcOverride: shift.specialMc?.[date], code, gate: gateConfig.gate },
       options
     );
   }
@@ -950,8 +958,8 @@ const resolveBoardCardOrder = (groups, cards, today, strict = false) => {
 };
 
 module.exports = {
-  LEVELING_GATES, FPC_NON_GATES, GATE_GROUP, CAPACITY_RESOURCE_GROUPS, SHIFTS, ANTHEM_MIN, MC_TYPE_GATES, SPECIAL_ACTIONS, DEFAULT_SHIFT,
-  ValidationError, isDate, dateRange, shiftMinutesPerMachine, effectiveShift, dayCapacity, capacityGrid, capacityGridsByGroup,
+  LEVELING_GATES, FPC_NON_GATES, GATE_GROUP, CAPACITY_RESOURCE_GROUPS, SHIFTS, ANTHEM_MIN, MC_TYPE_GATES, MANPOWER_GATES, SPECIAL_ACTIONS, DEFAULT_SHIFT,
+  ValidationError, isDate, dateRange, shiftMinutesPerMachine, manpowerFactor, effectiveShift, dayCapacity, capacityGrid, capacityGridsByGroup,
   loadStatus, buildCapacityConfig, parseSettingsPayload, sameShift,
   workKey, occupancyCalendarRange, parsePlanPayload, parseGateSavePayload, arrivalWorkKey, buildArrivalCards, arrivalEndDate, resolveBoardCardOrder,
   carryMovesToNewCards, renameMoveHistory,

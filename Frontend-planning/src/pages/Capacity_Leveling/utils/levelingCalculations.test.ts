@@ -31,6 +31,7 @@ import {
   plannedDateIndex,
   plannedArrivalDate,
   ANTHEM_MIN,
+  MANPOWER_GATES,
   shiftCapacityMin,
   shiftMinutesPerMachine,
   toLotItem,
@@ -698,13 +699,27 @@ test("shift capacity: Night 475 min per machine, Day 465 after the anthem, OT on
   assert.deepEqual(ANTHEM_MIN, { day: 10, night: 0 });
   assert.equal(shiftMinutesPerMachine(shift, "night"), 475);
   assert.equal(shiftMinutesPerMachine(shift, "day"), 465);
-  assert.equal(shiftCapacityMin(shift, "night"), 950);
-  assert.equal(shiftCapacityMin(shift, "day"), 930);
-  assert.equal(shiftCapacityMin(shift, "night", true), 1310);
-  assert.equal(shiftCapacityMin(shift, "day", true), 1290);
-  assert.equal(shiftCapacityMin({ ...shift, mcLines: null }, "day"), 465);
-  assert.equal(shiftCapacityMin(shift, "day", false, 5), 2325);
-  assert.equal(shiftCapacityMin({ ...shift, enabled: false }, "day"), 0);
+  assert.equal(shiftCapacityMin(shift, "night", "FVAC"), 950);
+  assert.equal(shiftCapacityMin(shift, "day", "FVAC"), 930);
+  assert.equal(shiftCapacityMin(shift, "night", "FVAC", true), 1310);
+  assert.equal(shiftCapacityMin(shift, "day", "FVAC", true), 1290);
+  assert.equal(shiftCapacityMin({ ...shift, mcLines: null }, "day", "FVAC"), 465);
+  assert.equal(shiftCapacityMin(shift, "day", "FVAC", false, 5), 2325);
+  assert.equal(shiftCapacityMin({ ...shift, enabled: false }, "day", "FVAC"), 0);
+});
+
+test("FPC-GEN FADL multiplies MC by manpower, as the backend does; other gates ignore manpower", () => {
+  const shift: ShiftConfig = {
+    enabled: true, mcLines: 5, manpower: 4, minPerShift: 540, otEnabled: false, otMinutes: 180,
+    break1: true, break1Min: 10, break2: true, break2Min: 10, lunch: true, lunchMin: 45, efficiency: 1, specialDays: {},
+  };
+  assert.deepEqual([...MANPOWER_GATES], ["FADL"]);
+  assert.equal(shiftCapacityMin(shift, "day", "FADL"), 9300);
+  assert.equal(shiftCapacityMin(shift, "night", "FADL"), 9500);
+  // A Daily MC replaces MC, not manpower.
+  assert.equal(shiftCapacityMin(shift, "day", "FADL", false, 2), 2 * 4 * 465);
+  assert.equal(shiftCapacityMin({ ...shift, manpower: null }, "day", "FADL"), 2325);
+  for (const gate of ["AT-FADL", "NON-FADL", "FVAC", "MFIN"]) assert.equal(shiftCapacityMin(shift, "day", gate), 2325, gate);
 });
 
 
