@@ -134,7 +134,7 @@ const ShiftNoteSlotView: React.FC<ShiftNoteSlotProps> = ({
         data-shift-note
         onClick={(e) => e.stopPropagation()}
         onMouseDown={(e) => e.stopPropagation()}
-        className="flex flex-col gap-1.5 border-b border-slate-100 border-l-2 border-l-sky-300 bg-sky-50/60 pl-2.5 pr-3 py-2"
+        className="flex flex-col gap-1.5 border-b border-slate-200 border-l-2 border-l-[#94a3b8] bg-white px-2.5 py-2"
       >
         <textarea
           ref={textareaRef}
@@ -184,7 +184,7 @@ const ShiftNoteSlotView: React.FC<ShiftNoteSlotProps> = ({
     );
   }
 
-  // Saved note: a faint sky row with a soft sky edge, apart from the lots and the grey shift headers without outshining them
+  // Saved note: full-width Compact Icon Block (flush slate icon rail on the left, clean white content filling the row)
   if (entry) {
     return (
       <div
@@ -206,18 +206,18 @@ const ShiftNoteSlotView: React.FC<ShiftNoteSlotProps> = ({
             ? `${entry.note}\n— ${entry.updatedBy} · ${dayjs(entry.updatedAt).format("DD/MM/YY HH:mm")} (click to edit)`
             : `${entry.note}\n— ${entry.updatedBy} · ${dayjs(entry.updatedAt).format("DD/MM/YY HH:mm")}`
         }
-        className={`group/snote flex items-start gap-2 border-b border-slate-100 border-l-2 border-l-sky-300 bg-sky-50/60 pl-2.5 pr-3 py-[7px] text-left transition-colors ${
-          canEdit ? "hover:bg-sky-100/60 cursor-pointer" : ""
+        className={`group/snote flex items-stretch border-b border-slate-200 bg-white text-left transition-colors ${
+          canEdit ? "hover:bg-slate-50 cursor-pointer" : ""
         }`}
       >
-        <span className="flex w-4 shrink-0 justify-center pt-px">
-          <FileText size={12} className="text-blue-500" aria-hidden="true" />
+        <span className="flex w-6 shrink-0 items-center justify-center bg-[#e2e8f0] text-[#475569] border-r border-[#cbd5e1]">
+          <FileText size={11} aria-hidden="true" />
         </span>
-        <div className="min-w-0 flex-1">
-          <div className="text-[11.5px] leading-snug text-slate-700 whitespace-pre-wrap break-words">
+        <div className="min-w-0 flex-1 px-2.5 py-[7px]">
+          <div className="text-[11.5px] leading-snug text-slate-900 whitespace-pre-wrap break-words">
             {entry.note}
           </div>
-          <div className="mt-0.5 flex items-center justify-between gap-1.5 text-[10.5px] text-slate-500 tabular-nums">
+          <div className="mt-0.5 flex items-center justify-between gap-1 text-[10.5px] text-slate-500 tabular-nums">
             <span className="truncate">
               {entry.updatedBy} · {dayjs(entry.updatedAt).format("DD/MM HH:mm")}
             </span>
