@@ -50,12 +50,6 @@ interface LotDetailSidePanelProps {
 const formatDate = (value: string | null) => (value ? dayjs(value).format("DD/MM/YYYY") : "-");
 const INITIAL_VISIBLE_HISTORY = 5;
 
-const solidPctBadge = (val: number) => {
-  if (val > 90) return "bg-rose-600 text-white font-bold";
-  if (val > 80) return "bg-amber-600 text-white font-bold";
-  return "bg-emerald-600 text-white font-bold";
-};
-
 const LotDetailSidePanelView: React.FC<LotDetailSidePanelProps> = ({
   data,
   allLots,
@@ -306,7 +300,7 @@ const LotDetailSidePanelView: React.FC<LotDetailSidePanelProps> = ({
         }`}
       >
         {/* 1. Header */}
-        <div className="px-5 py-3.5 border-b border-base-200 bg-base-100 shrink-0">
+        <div className="px-5 pt-4 pb-3 bg-white shrink-0">
           {/* Top row: Gate & Status badges left, Close button right */}
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-1.5 flex-wrap">
@@ -356,7 +350,7 @@ const LotDetailSidePanelView: React.FC<LotDetailSidePanelProps> = ({
                   type="button"
                   onClick={() => setWipRoutingOpen(true)}
                   title={`View full routing and WIP lot count per process for ${activeLot.product}`}
-                  className="inline-flex items-center gap-1 rounded-md border border-[#c7d2fe] bg-[#eef2ff] px-2 py-0.5 text-[11px] font-semibold text-[#4f46e5] hover:bg-[#4f46e5] hover:text-white transition-colors cursor-pointer"
+                  className="inline-flex items-center gap-1.5 rounded-md bg-[#4f46e5] px-2.5 py-1 text-[11px] font-semibold text-white shadow-xs hover:bg-[#4338ca] active:bg-[#3730a3] transition-colors cursor-pointer"
                 >
                   <Layers size={11} />
                   <span>Routing WIP</span>
@@ -378,12 +372,12 @@ const LotDetailSidePanelView: React.FC<LotDetailSidePanelProps> = ({
           </div>
         </div>
 
-        {/* 2. Scrollable Body — Single-column borderless inspector (calm left-to-right eye path) */}
-        <div className="flex-1 overflow-y-auto bg-base-100 divide-y divide-slate-200/80 text-[13px] tabular-nums">
+        {/* 2. Scrollable Body — Borderless soft-surface blocks (zero divider lines) */}
+        <div className="flex-1 overflow-y-auto bg-white px-4 pb-5 pt-1 space-y-3 text-[13px] tabular-nums">
 
-          {/* Section 1: Plan Controls (most frequent actions right under the header) */}
-          <div className="px-5 py-3.5 flex flex-col gap-2.5">
-            <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+          {/* Section 1: Plan Controls */}
+          <div className="rounded-xl bg-[#f8fafc] px-4 py-3 flex flex-col gap-2.5">
+            <span className="text-[10.5px] font-bold uppercase tracking-wider text-slate-500">
               Plan · {activeLot.gate}
             </span>
 
@@ -393,8 +387,8 @@ const LotDetailSidePanelView: React.FC<LotDetailSidePanelProps> = ({
               <div
                 ref={releaseBoxRef}
                 onClick={() => { if (canMove) setPopoverOpen((prev) => !prev); }}
-                className={`inline-flex items-center gap-2 h-8.5 border border-slate-300 rounded-lg px-2.5 bg-base-100 transition-colors select-none ${
-                  canMove ? "cursor-pointer hover:border-primary" : "cursor-default"
+                className={`inline-flex items-center gap-2 h-8.5 rounded-lg px-2.5 bg-white shadow-2xs transition-colors select-none ${
+                  canMove ? "cursor-pointer hover:ring-1 hover:ring-[#4f46e5]/40" : "cursor-default"
                 }`}
               >
                 <CalendarIcon size={14} className="text-primary shrink-0" />
@@ -447,7 +441,7 @@ const LotDetailSidePanelView: React.FC<LotDetailSidePanelProps> = ({
                     value={posInput}
                     onChange={(e) => setPosDraft({ key: posKey, value: e.target.value })}
                     aria-label="Queue position"
-                    className="w-12 h-7.5 px-1.5 rounded-lg border border-slate-300 bg-base-100 text-center text-[13px] font-bold text-slate-900 focus:outline-none focus:border-primary"
+                    className="w-12 h-7.5 px-1.5 rounded-lg bg-white shadow-2xs text-center text-[13px] font-bold text-slate-900 focus:outline-none focus:ring-1 focus:ring-[#4f46e5]"
                   />
                   <span className="text-[12px] text-slate-500 font-normal mr-1">/ {queuePosition.total}</span>
                   <button
@@ -459,7 +453,7 @@ const LotDetailSidePanelView: React.FC<LotDetailSidePanelProps> = ({
                       Number(posInput) > queuePosition.total ||
                       Number(posInput) === queuePosition.position
                     }
-                    className="btn btn-xs h-7.5 min-h-0 px-2.5 rounded-lg bg-[#4f46e5] hover:bg-[#4338ca] disabled:bg-base-200 disabled:text-slate-400 text-white border-none text-[11.5px] font-semibold cursor-pointer"
+                    className="btn btn-xs h-7.5 min-h-0 px-2.5 rounded-lg bg-[#4f46e5] hover:bg-[#4338ca] disabled:bg-slate-200 disabled:text-slate-400 text-white border-none text-[11.5px] font-semibold cursor-pointer"
                   >
                     Move
                   </button>
@@ -468,7 +462,7 @@ const LotDetailSidePanelView: React.FC<LotDetailSidePanelProps> = ({
                     disabled={queuePosition.position === 1}
                     onClick={() => onReorderToPosition(activeLot, 1)}
                     title="Move to top (#1)"
-                    className="btn btn-xs h-7.5 min-h-0 px-2 rounded-lg bg-slate-50 hover:bg-slate-100 disabled:opacity-40 border border-slate-300/80 text-slate-700 text-[11.5px] font-medium inline-flex items-center gap-1 cursor-pointer"
+                    className="btn btn-xs h-7.5 min-h-0 px-2 rounded-lg bg-white hover:bg-slate-100 disabled:opacity-40 border-none shadow-2xs text-slate-700 text-[11.5px] font-medium inline-flex items-center gap-1 cursor-pointer"
                   >
                     <ArrowUpToLine size={11} />
                     <span>Top</span>
@@ -506,9 +500,9 @@ const LotDetailSidePanelView: React.FC<LotDetailSidePanelProps> = ({
             )}
           </div>
 
-          {/* Section 2: Schedule & Same-Product SO Dues (clean aligned key-value list) */}
-          <div className="px-5 py-3.5 flex flex-col gap-1.5">
-            <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 mb-0.5">
+          {/* Section 2: Schedule & Same-Product SO Dues */}
+          <div className="rounded-xl bg-[#f8fafc] px-4 py-3 flex flex-col gap-1.5">
+            <span className="text-[10.5px] font-bold uppercase tracking-wider text-slate-500 mb-0.5">
               Schedule
             </span>
             <div className="flex items-center justify-between py-0.5">
@@ -530,9 +524,9 @@ const LotDetailSidePanelView: React.FC<LotDetailSidePanelProps> = ({
               <span className="font-bold text-blue-600">{formatDate(activeLot.dueDate)}</span>
             </div>
 
-            {/* Same-Product SO Dues — crisp readable selector */}
+            {/* Same-Product SO Dues */}
             {sameProductDues.length > 0 && (
-              <div className="mt-2 pt-2.5 border-t border-slate-200/80 flex flex-col gap-2">
+              <div className="mt-1.5 pt-2 flex flex-col gap-2">
                 <div className="flex items-center justify-between text-[12px]">
                   <span className="font-medium text-slate-600">Same PRD dues</span>
                   <span className="text-slate-500 font-normal">
@@ -554,7 +548,7 @@ const LotDetailSidePanelView: React.FC<LotDetailSidePanelProps> = ({
                             ? "bg-slate-800 text-white"
                             : group.isCurrentLotDue
                             ? "bg-blue-600 text-white hover:bg-blue-700"
-                            : "bg-white text-slate-800 border border-slate-300/90 hover:bg-slate-50"
+                            : "bg-white text-slate-800 shadow-2xs hover:bg-slate-50"
                         }`}
                       >
                         <span>{shortDue}</span>
@@ -567,8 +561,8 @@ const LotDetailSidePanelView: React.FC<LotDetailSidePanelProps> = ({
                 </div>
 
                 {expandedDueGroup && expandedDueGroup.lots.length > 0 && (
-                  <div className="mt-0.5 rounded-lg border border-slate-200 bg-slate-50/90 px-3 py-2 flex flex-col gap-1.5">
-                    <div className="flex items-center justify-between text-[11.5px] font-medium text-slate-600 pb-1.5 border-b border-slate-200/90">
+                  <div className="mt-0.5 rounded-lg bg-white px-3 py-2 shadow-2xs flex flex-col gap-1.5">
+                    <div className="flex items-center justify-between text-[11.5px] font-medium text-slate-500 pb-1">
                       <span>Due {formatDate(expandedDueGroup.dueDate)}</span>
                       <span>{expandedDueGroup.lotCount} lot(s) · Plan</span>
                     </div>
@@ -579,7 +573,7 @@ const LotDetailSidePanelView: React.FC<LotDetailSidePanelProps> = ({
                           className={`shrink-0 flex items-center justify-between px-2 py-1 rounded-md ${
                             item.isCurrentLot
                               ? "bg-blue-600 text-white font-semibold"
-                              : "bg-base-100 border border-slate-200/80 text-slate-900"
+                              : "bg-[#f8fafc] text-slate-900"
                           }`}
                         >
                           <span className="font-mono text-[13px] font-semibold tracking-wide">{item.lotNo}</span>
@@ -595,10 +589,10 @@ const LotDetailSidePanelView: React.FC<LotDetailSidePanelProps> = ({
             )}
           </div>
 
-          {/* Section 3: Capacity & Load (same calm left-right alignment, zero nested boxes) */}
-          <div className="px-5 py-3.5 flex flex-col gap-1.5">
+          {/* Section 3: Capacity & Load */}
+          <div className="rounded-xl bg-[#f8fafc] px-4 py-3 flex flex-col gap-1.5">
             <div className="flex items-center justify-between mb-0.5">
-              <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+              <span className="text-[10.5px] font-bold uppercase tracking-wider text-slate-500">
                 {activeLot.gate} Load · {arrivalDate ? dayjs(arrivalDate).format("DD/MM") : "-"}
               </span>
               <button
@@ -632,22 +626,8 @@ const LotDetailSidePanelView: React.FC<LotDetailSidePanelProps> = ({
                       ) : null}
                     </span>
                     {lotPct !== null && (
-                      <span className="px-1.5 py-0.5 rounded bg-slate-100 border border-slate-200 text-slate-700 text-[11px] font-semibold leading-none tabular-nums">
+                      <span className="px-1.5 py-0.5 rounded bg-white text-slate-800 shadow-2xs text-[11px] font-semibold leading-none tabular-nums">
                         +{lotPct}%
-                      </span>
-                    )}
-                  </div>
-                </div>
-
-                <div className="flex items-center justify-between py-0.5">
-                  <span className="text-slate-600 font-normal">Day total</span>
-                  <div className="flex items-center gap-1.5">
-                    <span className="font-bold text-slate-900 tabular-nums">
-                      {Math.round(cell.loadMin).toLocaleString()} / {cell.off ? "OFF" : formatMinutes(cell.capacityMin)}
-                    </span>
-                    {pct !== null && (
-                      <span className={`px-1.5 py-0.5 rounded text-[11px] text-white font-semibold leading-none tabular-nums ${solidPctBadge(pct)}`}>
-                        {pct}%
                       </span>
                     )}
                   </div>
@@ -678,7 +658,7 @@ const LotDetailSidePanelView: React.FC<LotDetailSidePanelProps> = ({
           </div>
 
           {/* Section 4: Lot Note */}
-          <div className="px-5 py-3.5">
+          <div className="rounded-xl bg-[#f8fafc] px-4 py-3">
             <LotNoteBox
               key={noteLotNo ?? activeLot.id}
               lotNo={noteLotNo}
@@ -690,9 +670,9 @@ const LotDetailSidePanelView: React.FC<LotDetailSidePanelProps> = ({
           </div>
 
           {/* Section 5: Move History */}
-          <div className="px-5 py-3.5 flex flex-col gap-2">
+          <div className="rounded-xl bg-[#f8fafc] px-4 py-3 flex flex-col gap-2">
             <div className="flex items-center justify-between gap-2">
-              <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+              <span className="text-[10.5px] font-bold uppercase tracking-wider text-slate-500">
                 Move History
               </span>
               <span className="text-slate-500 font-normal text-[12px] tabular-nums">
@@ -759,7 +739,7 @@ const LotDetailSidePanelView: React.FC<LotDetailSidePanelProps> = ({
                       return (
                         <div
                           key={entry.id}
-                          className="px-2.5 py-2 rounded-lg bg-slate-50/90 border border-slate-200/80 flex flex-col gap-1 text-[12px]"
+                          className="px-3 py-2 rounded-lg bg-white shadow-2xs flex flex-col gap-1 text-[12px]"
                         >
                           <div className="flex items-center justify-between gap-2 font-medium">
                             <div
@@ -839,7 +819,7 @@ const LotDetailSidePanelView: React.FC<LotDetailSidePanelProps> = ({
                   <button
                     type="button"
                     onClick={() => setHistoryExpandedLotId(historyExpanded ? null : activeLot.id)}
-                    className="w-full py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-[11.5px] font-medium text-slate-600 hover:text-slate-900 transition-colors cursor-pointer"
+                    className="w-full py-1.5 rounded-lg bg-white hover:bg-slate-50 shadow-2xs text-[11.5px] font-medium text-slate-600 hover:text-slate-900 transition-colors cursor-pointer"
                   >
                     {historyExpanded
                       ? "Show less"
