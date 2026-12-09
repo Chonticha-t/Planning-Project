@@ -155,7 +155,13 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
   const [gateStateFilter, setGateStateFilter] = useState<BoardGateStateFilter>("ALL");
   const [shiftFilter, setShiftFilter] = useState<"ALL" | BoardShiftAllocation["status"]>("ALL");
   const [notesOnlyFilter, setNotesOnlyFilter] = useState(false);
+  const [tf2OnlyFilter, setTf2OnlyFilter] = useState(false);
   const [newOnlyFilter, setNewOnlyFilter] = useState(false);
+
+  const tf2InGateCount = useMemo(
+    () => lots.filter((lot) => lot.hasTf2 === true).length,
+    [lots]
+  );
 
   const hasLotNote = useCallback(
     (lot: LotItem) => lotKind(lot) === "lot" && Boolean(lotNotes?.[lot.label.trim()]),
@@ -281,15 +287,19 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
         return false;
       }
 
+      if (tf2OnlyFilter && !lot.hasTf2) {
+        return false;
+      }
+
       if (newOnlyFilter && !isNewLot(lot)) {
         return false;
       }
 
       return true;
     });
-  }, [lots, searchQuery, gateStateFilter, shiftFilter, shiftAllocations, notesOnlyFilter, hasLotNote, newOnlyFilter, isNewLot]);
+  }, [lots, searchQuery, gateStateFilter, shiftFilter, shiftAllocations, notesOnlyFilter, hasLotNote, tf2OnlyFilter, newOnlyFilter, isNewLot]);
 
-  const isFiltered = searchQuery.trim() !== "" || gateStateFilter !== "ALL" || shiftFilter !== "ALL" || notesOnlyFilter || newOnlyFilter;
+  const isFiltered = searchQuery.trim() !== "" || gateStateFilter !== "ALL" || shiftFilter !== "ALL" || notesOnlyFilter || tf2OnlyFilter || newOnlyFilter;
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   useDragAutoScroll(scrollContainerRef, Boolean(draggedLot) && !readOnly);
   const [isEditMode, setIsEditMode] = useState(false);
@@ -885,6 +895,36 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
         )}
       </button>
 
+      {/* TF-2 Filter Toggle */}
+      <button
+        type="button"
+        aria-pressed={tf2OnlyFilter}
+        onClick={() => setTf2OnlyFilter((prev) => !prev)}
+        title={
+          tf2OnlyFilter
+            ? "Showing only TF-2 routed products (click to show all)"
+            : `Filter board to TF-2 routed products at ${boardGate} (${tf2InGateCount})`
+        }
+        className={`inline-flex h-7 shrink-0 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-semibold transition-colors cursor-pointer tabular-nums ${
+          tf2OnlyFilter
+            ? "bg-[#0284c7] border-[#0284c7] text-white"
+            : "bg-base-200/40 border-base-content/9 text-base-content/75 hover:bg-base-200"
+        }`}
+      >
+        <span>TF-2</span>
+        {tf2InGateCount > 0 && (
+          <span
+            className={`inline-flex items-center rounded px-1.5 py-0.5 text-[10px] font-bold leading-none ${
+              tf2OnlyFilter
+                ? "bg-white/20 text-white"
+                : "bg-slate-200 text-slate-700"
+            }`}
+          >
+            {tf2InGateCount}
+          </span>
+        )}
+      </button>
+
       {/* Solid New Only Filter Toggle (only visible right after Update Lots until Save/Discard) */}
       {hasNewLots && (
         <button
@@ -1004,6 +1044,7 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
                 setGateStateFilter("ALL");
                 setShiftFilter("ALL");
                 setNotesOnlyFilter(false);
+                setTf2OnlyFilter(false);
                 setNewOnlyFilter(false);
               }}
               className="badge badge-sm bg-primary/10 text-primary border-primary/20 hover:bg-primary/20 text-[11px] font-semibold gap-1 cursor-pointer shrink-0"
