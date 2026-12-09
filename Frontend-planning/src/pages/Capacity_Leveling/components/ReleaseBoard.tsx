@@ -54,6 +54,8 @@ interface ReleaseBoardProps {
   dirtyGates?: ReadonlySet<string>;
   /** Cards of this gate inside the visible date range */
   lots: LotItem[];
+  /** Unfinished cards of this gate planned before today (expandable via the left Past rail). */
+  pastLots?: LotItem[];
   shiftAllocations: ReadonlyMap<string, BoardShiftAllocation>;
   /** Cards of this gate planned after the visible date range */
   beyondRangeCount: number;
@@ -105,6 +107,7 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
   onBoardGateChange,
   dirtyGates,
   lots,
+  pastLots = [],
   shiftAllocations,
   beyondRangeCount,
   pastArrivalCount,
@@ -157,6 +160,13 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
   const [notesOnlyFilter, setNotesOnlyFilter] = useState(false);
   const [tf2OnlyFilter, setTf2OnlyFilter] = useState(false);
   const [newOnlyFilter, setNewOnlyFilter] = useState(false);
+  const [weekPage, setWeekPage] = useState(0);
+  const [showPastDays, setShowPastDays] = useState(false);
+
+  useEffect(() => {
+    setWeekPage(0);
+    setShowPastDays(false);
+  }, [boardGate]);
 
   const tf2InGateCount = useMemo(
     () => lots.filter((lot) => lot.hasTf2 === true).length,
@@ -299,6 +309,37 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
     });
   }, [lots, searchQuery, gateStateFilter, shiftFilter, shiftAllocations, notesOnlyFilter, hasLotNote, tf2OnlyFilter, newOnlyFilter, isNewLot]);
 
+  const filteredPastLots = useMemo(() => {
+    if (pastLots.length === 0) return [];
+    const q = searchQuery.trim().toLowerCase();
+    return pastLots.filter((lot) => {
+      if (q) {
+        const matchLotNo = (lot.label || "").toLowerCase().includes(q);
+        const matchProduct = (lot.product || "").toLowerCase().includes(q);
+        const matchItem = lot.item ? lot.item.toLowerCase().includes(q) : false;
+        if (!matchLotNo && !matchProduct && !matchItem) return false;
+      }
+      if (gateStateFilter === "passed") return false;
+      if (gateStateFilter === "in_gate" && lot.gateState !== "in_gate") return false;
+      if (gateStateFilter === "coming" && lot.gateState !== "coming") return false;
+      if (gateStateFilter === "need_wip") {
+        const isNeed =
+          lot.gateState === "need_wip" ||
+          lot.label.trim().toUpperCase() === "NEED WIP" ||
+          lotKind(lot) === "need";
+        if (!isNeed) return false;
+      }
+      if (notesOnlyFilter && !hasLotNote(lot)) return false;
+      if (tf2OnlyFilter && !lot.hasTf2) return false;
+      if (newOnlyFilter && !isNewLot(lot)) return false;
+      return true;
+    });
+  }, [pastLots, searchQuery, gateStateFilter, notesOnlyFilter, hasLotNote, tf2OnlyFilter, newOnlyFilter, isNewLot]);
+
+  useEffect(() => {
+    if (filteredPastLots.length === 0) setShowPastDays(false);
+  }, [filteredPastLots.length]);
+
   const isFiltered = searchQuery.trim() !== "" || gateStateFilter !== "ALL" || shiftFilter !== "ALL" || notesOnlyFilter || tf2OnlyFilter || newOnlyFilter;
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   useDragAutoScroll(scrollContainerRef, Boolean(draggedLot) && !readOnly);
@@ -424,6 +465,98 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
     });
   }, [visibleDays, boardGate, filteredLots, notesOnlyFilter, dayHasShiftNote]);
 
+  // 7 working days per page (excluding holidays); when searching or filtering notes/new, show all matching days.
+  const WEEK_DAYS_PER_PAGE = 7;
+  const paginateByWeek = !notesOnlyFilter && !newOnlyFilter && searchQuery.trim() === "";
+  const totalWeekPages = Math.max(1, Math.ceil(boardDays.length / WEEK_DAYS_PER_PAGE));
+  const clampedWeekPage = Math.min(weekPage, totalWeekPages - 1);
+
+  // Jump to the 7-day page containing focusedDate when the user clicks a day in Gate Load by Day.
+  useEffect(() => {
+    if (!focusedDate || !paginateByWeek) return;
+    const idx = boardDays.findIndex((day) => day.date === focusedDate);
+    if (idx >= 0) {
+      const targetPage = Math.floor(idx / WEEK_DAYS_PER_PAGE);
+      if (targetPage !== clampedWeekPage) setWeekPage(targetPage);
+    }
+  }, [focusedDate, paginateByWeek, boardDays, clampedWeekPage]);
+
+  const weekBoardDays = useMemo(
+    () =>
+      paginateByWeek
+        ? boardDays.slice(
+            clampedWeekPage * WEEK_DAYS_PER_PAGE,
+            (clampedWeekPage + 1) * WEEK_DAYS_PER_PAGE
+          )
+        : boardDays,
+    [paginateByWeek, boardDays, clampedWeekPage]
+  );
+
+  // Past-day columns (only dates before today that still have unfinished lots), synthesized if outside gridData.
+  const pastBoardDays = useMemo<DayGateLoad[]>(() => {
+    if (filteredPastLots.length === 0) return [];
+    const gridByDate = new Map(gridData.map((day) => [day.date, day]));
+    const byDate = new Map<string, LotItem[]>();
+    for (const lot of filteredPastLots) {
+      const list = byDate.get(lot.plannedDate);
+      if (list) list.push(lot);
+      else byDate.set(lot.plannedDate, [lot]);
+    }
+    return [...byDate.entries()]
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([date, dateLots]) => {
+        const existing = gridByDate.get(date);
+        if (existing) return existing;
+        const d = dayjs(date);
+        const loadMin = dateLots.reduce((sum, lot) => sum + (lot.loadMin ?? 0), 0);
+        const lotCount = dateLots.filter((lot) => lotKind(lot) === "lot").length;
+        const needCount = dateLots.filter((lot) => lotKind(lot) === "need").length;
+        const unidentifiedCount = dateLots.length - lotCount - needCount;
+        const totalPcs = dateLots.reduce((sum, lot) => sum + (lot.qty ?? 0), 0);
+        const totalSheets = dateLots.reduce((sum, lot) => sum + (lot.sheets ?? 0), 0);
+        return {
+          date,
+          dayLabel: d.format("ddd"),
+          displayDate: d.format("DD/MM"),
+          isToday: false,
+          isOff: false,
+          gates: {
+            [boardGate]: {
+              loadMin,
+              capacityMin: null,
+              pct: 0,
+              configured: false,
+              off: false,
+              hasOt: false,
+              lotCount,
+              needCount,
+              unidentifiedCount,
+              totalPcs,
+              totalSheets,
+              missingPlanning: 0,
+              shiftLoadMin: { day: loadMin, night: 0 },
+            },
+          },
+          gateStatusDots: {},
+        };
+      });
+  }, [filteredPastLots, gridData, boardGate]);
+
+  const canShowPastRail = clampedWeekPage === 0 && pastBoardDays.length > 0;
+  const displayedBoardDays = useMemo(
+    () => (canShowPastRail && showPastDays ? [...pastBoardDays, ...weekBoardDays] : weekBoardDays),
+    [canShowPastRail, showPastDays, pastBoardDays, weekBoardDays]
+  );
+
+  const weekRangeLabel = useMemo(() => {
+    if (weekBoardDays.length === 0) return null;
+    const first = weekBoardDays[0].displayDate;
+    const last = weekBoardDays[weekBoardDays.length - 1].displayDate;
+    return first === last
+      ? `${first} (1d)`
+      : `${first} – ${last} (${weekBoardDays.length}d)`;
+  }, [weekBoardDays]);
+
   // Cards per day, built once instead of filtering every column on each render. The Excel export
   // lists work still to do, so it gets the same map without passed cards.
   const { lotsByDate, activeLotsByDate } = useMemo(() => {
@@ -438,12 +571,24 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
       add(all, lot);
       if (!lot.passedGate) add(active, lot);
     }
+    if (canShowPastRail && showPastDays) {
+      for (const lot of filteredPastLots) {
+        add(all, lot);
+        if (!lot.passedGate) add(active, lot);
+      }
+    }
     return { lotsByDate: all, activeLotsByDate: active };
-  }, [filteredLots]);
+  }, [filteredLots, canShowPastRail, showPastDays, filteredPastLots]);
 
   const warnings = useMemo(
-    () => new Map(filteredLots.map((lot) => [lot.id, moveWarning(lot, lot.plannedDate, plannedIndex, data)])),
-    [filteredLots, plannedIndex, data]
+    () =>
+      new Map(
+        [...filteredLots, ...(canShowPastRail && showPastDays ? filteredPastLots : [])].map((lot) => [
+          lot.id,
+          moveWarning(lot, lot.plannedDate, plannedIndex, data),
+        ])
+      ),
+    [filteredLots, canShowPastRail, showPastDays, filteredPastLots, plannedIndex, data]
   );
   // Days on which a moving card would finish after must-out or overlap another gate.
   const afterMustStartDates = useMemo(
@@ -462,10 +607,22 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
     [activeMovingLots, boardDays, plannedIndex, data]
   );
 
-  const selectedLots = useMemo(() => filteredLots.filter((lot) => selectedLotIds.has(lot.id)), [filteredLots, selectedLotIds]);
+  const selectedLots = useMemo(
+    () =>
+      [...filteredLots, ...(canShowPastRail && showPastDays ? filteredPastLots : [])].filter((lot) =>
+        selectedLotIds.has(lot.id)
+      ),
+    [filteredLots, canShowPastRail, showPastDays, filteredPastLots, selectedLotIds]
+  );
   const movingIds = useMemo(() => new Set(activeMovingLots.map((lot) => lot.id)), [activeMovingLots]);
   const planningDates = useMemo(() => new Set(planningDays.map((day) => day.date)), [planningDays]);
-  const selectableLots = useMemo(() => filteredLots.filter((lot) => !lot.passedGate), [filteredLots]);
+  const selectableLots = useMemo(
+    () =>
+      [...filteredLots, ...(canShowPastRail && showPastDays ? filteredPastLots : [])].filter(
+        (lot) => !lot.passedGate
+      ),
+    [filteredLots, canShowPastRail, showPastDays, filteredPastLots]
+  );
   const currentTargetDate = hoverTargetDate || activePreviewTargetDate;
 
   const scrollBoard = (dir: "left" | "right") => {
@@ -1035,6 +1192,50 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
             ))}
           </div>
 
+          {/* 7-working-day Week Stepper (plain white + slate border, matching existing toolbar) */}
+          {paginateByWeek && weekRangeLabel && (
+            <div className="inline-flex items-center gap-1.5 shrink-0">
+              <div
+                role="group"
+                aria-label="7 working days week range"
+                className="inline-flex h-7 items-center rounded-lg border border-base-content/9 bg-base-100 text-xs overflow-hidden"
+              >
+                <button
+                  type="button"
+                  disabled={clampedWeekPage === 0}
+                  onClick={() => setWeekPage((p) => Math.max(0, p - 1))}
+                  title="Previous 7 working days"
+                  aria-label="Previous 7 working days"
+                  className="inline-flex h-full items-center justify-center px-1.5 text-base-content/70 hover:bg-base-200 disabled:opacity-30 disabled:pointer-events-none border-r border-base-content/9 transition-colors cursor-pointer"
+                >
+                  <ChevronLeft size={13} />
+                </button>
+                <span className="px-2.5 text-[11.5px] font-semibold text-base-content tabular-nums whitespace-nowrap">
+                  {weekRangeLabel}
+                </span>
+                <button
+                  type="button"
+                  disabled={clampedWeekPage >= totalWeekPages - 1}
+                  onClick={() => setWeekPage((p) => Math.min(totalWeekPages - 1, p + 1))}
+                  title="Next 7 working days"
+                  aria-label="Next 7 working days"
+                  className="inline-flex h-full items-center justify-center px-1.5 text-base-content/70 hover:bg-base-200 disabled:opacity-30 disabled:pointer-events-none border-l border-base-content/9 transition-colors cursor-pointer"
+                >
+                  <ChevronRight size={13} />
+                </button>
+              </div>
+              {clampedWeekPage > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setWeekPage(0)}
+                  className="inline-flex h-7 items-center rounded-lg border border-base-content/9 bg-base-100 hover:bg-base-200 px-2.5 text-[11px] font-semibold text-base-content/75 transition-colors cursor-pointer"
+                >
+                  Today
+                </button>
+              )}
+            </div>
+          )}
+
           {/* Count Badge / Reset */}
           {isFiltered ? (
             <button
@@ -1370,7 +1571,36 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
         <ShiftBoardView
           data={data}
           boardGate={boardGate}
-          boardDays={boardDays}
+          boardDays={displayedBoardDays}
+          today={today}
+          leadingRail={
+            canShowPastRail ? (
+              showPastDays ? (
+                <button
+                  type="button"
+                  onClick={() => setShowPastDays(false)}
+                  title="Hide earlier days with unfinished lots"
+                  aria-label="Hide earlier days"
+                  className="sticky left-0 z-20 w-[30px] shrink-0 border-r border-slate-200 bg-slate-100 hover:bg-slate-200 flex items-center justify-center text-slate-700 transition-colors cursor-pointer"
+                >
+                  <ChevronLeft size={14} />
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setShowPastDays(true)}
+                  title={`Show ${filteredPastLots.length} unfinished lot(s) from ${pastBoardDays.length} earlier day(s)`}
+                  aria-label={`Show ${filteredPastLots.length} unfinished lots from earlier days`}
+                  className="sticky left-0 z-20 w-[40px] shrink-0 border-r border-slate-200 bg-white hover:bg-slate-50 py-3 px-1 flex flex-col items-center justify-center gap-2 text-center transition-colors cursor-pointer"
+                >
+                  <span className="text-[11px] font-bold text-slate-700 [writing-mode:vertical-rl] tracking-wide whitespace-nowrap">
+                    Past ({pastBoardDays.length}d)
+                  </span>
+                  <ChevronRight size={13} className="text-slate-500 shrink-0" />
+                </button>
+              )
+            ) : undefined
+          }
           lotsByDate={lotsByDate}
           shiftAllocations={shiftAllocations}
           warnings={warnings}

@@ -746,6 +746,10 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
     () => gateLots.filter((lot) => rangeDates.has(lot.plannedDate)),
     [gateLots, rangeDates]
   );
+  const pastBoardLots = useMemo(
+    () => gateLots.filter((lot) => !lot.passedGate && lot.plannedDate < today),
+    [gateLots, today]
+  );
   const selectedLot = useMemo(
     () => allBoardLots.find((lot) => lot.id === selectedLotId) ?? null,
     [allBoardLots, selectedLotId]
@@ -754,11 +758,11 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
   const activeMovingLots = useMemo(() => {
     if (draggedLot) {
       return selectedLotIds.has(draggedLot.id)
-        ? boardLots.filter((lot) => selectedLotIds.has(lot.id))
+        ? gateLots.filter((lot) => selectedLotIds.has(lot.id))
         : [draggedLot];
     }
     return pendingMove?.lots || [];
-  }, [draggedLot, selectedLotIds, boardLots, pendingMove]);
+  }, [draggedLot, selectedLotIds, gateLots, pendingMove]);
   const activePreviewTargetDate = hoverTargetDate || pendingMove?.targetDate || null;
 
   // Allocate shifts on ALL lots (matching Planning In Gate) because gate capacity is shared across categories.
@@ -1878,6 +1882,7 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
                 onBoardGateChange={handleBoardGateChange}
                 dirtyGates={dirtyGates}
                 lots={boardLots}
+                pastLots={pastBoardLots}
                 shiftAllocations={shiftAllocations}
                 data={categoryData!}
                 beyondRangeCount={beyondRangeCount}
