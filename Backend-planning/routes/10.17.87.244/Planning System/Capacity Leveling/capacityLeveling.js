@@ -59,7 +59,8 @@ const positiveInt = (value, max = 10000) => {
 // The routing master names some gates differently from Summary Gate.
 const { ROUTE_GATE_ALIASES } = require("../Planning Summary Gate/routedGates");
 
-// Product routing gates under Summary Gate names, with total runtime (minutes/lot) and pcs_lot per (prd_name, gate_name).
+// Product routing gates under Summary Gate names, with the gate process runtime (minutes/lot) and
+// pcs_lot per (prd_name, gate_name). Routing aliases (MMOT1 -> MMOT) add up under one gate.
 const buildRouteIndex = (routeRows) => {
   const products = new Set();
   const gates = new Map();
@@ -90,7 +91,8 @@ const buildRouteIndex = (routeRows) => {
 const isUnroutedGate = (index, prdName, gate) =>
   index.products.has(prdName) && !index.gates.has(JSON.stringify([prdName, gate]));
 
-// Attach total runtime (minutes/lot) = SUM(runtime_per_hr) * 60 across all steps in the gate.
+// Attach the gate process runtime (minutes/lot) = pcs_lot / uph * 60 of the gate's own routing step
+// (ROUTE_RUNTIME_SQL); the other steps of the gate add no load.
 // For Need WIP rows, scale by (qty / pcs_lot) when pcs_lot is available.
 // Products without any routing keep every row with route_runtime_min = null.
 const attachRouteRuntimes = (rows, routeRows) => {

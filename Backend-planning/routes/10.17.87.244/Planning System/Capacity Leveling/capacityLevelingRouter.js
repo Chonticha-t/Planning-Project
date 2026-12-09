@@ -105,12 +105,14 @@ const WORKS_SQL = `
   FROM works w
   ORDER BY w.rn`;
 
-// Gate load uses total runtime (SUM(runtime_per_hr) * 60) across all steps in each gate.
+// Gate load uses only the gate's own process: the last routing step of each gate group
+// (rem_proc_in_gate = 1), hours/lot = pcs_lot / uph, using the real uph, not uph_calc, which
+// shares the uph with steps before it on the same wc. The other steps of the gate add no load.
 // Every gate group is read so a gate missing from a routed product is known to be never visited.
 const ROUTE_RUNTIME_SQL = `
   SELECT prd_name, gate_name,
-         SUM(runtime_per_hr)::float8 AS runtime_per_hr,
-         MAX(pcs_lot)::float8 AS pcs_lot
+         (MAX(pcs_lot / NULLIF(uph, 0)) FILTER (WHERE rem_proc_in_gate = 1))::float8 AS runtime_per_hr,
+         (MAX(pcs_lot) FILTER (WHERE rem_proc_in_gate = 1))::float8 AS pcs_lot
   FROM planning.prd_routing_master
   WHERE prd_name = ANY($1::text[])
   GROUP BY prd_name, gate_name`;

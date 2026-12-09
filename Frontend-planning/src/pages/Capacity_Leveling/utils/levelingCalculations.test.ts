@@ -37,7 +37,7 @@ import {
   classifyPendingSourceLots,
 } from "./levelingCalculations.ts";
 
-test("gate load uses routing runtime (SUM(runtime_per_hr) * 60); missing UPH and gates outside routing add 0", () => {
+test("gate load uses the gate process runtime (pcs_lot / uph * 60); missing UPH and gates outside routing add 0", () => {
   const source = data([
     card({ id: "routed", workKey: "routed", lotNo: "L1", loadMin: 1200, loadReason: "runtime" }),
     card({ id: "missing", workKey: "missing", lotNo: "L2", loadMin: 0, loadReason: "missing_uph" }),
@@ -379,7 +379,7 @@ test("a zero-workload lot is No load and never blocks the lots after it", () => 
   assert.deepEqual(["first", "zero", "third", "fourth"].map(id => allocations.get(id)?.status), ["day", "no_load", "day", "night"]);
   const zero = allocations.get("zero")!;
   assert.deepEqual([zero.dayMin, zero.nightMin, zero.overflowMin], [0, 0, 0]);
-  assert.match(zero.reason!, /No UPH or runtime/);
+  assert.match(zero.reason!, /gate's own process has no UPH/);
 });
 
 test("unknown workload blocks lower priorities in that gate and date only", () => {

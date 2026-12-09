@@ -53,7 +53,7 @@ export interface ShiftNoteEntry {
 
 /**
  * How an actual lot's load was derived.
- * runtime = SUM(runtime_per_hr) * 60 across all steps in the gate (prd_routing_master);
+ * runtime = pcs_lot / uph * 60 of the gate's own process (prd_routing_master), other steps add none;
  * missing_uph / not_in_routing = 0 min counted (alert shown in UI).
  */
 export type LoadReason = "runtime" | "missing_uph" | "not_in_routing";
@@ -99,12 +99,12 @@ export interface LotItem {
   prevDate: string | null;
   nextGate: string | null;
   nextDate: string | null;
-  /** Total runtime (minutes/lot) = SUM(runtime_per_hr) * 60 across all steps in this gate. */
+  /** Runtime (minutes/lot) of this gate's own process = pcs_lot / uph * 60. */
   loadMin: number | null;
   leadDays: number | null;
   totalProcInGate?: number | null;
   loadReason?: LoadReason | null;
-  /** Total routing runtime in minutes per lot (null when UPH/routing is missing). */
+  /** Gate process runtime in minutes per lot (null when UPH/routing is missing). */
   routeRuntimeMin?: number | null;
   standardShiftMin: Record<Shift, number>;
   moveHistory?: MoveHistoryEntry[];
@@ -145,7 +145,7 @@ export interface GateArrivalRow extends PlanningSummaryGateRow {
   next_arrive_by?: string | null;
   next_must_out?: string | null;
   passed_gate?: boolean;
-  /** Total runtime (minutes/lot) from prd_routing_master; null when UPH or routing is missing. */
+  /** Gate process runtime (minutes/lot) from prd_routing_master; null when UPH or routing is missing. */
   route_runtime_min?: number | null;
   route_pcs_lot?: number | null;
   route_load_reason?: LoadReason | null;
