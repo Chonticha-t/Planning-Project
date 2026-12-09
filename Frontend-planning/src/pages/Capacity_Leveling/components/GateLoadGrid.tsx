@@ -112,11 +112,11 @@ const GateLoadGridView: React.FC<GateLoadGridProps> = ({
   };
 
   // Gate column width follows what it shows: 72px fits FVAC/FADL/MMOT, AT- names need a little more,
-  // and the "default" badge adds its own width, so no gate name wraps.
+  // NON- names a little more again, and the "default" badge adds its own width, so no gate name wraps.
   const gateColumnPx = (data: DayGateLoad[]) => {
-    const longName = gates.some((g) => g.gate.length > 5);
+    const longest = Math.max(0, ...gates.map((g) => g.gate.length));
     const anyDefault = gates.some((g) => data.some((col) => Boolean(col.gates[g.gate]?.isDefaultMc)));
-    return (longName ? 88 : 72) + (anyDefault ? 52 : 0);
+    return (longest > 7 ? 96 : longest > 5 ? 88 : 72) + (anyDefault ? 52 : 0);
   };
 
   // One Gate Load table (used once in Planned mode, twice in Required mode)
@@ -569,7 +569,7 @@ const GateLoadGridView: React.FC<GateLoadGridProps> = ({
 
             {/* 3. Moved Lots */}
             <div
-              title={`${kpis.movedEarlier} earlier · ${kpis.movedLater} later`}
+              title={`${kpis.movedEarlier} earlier · ${kpis.movedLater} delay`}
               className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-base-100 border border-base-content/9 text-xs"
             >
               <span className="text-base-content/60 font-medium">Moved</span>

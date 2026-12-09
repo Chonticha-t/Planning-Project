@@ -25,8 +25,8 @@ import { useSavedPlan } from "./useSavedPlan";
 import { useFinishedToday } from "./useFinishedToday";
 import { useMonthlyOutput } from "./useMonthlyOutput";
 
-const CATEGORIES: InGateCategory[] = ["ALL", "EFPC_GEN", "EFPC_AUTO", "SMT"];
-const DEFAULT_FPC_GATES = ["FVAC", "AT-FVAC", "FADL", "AT-FADL", "FIN", "AT-FIN"];
+const CATEGORIES: InGateCategory[] = ["ALL", "EFPC_GEN", "EFPC_AUTO", "EFPC_NON", "SMT"];
+const DEFAULT_FPC_GATES = ["FVAC", "AT-FVAC", "FADL", "AT-FADL", "NON-FADL", "NON-FBLK", "FIN", "AT-FIN", "NON-FIN"];
 const DEFAULT_SMT_GATES = ["MMOT", "MBLK", "MFIN"];
 const TV_REFRESH_MS = 60000;
 

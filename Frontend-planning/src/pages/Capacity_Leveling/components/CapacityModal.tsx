@@ -28,7 +28,7 @@ import type {
 import { fetchCapacity, saveCapacity, toApiFailure } from "../hooks/api";
 import { formatMinutes, shiftCapacityMin } from "../utils/levelingCalculations";
 import type { EditingScope } from "../utils/editingPresence";
-import { FPC_AUTO_GATES, gateInCategory, SMT_GATES } from "../../Planning_Summary_Gate/gateUnits";
+import { fpcLineOf, gateInCategory, SMT_GATES } from "../../Planning_Summary_Gate/gateUnits";
 
 interface CapacityModalProps {
   isOpen: boolean;
@@ -45,18 +45,20 @@ interface CapacityModalProps {
 const RESOURCE_GROUP_OPTIONS: { id: CapacityResourceGroup; label: string; gateGroup: "FPC" | "SMT" }[] = [
   { id: "EFPC_GEN", label: "FPC-GEN", gateGroup: "FPC" },
   { id: "EFPC_AUTO", label: "FPC-AUTO", gateGroup: "FPC" },
+  { id: "EFPC_NON", label: "FPC-NON", gateGroup: "FPC" },
   { id: "SMT", label: "SMT", gateGroup: "SMT" },
 ];
 
 const RESOURCE_GROUP_LABEL: Record<CapacityResourceGroup, string> = {
   EFPC_GEN: "FPC-GEN",
   EFPC_AUTO: "FPC-AUTO",
+  EFPC_NON: "FPC-NON",
   SMT: "SMT",
 };
 
 type OverrideTarget = Shift | "both";
 type SpecialAction = SpecialDay | "mc" | "clear";
-type GateScope = "gate" | "EFPC_GEN" | "EFPC_AUTO" | "SMT" | "all";
+type GateScope = "gate" | CapacityResourceGroup | "all";
 type GateEntry = { resourceGroup: CapacityResourceGroup; gate: string };
 type ConfigsByGroup = Record<CapacityResourceGroup, Record<string, GateShiftConfig>>;
 
@@ -119,12 +121,13 @@ const SHIFT_THEME: Record<
 const splitByLine = (gates: GateShiftConfig[]): Record<CapacityResourceGroup, GateShiftConfig[]> => ({
   EFPC_GEN: gates.filter((g) => gateInCategory(g.gate, g.group, "EFPC_GEN")),
   EFPC_AUTO: gates.filter((g) => gateInCategory(g.gate, g.group, "EFPC_AUTO")),
+  EFPC_NON: gates.filter((g) => gateInCategory(g.gate, g.group, "EFPC_NON")),
   SMT: gates.filter((g) => gateInCategory(g.gate, g.group, "SMT")),
 });
 
 const toResourceGroup = (category?: ProcessCategory, gate?: string | null): CapacityResourceGroup => {
-  if (gate) return FPC_AUTO_GATES.has(gate) ? "EFPC_AUTO" : SMT_GATES.has(gate) ? "SMT" : "EFPC_GEN";
-  return category === "EFPC_AUTO" || category === "SMT" ? category : "EFPC_GEN";
+  if (gate) return SMT_GATES.has(gate) ? "SMT" : fpcLineOf(gate);
+  return category === "EFPC_AUTO" || category === "EFPC_NON" || category === "SMT" ? category : "EFPC_GEN";
 };
 
 const calcGateDayMin = (cfg: GateShiftConfig): number | null => {
@@ -234,6 +237,7 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
       const mapByGroup: ConfigsByGroup = {
         EFPC_GEN: Object.fromEntries(orig.EFPC_GEN.map((g) => [g.gate, g])),
         EFPC_AUTO: Object.fromEntries(orig.EFPC_AUTO.map((g) => [g.gate, g])),
+        EFPC_NON: Object.fromEntries(orig.EFPC_NON.map((g) => [g.gate, g])),
         SMT: Object.fromEntries(orig.SMT.map((g) => [g.gate, g])),
       };
       setOriginalByGroup(orig);
@@ -263,6 +267,7 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
         setConfigsByGroup({
           EFPC_GEN: Object.fromEntries(stored.EFPC_GEN.map((g) => [g.gate, g])),
           EFPC_AUTO: Object.fromEntries(stored.EFPC_AUTO.map((g) => [g.gate, g])),
+          EFPC_NON: Object.fromEntries(stored.EFPC_NON.map((g) => [g.gate, g])),
           SMT: Object.fromEntries(stored.SMT.map((g) => [g.gate, g])),
         });
       }
@@ -427,6 +432,7 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
       const next: ConfigsByGroup = {
         EFPC_GEN: { ...prev.EFPC_GEN },
         EFPC_AUTO: { ...prev.EFPC_AUTO },
+        EFPC_NON: { ...prev.EFPC_NON },
         SMT: { ...prev.SMT },
       };
       for (const { resourceGroup: rg, gate: g } of targetEntries) {
@@ -934,9 +940,10 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
                 <div role="group" aria-label="Override target gates" className="flex items-center gap-0.5 rounded-lg border border-slate-200/80 bg-white p-0.5">
                   {(
                     [
-                      { id: "gate", label: "One Gate" },
+                      { id: "gate", label: "One" },
                       { id: "EFPC_GEN", label: "GEN" },
                       { id: "EFPC_AUTO", label: "AUTO" },
+                      { id: "EFPC_NON", label: "NON" },
                       { id: "SMT", label: "SMT" },
                       { id: "all", label: "All" },
                     ] as const

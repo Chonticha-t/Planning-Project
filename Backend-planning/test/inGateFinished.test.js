@@ -56,6 +56,13 @@ test("category follows routing, preserving unknown and conflicting product alias
   assert.equal(categoryFor("PRODUCT-A", routes.map(row => ({ ...row, prd_category: "SMT" }))), "SMT");
   assert.equal(categoryFor("PRODUCT-A", [...routes, { ...routes[0], prd_name: "PRODUCTA" }]), null);
 });
+test("a routing with NON- gates (NDB/NDN products) is FPC-NON; GEN routings stay GEN", () => {
+  const nonRoutes = routes.map((row, index) => ({ ...row, gate_name: ["FFPC", "NON-FADL", "NON-FBLK", "NON-FIN"][index] }));
+  assert.equal(categoryFor("PRODUCT-A", nonRoutes), "EFPC_NON");
+  assert.equal(categoryFor("PRODUCT-A", routes), "EFPC_GEN");
+  assert.equal(categoryFor("PRODUCT-A", nonRoutes.map(row => ({ ...row, proc_disp: `AT-${row.proc_disp}` }))), "EFPC_AUTO",
+    "an AT- routing is the AUTO line");
+});
 
 async function withApi(callback, { fail = false } = {}) {
   const queries = [];

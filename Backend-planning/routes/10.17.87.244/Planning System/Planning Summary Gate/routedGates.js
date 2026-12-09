@@ -1,7 +1,8 @@
 // Product routing gates, shared by Planning Summary Gate and Capacity Leveling.
 
 // The routing master names some gates differently from Summary Gate. AT-FVAC, AT-FADL and AT-FIN
-// keep their names: Summary Gate uses them for FPC-AUTO work.
+// keep their names: Summary Gate uses them for FPC-AUTO work. So do NON-FADL, NON-FBLK and NON-FIN,
+// which the routing master gives NDB/NDN products (FPC-NON).
 const ROUTE_GATE_ALIASES = Object.freeze({ MMOT1: "MMOT", MBLK1: "MBLK" });
 
 // SQL that maps a routing gate column to its Summary Gate name (constants only, no user input).

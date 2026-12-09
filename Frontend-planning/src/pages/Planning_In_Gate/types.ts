@@ -1,7 +1,7 @@
 export type GateGroup = "FPC" | "SMT";
 
 /** Same process-group switch as Planning Summary Gate / Capacity Leveling */
-export type InGateCategory = "ALL" | "EFPC_GEN" | "EFPC_AUTO" | "SMT";
+export type InGateCategory = "ALL" | "EFPC_GEN" | "EFPC_AUTO" | "EFPC_NON" | "SMT";
 
 export type OrderBy = "plan" | "mustOut" | "lot" | "qty";
 

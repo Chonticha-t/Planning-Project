@@ -187,7 +187,7 @@ test("monthly output SQL scopes SMT to all SMT-gate rows (including FULL product
     const summaryQuery = queries.find(([sql]) => sql.includes("COUNT(*)::integer"));
     assert.equal(summaryQuery[1][1], "SMT");
     assert.match(summaryQuery[0], /\$2::text = 'SMT' AND \(gate_name = ANY\(ARRAY\['MFPC','MMOT','MBLK','MFIN','MW\/H'\]\)/);
-    assert.match(summaryQuery[0], /\$2::text IN \('EFPC_GEN', 'EFPC_AUTO'\) AND gate_name <> ALL\(ARRAY\['MFPC','MMOT','MBLK','MFIN','MW\/H'\]\) AND process_group = \$2/);
+    assert.match(summaryQuery[0], /\$2::text IN \('EFPC_GEN', 'EFPC_AUTO', 'EFPC_NON'\) AND gate_name <> ALL\(ARRAY\['MFPC','MMOT','MBLK','MFIN','MW\/H'\]\) AND process_group = \$2/);
 
     const lotsRes = await api("lots", { month: "2026-11", category: "SMT", gate: "MMOT", date: "2026-11-12", asOf });
     assert.equal(lotsRes.status, 200);

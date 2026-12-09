@@ -1,9 +1,13 @@
-const DEFAULT_GATES_FPC = ["FFPC", "FVAC", "AT-FVAC", "FADL", "AT-FADL", "FIN", "AT-FIN", "W/H"];
+const DEFAULT_GATES_FPC = [
+  "FFPC", "FVAC", "AT-FVAC", "FADL", "AT-FADL", "NON-FADL", "NON-FBLK", "FIN", "AT-FIN", "NON-FIN", "W/H",
+];
 const DEFAULT_GATES_SMT = ["MFPC", "MMOT", "MBLK", "MFIN", "MW/H"];
 
 const FPC_GATES = new Set(DEFAULT_GATES_FPC);
 const SMT_GATES = new Set(DEFAULT_GATES_SMT);
 const FPC_AUTO_GATES = new Set(["AT-FVAC", "AT-FADL", "AT-FIN"]);
+// The FPC-NON line (NDB/NDN products), named so by smartfactory prd_routing_master.
+const FPC_NON_GATES = new Set(["NON-FADL", "NON-FBLK", "NON-FIN"]);
 const FPC_SHARED_GATES = new Set(["FFPC", "W/H"]);
 
 const GATE_LABELS = {
@@ -12,13 +16,16 @@ const GATE_LABELS = {
   FADL: "LAM",
   "AT-FADL": "LAM (AUTO)",
   "AT-FIN": "FIN (AUTO)",
+  "NON-FADL": "LAM (NON)",
+  "NON-FBLK": "FBLK (NON)",
+  "NON-FIN": "FIN (NON)",
   MMOT: "MOT",
   MMOT1: "MOT",
   MBLK1: "MBLK",
 };
 
 const WEEKDAY_NAMES = ["SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"];
-const VALID_CATEGORIES = new Set(["ALL", "EFPC_GEN", "EFPC_AUTO", "SMT"]);
+const VALID_CATEGORIES = new Set(["ALL", "EFPC_GEN", "EFPC_AUTO", "EFPC_NON", "SMT"]);
 const VALID_ACTION_TABS = new Set(["all", "today", "in_gate", "need_wip"]);
 const VALID_STATUS_FILTERS = new Set(["all", "in_gate", "coming", "need_wip"]);
 const VALID_LOT_STATUSES = new Set(["ALL", "WIP", "PENDING"]);
@@ -80,12 +87,15 @@ const buildCalendarDays = (todayStr, planWindow) => {
   return days;
 };
 
+// The FPC line a gate belongs to: AT- gates are FPC-AUTO, NON- gates FPC-NON, the rest FPC-GEN.
+const fpcLineOf = (gate) => (FPC_AUTO_GATES.has(gate) ? "EFPC_AUTO" : FPC_NON_GATES.has(gate) ? "EFPC_NON" : "EFPC_GEN");
+
 const gateInCategory = (gate, side, category) => {
   if (category === "ALL") return true;
   if (category === "SMT") return side === "SMT";
   if (side !== "FPC") return false;
   if (FPC_SHARED_GATES.has(gate)) return true;
-  return FPC_AUTO_GATES.has(gate) === (category === "EFPC_AUTO");
+  return fpcLineOf(gate) === category;
 };
 
 const resolveGateSide = (gateName) => {

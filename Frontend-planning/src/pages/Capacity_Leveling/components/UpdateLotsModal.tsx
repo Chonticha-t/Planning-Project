@@ -1,10 +1,10 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import dayjs from "dayjs";
-import { ArrowRight, Search, X } from "lucide-react";
+import { Search, X } from "lucide-react";
 import type { DateShiftDirection, PendingLotChangeType, PendingSourceLot } from "../hooks/api";
 import type { ProcessCategory } from "../types";
-import { FPC_AUTO_GATES, SMT_GATES } from "../../Planning_Summary_Gate/gateUnits";
+import { fpcLineOf, SMT_GATES } from "../../Planning_Summary_Gate/gateUnits";
 
 export interface UpdateLotsSelection {
   gates: string[];
@@ -37,9 +37,10 @@ interface GroupedPendingLot {
   processGroup: string | null;
   prdCategory: string | null;
   earliestArriveBy: string;
-  /** The leveled gates it changed at: FVAC/FADL/FIN (FPC-GEN), AT- gates (FPC-AUTO), SMT gates. */
+  /** The leveled gates it changed at: FVAC/FADL/FIN (FPC-GEN), AT- gates (FPC-AUTO), NON- gates (FPC-NON), SMT gates. */
   hasGenGate: boolean;
   hasAutoGate: boolean;
+  hasNonGate: boolean;
   hasSmtGate: boolean;
   gates: string[];
   changeType: PendingLotChangeType;
@@ -53,12 +54,14 @@ const GROUP_OPTIONS: { value: ProcessCategory; label: string }[] = [
   { value: "ALL", label: "All groups" },
   { value: "EFPC_GEN", label: "FPC-GEN" },
   { value: "EFPC_AUTO", label: "FPC-AUTO" },
+  { value: "EFPC_NON", label: "FPC-NON" },
   { value: "SMT", label: "SMT" },
 ];
 
 const formatTypeLabel = (processGroup: string | null, prdCategory: string | null): string => {
   if (processGroup === "EFPC_GEN") return "FPC-GEN";
   if (processGroup === "EFPC_AUTO") return "FPC-AUTO";
+  if (processGroup === "EFPC_NON") return "FPC-NON";
   if (processGroup === "SMT") return "SMT";
   if (processGroup) return processGroup;
   if (prdCategory) return prdCategory;
@@ -84,31 +87,59 @@ const shiftPriority = (dir: DateShiftDirection | null): number => {
 };
 
 const sortPriority = (item: GroupedPendingLot): number => {
-  if (item.changeType === "new_lot") return 0;
-  if (item.shiftDirection === "earlier") return 1;
-  if (item.shiftDirection === "later") return 2;
+  if (item.changeType !== "new_lot" && item.shiftDirection === "later") return 0;
+  if (item.changeType === "new_lot") return 1;
+  if (item.shiftDirection === "earlier") return 2;
   return 3;
 };
 
-type GroupFlags = Pick<GroupedPendingLot, "processGroup" | "prdCategory" | "hasGenGate" | "hasAutoGate" | "hasSmtGate">;
+type ChangeBand = "delay" | "new" | "earlier" | "changed";
+
+const BAND_META: Record<ChangeBand, { label: string; rowClass: string; textClass: string }> = {
+  delay: { label: "Delay", rowClass: "bg-amber-50", textClass: "text-amber-800" },
+  new: { label: "New", rowClass: "bg-sky-50", textClass: "text-sky-800" },
+  earlier: { label: "Earlier", rowClass: "bg-rose-50", textClass: "text-rose-800" },
+  changed: { label: "Date changed", rowClass: "bg-slate-100", textClass: "text-slate-700" },
+};
+
+const BAND_ORDER: ChangeBand[] = ["delay", "new", "earlier", "changed"];
+
+const bandOf = (item: GroupedPendingLot): ChangeBand => {
+  if (item.changeType === "new_lot") return "new";
+  if (item.shiftDirection === "later") return "delay";
+  if (item.shiftDirection === "earlier") return "earlier";
+  return "changed";
+};
+
+type GroupFlags = Pick<
+  GroupedPendingLot,
+  "processGroup" | "prdCategory" | "hasGenGate" | "hasAutoGate" | "hasNonGate" | "hasSmtGate"
+>;
 
 // The group follows the gates the lot changed at, so a FULL product (FPC-GEN or FPC-AUTO, then SMT)
 // shows as SMT once its change is at an SMT gate, and lists every group when it changed at several.
 const groupLabel = (item: GroupFlags): string => {
-  const parts = [item.hasGenGate && "FPC-GEN", item.hasAutoGate && "FPC-AUTO", item.hasSmtGate && "SMT"].filter(Boolean);
+  const parts = [
+    item.hasGenGate && "FPC-GEN",
+    item.hasAutoGate && "FPC-AUTO",
+    item.hasNonGate && "FPC-NON",
+    item.hasSmtGate && "SMT",
+  ].filter(Boolean);
   return parts.length ? parts.join(" · ") : formatTypeLabel(item.processGroup, item.prdCategory);
 };
 
 // The FPC line an SMT-only change came from, when the product started on FPC.
 const smtOrigin = (item: GroupFlags): string | null =>
-  item.hasSmtGate && !item.hasGenGate && !item.hasAutoGate
-    && (item.processGroup === "EFPC_GEN" || item.processGroup === "EFPC_AUTO")
+  item.hasSmtGate && !item.hasGenGate && !item.hasAutoGate && !item.hasNonGate
+    && (item.processGroup === "EFPC_GEN" || item.processGroup === "EFPC_AUTO" || item.processGroup === "EFPC_NON")
     ? formatTypeLabel(item.processGroup, item.prdCategory) : null;
 
 const matchesGroupTab = (item: GroupedPendingLot, tab: ProcessCategory): boolean => {
   if (tab === "ALL") return true;
   if (tab === "SMT") return item.hasSmtGate || item.processGroup === "SMT";
-  return tab === "EFPC_AUTO" ? item.hasAutoGate : item.hasGenGate;
+  if (tab === "EFPC_AUTO") return item.hasAutoGate;
+  if (tab === "EFPC_NON") return item.hasNonGate;
+  return item.hasGenGate;
 };
 
 const matchesChangeTab = (item: GroupedPendingLot, tab: ChangeFilter): boolean => {
@@ -202,6 +233,7 @@ export const UpdateLotsModal: React.FC<UpdateLotsModalProps> = ({
           earliestArriveBy: item.arriveBy || "",
           hasGenGate: false,
           hasAutoGate: false,
+          hasNonGate: false,
           hasSmtGate: false,
           gates: [],
           changeType: item.changeType,
@@ -220,8 +252,12 @@ export const UpdateLotsModal: React.FC<UpdateLotsModalProps> = ({
         entry.earliestArriveBy = item.arriveBy;
       }
       if (SMT_GATES.has(item.gate)) entry.hasSmtGate = true;
-      else if (FPC_AUTO_GATES.has(item.gate)) entry.hasAutoGate = true;
-      else entry.hasGenGate = true;
+      else {
+        const line = fpcLineOf(item.gate);
+        if (line === "EFPC_AUTO") entry.hasAutoGate = true;
+        else if (line === "EFPC_NON") entry.hasNonGate = true;
+        else entry.hasGenGate = true;
+      }
 
       if (item.changeType === "date_changed") {
         entry.changeType = "date_changed";
@@ -282,7 +318,7 @@ export const UpdateLotsModal: React.FC<UpdateLotsModalProps> = ({
           : item.shiftDirection === "earlier"
             ? "earlier date changed"
             : item.shiftDirection === "later"
-              ? "later date changed"
+              ? "delay later date changed"
               : "date changed";
       return (
         item.prdName.toLowerCase().includes(q) ||
@@ -323,6 +359,27 @@ export const UpdateLotsModal: React.FC<UpdateLotsModalProps> = ({
         for (const item of filtered) next.delete(item.lotNo);
       } else {
         for (const item of filtered) next.add(item.lotNo);
+      }
+      return next;
+    });
+  };
+
+  // The visible lots split into one band per change type, in a fixed order (Delay first).
+  const bands = useMemo(
+    () =>
+      BAND_ORDER.map((band) => ({
+        band,
+        items: filtered.filter((item) => bandOf(item) === band),
+      })).filter((entry) => entry.items.length > 0),
+    [filtered]
+  );
+
+  const toggleBand = (items: GroupedPendingLot[], select: boolean) => {
+    setSelectedLotNos((prev) => {
+      const next = new Set(prev);
+      for (const item of items) {
+        if (select) next.add(item.lotNo);
+        else next.delete(item.lotNo);
       }
       return next;
     });
@@ -591,92 +648,91 @@ export const UpdateLotsModal: React.FC<UpdateLotsModalProps> = ({
                   <th className="px-3 py-2.5">Lot No.</th>
                   <th className="px-3 py-2.5">SO Due</th>
                   <th className="px-3 py-2.5">Group</th>
-                  <th className="px-3 py-2.5">Change</th>
+                  <th className="px-3 py-2.5">Current plan</th>
+                  <th className="px-3 py-2.5">New plan</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100 text-[12.5px]">
-                {filtered.map((item) => {
-                  const checked = selectedLotNos.has(item.lotNo);
+              <tbody className="text-[12.5px]">
+                {bands.map(({ band, items }) => {
+                  const meta = BAND_META[band];
+                  const selectedInBand = items.filter((item) => selectedLotNos.has(item.lotNo)).length;
+                  const allInBand = selectedInBand === items.length;
                   return (
-                    <tr
-                      key={item.lotNo}
-                      onClick={() => {
-                        if (!busy) toggleLot(item.lotNo);
-                      }}
-                      className={`cursor-pointer transition-colors ${
-                        checked ? "bg-slate-50/90 hover:bg-slate-100/70" : "bg-base-100 hover:bg-slate-50/60"
-                      }`}
-                    >
-                      <td className="px-3 py-2.5 text-center" onClick={(e) => e.stopPropagation()}>
-                        <input
-                          type="checkbox"
-                          aria-label={`Select lot ${item.lotNo}`}
-                          disabled={busy}
-                          checked={checked}
-                          onChange={() => toggleLot(item.lotNo)}
-                          className="h-3.5 w-3.5 rounded border-slate-300 accent-sky-600 cursor-pointer align-middle"
-                        />
-                      </td>
-                      <td className="px-3 py-2.5 font-semibold text-slate-900 whitespace-nowrap">
-                        {item.prdName || "—"}
-                      </td>
-                      <td className="px-3 py-2.5 font-mono text-[12.5px] font-semibold text-slate-800 whitespace-nowrap">
-                        {item.lotNo}
-                      </td>
-                      <td className="px-3 py-2.5 text-slate-600 whitespace-nowrap">
-                        {formatDateFull(item.dueDate)}
-                      </td>
-                      <td className="px-3 py-2.5 text-[11.5px] font-medium text-slate-500 whitespace-nowrap">
-                        {groupLabel(item)}
-                        {smtOrigin(item) && (
-                          <span className="ml-1 text-[10.5px] text-slate-400" title={`${item.prdName} starts on ${smtOrigin(item)}`}>
-                            from {smtOrigin(item)}
-                          </span>
-                        )}
-                      </td>
-                      <td className="px-3 py-2.5 whitespace-nowrap">
-                        {item.changeType === "new_lot" ? (
-                          <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-sky-700">
-                            <span className="h-1.5 w-1.5 rounded-full bg-sky-600" />
-                            <span>New</span>
-                            {item.earliestArriveBy && (
-                              <span className="font-mono text-[11.5px] font-medium text-slate-500">
-                                {formatDateShort(item.earliestArriveBy)}
-                              </span>
-                            )}
-                          </span>
-                        ) : item.shiftDirection === "earlier" ? (
-                          <span className="inline-flex items-center gap-1.5 text-xs">
-                            <span className="font-semibold text-rose-600">Earlier</span>
-                            {item.oldArriveBy && item.newArriveBy && (
-                              <span className="inline-flex items-center gap-1 font-mono text-[11.5px] text-slate-500">
-                                <span>{formatDateShort(item.oldArriveBy)}</span>
-                                <ArrowRight size={10} className="text-slate-400" />
-                                <span className="font-semibold text-rose-600">{formatDateShort(item.newArriveBy)}</span>
-                              </span>
-                            )}
-                          </span>
-                        ) : item.shiftDirection === "later" ? (
-                          <span className="inline-flex items-center gap-1.5 text-xs">
-                            <span className="font-semibold text-amber-700">Later</span>
-                            {item.oldArriveBy && item.newArriveBy && (
-                              <span className="inline-flex items-center gap-1 font-mono text-[11.5px] text-slate-500">
-                                <span>{formatDateShort(item.oldArriveBy)}</span>
-                                <ArrowRight size={10} className="text-slate-400" />
-                                <span className="font-semibold text-slate-700">{formatDateShort(item.newArriveBy)}</span>
-                              </span>
-                            )}
-                          </span>
-                        ) : (
-                          <span className="text-xs font-semibold text-amber-700">Date changed</span>
-                        )}
-                      </td>
-                    </tr>
+                    <React.Fragment key={band}>
+                      <tr className={`${meta.rowClass} border-y border-slate-200`}>
+                        <td className="w-10 px-3 py-2 text-center">
+                          <input
+                            type="checkbox"
+                            aria-label={`Select all ${meta.label} lots`}
+                            disabled={busy}
+                            checked={allInBand}
+                            ref={(el) => {
+                              if (el) el.indeterminate = selectedInBand > 0 && !allInBand;
+                            }}
+                            onChange={() => toggleBand(items, !allInBand)}
+                            className="h-3.5 w-3.5 rounded border-slate-300 accent-sky-600 cursor-pointer align-middle"
+                          />
+                        </td>
+                        <td colSpan={6} className={`px-3 py-2 text-xs font-bold ${meta.textClass}`}>
+                          {meta.label} · {items.length} {items.length === 1 ? "lot" : "lots"}
+                        </td>
+                      </tr>
+                      {items.map((item) => {
+                        const checked = selectedLotNos.has(item.lotNo);
+                        const currentPlan = band === "new" ? null : item.oldArriveBy;
+                        const newPlan = band === "new" ? item.earliestArriveBy : item.newArriveBy;
+                        return (
+                          <tr
+                            key={item.lotNo}
+                            onClick={() => {
+                              if (!busy) toggleLot(item.lotNo);
+                            }}
+                            className={`cursor-pointer border-b border-slate-100 transition-colors ${
+                              checked ? "bg-slate-50/90 hover:bg-slate-100/70" : "bg-base-100 hover:bg-slate-50/60"
+                            }`}
+                          >
+                            <td className="px-3 py-2.5 text-center" onClick={(e) => e.stopPropagation()}>
+                              <input
+                                type="checkbox"
+                                aria-label={`Select lot ${item.lotNo}`}
+                                disabled={busy}
+                                checked={checked}
+                                onChange={() => toggleLot(item.lotNo)}
+                                className="h-3.5 w-3.5 rounded border-slate-300 accent-sky-600 cursor-pointer align-middle"
+                              />
+                            </td>
+                            <td className="px-3 py-2.5 font-semibold text-slate-900 whitespace-nowrap">
+                              {item.prdName || "—"}
+                            </td>
+                            <td className="px-3 py-2.5 font-mono text-[12.5px] font-semibold text-slate-800 whitespace-nowrap">
+                              {item.lotNo}
+                            </td>
+                            <td className="px-3 py-2.5 text-slate-600 whitespace-nowrap">
+                              {formatDateFull(item.dueDate)}
+                            </td>
+                            <td className="px-3 py-2.5 text-[11.5px] font-medium text-slate-500 whitespace-nowrap">
+                              {groupLabel(item)}
+                              {smtOrigin(item) && (
+                                <span className="ml-1 text-[10.5px] text-slate-400" title={`${item.prdName} starts on ${smtOrigin(item)}`}>
+                                  from {smtOrigin(item)}
+                                </span>
+                              )}
+                            </td>
+                            <td className="px-3 py-2.5 font-mono text-[12px] text-slate-500 whitespace-nowrap">
+                              {formatDateShort(currentPlan)}
+                            </td>
+                            <td className={`px-3 py-2.5 font-mono text-[12px] font-bold whitespace-nowrap ${meta.textClass}`}>
+                              {formatDateShort(newPlan)}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </React.Fragment>
                   );
                 })}
                 {filtered.length === 0 && (
                   <tr>
-                    <td colSpan={6} className="py-10 text-center text-xs text-slate-500">
+                    <td colSpan={7} className="py-10 text-center text-xs text-slate-500">
                       No matching lots found.
                     </td>
                   </tr>

@@ -8,6 +8,7 @@ const lotResourceGroup = (lot: LotItem): CapacityResourceGroup => {
   // FULL products keep EFPC_GEN / EFPC_AUTO even on SMT gates, so SMT gates always use SMT capacity.
   if (SMT_GATES.has(lot.gate) || lot.processGroup === "SMT") return "SMT";
   if (lot.processGroup === "EFPC_AUTO") return "EFPC_AUTO";
+  if (lot.processGroup === "EFPC_NON") return "EFPC_NON";
   return "EFPC_GEN";
 };
 

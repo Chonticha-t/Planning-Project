@@ -962,9 +962,10 @@ test("overview and schedule share the same established gate list in every group"
     await h.succeed(h.requests.slice(), rows907);
     const fpcGen = ["FFPC", "FVAC", "FADL", "FIN", "W/H"];
     const fpcAuto = ["FFPC", "AT-FVAC", "AT-FADL", "AT-FIN", "W/H"];
-    const fpcAll = ["FFPC", "FVAC", "AT-FVAC", "FADL", "AT-FADL", "FIN", "AT-FIN", "W/H"];
+    const fpcNon = ["FFPC", "NON-FADL", "NON-FBLK", "NON-FIN", "W/H"];
+    const fpcAll = ["FFPC", "FVAC", "AT-FVAC", "FADL", "AT-FADL", "NON-FADL", "NON-FBLK", "FIN", "AT-FIN", "NON-FIN", "W/H"];
     const smt = ["MFPC", "MMOT", "MBLK", "MFIN", "MW/H"];
-    for (const [group, gates] of [["EFPC_GEN", fpcGen], ["EFPC_AUTO", fpcAuto], ["SMT", smt], ["ALL", [...fpcAll, ...smt]]]) {
+    for (const [group, gates] of [["EFPC_GEN", fpcGen], ["EFPC_AUTO", fpcAuto], ["EFPC_NON", fpcNon], ["SMT", smt], ["ALL", [...fpcAll, ...smt]]]) {
       h.render().setCategory(group);
       const value = await h.resolveView(rows907);
       assert.deepEqual(Array.from(value.availableGates), gates);
@@ -988,9 +989,10 @@ test("arrival schedule keeps the established FPC and SMT rows in every group", a
     await h.succeed(h.requests.slice(), rows933);
     const fpcGen = ["FFPC", "FVAC", "FADL", "FIN", "W/H"];
     const fpcAuto = ["FFPC", "AT-FVAC", "AT-FADL", "AT-FIN", "W/H"];
-    const fpcAll = ["FFPC", "FVAC", "AT-FVAC", "FADL", "AT-FADL", "FIN", "AT-FIN", "W/H"];
+    const fpcNon = ["FFPC", "NON-FADL", "NON-FBLK", "NON-FIN", "W/H"];
+    const fpcAll = ["FFPC", "FVAC", "AT-FVAC", "FADL", "AT-FADL", "NON-FADL", "NON-FBLK", "FIN", "AT-FIN", "NON-FIN", "W/H"];
     const smt = ["MFPC", "MMOT", "MBLK", "MFIN", "MW/H"];
-    for (const [group, expected] of [["EFPC_GEN", fpcGen], ["EFPC_AUTO", fpcAuto], ["SMT", smt], ["ALL", [...fpcAll, ...smt]]]) {
+    for (const [group, expected] of [["EFPC_GEN", fpcGen], ["EFPC_AUTO", fpcAuto], ["EFPC_NON", fpcNon], ["SMT", smt], ["ALL", [...fpcAll, ...smt]]]) {
       h.render().setCategory(group);
       let value = await h.resolveView(rows933);
       assert.deepEqual(Array.from(value.matrixRows, row => row.gate_name), expected);

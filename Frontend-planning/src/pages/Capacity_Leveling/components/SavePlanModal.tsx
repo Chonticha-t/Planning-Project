@@ -45,6 +45,7 @@ const CATEGORY_LABELS: Record<ProcessCategory, string> = {
   ALL: "ALL",
   EFPC_GEN: "FPC-GEN",
   EFPC_AUTO: "FPC-AUTO",
+  EFPC_NON: "FPC-NON",
   SMT: "SMT",
 };
 

@@ -31,6 +31,9 @@ SELECT g.prd_name, g.lot_no, g.gate_name, g.next_gate, g.source_process, g.scan_
     )
   ORDER BY g.source_in_date DESC, g.lot_no LIMIT 5001`;
 
+// The FPC-NON line: smartfactory prd_routing_master gives NDB/NDN products these gate names.
+const FPC_NON_GATES = new Set(["NON-FADL", "NON-FBLK", "NON-FIN"]);
+
 // Same category rules as the Summary Gate source; conflicting product aliases stay unclassified.
 function categoryFor(product, routes) {
   const group = routes.filter(row => row.prd_name.replace(/-/g, "") === product.replace(/-/g, ""));
@@ -40,7 +43,8 @@ function categoryFor(product, routes) {
   if (group[0].prd_category === "SMT") return "SMT";
   if (!group.some(row => row.proc_type === "FPC") || group.some(row => !["FPC", "SMT"].includes(row.proc_type)
     || row.proc_type === "FPC" && !normalized(row.proc_disp))) return null;
-  return group.some(row => row.proc_type === "FPC" && row.proc_disp.includes("AT-")) ? "EFPC_AUTO" : "EFPC_GEN";
+  if (group.some(row => row.proc_type === "FPC" && row.proc_disp.includes("AT-"))) return "EFPC_AUTO";
+  return group.some(row => FPC_NON_GATES.has(normalized(row.gate_name))) ? "EFPC_NON" : "EFPC_GEN";
 }
 
 /** The next gate's latest SCAN IN is evidence for its immediate predecessor, never every earlier gate. */

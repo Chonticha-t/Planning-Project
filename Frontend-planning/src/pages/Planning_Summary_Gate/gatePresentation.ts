@@ -5,6 +5,10 @@ const GATE_LABELS: Record<string, string> = {
   FADL: "LAM",
   "AT-FADL": "LAM (AUTO)",
   "AT-FIN": "FIN (AUTO)",
+  // NON- gates are the FPC-NON line (NDB/NDN products).
+  "NON-FADL": "LAM (NON)",
+  "NON-FBLK": "FBLK (NON)",
+  "NON-FIN": "FIN (NON)",
   MMOT: "MOT",
   MMOT1: "MOT",
   MBLK1: "MBLK",

@@ -95,7 +95,7 @@ export interface GateQuantitySummary {
   unidentifiedCount: number;
 }
 
-export type ProcessGroupFilter = "ALL" | "EFPC_GEN" | "EFPC_AUTO" | "SMT";
+export type ProcessGroupFilter = "ALL" | "EFPC_GEN" | "EFPC_AUTO" | "EFPC_NON" | "SMT";
 export type PlanWindow = "2w" | "1m";
 export type GateStatusFilter = "all" | "in_gate" | "coming" | "need_wip";
 export type LotStatusFilter = "ALL" | "WIP" | "PENDING";

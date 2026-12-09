@@ -14,6 +14,7 @@ const PROCESS_GROUP_OPTIONS: { value: ProcessGroupFilter; label: string }[] = [
   { value: "ALL", label: "ALL" },
   { value: "EFPC_GEN", label: "FPC-GEN" },
   { value: "EFPC_AUTO", label: "FPC-AUTO" },
+  { value: "EFPC_NON", label: "FPC-NON" },
   { value: "SMT", label: "SMT" },
 ];
 

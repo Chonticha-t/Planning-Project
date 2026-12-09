@@ -124,6 +124,7 @@ const SHIFT_LABEL: Record<BoardShiftBucket, string> = {
 const formatCategoryLabel = (category?: ProcessCategory): string => {
   if (category === "EFPC_GEN") return "FPC-GEN";
   if (category === "EFPC_AUTO") return "FPC-AUTO";
+  if (category === "EFPC_NON") return "FPC-NON";
   if (category === "SMT") return "SMT";
   return "ALL";
 };

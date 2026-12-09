@@ -1,7 +1,7 @@
 import type { GateQuantitySummary, PlanningSummaryGateRow } from "../Planning_Summary_Gate/types";
 
-export type ProcessCategory = "ALL" | "EFPC_GEN" | "EFPC_AUTO" | "SMT";
-export type CapacityResourceGroup = "EFPC_GEN" | "EFPC_AUTO" | "SMT";
+export type ProcessCategory = "ALL" | "EFPC_GEN" | "EFPC_AUTO" | "EFPC_NON" | "SMT";
+export type CapacityResourceGroup = "EFPC_GEN" | "EFPC_AUTO" | "EFPC_NON" | "SMT";
 
 export type PlanMode = "required" | "planned";
 export type BoardGateStateFilter = "ALL" | "in_gate" | "coming" | "need_wip" | "passed";

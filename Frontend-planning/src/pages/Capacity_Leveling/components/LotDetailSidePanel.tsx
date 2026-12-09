@@ -309,7 +309,7 @@ const LotDetailSidePanelView: React.FC<LotDetailSidePanelProps> = ({
               </span>
               {activeLot.passedGate ? (
                 <span className="px-2 py-0.5 rounded text-[10.5px] font-semibold bg-emerald-600 text-white">
-                  Passed {activeLot.gate}
+                  Output {activeLot.gate}
                   {activeLot.currentGate ? ` · now at ${activeLot.currentGate}` : ""}
                   {activeLot.currentProc ? ` · ${activeLot.currentProc}` : ""}
                 </span>

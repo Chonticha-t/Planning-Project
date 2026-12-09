@@ -22,8 +22,10 @@ import type {
   GateQuantitySummary,
 } from "../types";
 
-// FPC-AUTO work runs on the AT- gates, shown next to the GEN gate of the same step.
-const DEFAULT_GATES_FPC = ["FFPC", "FVAC", "AT-FVAC", "FADL", "AT-FADL", "FIN", "AT-FIN", "W/H"];
+// FPC-AUTO work runs on the AT- gates and FPC-NON work on the NON- gates, shown next to the GEN gate of the same step.
+const DEFAULT_GATES_FPC = [
+  "FFPC", "FVAC", "AT-FVAC", "FADL", "AT-FADL", "NON-FADL", "NON-FBLK", "FIN", "AT-FIN", "NON-FIN", "W/H",
+];
 const DEFAULT_GATES_SMT = ["MFPC", "MMOT", "MBLK", "MFIN", "MW/H"];
 
 const CALENDAR_TTL_MS = 60000;

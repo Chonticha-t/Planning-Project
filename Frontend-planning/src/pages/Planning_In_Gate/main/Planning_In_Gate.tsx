@@ -217,7 +217,7 @@ const Planning_In_Gate = () => {
                   ...finished,
                   rows: finishedRows,
                   unresolved: finished.unresolved + (
-                    category === "EFPC_GEN" || category === "EFPC_AUTO"
+                    category === "EFPC_GEN" || category === "EFPC_AUTO" || category === "EFPC_NON"
                       ? finished.rows.filter(row => row.gate === gate && row.processGroup === null).length
                       : 0
                   ),

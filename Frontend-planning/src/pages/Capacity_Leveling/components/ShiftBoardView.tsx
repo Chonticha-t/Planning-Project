@@ -984,7 +984,7 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
                     className="flex items-center justify-between text-[11px] px-3 py-1.5 bg-slate-50/80 border-b border-slate-200 text-slate-600"
                     title={`Lots in the saved plan that already passed ${boardGate}. They take no capacity and cannot be moved.`}
                   >
-                    <span className="font-semibold">Passed {boardGate}</span>
+                    <span className="font-semibold">Output {boardGate}</span>
                     <span className="font-semibold tabular-nums text-slate-500">
                       {passedLots.length} lot · no load
                     </span>

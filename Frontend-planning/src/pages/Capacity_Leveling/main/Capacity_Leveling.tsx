@@ -4,7 +4,7 @@ import toast from "react-hot-toast";
 import { AlertTriangle, RefreshCw } from "lucide-react";
 
 import "../../Planning_Summary_Gate/gateTheme.css";
-import { FPC_AUTO_GATES, gateInCategory } from "../../Planning_Summary_Gate/gateUnits";
+import { fpcLineOf, gateInCategory } from "../../Planning_Summary_Gate/gateUnits";
 import type {
   ProcessCategory,
   PlanMode,
@@ -126,7 +126,7 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
   const [category, setCategory] = useState<ProcessCategory>(
     () => (snapshot?.gates.length !== 1 ? "EFPC_GEN"
       : snapshot.gates[0].group === "SMT" ? "SMT"
-        : FPC_AUTO_GATES.has(snapshot.gates[0].gate) ? "EFPC_AUTO" : "EFPC_GEN"));
+        : fpcLineOf(snapshot.gates[0].gate)));
   const [planMode, setPlanMode] = useState<PlanMode>("planned");
 
   const [data, setData] = useState<LevelingData | null>(snapshot ?? null);
@@ -701,7 +701,8 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
     [gates, category]
   );
 
-  // Follow the process group: SMT works on the SMT gates, FPC-GEN on FVAC/FADL/FIN, FPC-AUTO on the AT- gates.
+  // Follow the process group: SMT works on the SMT gates, FPC-GEN on FVAC/FADL/FIN, FPC-AUTO on the AT- gates,
+  // FPC-NON on the NON- gates.
   useEffect(() => {
     if (!gates.length) return;
     setBoardGate((current) => {

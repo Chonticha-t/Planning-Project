@@ -2,13 +2,21 @@
 
 // FFPC, MFPC, W/H and MW/H are intentionally not leveled. AT-FVAC, AT-FADL and AT-FIN are the
 // FPC-AUTO line: Summary Gate names EFPC_AUTO work there, so GEN and AUTO are planned and saved apart.
+// NON-FADL, NON-FBLK and NON-FIN are the FPC-NON line (NDB/NDN products): smartfactory
+// prd_routing_master names their gates so, with FBLK as a gate of its own.
+// The list runs in route order; hasPassedGate falls back to it when a row has no gate_order.
 // Also hard-coded in Django capacity_leveling_v2.py and gate_output_log.py: change them together.
-const LEVELING_GATES = ["FVAC", "AT-FVAC", "FADL", "AT-FADL", "FIN", "AT-FIN", "MMOT", "MBLK", "MFIN"];
+const LEVELING_GATES = [
+  "FVAC", "AT-FVAC", "FADL", "AT-FADL", "NON-FADL", "NON-FBLK", "FIN", "AT-FIN", "NON-FIN",
+  "MMOT", "MBLK", "MFIN",
+];
+const FPC_NON_GATES = new Set(["NON-FADL", "NON-FBLK", "NON-FIN"]);
 const GATE_GROUP = {
   FVAC: "FPC", "AT-FVAC": "FPC", FADL: "FPC", "AT-FADL": "FPC", FIN: "FPC", "AT-FIN": "FPC",
+  "NON-FADL": "FPC", "NON-FBLK": "FPC", "NON-FIN": "FPC",
   MMOT: "SMT", MBLK: "SMT", MFIN: "SMT",
 };
-const CAPACITY_RESOURCE_GROUPS = ["EFPC_GEN", "EFPC_AUTO", "SMT"];
+const CAPACITY_RESOURCE_GROUPS = ["EFPC_GEN", "EFPC_AUTO", "EFPC_NON", "SMT"];
 const VALID_RESOURCE_GROUPS = ["ALL", ...CAPACITY_RESOURCE_GROUPS];
 const SHIFTS = ["day", "night"];
 const SPECIAL_ACTIONS = ["ot", "work", "off"];
@@ -219,6 +227,7 @@ const sumDayCapacity = (a, b) => {
 // Build capacity grids per resource group plus a combined grid for "ALL" view.
 // When an FPC gate has dedicated EFPC_GEN or EFPC_AUTO rows, "ALL" sums GEN + AUTO;
 // otherwise it keeps the legacy "ALL" row without double-counting.
+// The FPC-NON gates belong to EFPC_NON alone, like the SMT gates to SMT.
 const capacityGridsByGroup = (configByGroup, fallbackConfig, days, options) => {
   const byGroup = Object.fromEntries(
     CAPACITY_RESOURCE_GROUPS.map((group) => [group, capacityGrid(configByGroup[group], days, options)])
@@ -228,6 +237,8 @@ const capacityGridsByGroup = (configByGroup, fallbackConfig, days, options) => {
   for (const gate of LEVELING_GATES) {
     if (GATE_GROUP[gate] === "SMT") {
       combined[gate] = byGroup.SMT[gate] ?? fallbackGrid[gate];
+    } else if (FPC_NON_GATES.has(gate)) {
+      combined[gate] = byGroup.EFPC_NON[gate] ?? fallbackGrid[gate];
     } else {
       const genCfg = configByGroup.EFPC_GEN.find((item) => item.gate === gate);
       const autoCfg = configByGroup.EFPC_AUTO.find((item) => item.gate === gate);
@@ -272,7 +283,7 @@ const shiftFromRow = (row) => ({
 
 // Normal rows give the settings; exception rows only contribute the day type, so a later
 // change of MC or breaks also applies to special days.
-// When resourceGroup is specified (e.g. EFPC_GEN / EFPC_AUTO / SMT), rows for that group take
+// When resourceGroup is specified (e.g. EFPC_GEN / EFPC_AUTO / EFPC_NON / SMT), rows for that group take
 // precedence and fall back to legacy 'ALL' rows if the group has no saved settings yet.
 const buildCapacityConfig = (rows, resourceGroup = "ALL") => LEVELING_GATES.map((gate) => {
   const shifts = {};
@@ -970,7 +981,7 @@ const resolveBoardCardOrder = (groups, cards, today, strict = false) => {
 };
 
 module.exports = {
-  LEVELING_GATES, GATE_GROUP, CAPACITY_RESOURCE_GROUPS, VALID_RESOURCE_GROUPS, SHIFTS, SPECIAL_ACTIONS, NORMAL_VALID_FROM, NORMAL_VALID_TO, DEFAULT_SHIFT,
+  LEVELING_GATES, FPC_NON_GATES, GATE_GROUP, CAPACITY_RESOURCE_GROUPS, VALID_RESOURCE_GROUPS, SHIFTS, SPECIAL_ACTIONS, NORMAL_VALID_FROM, NORMAL_VALID_TO, DEFAULT_SHIFT,
   ValidationError, isDate, dateRange, shiftMinutesPerMachine, effectiveShift, dayCapacity, capacityGrid, capacityGridsByGroup,
   loadStatus, buildCapacityConfig, buildCapacityConfigByGroup, parseSettingsPayload, sameShift,
   workKey, occupancyCalendarRange, parsePlanPayload, parseGateSavePayload, arrivalWorkKey, buildArrivalCards, arrivalEndDate, resolveBoardCardOrder,

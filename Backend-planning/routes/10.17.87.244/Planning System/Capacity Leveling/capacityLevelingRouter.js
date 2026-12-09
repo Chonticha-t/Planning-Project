@@ -143,7 +143,7 @@ const SOURCE_CHECK_SQL = `
   ORDER BY g.arrive_by ASC, g.gate_name ASC, TRIM(g.lot_no) ASC`;
 
 // WORKS_SQL leaves out the gates a lot already passed. Saved cards still need those rows: a lot past
-// its last leveled gate (FIN, AT-FIN, MFIN) has no later live row, so only its 'passed' row tells
+// its last leveled gate (FIN, AT-FIN, NON-FIN, MFIN) has no later live row, so only its 'passed' row tells
 // mergeLiveStatusIntoLockedRows that it passed. Read for the saved gates and lots only.
 const PASSED_ROWS_SQL = `
   SELECT g.gate_name, TRIM(g.lot_no) AS lot_no, g.prd_name, g.item, to_jsonb(g)->>'po_no' AS po_no,

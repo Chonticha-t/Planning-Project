@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { formatGateName, formatGateTransition, formatLotLocation } from "./gatePresentation.ts";
-import { FPC_AUTO_GATES, gateInCategory, matchesGateCategory } from "./gateUnits.ts";
+import { FPC_AUTO_GATES, FPC_NON_GATES, fpcLineOf, gateInCategory, matchesGateCategory } from "./gateUnits.ts";
 
 test("gate labels ignore case, surrounding spaces and non-breaking spaces", () => {
   assert.equal(formatGateName("FVAC"), "VAC");
@@ -64,4 +64,38 @@ test("row matching trims gate names; a row with no gate falls back to its proces
   assert.equal(matchesGateCategory(null, "EFPC_GEN", "SMT"), false);
   assert.equal(matchesGateCategory("MMOT", "EFPC_GEN", "EFPC_GEN"), false, "FULL work on an SMT gate stays out of FPC-GEN");
   assert.equal(matchesGateCategory("MMOT", "EFPC_GEN", "SMT"), true, "and shows under SMT");
+});
+
+test("every FPC-NON gate has a NON label that differs from its GEN twin", () => {
+  for (const gate of FPC_NON_GATES) {
+    const non = formatGateName(gate);
+    assert.match(non, /\(NON\)$/, gate);
+    assert.notEqual(non, formatGateName(gate.replace(/^NON-/, "")), gate);
+  }
+  assert.equal(formatGateName(" non-fblk "), "FBLK (NON)");
+  assert.equal(formatGateTransition("NON-FADL", "NON-FBLK"), "LAM (NON) → FBLK (NON)");
+});
+
+test("FPC-NON gates show only under FPC-NON, which also keeps the shared FFPC and W/H", () => {
+  for (const gate of FPC_NON_GATES) {
+    assert.equal(fpcLineOf(gate), "EFPC_NON", gate);
+    assert.equal(gateInCategory(gate, "FPC", "EFPC_NON"), true, gate);
+    assert.equal(gateInCategory(gate, "FPC", "EFPC_GEN"), false, gate);
+    assert.equal(gateInCategory(gate, "FPC", "EFPC_AUTO"), false, gate);
+    assert.equal(gateInCategory(gate, "FPC", "SMT"), false, gate);
+    assert.equal(gateInCategory(gate, "FPC", "ALL"), true, gate);
+  }
+  for (const gate of ["FVAC", "FADL", "FIN", "AT-FVAC", "AT-FADL", "AT-FIN"]) {
+    assert.equal(gateInCategory(gate, "FPC", "EFPC_NON"), false, gate);
+  }
+  for (const gate of ["FFPC", "W/H"]) assert.equal(gateInCategory(gate, "FPC", "EFPC_NON"), true, gate);
+  assert.equal(fpcLineOf("FADL"), "EFPC_GEN");
+  assert.equal(fpcLineOf("AT-FADL"), "EFPC_AUTO");
+});
+
+test("FPC-NON rows match by process group on FPC gates and stay out of the other groups", () => {
+  assert.equal(matchesGateCategory("NON-FBLK", "EFPC_NON", "EFPC_NON"), true);
+  assert.equal(matchesGateCategory("FFPC", "EFPC_NON", "EFPC_NON"), true, "the shared FFPC row of NON work");
+  assert.equal(matchesGateCategory("FFPC", "EFPC_NON", "EFPC_GEN"), false);
+  assert.equal(matchesGateCategory("NON-FIN", "EFPC_NON", "SMT"), false);
 });

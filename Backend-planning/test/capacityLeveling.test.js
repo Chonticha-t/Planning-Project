@@ -2,8 +2,8 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const express = require("express");
 const {
-  LEVELING_GATES, DEFAULT_SHIFT, ValidationError, shiftMinutesPerMachine, effectiveShift, dayCapacity,
-  loadStatus, buildCapacityConfig, parseSettingsPayload, occupancyCalendarRange, parsePlanPayload, isDate, arrivalWorkKey, buildArrivalCards, arrivalEndDate,
+  LEVELING_GATES, FPC_NON_GATES, GATE_GROUP, CAPACITY_RESOURCE_GROUPS, DEFAULT_SHIFT, ValidationError, shiftMinutesPerMachine, effectiveShift, dayCapacity,
+  loadStatus, buildCapacityConfig, buildCapacityConfigByGroup, capacityGridsByGroup, parseSettingsPayload, occupancyCalendarRange, parsePlanPayload, isDate, arrivalWorkKey, buildArrivalCards, arrivalEndDate,
   attachRouteRuntimes, routeRuntimeBasis, carryMovesToNewCards, renameMoveHistory,
 } = require("../routes/10.17.87.244/Planning System/Capacity Leveling/capacityLeveling");
 const { createCapacityLevelingRouter, PLAN_METHOD } = require("../routes/10.17.87.244/Planning System/Capacity Leveling/capacityLevelingRouter");
@@ -87,6 +87,27 @@ test("settings cover only leveled gates and special days support optional per-da
   assert.equal(dayCapacity(fadl, "2026-11-23", false).shifts.day.capacityMin, 9 * 655);
   // Gates without a saved row fall back to the default with OT closed and 1 MC.
   assert.deepEqual([fadl.shifts.night.otEnabled, fadl.shifts.night.mcLines, fadl.shifts.night.manpower, fadl.shifts.night.settingId], [false, 1, 1, null]);
+});
+
+test("the FPC-NON gates are leveled FPC gates in route order, and their capacity is the EFPC_NON grid", () => {
+  for (const name of FPC_NON_GATES) {
+    assert.ok(LEVELING_GATES.includes(name), name);
+    assert.equal(GATE_GROUP[name], "FPC", name);
+  }
+  const order = ["NON-FADL", "NON-FBLK", "NON-FIN"].map((name) => LEVELING_GATES.indexOf(name));
+  assert.deepEqual([...order].sort((a, b) => a - b), order, "FADL before FBLK before FIN");
+  assert.ok(CAPACITY_RESOURCE_GROUPS.includes("EFPC_NON"));
+
+  // NON-FBLK saved with 2 MC (as the Capacity modal does, under 'ALL'); FADL keeps the default 1 MC.
+  const rows = [
+    row({ gate_name: "NON-FBLK", resource_group: "ALL", resource_count: 2 }),
+    row({ setting_id: "s2", gate_name: "NON-FBLK", shift_code: "night", resource_group: "ALL", resource_count: 2 }),
+  ];
+  const days = [{ date: "2026-12-14", isWorking: true }];
+  const grids = capacityGridsByGroup(buildCapacityConfigByGroup(rows), buildCapacityConfig(rows), days);
+  assert.equal(grids.byGroup.EFPC_NON["NON-FBLK"]["2026-12-14"].capacityMin, 2 * 950);
+  assert.equal(grids.combined["NON-FBLK"]["2026-12-14"].capacityMin, 2 * 950, "ALL view does not add GEN or AUTO to a NON gate");
+  assert.equal(grids.combined.FADL["2026-12-14"].capacityMin, 950);
 });
 
 test("settings payload accepts empty MC and rejects impossible shifts", () => {

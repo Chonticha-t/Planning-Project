@@ -3,28 +3,40 @@ import type { GateQuantitySummary, GateUnit, GateUnitValues, PlanningSummaryGate
 export const GATE_UNIT_LABELS: Record<GateUnit, string> = { piece: "pcs", sheet: "sheets", lot: "lots" };
 export const GATE_UNIT_TITLES: Record<GateUnit, string> = { piece: "Piece", sheet: "Sheet", lot: "Lot" };
 
-export const FPC_GATES: ReadonlySet<string> = new Set(["FFPC", "FVAC", "AT-FVAC", "FADL", "AT-FADL", "FIN", "AT-FIN", "W/H"]);
+export const FPC_GATES: ReadonlySet<string> = new Set([
+  "FFPC", "FVAC", "AT-FVAC", "FADL", "AT-FADL", "NON-FADL", "NON-FBLK", "FIN", "AT-FIN", "NON-FIN", "W/H",
+]);
 export const SMT_GATES: ReadonlySet<string> = new Set(["MFPC", "MMOT", "MBLK", "MFIN", "MW/H"]);
 /** The FPC-AUTO line: Summary Gate names EFPC_AUTO work at these gates instead of FVAC, FADL and FIN. */
 export const FPC_AUTO_GATES: ReadonlySet<string> = new Set(["AT-FVAC", "AT-FADL", "AT-FIN"]);
-/** Gates FPC-GEN and FPC-AUTO share (they are not split into two lines). */
+/**
+ * The FPC-NON line (NDB/NDN products): smartfactory prd_routing_master names their gates so,
+ * with FBLK as a gate of its own between FADL and FIN.
+ */
+export const FPC_NON_GATES: ReadonlySet<string> = new Set(["NON-FADL", "NON-FBLK", "NON-FIN"]);
+/** Gates every FPC group shares (they are not split into lines). */
 const FPC_SHARED_GATES: ReadonlySet<string> = new Set(["FFPC", "W/H"]);
 export type GateGroupSide = "FPC" | "SMT";
+export type FpcLine = "EFPC_GEN" | "EFPC_AUTO" | "EFPC_NON";
+
+/** The FPC line a leveled gate belongs to: AT- gates are FPC-AUTO, NON- gates FPC-NON, the rest FPC-GEN. */
+export const fpcLineOf = (gate: string): FpcLine =>
+  FPC_AUTO_GATES.has(gate) ? "EFPC_AUTO" : FPC_NON_GATES.has(gate) ? "EFPC_NON" : "EFPC_GEN";
 
 /**
  * Whether a gate belongs on screen for a Process Group filter: SMT shows SMT gates, FPC-AUTO the AT-
- * gates, FPC-GEN the other FPC gates; FFPC and W/H serve both FPC groups.
+ * gates, FPC-NON the NON- gates, FPC-GEN the other FPC gates; FFPC and W/H serve every FPC group.
  */
 export const gateInCategory = (
   gate: string,
   side: GateGroupSide | null | undefined,
-  category: "ALL" | "EFPC_GEN" | "EFPC_AUTO" | "SMT",
+  category: "ALL" | FpcLine | "SMT",
 ): boolean => {
   if (category === "ALL") return true;
   if (category === "SMT") return side === "SMT";
   if (side !== "FPC") return false;
   if (FPC_SHARED_GATES.has(gate)) return true;
-  return FPC_AUTO_GATES.has(gate) === (category === "EFPC_AUTO");
+  return fpcLineOf(gate) === category;
 };
 
 export const buildGateGroupMap = (
@@ -46,9 +58,9 @@ export const resolveGateSide = (
 };
 
 /**
- * Match a gate row against the Process Group filter (ALL | FPC-GEN | FPC-AUTO | SMT).
+ * Match a gate row against the Process Group filter (ALL | FPC-GEN | FPC-AUTO | FPC-NON | SMT).
  * FULL products keep their FPC process_group (EFPC_GEN / EFPC_AUTO) on SMT gates too;
- * SMT includes all work visiting SMT gates, while FPC-GEN / FPC-AUTO stay on non-SMT gates.
+ * SMT includes all work visiting SMT gates, while the FPC groups stay on non-SMT gates.
  */
 export const matchesGateCategory = (
   gateName: string | null | undefined,
