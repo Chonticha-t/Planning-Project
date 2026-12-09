@@ -915,6 +915,59 @@ const createCapacityLevelingRouter = ({ pool, verifyPlanner, loadCalendar, cache
     }
   });
 
+  // Product full routing (prd_routing_master) with live WIP lot counts per process (wip_in_process) joined on (prd_name, seq).
+  router.get("/product-wip-routing", async (req, res) => {
+    res.set("Cache-Control", "no-store");
+    try {
+      const prdName = typeof req.query.prd_name === "string" ? req.query.prd_name.trim() : "";
+      const lotNo = typeof req.query.lot_no === "string" ? req.query.lot_no.trim() : "";
+      if (!prdName || prdName.length > 150) {
+        throw new ValidationError("A valid product name (prd_name) is required.");
+      }
+      const result = await pool.query(
+        `SELECT
+           r.seq,
+           r.proc_disp,
+           r.factory_desc,
+           r.gate_name,
+           COUNT(DISTINCT w.lot)::int AS lot_count,
+           COALESCE(BOOL_OR($2 <> '' AND TRIM(w.lot) = $2), false) AS is_current_lot,
+           COALESCE(
+             JSON_AGG(
+               JSON_BUILD_OBJECT(
+                 'lot', TRIM(w.lot),
+                 'qty', w.lot_qty::float8,
+                 'status', w.lot_status
+               ) ORDER BY TRIM(w.lot)
+             ) FILTER (WHERE w.lot IS NOT NULL),
+             '[]'::json
+           ) AS lots
+         FROM planning.prd_routing_master r
+         LEFT JOIN planning.wip_in_process w
+           ON w.prd_name = r.prd_name
+          AND w.seq = r.seq
+         WHERE r.prd_name = $1
+         GROUP BY r.seq, r.proc_disp, r.factory_desc, r.gate_name
+         ORDER BY r.seq ASC`,
+        [prdName, lotNo]
+      );
+      const rows = result.rows.map((row) => ({
+        seq: Number(row.seq),
+        procDisp: row.proc_disp ?? "",
+        factoryDesc: row.factory_desc ?? "",
+        gateName: row.gate_name ?? "",
+        lotCount: Number(row.lot_count ?? 0),
+        isCurrentLot: Boolean(row.is_current_lot),
+        lots: Array.isArray(row.lots) ? row.lots : [],
+      }));
+      const totalLots = rows.reduce((sum, item) => sum + item.lotCount, 0);
+      const currentSeq = rows.find((item) => item.isCurrentLot)?.seq ?? null;
+      return res.json({ status: "OK", data: { prdName, lotNo: lotNo || null, totalLots, currentSeq, rows } });
+    } catch (error) {
+      return fail(res, error, "Unable to load product WIP routing.");
+    }
+  });
+
   return router;
 };
 

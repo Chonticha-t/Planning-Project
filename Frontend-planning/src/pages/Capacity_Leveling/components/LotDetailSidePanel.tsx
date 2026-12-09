@@ -5,6 +5,7 @@ import dayjs from "dayjs";
 import {
   ArrowUpToLine,
   Calendar as CalendarIcon,
+  Layers,
   Settings,
   X,
   ArrowRight,
@@ -13,6 +14,7 @@ import type { CapacityDay, LotItem, LotNoteEntry, DayGateLoad, MoveHistoryEntry,
 import { adjacentGateDates, expandBoardLots, occupancyWindow, buildGrid, cellPct, formatMinutes, lotKind, moveWarning, plannedArrivalDate, WARNING_TEXT, ZERO_LOAD_TEXT, zeroLoadReason } from "../utils/levelingCalculations";
 import { DatePickerPopover } from "./DatePickerPopover";
 import { LotNoteBox } from "./LotNoteBox";
+import { ProductWipRoutingModal } from "./ProductWipRoutingModal";
 import {
   countMoveHistoryKinds,
   filterMoveHistory,
@@ -76,6 +78,7 @@ const LotDetailSidePanelView: React.FC<LotDetailSidePanelProps> = ({
   const panelRef = useRef<HTMLElement>(null);
   const releaseBoxRef = useRef<HTMLDivElement>(null);
   const [popoverOpen, setPopoverOpen] = useState(false);
+  const [wipRoutingOpen, setWipRoutingOpen] = useState(false);
   const [posDraft, setPosDraft] = useState<{ key: string; value: string } | null>(null);
   const [expandedDueState, setExpandedDueState] = useState<{ lotId: string; dueDate: string } | null>(null);
   const [historyFilterState, setHistoryFilterState] = useState<{ lotId: string; filter: MoveHistoryFilter }>({
@@ -108,14 +111,17 @@ const LotDetailSidePanelView: React.FC<LotDetailSidePanelProps> = ({
 
   // Close drawer on Escape or clicking blank space outside (leaving product highlight intact on the board)
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen) {
+      setWipRoutingOpen(false);
+      return;
+    }
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !popoverOpen) {
+      if (e.key === "Escape" && !popoverOpen && !wipRoutingOpen) {
         onCancel();
       }
     };
     const handleMouseDown = (e: MouseEvent) => {
-      if (popoverOpen) return;
+      if (popoverOpen || wipRoutingOpen) return;
       if (document.querySelector('[aria-modal="true"]')) return;
       const target = e.target as HTMLElement | null;
       if (!target) return;
@@ -142,7 +148,7 @@ const LotDetailSidePanelView: React.FC<LotDetailSidePanelProps> = ({
       document.removeEventListener("mousedown", handleMouseDown);
       window.removeEventListener("keydown", handleKeyDown);
     };
-  }, [isOpen, popoverOpen, onCancel]);
+  }, [isOpen, popoverOpen, wipRoutingOpen, onCancel]);
 
   // Group all active SO Due Dates for the same product at the same gate so the planner can see every due date at a glance.
   const sameProductDues = useMemo(() => {
@@ -342,8 +348,19 @@ const LotDetailSidePanelView: React.FC<LotDetailSidePanelProps> = ({
               <h4 className="text-[17px] font-extrabold text-slate-900 leading-tight break-all">
                 {activeLot.product}
               </h4>
-              <div className="mt-0.5 font-mono text-[14px] font-semibold tracking-wide text-slate-700 select-all tabular-nums">
-                {activeLot.label}
+              <div className="mt-1 flex items-center gap-2 flex-wrap">
+                <span className="font-mono text-[14px] font-semibold tracking-wide text-slate-700 select-all tabular-nums">
+                  {activeLot.label}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setWipRoutingOpen(true)}
+                  title={`View full routing and WIP lot count per process for ${activeLot.product}`}
+                  className="inline-flex items-center gap-1 rounded-md border border-[#c7d2fe] bg-[#eef2ff] px-2 py-0.5 text-[11px] font-semibold text-[#4f46e5] hover:bg-[#4f46e5] hover:text-white transition-colors cursor-pointer"
+                >
+                  <Layers size={11} />
+                  <span>Routing WIP</span>
+                </button>
               </div>
             </div>
             <div className="text-right shrink-0 tabular-nums leading-tight">
@@ -835,6 +852,12 @@ const LotDetailSidePanelView: React.FC<LotDetailSidePanelProps> = ({
 
         </div>
       </aside>
+      <ProductWipRoutingModal
+        isOpen={wipRoutingOpen}
+        prdName={activeLot.product}
+        lotNo={noteLotNo}
+        onClose={() => setWipRoutingOpen(false)}
+      />
     </>,
     document.body
   );
