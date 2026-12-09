@@ -29,6 +29,7 @@ import { fetchCapacity, fetchFactoryCalendar, saveCapacity, toApiFailure } from 
 import { calendarShiftOpen, monthRange, shiftRuns, type FactoryCalendar } from "../utils/capacityCalendar";
 import { ANTHEM_MIN, MANPOWER_GATES, formatMinutes, shiftCapacityMin } from "../utils/levelingCalculations";
 import { mcTypesLabel, mcTypesOf, sameMcTypes, withMcType } from "../utils/mcTypes";
+import { hasStandard, resetGateToStandard, standardChanges, standardLabel } from "../utils/capacityStandard";
 import type { EditingScope } from "../utils/editingPresence";
 import { fpcLineOf, gateInCategory, SMT_GATES } from "../../Planning_Summary_Gate/gateUnits";
 
@@ -169,6 +170,7 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
   const [selectedGate, setSelectedGate] = useState(initialGate || "FVAC");
   const [selectedShift, setSelectedShift] = useState<OverrideTarget>("day");
   const [editingShiftMin, setEditingShiftMin] = useState(false);
+  const [resetOpen, setResetOpen] = useState(false);
 
   // Special days & Daily MC paint state
   const [gateScope, setGateScope] = useState<GateScope>("gate");
@@ -281,6 +283,7 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
     setIsDirty(false);
     setConflict(false);
     setEditingShiftMin(false);
+    setResetOpen(false);
     if (initialGate) setSelectedGate(initialGate);
     if (initialTab) setActiveTab(initialTab);
     if (initialDate) {
@@ -413,6 +416,38 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
       };
     });
     setIsDirty(true);
+  };
+
+  // ---- Reset to Standard Machines (utils/capacityStandard.ts) ----
+  // A reset only changes the draft: Day and Night of the gate go back to their standard, Special Days
+  // & Daily MC are kept, and nothing is stored until Save.
+  const activeStandard = standardLabel(activeGate);
+  const activeChanges = standardChanges(gateCfg);
+  const gatesOffStandard = [
+    ...new Set(
+      allEntries
+        .filter(({ resourceGroup: rg, gate: g }) => standardChanges(configsByGroup[rg][g]).length > 0)
+        .map(({ gate: g }) => g)
+    ),
+  ];
+  const resetToStandard = (gates: readonly string[]) => {
+    const targets = new Set(gates.filter(hasStandard));
+    if (targets.size === 0) return;
+    setConfigsByGroup((prev) => {
+      if (!prev) return prev;
+      const next = { ...prev };
+      for (const opt of RESOURCE_GROUP_OPTIONS) {
+        next[opt.id] = Object.fromEntries(
+          Object.entries(prev[opt.id]).map(([g, gateConfig]) => [g, targets.has(g) ? resetGateToStandard(gateConfig) : gateConfig])
+        );
+      }
+      return next;
+    });
+    setIsDirty(true);
+    setResetOpen(false);
+    toast.success(
+      `${targets.size === 1 ? [...targets][0] : `${targets.size} gates`} reset to Standard Machines. Press Save to keep it.`
+    );
   };
 
   // ---- Monthly Calendar paint logic ----
@@ -1834,9 +1869,28 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
 
         {/* Footer */}
         <div className="flex items-center justify-between px-5 py-3 border-t border-slate-200 bg-white">
-          <span className={`text-xs ${isDirty ? "font-semibold text-amber-700" : "text-slate-400"}`}>
-            {isDirty ? "Unsaved changes" : "No changes"}
-          </span>
+          <div className="flex items-center gap-3">
+            {/* Resets the gate chosen in the Standard tab, so it shows there only. */}
+            {activeTab === "standard" && (
+              <button
+                type="button"
+                onClick={() => setResetOpen(true)}
+                disabled={!activeStandard}
+                title={
+                  activeStandard
+                    ? `${activeGate} standard: ${activeStandard}, Day and Night`
+                    : "No Standard Machines are set for this gate yet"
+                }
+                className="btn btn-sm h-8 px-3 bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-semibold rounded-lg cursor-pointer gap-1.5"
+              >
+                <RotateCcw size={13} />
+                Reset to Standard
+              </button>
+            )}
+            <span className={`text-xs ${isDirty ? "font-semibold text-amber-700" : "text-slate-400"}`}>
+              {isDirty ? "Unsaved changes" : "No changes"}
+            </span>
+          </div>
           <div className="flex items-center gap-2">
             <button
               type="button"
@@ -1856,6 +1910,100 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
           </div>
         </div>
       </div>
+
+      {resetOpen && activeStandard && (
+        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-900/30 p-4">
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={`Reset ${activeGate} to Standard Machines`}
+            className="w-full max-w-[520px] rounded-2xl border border-slate-200 bg-white p-5 text-slate-800 shadow-2xl flex flex-col gap-4 tabular-nums"
+          >
+            <div className="flex items-start gap-2.5">
+              <div className="w-8 h-8 shrink-0 rounded-lg bg-[#eef2ff] flex items-center justify-center text-[#4f46e5]">
+                <RotateCcw size={15} />
+              </div>
+              <div>
+                <div className="text-sm font-bold text-slate-900">Reset {activeGate} to Standard Machines?</div>
+                <div className="mt-0.5 text-xs text-slate-500">
+                  Day and Night: {activeStandard}, 540 min shift, breaks 10 + 10 + lunch 45 min, OT closed, efficiency 100%.
+                </div>
+              </div>
+            </div>
+
+            {activeChanges.length === 0 ? (
+              <div className="rounded-lg bg-slate-50 px-3 py-2.5 text-xs text-slate-500">
+                {activeGate} is already at its standard.
+              </div>
+            ) : (
+              <div className="max-h-[260px] overflow-y-auto rounded-lg border border-slate-200">
+                <table className="w-full text-xs">
+                  <thead className="sticky top-0 bg-slate-50 text-[10.5px] uppercase tracking-wide text-slate-400">
+                    <tr>
+                      <th className="px-3 py-1.5 text-left font-semibold">Shift</th>
+                      <th className="px-3 py-1.5 text-left font-semibold">Setting</th>
+                      <th className="px-3 py-1.5 text-right font-semibold">Now</th>
+                      <th className="px-3 py-1.5 text-right font-semibold">Standard</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {activeChanges.map((change) => (
+                      <tr key={`${change.shift}-${change.label}`}>
+                        <td className="px-3 py-1.5 text-slate-500">{change.shift === "day" ? "Day" : "Night"}</td>
+                        <td className="px-3 py-1.5 font-semibold text-slate-700">{change.label}</td>
+                        <td className="px-3 py-1.5 text-right text-slate-400 line-through">{change.from}</td>
+                        <td className="px-3 py-1.5 text-right font-semibold text-slate-900">{change.to}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+
+            {activeChanges.length > 0 && (
+              <div className="flex items-center justify-between rounded-lg bg-slate-50 px-3 py-2 text-xs">
+                <span className="font-semibold text-slate-600">Gate / day</span>
+                <span>
+                  <span className="text-slate-400">{formatMinutes(activeCapMin)}</span>
+                  <span className="mx-1.5 text-slate-300">→</span>
+                  <span className="font-bold text-[#4f46e5]">{formatMinutes(calcGateDayMin(resetGateToStandard(gateCfg)))}</span>
+                </span>
+              </div>
+            )}
+
+            <div className="text-[11px] text-slate-400">
+              Special Days & Daily MC stay as they are. Nothing is stored until you press Save; Cancel discards it.
+            </div>
+
+            <div className="flex flex-wrap items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setResetOpen(false)}
+                className="btn btn-sm h-8 px-4 bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-semibold rounded-lg cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => resetToStandard(gatesOffStandard)}
+                disabled={gatesOffStandard.length === 0}
+                title={gatesOffStandard.length ? `Resets every gate not at its standard: ${gatesOffStandard.join(", ")}` : "Every gate is at its standard"}
+                className="btn btn-sm h-8 px-4 bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-semibold rounded-lg cursor-pointer"
+              >
+                Reset all gates ({gatesOffStandard.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => resetToStandard([activeGate])}
+                disabled={activeChanges.length === 0}
+                className="btn btn-sm h-8 px-5 border-0 bg-[#4f46e5] hover:bg-[#4338ca] text-white text-xs font-semibold rounded-lg cursor-pointer"
+              >
+                Reset {activeGate}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

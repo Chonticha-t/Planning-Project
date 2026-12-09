@@ -1,0 +1,121 @@
+import type { GateShiftConfig, Shift, ShiftConfig } from "../types";
+import { mcTypesLabel, sumMcTypes } from "./mcTypes.ts";
+
+/**
+ * Standard Machines: what "Reset to Standard" in Capacity Configuration puts back on a gate (values
+ * from the planning team, 2026-12-09). Day and Night take the same values.
+ * - FADL capacity counts manpower (MANPOWER_GATES): 5 MC × 4 man.
+ * - AT-FVAC MC is the sum of its machine types (Q 4 + P 9), as it is when typed in by hand.
+ * - SMT gates (MMOT, MBLK, MFIN) have no standard yet, so they cannot be reset.
+ */
+export const STANDARD_MACHINES: Readonly<Record<string, { mc?: number; mcTypes?: Record<string, number>; manpower?: number }>> = {
+  FVAC: { mc: 6 },
+  FADL: { mc: 5, manpower: 4 },
+  FIN: { mc: 9 },
+  "AT-FVAC": { mcTypes: { Q: 4, P: 9 } },
+  "AT-FADL": { mc: 4 },
+  "AT-FIN": { mc: 2 },
+  "NON-FADL": { mc: 1 },
+  "NON-FBLK": { mc: 1 },
+  "NON-FIN": { mc: 1 },
+};
+
+/**
+ * Every other field returns to the default shift: the backend DEFAULT_SHIFT in capacityLeveling.js and
+ * the column defaults of planning.capacity_setting (smartfactory capacity_leveling_v2.py).
+ */
+const DEFAULT_SHIFT_FIELDS = {
+  enabled: true,
+  minPerShift: 540,
+  otEnabled: false,
+  otMinutes: 180,
+  break1: true,
+  break1Min: 10,
+  break2: true,
+  break2Min: 10,
+  lunch: true,
+  lunchMin: 45,
+  efficiency: 1,
+} as const;
+
+// Manpower of a gate whose standard gives none (every gate but FPC-GEN FADL), where it is for
+// information only.
+const DEFAULT_MANPOWER = 1;
+
+const SHIFTS: Shift[] = ["day", "night"];
+
+export const hasStandard = (gate: string) => Object.prototype.hasOwnProperty.call(STANDARD_MACHINES, gate);
+
+/** The shift at its standard, keeping its Special Days and Daily MC; null for a gate without one. */
+export const standardShift = (gate: string, current: ShiftConfig): ShiftConfig | null => {
+  if (!hasStandard(gate)) return null;
+  const std = STANDARD_MACHINES[gate];
+  const mcTypes = std.mcTypes ? { ...std.mcTypes } : null;
+  return {
+    ...current,
+    ...DEFAULT_SHIFT_FIELDS,
+    mcLines: mcTypes ? sumMcTypes(mcTypes) : (std.mc ?? null),
+    mcTypes,
+    manpower: std.manpower ?? DEFAULT_MANPOWER,
+  };
+};
+
+/** The gate with both shifts at their standard; the same object when the gate has none. */
+export const resetGateToStandard = (cfg: GateShiftConfig): GateShiftConfig => {
+  if (!hasStandard(cfg.gate)) return cfg;
+  const shifts = Object.fromEntries(
+    SHIFTS.map((code) => [code, standardShift(cfg.gate, cfg.shifts[code]) as ShiftConfig])
+  ) as Record<Shift, ShiftConfig>;
+  return { ...cfg, shifts };
+};
+
+const minutes = (on: boolean, value: number) => (on ? `${value} min` : `Off (${value} min)`);
+
+/** The fields the reset can change, each shown as text: two settings differ when their text does. */
+const FIELDS: { label: string; show: (gate: string, s: ShiftConfig) => string }[] = [
+  { label: "Shift", show: (_gate, s) => (s.enabled ? "Active" : "Off") },
+  {
+    label: "MC",
+    show: (gate, s) => {
+      const types = mcTypesLabel(gate, s.mcTypes);
+      return s.mcLines === null ? "Not set (1)" : `${s.mcLines}${types ? ` (${types})` : ""}`;
+    },
+  },
+  { label: "Manpower", show: (_gate, s) => (s.manpower === null ? "-" : String(s.manpower)) },
+  { label: "Shift time", show: (_gate, s) => `${s.minPerShift} min` },
+  { label: "OT", show: (_gate, s) => (s.otEnabled ? `Open (${s.otMinutes} min)` : `Closed (${s.otMinutes} min)`) },
+  { label: "Break 1", show: (_gate, s) => minutes(s.break1, s.break1Min) },
+  { label: "Break 2", show: (_gate, s) => minutes(s.break2, s.break2Min) },
+  { label: "Lunch", show: (_gate, s) => minutes(s.lunch, s.lunchMin) },
+  { label: "Efficiency", show: (_gate, s) => `${Number((s.efficiency * 100).toFixed(2))}%` },
+];
+
+export interface StandardChange {
+  shift: Shift;
+  label: string;
+  from: string;
+  to: string;
+}
+
+/** What a reset would change on the gate, Day first; empty when it is at its standard or has none. */
+export const standardChanges = (cfg: GateShiftConfig): StandardChange[] =>
+  SHIFTS.flatMap((code) => {
+    const current = cfg.shifts[code];
+    const next = standardShift(cfg.gate, current);
+    if (!next) return [];
+    return FIELDS.map((field) => ({
+      shift: code,
+      label: field.label,
+      from: field.show(cfg.gate, current),
+      to: field.show(cfg.gate, next),
+    })).filter((change) => change.from !== change.to);
+  });
+
+/** "5 MC × 4 man" style summary of a gate's standard, or null when it has none. */
+export const standardLabel = (gate: string): string | null => {
+  if (!hasStandard(gate)) return null;
+  const std = STANDARD_MACHINES[gate];
+  const types = mcTypesLabel(gate, std.mcTypes ?? null);
+  const mc = std.mcTypes ? sumMcTypes(std.mcTypes) : std.mc;
+  return `${mc} MC${types ? ` (${types})` : ""}${std.manpower !== undefined ? ` × ${std.manpower} man` : ""}`;
+};
