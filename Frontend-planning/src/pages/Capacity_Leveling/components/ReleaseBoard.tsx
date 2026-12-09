@@ -160,11 +160,9 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
   const [notesOnlyFilter, setNotesOnlyFilter] = useState(false);
   const [tf2OnlyFilter, setTf2OnlyFilter] = useState(false);
   const [newOnlyFilter, setNewOnlyFilter] = useState(false);
-  const [weekPage, setWeekPage] = useState(0);
   const [showPastDays, setShowPastDays] = useState(false);
 
   useEffect(() => {
-    setWeekPage(0);
     setShowPastDays(false);
   }, [boardGate]);
 
@@ -465,33 +463,6 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
     });
   }, [visibleDays, boardGate, filteredLots, notesOnlyFilter, dayHasShiftNote]);
 
-  // 7 working days per page (excluding holidays); when searching or filtering notes/new, show all matching days.
-  const WEEK_DAYS_PER_PAGE = 7;
-  const paginateByWeek = !notesOnlyFilter && !newOnlyFilter && searchQuery.trim() === "";
-  const totalWeekPages = Math.max(1, Math.ceil(boardDays.length / WEEK_DAYS_PER_PAGE));
-  const clampedWeekPage = Math.min(weekPage, totalWeekPages - 1);
-
-  // Jump to the 7-day page containing focusedDate when the user clicks a day in Gate Load by Day.
-  useEffect(() => {
-    if (!focusedDate || !paginateByWeek) return;
-    const idx = boardDays.findIndex((day) => day.date === focusedDate);
-    if (idx >= 0) {
-      const targetPage = Math.floor(idx / WEEK_DAYS_PER_PAGE);
-      if (targetPage !== clampedWeekPage) setWeekPage(targetPage);
-    }
-  }, [focusedDate, paginateByWeek, boardDays, clampedWeekPage]);
-
-  const weekBoardDays = useMemo(
-    () =>
-      paginateByWeek
-        ? boardDays.slice(
-            clampedWeekPage * WEEK_DAYS_PER_PAGE,
-            (clampedWeekPage + 1) * WEEK_DAYS_PER_PAGE
-          )
-        : boardDays,
-    [paginateByWeek, boardDays, clampedWeekPage]
-  );
-
   // Past-day columns (only dates before today that still have unfinished lots), synthesized if outside gridData.
   const pastBoardDays = useMemo<DayGateLoad[]>(() => {
     if (filteredPastLots.length === 0) return [];
@@ -542,20 +513,11 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
       });
   }, [filteredPastLots, gridData, boardGate]);
 
-  const canShowPastRail = clampedWeekPage === 0 && pastBoardDays.length > 0;
+  const canShowPastRail = pastBoardDays.length > 0;
   const displayedBoardDays = useMemo(
-    () => (canShowPastRail && showPastDays ? [...pastBoardDays, ...weekBoardDays] : weekBoardDays),
-    [canShowPastRail, showPastDays, pastBoardDays, weekBoardDays]
+    () => (canShowPastRail && showPastDays ? [...pastBoardDays, ...boardDays] : boardDays),
+    [canShowPastRail, showPastDays, pastBoardDays, boardDays]
   );
-
-  const weekRangeLabel = useMemo(() => {
-    if (weekBoardDays.length === 0) return null;
-    const first = weekBoardDays[0].displayDate;
-    const last = weekBoardDays[weekBoardDays.length - 1].displayDate;
-    return first === last
-      ? `${first} (1d)`
-      : `${first} – ${last} (${weekBoardDays.length}d)`;
-  }, [weekBoardDays]);
 
   // Cards per day, built once instead of filtering every column on each render. The Excel export
   // lists work still to do, so it gets the same map without passed cards.
@@ -1191,50 +1153,6 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
               </button>
             ))}
           </div>
-
-          {/* 7-working-day Week Stepper (plain white + slate border, matching existing toolbar) */}
-          {paginateByWeek && weekRangeLabel && (
-            <div className="inline-flex items-center gap-1.5 shrink-0">
-              <div
-                role="group"
-                aria-label="7 working days week range"
-                className="inline-flex h-7 items-center rounded-lg border border-base-content/9 bg-base-100 text-xs overflow-hidden"
-              >
-                <button
-                  type="button"
-                  disabled={clampedWeekPage === 0}
-                  onClick={() => setWeekPage((p) => Math.max(0, p - 1))}
-                  title="Previous 7 working days"
-                  aria-label="Previous 7 working days"
-                  className="inline-flex h-full items-center justify-center px-1.5 text-base-content/70 hover:bg-base-200 disabled:opacity-30 disabled:pointer-events-none border-r border-base-content/9 transition-colors cursor-pointer"
-                >
-                  <ChevronLeft size={13} />
-                </button>
-                <span className="px-2.5 text-[11.5px] font-semibold text-base-content tabular-nums whitespace-nowrap">
-                  {weekRangeLabel}
-                </span>
-                <button
-                  type="button"
-                  disabled={clampedWeekPage >= totalWeekPages - 1}
-                  onClick={() => setWeekPage((p) => Math.min(totalWeekPages - 1, p + 1))}
-                  title="Next 7 working days"
-                  aria-label="Next 7 working days"
-                  className="inline-flex h-full items-center justify-center px-1.5 text-base-content/70 hover:bg-base-200 disabled:opacity-30 disabled:pointer-events-none border-l border-base-content/9 transition-colors cursor-pointer"
-                >
-                  <ChevronRight size={13} />
-                </button>
-              </div>
-              {clampedWeekPage > 0 && (
-                <button
-                  type="button"
-                  onClick={() => setWeekPage(0)}
-                  className="inline-flex h-7 items-center rounded-lg border border-base-content/9 bg-base-100 hover:bg-base-200 px-2.5 text-[11px] font-semibold text-base-content/75 transition-colors cursor-pointer"
-                >
-                  Today
-                </button>
-              )}
-            </div>
-          )}
 
           {/* Count Badge / Reset */}
           {isFiltered ? (

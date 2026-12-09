@@ -605,7 +605,7 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
   return (
     <div
       ref={scrollContainerRef}
-      className={`flex w-full overflow-x-auto rounded-[10px] border border-slate-300 bg-base-100 min-h-[480px] ${
+      className={`flex w-fit max-w-full overflow-x-auto rounded-[10px] border border-slate-300 bg-base-100 min-h-[480px] ${
         draggedLot ? "" : "scroll-smooth"
       } ${isFullscreen ? "flex-1 min-h-0" : ""}`}
     >
@@ -705,7 +705,7 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
             data-day-col={col.date}
             onDragOver={(e) => onColDragOver(e, col.date)}
             onDrop={(e) => onColDrop(e, col.date)}
-            className={`relative flex-1 basis-0 min-w-[228px] overflow-x-hidden flex flex-col transition-colors ${
+            className={`relative w-[228px] shrink-0 flex flex-col transition-colors ${
               colIndex < boardDays.length - 1 ? "border-r border-slate-200" : ""
             } ${isFullscreen ? "h-full" : "max-h-[680px]"} ${
               isTargetCol

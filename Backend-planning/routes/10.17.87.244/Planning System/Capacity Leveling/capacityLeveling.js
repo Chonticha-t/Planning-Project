@@ -897,13 +897,28 @@ const parseGateSavePayload = (body, today) => {
     const mode = entry.mode ?? "normal";
     if (!GATE_SAVE_MODES.includes(mode)) throw new ValidationError("The save mode is invalid.");
     const syncLots = mode === "sync" ? parseSyncLotList(entry.syncLots) : undefined;
+    let releasedThroughDate;
+    if (entry.releasedThroughDate !== undefined) {
+      if (entry.releasedThroughDate === null || entry.releasedThroughDate === "") {
+        releasedThroughDate = null;
+      } else if (isDate(entry.releasedThroughDate)) {
+        releasedThroughDate = entry.releasedThroughDate;
+      } else {
+        throw new ValidationError("The Planning In Gate release date must be a valid YYYY-MM-DD date or empty.");
+      }
+    }
     const { moves, boardCardOrder } = parsePlanPayload({ moves: entry.moves ?? [], boardCardOrder: entry.boardCardOrder ?? [] }, today);
     if (moves.some((move) => move.gate !== entry.gate) || boardCardOrder.some((group) => group.gate !== entry.gate)) {
       throw new ValidationError("A moved card or ordered day belongs to another gate.");
     }
     total += moves.length + boardCardOrder.length;
     if (total > 5000) throw new ValidationError("Too many changes in one save.");
-    return { gate: entry.gate, baseRevision, mode, ...(syncLots ? { syncLots } : {}), moves, boardCardOrder };
+    return {
+      gate: entry.gate, baseRevision, mode,
+      ...(syncLots ? { syncLots } : {}),
+      ...(releasedThroughDate !== undefined ? { releasedThroughDate } : {}),
+      moves, boardCardOrder,
+    };
   });
   return { note, gates };
 };

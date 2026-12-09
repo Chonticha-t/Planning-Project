@@ -185,6 +185,8 @@ export interface GateSaveEntry {
   mode: GateSaveModeInput;
   /** Optional trimmed lot numbers synced selectively when mode === "sync". */
   syncLots?: string[];
+  /** Optional cutoff date (YYYY-MM-DD) for Planning In Gate visibility; null = all dates. */
+  releasedThroughDate?: string | null;
   moves: PlanMove[];
   boardCardOrder: BoardCardOrderGroup[];
 }

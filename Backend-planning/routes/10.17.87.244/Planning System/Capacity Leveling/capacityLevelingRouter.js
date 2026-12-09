@@ -213,6 +213,7 @@ const revisionInfo = (row) => ({
   cardCount: Number(row.card_count),
   movedCount: Number(row.moved_count),
   hasSnapshot: Boolean(row.has_snapshot),
+  releasedThroughDate: row.released_through_date ?? null,
 });
 // Which revision every gate is on; any save of any gate changes it.
 const revisionFingerprint = (rows) => rows.map((row) => `${row.gate_name}:${row.revision_no}`).join(",");
@@ -514,9 +515,44 @@ const createCapacityLevelingRouter = ({ pool, verifyPlanner, loadCalendar, cache
         const view = await buildLevelingView({ sourceRows, moves: state.moves, config, today,
           start: addDays(today, -CURRENT_PAST_DAYS), end: addDays(today, CURRENT_FUTURE_DAYS), loadCalendar,
           history: state.moveHistory, order: state.boardCardOrder, revisions, calculationMethod: PLAN_METHOD });
+        // Respect each gate's releasedThroughDate cutoff on Planning In Gate (NULL = show all dates).
+        const releaseCutoffByGate = new Map(
+          revisions.filter((r) => Boolean(r.releasedThroughDate)).map((r) => [r.gate, r.releasedThroughDate])
+        );
+        let filteredView = view;
+        let filteredMoves = publicMoves(state.moves);
+        let filteredOrder = state.boardCardOrder;
+        if (releaseCutoffByGate.size > 0) {
+          const plannedDateByKey = new Map(view.cards.map((card) => [`${card.workKey}|${card.gate}`, card.plannedDate]));
+          filteredView = {
+            ...view,
+            cards: view.cards.filter((card) => {
+              const cutoff = releaseCutoffByGate.get(card.gate);
+              return !cutoff || card.plannedDate <= cutoff;
+            }),
+            arrivalRows: view.arrivalRows.filter((row) => {
+              const cutoff = releaseCutoffByGate.get(row.gate_name);
+              if (!cutoff) return true;
+              const date = plannedDateByKey.get(`${row.workKey}|${row.gate_name}`) ?? row.arrive_by;
+              return !date || date <= cutoff;
+            }),
+            boardCardOrder: (view.boardCardOrder ?? []).filter((group) => {
+              const cutoff = releaseCutoffByGate.get(group.gate);
+              return !cutoff || group.date <= cutoff;
+            }),
+          };
+          filteredMoves = filteredMoves.filter((move) => {
+            const cutoff = releaseCutoffByGate.get(move.gate);
+            return !cutoff || move.plannedDate <= cutoff;
+          });
+          filteredOrder = filteredOrder.filter((group) => {
+            const cutoff = releaseCutoffByGate.get(group.gate);
+            return !cutoff || group.date <= cutoff;
+          });
+        }
         return JSON.stringify({ status: "OK", data: {
-          revisions, moves: publicMoves(state.moves), boardCardOrder: state.boardCardOrder,
-          snapshot: compact ? compactLiveSnapshot(view) : view,
+          revisions, moves: filteredMoves, boardCardOrder: filteredOrder,
+          snapshot: compact ? compactLiveSnapshot(filteredView) : filteredView,
         } });
       }, { force: req.query.refresh === "true" });
       if (cached.status) res.set("X-In-Gate-Cache", cached.status);
@@ -792,8 +828,12 @@ const createCapacityLevelingRouter = ({ pool, verifyPlanner, loadCalendar, cache
           const onGate = (item) => item.gate === entry.gate;
           const gateCards = proposedCards.filter(onGate);
           const revisionCards = buildRevisionCards(gateCards, order, rowsByCard);
+          const nextReleasedThroughDate = entry.releasedThroughDate !== undefined
+            ? entry.releasedThroughDate
+            : (cur?.released_through_date ?? null);
+          const releasedChanged = (cur?.released_through_date ?? null) !== nextReleasedThroughDate;
           // A normal save that changes nothing keeps the gate on its current revision.
-          if (cur && entry.mode === "normal"
+          if (cur && entry.mode === "normal" && !releasedChanged
             && cardsSignature(revisionCards) === cardsSignature(state.gateCards.get(entry.gate) ?? [])) {
             unchanged.push(entry.gate);
             continue;
@@ -802,7 +842,11 @@ const createCapacityLevelingRouter = ({ pool, verifyPlanner, loadCalendar, cache
             (state?.boardCardOrder ?? []).filter(onGate), order.filter(onGate), previousHistory,
             { eventId, revision: revisionNo, changedBy: actor, changedAt, note });
           Object.assign(history, gateHistory);
-          planned.push({ entry, cur, revisionNo, cards: revisionCards, changes: newChanges(gateCards, gateHistory, eventId) });
+          planned.push({
+            entry, cur, revisionNo, cards: revisionCards,
+            changes: newChanges(gateCards, gateHistory, eventId),
+            releasedThroughDate: nextReleasedThroughDate,
+          });
         }
         if (!planned.length) return { saved: [], unchanged };
 
@@ -827,13 +871,14 @@ const createCapacityLevelingRouter = ({ pool, verifyPlanner, loadCalendar, cache
             original_date: source.get(`${move.workKey}|${move.gate}`)?.baseDate ?? move.plannedDate, planned_date: move.plannedDate })),
           history, order, calculationMethod: PLAN_METHOD });
 
-        await store.saveRevisions(client, planned.map(({ entry, cur, revisionNo, cards: revisionCards, changes }) => ({
+        await store.saveRevisions(client, planned.map(({ entry, cur, revisionNo, cards: revisionCards, changes, releasedThroughDate }) => ({
           gate: entry.gate, revisionNo, saveMode: entry.mode, restoredFrom: null, note,
           savedBy: actor, savedByName: nameOf(req),
           ...(!cur || entry.mode !== "normal"
             ? { baselineRows: baselineRowsFor(entry.gate, sourceRows) }
             : { baselineRevisionNo: Number(cur.baseline_revision_no) }),
           cards: revisionCards, changes, view: gateView(view, entry.gate),
+          releasedThroughDate,
         })));
         await clearSharedDrafts(client, planned.map(({ entry }) => entry.gate));
         return { saved: planned.map(({ entry, revisionNo }) => ({ gate: entry.gate, revision: revisionNo })), unchanged };
@@ -884,7 +929,8 @@ const createCapacityLevelingRouter = ({ pool, verifyPlanner, loadCalendar, cache
         await store.saveRevisions(client, [{ gate, revisionNo: next, saveMode: "restore", restoredFrom: revisionNo,
           note: note || `Restored from ${gate} r${revisionNo}`, savedBy: actor, savedByName: nameOf(req),
           baselineRevisionNo: Number(restored.baseline_revision_no), cards: restoredCards,
-          changes: restoreChanges(restoredCards, currentCards), view }]);
+          changes: restoreChanges(restoredCards, currentCards), view,
+          releasedThroughDate: restored.released_through_date ?? null }]);
         await clearSharedDrafts(client, [gate]);
         return { revision: next };
       });

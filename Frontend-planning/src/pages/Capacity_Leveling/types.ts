@@ -173,6 +173,8 @@ export interface GateRevisionInfo {
   cardCount: number;
   movedCount: number;
   hasSnapshot: boolean;
+  /** Last date visible in Planning In Gate for this gate (YYYY-MM-DD), or null for all dates. */
+  releasedThroughDate?: string | null;
 }
 
 export interface BoardCardOrderGroup {

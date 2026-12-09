@@ -9,7 +9,7 @@ interface SavePlanModalProps {
   isOpen: boolean;
   onClose: () => void;
   /** The chosen gates; each one is saved as its own new revision. */
-  onConfirmSave: (reason: string, selectedGates: string[]) => void;
+  onConfirmSave: (reason: string, selectedGates: string[], releasedThroughDate?: string | null) => void;
   isSaving: boolean;
   kpis: LevelingKpiData;
   activeCategory?: ProcessCategory;
@@ -21,6 +21,9 @@ interface SavePlanModalProps {
   currentGate?: string;
   /** Every leveled gate, in board order. A gate never saved can be saved without changes (first save). */
   gates?: readonly string[];
+  /** Working dates from today onward for the active gate, used for 7d / 14d release presets. */
+  workingDates?: readonly string[];
+  today?: string;
 }
 
 const MODE_LABEL: Record<GateDraftSummary["mode"], string | null> = {
@@ -61,46 +64,70 @@ export const SavePlanModal: React.FC<SavePlanModalProps> = ({
   revisions = [],
   currentGate,
   gates = [],
+  workingDates = [],
+  today,
 }) => {
   const [reason, setReason] = useState("");
   const [errorMsg, setErrorMsg] = useState("");
   const [selectedGates, setSelectedGates] = useState<ReadonlySet<string>>(new Set());
+  const [releaseMode, setReleaseMode] = useState<"all" | "date">("all");
+  const [releaseDate, setReleaseDate] = useState<string>("");
   const hasReset = gateDrafts.some((item) => item.mode === "reset");
+  const week1Date = workingDates[6] ?? workingDates[workingDates.length - 1] ?? "";
+  const week2Date = workingDates[13] ?? "";
+  const primaryGateForRelease = currentGate ?? gateDrafts[0]?.gate ?? gates[0];
+  const initialReleasedThrough =
+    revisions.find((item) => item.gate === primaryGateForRelease)?.releasedThroughDate ?? null;
+
   useEffect(() => {
     if (isOpen) {
       setReason(hasReset ? "Reset to Required" : "");
       setErrorMsg("");
+      if (initialReleasedThrough) {
+        setReleaseMode("date");
+        setReleaseDate(initialReleasedThrough);
+      } else {
+        setReleaseMode("all");
+        setReleaseDate(week1Date || today || "");
+      }
     }
-  }, [isOpen, hasReset]);
-  const revisionOf = (gate: string) => revisions.find((item) => item.gate === gate)?.revision ?? 0;
+  }, [isOpen, hasReset, initialReleasedThrough, week1Date, today]);
   // Every gate with changes starts selected each time the dialog opens. Without any change, the
-  // board gate starts selected when it has never been saved, so it can be saved as it is.
+  // board gate starts selected so it can be saved as it is (first save or release-date update).
   const draftGateKey = gateDrafts.map((item) => item.gate).join("|");
-  const currentNeverSaved = Boolean(currentGate) && !revisions.some((item) => item.gate === currentGate);
   useEffect(() => {
     if (!isOpen) return;
     if (draftGateKey) setSelectedGates(new Set(draftGateKey.split("|")));
-    else setSelectedGates(new Set(currentGate && currentNeverSaved ? [currentGate] : []));
-  }, [isOpen, draftGateKey, currentGate, currentNeverSaved]);
+    else setSelectedGates(new Set(currentGate ? [currentGate] : []));
+  }, [isOpen, draftGateKey, currentGate]);
 
   if (!isOpen || typeof document === "undefined") return null;
 
-  // One row per gate: changed gates and never-saved gates can be saved. A saved gate without
-  // changes would get no new revision, so it is shown but cannot be selected.
+  const effectiveReleasedThroughDate: string | null =
+    releaseMode === "date" && releaseDate ? releaseDate : null;
+
+  // One row per gate: changed gates, never-saved gates, and gates whose release cutoff changed can be saved.
   const rowGates = [...gates, ...gateDrafts.map((item) => item.gate).filter((gate) => !gates.includes(gate))];
   const rows = rowGates.map((gate) => {
     const draft = gateDrafts.find((item) => item.gate === gate) ?? null;
-    const current = revisionOf(gate);
+    const rev = revisions.find((item) => item.gate === gate) ?? null;
+    const current = rev?.revision ?? 0;
+    const prevRelease = rev?.releasedThroughDate ?? null;
+    const releaseChanged = current > 0 && prevRelease !== effectiveReleasedThroughDate;
     return {
-      gate, draft, current, selectable: Boolean(draft) || current === 0,
-      detail: draft ? describeDraft(draft)
+      gate, draft, current,
+      selectable: Boolean(draft) || current === 0 || releaseChanged || gate === currentGate,
+      detail: draft
+        ? describeDraft(draft)
+        : releaseChanged
+        ? `Release → ${effectiveReleasedThroughDate ? dayjs(effectiveReleasedThroughDate).format("DD/MM/YYYY") : "All dates"}`
         : "No changes",
     };
   });
   const chosen = rows.filter((row) => row.selectable && selectedGates.has(row.gate));
-  const changedRows = rows.filter((row) => row.draft);
+  const changedRows = rows.filter((row) => row.draft || (row.current > 0 && row.gate === currentGate && gateDrafts.length === 0));
   const newRows = rows.filter((row) => !row.draft && row.current === 0);
-  const upToDateRows = rows.filter((row) => !row.selectable);
+  const upToDateRows = rows.filter((row) => !row.draft && row.current > 0 && !(row.gate === currentGate && gateDrafts.length === 0));
   const unsavedDrafts = gateDrafts.filter((item) => !selectedGates.has(item.gate)).length;
   const toggleGate = (gate: string) => setSelectedGates((previous) => {
     const next = new Set(previous);
@@ -124,7 +151,11 @@ export const SavePlanModal: React.FC<SavePlanModalProps> = ({
       setErrorMsg("Please enter or select a reason before saving.");
       return;
     }
-    onConfirmSave(reason, chosen.map((item) => item.gate));
+    if (releaseMode === "date" && !releaseDate) {
+      setErrorMsg("Please choose a date for Planning In Gate visibility.");
+      return;
+    }
+    onConfirmSave(reason, chosen.map((item) => item.gate), effectiveReleasedThroughDate);
   };
 
   return createPortal(
@@ -397,6 +428,148 @@ export const SavePlanModal: React.FC<SavePlanModalProps> = ({
                   {kpis.missingPlanningCards > 0 && ` ${kpis.missingPlanningCards.toLocaleString()} card(s) need valid lead time/shift minutes.`}
                 </div>
               )}
+
+              {/* Send to Planning In Gate visibility cutoff */}
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-bold text-base-content">
+                    Send to Planning In Gate
+                  </span>
+                  <span className="text-[11px] text-base-content/55">
+                    {effectiveReleasedThroughDate
+                      ? `Visible through ${dayjs(effectiveReleasedThroughDate).format("DD/MM/YYYY")}`
+                      : "All dates visible"}
+                  </span>
+                </div>
+                <div className="rounded-xl border border-base-300 divide-y divide-base-200 overflow-hidden bg-base-100 text-xs">
+                  {week1Date && (
+                    <label
+                      onClick={() => {
+                        setReleaseMode("date");
+                        setReleaseDate(week1Date);
+                        if (errorMsg) setErrorMsg("");
+                      }}
+                      className={`flex items-center justify-between gap-3 px-3 py-2 cursor-pointer transition-colors ${
+                        releaseMode === "date" && releaseDate === week1Date ? "bg-slate-50" : "hover:bg-slate-50"
+                      }`}
+                    >
+                      <span className="flex items-center gap-2.5 min-w-0">
+                        <span
+                          className={`flex size-4 shrink-0 items-center justify-center rounded-full border-2 ${
+                            releaseMode === "date" && releaseDate === week1Date ? "border-[#4f46e5]" : "border-slate-300"
+                          }`}
+                        >
+                          {releaseMode === "date" && releaseDate === week1Date && (
+                            <span className="size-2 rounded-full bg-[#4f46e5]" />
+                          )}
+                        </span>
+                        <span className="font-semibold text-base-content">
+                          Through {dayjs(week1Date).format("DD/MM/YYYY")} (7 working days)
+                        </span>
+                      </span>
+                      {initialReleasedThrough === week1Date && (
+                        <span className="text-[10.5px] font-medium text-base-content/55 shrink-0">Current</span>
+                      )}
+                    </label>
+                  )}
+
+                  {week2Date && week2Date !== week1Date && (
+                    <label
+                      onClick={() => {
+                        setReleaseMode("date");
+                        setReleaseDate(week2Date);
+                        if (errorMsg) setErrorMsg("");
+                      }}
+                      className={`flex items-center justify-between gap-3 px-3 py-2 cursor-pointer transition-colors ${
+                        releaseMode === "date" && releaseDate === week2Date ? "bg-slate-50" : "hover:bg-slate-50"
+                      }`}
+                    >
+                      <span className="flex items-center gap-2.5 min-w-0">
+                        <span
+                          className={`flex size-4 shrink-0 items-center justify-center rounded-full border-2 ${
+                            releaseMode === "date" && releaseDate === week2Date ? "border-[#4f46e5]" : "border-slate-300"
+                          }`}
+                        >
+                          {releaseMode === "date" && releaseDate === week2Date && (
+                            <span className="size-2 rounded-full bg-[#4f46e5]" />
+                          )}
+                        </span>
+                        <span className="font-semibold text-base-content">
+                          Through {dayjs(week2Date).format("DD/MM/YYYY")} (14 working days)
+                        </span>
+                      </span>
+                      {initialReleasedThrough === week2Date && (
+                        <span className="text-[10.5px] font-medium text-base-content/55 shrink-0">Current</span>
+                      )}
+                    </label>
+                  )}
+
+                  <label
+                    onClick={() => {
+                      setReleaseMode("all");
+                      if (errorMsg) setErrorMsg("");
+                    }}
+                    className={`flex items-center justify-between gap-3 px-3 py-2 cursor-pointer transition-colors ${
+                      releaseMode === "all" ? "bg-slate-50" : "hover:bg-slate-50"
+                    }`}
+                  >
+                    <span className="flex items-center gap-2.5 min-w-0">
+                      <span
+                        className={`flex size-4 shrink-0 items-center justify-center rounded-full border-2 ${
+                          releaseMode === "all" ? "border-[#4f46e5]" : "border-slate-300"
+                        }`}
+                      >
+                        {releaseMode === "all" && <span className="size-2 rounded-full bg-[#4f46e5]" />}
+                      </span>
+                      <span className="font-semibold text-base-content">All dates</span>
+                    </span>
+                    {initialReleasedThrough === null && (
+                      <span className="text-[10.5px] font-medium text-base-content/55 shrink-0">Current</span>
+                    )}
+                  </label>
+
+                  <div
+                    onClick={() => {
+                      setReleaseMode("date");
+                      if (!releaseDate) setReleaseDate(week1Date || today || "");
+                      if (errorMsg) setErrorMsg("");
+                    }}
+                    className={`flex items-center justify-between gap-3 px-3 py-1.5 cursor-pointer transition-colors ${
+                      releaseMode === "date" && releaseDate !== week1Date && releaseDate !== week2Date
+                        ? "bg-slate-50"
+                        : "hover:bg-slate-50"
+                    }`}
+                  >
+                    <span className="flex items-center gap-2.5 min-w-0">
+                      <span
+                        className={`flex size-4 shrink-0 items-center justify-center rounded-full border-2 ${
+                          releaseMode === "date" && releaseDate !== week1Date && releaseDate !== week2Date
+                            ? "border-[#4f46e5]"
+                            : "border-slate-300"
+                        }`}
+                      >
+                        {releaseMode === "date" && releaseDate !== week1Date && releaseDate !== week2Date && (
+                          <span className="size-2 rounded-full bg-[#4f46e5]" />
+                        )}
+                      </span>
+                      <span className="font-semibold text-base-content">Custom date</span>
+                    </span>
+                    <input
+                      type="date"
+                      value={releaseDate}
+                      min={today}
+                      onClick={(e) => e.stopPropagation()}
+                      onChange={(e) => {
+                        setReleaseMode("date");
+                        setReleaseDate(e.target.value);
+                        if (errorMsg) setErrorMsg("");
+                      }}
+                      aria-label="Custom release date for Planning In Gate"
+                      className="h-7 rounded-md border border-slate-300 bg-base-100 px-2 text-[11.5px] font-semibold text-base-content focus:border-[#4f46e5] focus:outline-none tabular-nums"
+                    />
+                  </div>
+                </div>
+              </div>
 
               {/* Reason: required for overload / late cards, optional otherwise */}
               <div className="space-y-1.5">
