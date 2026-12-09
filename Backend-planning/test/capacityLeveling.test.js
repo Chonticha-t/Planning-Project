@@ -3,7 +3,7 @@ const assert = require("node:assert/strict");
 const express = require("express");
 const {
   LEVELING_GATES, FPC_NON_GATES, GATE_GROUP, CAPACITY_RESOURCE_GROUPS, DEFAULT_SHIFT, ANTHEM_MIN, ValidationError, shiftMinutesPerMachine, effectiveShift, dayCapacity,
-  loadStatus, buildCapacityConfig, buildCapacityConfigByGroup, capacityGridsByGroup, parseSettingsPayload, occupancyCalendarRange, parsePlanPayload, isDate, arrivalWorkKey, buildArrivalCards, arrivalEndDate,
+  loadStatus, buildCapacityConfig, capacityGridsByGroup, parseSettingsPayload, occupancyCalendarRange, parsePlanPayload, isDate, arrivalWorkKey, buildArrivalCards, arrivalEndDate,
   attachRouteRuntimes, routeRuntimeBasis, carryMovesToNewCards, renameMoveHistory,
 } = require("../routes/10.17.87.244/Planning System/Capacity Leveling/capacityLeveling");
 const { createCapacityLevelingRouter, PLAN_METHOD } = require("../routes/10.17.87.244/Planning System/Capacity Leveling/capacityLevelingRouter");
@@ -76,34 +76,42 @@ test("load colors switch at 80 and 90 percent", () => {
   assert.deepEqual([80, 80.1, 90, 90.1].map(loadStatus), ["green", "yellow", "yellow", "red"]);
 });
 
+// A planning.capacity_setting row (one per gate and shift) and a planning.capacity_special_day row.
 const row = (overrides = {}) => ({
-  setting_id: "s1", gate_name: "FADL", shift_code: "day", setting_kind: "normal", valid_from: "1900-01-01",
-  is_working_day: true, resource_count: null, manpower: 4, regular_minutes_per_shift: 540, ot_enabled: false,
-  ot_minutes_per_shift: 180, break1_enabled: true, break1_minutes: 10, break2_enabled: true, break2_minutes: 10,
-  lunch_enabled: true, lunch_minutes: 45, efficiency: 1, ...overrides,
+  gate_name: "FADL", shift_code: "day", is_open: true, mc: null, manpower: 4, shift_minutes: 540, ot_on: false,
+  ot_minutes: 180, break1_on: true, break1_minutes: 10, break2_on: true, break2_minutes: 10,
+  lunch_on: true, lunch_minutes: 45, efficiency: 1, ...overrides,
+});
+const special = (date, overrides = {}) => ({
+  gate_name: "FADL", shift_code: "day", special_date: date, day_type: null, mc: null, ...overrides,
 });
 
 test("settings cover only leveled gates and special days support optional per-date MC overrides", () => {
-  const config = buildCapacityConfig([
-    row({ resource_count: 3 }),
-    row({ setting_id: "x1", setting_kind: "exception", valid_from: "2026-11-21", ot_enabled: true, resource_count: null }),
-    row({ setting_id: "x2", setting_kind: "exception", valid_from: "2026-11-22", is_working_day: false, resource_count: null }),
-    row({ setting_id: "x3", setting_kind: "exception", valid_from: "2026-11-23", ot_enabled: true, resource_count: 9 }),
+  const config = buildCapacityConfig([row({ mc: 3 })], [
+    special("2026-11-21", { day_type: "ot" }),
+    special("2026-11-22", { day_type: "off" }),
+    special("2026-11-23", { day_type: "ot", mc: 9 }),
+    special("2026-11-24", { mc: 5 }),
+    special("2026-11-25", { shift_code: "night", day_type: "off" }),
+    special("2026-11-26", { gate_name: "FIN", day_type: "off" }),
   ]);
   assert.deepEqual(config.map((item) => item.gate), LEVELING_GATES);
   assert.ok(!config.some((item) => ["FFPC", "MFPC", "W/H", "MW/H"].includes(item.gate)));
   const fadl = config.find((item) => item.gate === "FADL");
   assert.deepEqual(fadl.shifts.day.specialDays, { "2026-11-21": "ot", "2026-11-22": "off", "2026-11-23": "ot" });
-  assert.deepEqual(fadl.shifts.day.specialMc, { "2026-11-23": 9 });
-  // Null resource_count on an exception row inherits the current normal MC.
+  assert.deepEqual(fadl.shifts.day.specialMc, { "2026-11-23": 9, "2026-11-24": 5 });
+  assert.deepEqual(fadl.shifts.night.specialDays, { "2026-11-25": "off" });
+  assert.deepEqual(config.find((item) => item.gate === "FIN").shifts.day.specialDays, { "2026-11-26": "off" });
+  // A special day without a machine count keeps the gate's MC.
   assert.equal(dayCapacity(fadl, "2026-11-21", false).shifts.day.capacityMin, 3 * 645);
-  // Explicit resource_count on an exception row overrides MC for that date only.
+  // A special day's machine count applies to that date only.
   assert.equal(dayCapacity(fadl, "2026-11-23", false).shifts.day.capacityMin, 9 * 645);
   // Gates without a saved row fall back to the default with OT closed and 1 MC.
-  assert.deepEqual([fadl.shifts.night.otEnabled, fadl.shifts.night.mcLines, fadl.shifts.night.manpower, fadl.shifts.night.settingId], [false, 1, 1, null]);
+  assert.deepEqual([fadl.shifts.night.otEnabled, fadl.shifts.night.mcLines, fadl.shifts.night.manpower], [false, 1, 1]);
+  assert.ok(!("settingId" in fadl.shifts.day));
 });
 
-test("the FPC-NON gates are leveled FPC gates in route order, and their capacity is the EFPC_NON grid", () => {
+test("the FPC-NON gates are leveled FPC gates in route order, and every Process Group reads the gate's own capacity", () => {
   for (const name of FPC_NON_GATES) {
     assert.ok(LEVELING_GATES.includes(name), name);
     assert.equal(GATE_GROUP[name], "FPC", name);
@@ -112,16 +120,14 @@ test("the FPC-NON gates are leveled FPC gates in route order, and their capacity
   assert.deepEqual([...order].sort((a, b) => a - b), order, "FADL before FBLK before FIN");
   assert.ok(CAPACITY_RESOURCE_GROUPS.includes("EFPC_NON"));
 
-  // NON-FBLK saved with 2 MC (as the Capacity modal does, under 'ALL'); FADL keeps the default 1 MC.
-  const rows = [
-    row({ gate_name: "NON-FBLK", resource_group: "ALL", resource_count: 2 }),
-    row({ setting_id: "s2", gate_name: "NON-FBLK", shift_code: "night", resource_group: "ALL", resource_count: 2 }),
-  ];
+  // NON-FBLK saved with 2 MC; FADL keeps the default 1 MC.
+  const rows = [row({ gate_name: "NON-FBLK", mc: 2 }), row({ gate_name: "NON-FBLK", shift_code: "night", mc: 2 })];
   const days = [{ date: "2026-12-14", isWorking: true }];
-  const grids = capacityGridsByGroup(buildCapacityConfigByGroup(rows), buildCapacityConfig(rows), days);
+  const grids = capacityGridsByGroup(buildCapacityConfig(rows), days);
   assert.equal(grids.byGroup.EFPC_NON["NON-FBLK"]["2026-12-14"].capacityMin, 2 * 940);
-  assert.equal(grids.combined["NON-FBLK"]["2026-12-14"].capacityMin, 2 * 940, "ALL view does not add GEN or AUTO to a NON gate");
+  assert.equal(grids.combined["NON-FBLK"]["2026-12-14"].capacityMin, 2 * 940);
   assert.equal(grids.combined.FADL["2026-12-14"].capacityMin, 940);
+  for (const group of CAPACITY_RESOURCE_GROUPS) assert.equal(grids.byGroup[group], grids.combined, group);
 });
 
 test("settings payload accepts empty MC and rejects impossible shifts", () => {
@@ -485,7 +491,7 @@ test("source changes prune stale saved order and moving a card saves its order a
 test("load endpoint returns capacity per gate and day with cards from the latest plan", async () => {
   const pool = fakePool([
     [/CURRENT_DATE::text/, [{ today: "2026-11-12" }]],
-    [/FROM planning\.capacity_setting/, [row({ gate_name: "FADL", resource_count: 2 }), row({ setting_id: "s2", gate_name: "FADL", shift_code: "night", resource_count: 2 })]],
+    [/FROM planning\.capacity_setting/, [row({ gate_name: "FADL", mc: 2 }), row({ gate_name: "FADL", shift_code: "night", mc: 2 })]],
     [/planning_summary_gate/, [work({ rem_proc_in_gate: 8 })]],
   ]);
   await withApi(pool, async (api) => {
@@ -533,7 +539,7 @@ test("each shift opens by its own tbl_date result: a Holiday night closes while 
   const loadCalendar = async () => ({ calendar: fakeCalendar(notSunday, shifts) });
   const pool = fakePool([
     [/CURRENT_DATE::text/, [{ today: "2026-11-12" }]],
-    [/FROM planning\.capacity_setting/, [row({ gate_name: "FADL", resource_count: 2 }), row({ setting_id: "s2", gate_name: "FADL", shift_code: "night", resource_count: 2 })]],
+    [/FROM planning\.capacity_setting/, [row({ gate_name: "FADL", mc: 2 }), row({ gate_name: "FADL", shift_code: "night", mc: 2 })]],
     [/planning_summary_gate/, [work()]],
   ]);
   await withApi(pool, async (api) => {
@@ -715,22 +721,33 @@ test("capacity saves reject a stale revision under the write lock without changi
   await withApi(pool, async api => {
     const initial = (await (await api("/capacity")).json()).data;
     assert.match(initial.revision, /^[a-f0-9]{64}$/);
-    settings = [row({ resource_count: 5 })];
+    settings = [row({ mc: 5 })];
     const response = await api("/capacity", { method: "PUT", body: { baseRevision: initial.revision,
       gates: [{ gate: "FADL", shifts: { day: shiftInput, night: shiftInput } }] } });
     assert.equal(response.status, 409);
     assert.equal((await response.json()).code, "CAPACITY_VERSION_CONFLICT");
     assert.ok(pool.log.some(entry => entry.sql === "ROLLBACK"));
-    assert.ok(!pool.log.some(entry => /^(UPDATE|INSERT)/.test(entry.sql)));
+    assert.ok(!pool.log.some(entry => /^(UPDATE|INSERT|DELETE)/.test(entry.sql)));
     const current = (await (await api("/capacity")).json()).data;
     assert.equal((await api("/capacity", { method: "PUT", body: { baseRevision: current.revision,
       gates: [{ gate: "FADL", shifts: { day: shiftInput, night: shiftInput } }] } })).status, 200);
   });
 });
 
-test("saving capacity retires only the changed shift and keeps the old row", async () => {
+test("capacity is set per gate: another resource group is refused", async () => {
+  const pool = fakePool([[/FROM planning\.capacity_setting/, [row()]]]);
+  await withApi(pool, async (api) => {
+    assert.equal((await api("/capacity?resourceGroup=ALL")).status, 200);
+    assert.equal((await api("/capacity?resourceGroup=EFPC_GEN")).status, 400);
+    const body = { resourceGroup: "SMT", gates: [{ gate: "MMOT", shifts: { day: shiftInput, night: shiftInput } }] };
+    assert.equal((await api("/capacity", { method: "PUT", body })).status, 400);
+  });
+  assert.ok(!pool.log.some((entry) => /^(INSERT|DELETE)/.test(entry.sql)));
+});
+
+test("saving capacity updates only the changed shift, in place", async () => {
   const pool = fakePool([[/FROM planning\.capacity_setting/, [
-    row({ gate_name: "FADL", resource_count: 2 }), row({ setting_id: "s2", gate_name: "FADL", shift_code: "night", resource_count: 2 }),
+    row({ gate_name: "FADL", mc: 2 }), row({ gate_name: "FADL", shift_code: "night", mc: 2 }),
   ]]]);
   await withApi(pool, async (api) => {
     const response = await api("/capacity", { method: "PUT", body: { gates: [{ gate: "FADL", shifts: {
@@ -738,38 +755,40 @@ test("saving capacity retires only the changed shift and keeps the old row", asy
     assert.equal(response.status, 200);
   });
   const sql = pool.log.map((entry) => entry.sql);
-  assert.equal(sql.filter((text) => text.startsWith("UPDATE planning.capacity_setting SET is_active = false")).length, 1);
-  assert.deepEqual(pool.log.find((entry) => entry.sql.startsWith("UPDATE")).params, ["s2"]);
-  const inserts = pool.log.filter((entry) => entry.sql.startsWith("INSERT INTO planning.capacity_setting"));
-  assert.equal(inserts.length, 1);
-  assert.deepEqual(inserts[0].params.slice(1, 9), ["FADL", "normal", "1900-01-01", "9999-12-31", "night", true, 3, 4]);
-  assert.ok(!sql.some((text) => text.startsWith("DELETE")));
+  const upserts = pool.log.filter((entry) => entry.sql.startsWith("INSERT INTO planning.capacity_setting"));
+  assert.equal(upserts.length, 1);
+  assert.match(upserts[0].sql, /ON CONFLICT \(gate_name, shift_code\) DO UPDATE/);
+  // gate, shift, open, MC, MC types, manpower, minutes, OT on, OT minutes ... saved by.
+  assert.deepEqual(upserts[0].params.slice(0, 9), ["FADL", "night", true, 3, null, 4, 540, true, 180]);
+  assert.deepEqual(upserts[0].params.slice(16), ["planner", "planner"]);
+  assert.ok(!sql.some((text) => /^(UPDATE|DELETE)/.test(text)));
   assert.deepEqual([sql[0], sql.at(-1)], ["BEGIN", "COMMIT"]);
 });
 
-test("special days are saved with the settings for that gate and shift only; writes need a login", async () => {
-  const pool = fakePool([[/FROM planning\.capacity_setting/, [
-    row({ gate_name: "FADL", resource_count: 2 }), row({ setting_id: "s2", gate_name: "FADL", shift_code: "night", resource_count: 2 }),
-    row({ setting_id: "x1", gate_name: "FADL", shift_code: "night", setting_kind: "exception", valid_from: "2026-11-21", ot_enabled: true }),
-    row({ setting_id: "x2", gate_name: "FADL", shift_code: "night", setting_kind: "exception", valid_from: "2026-11-22", is_working_day: false }),
-  ]]]);
+test("special days are one row per date of that gate and shift: changed dates written, cleared dates deleted; writes need a login", async () => {
+  const pool = fakePool([
+    [/FROM planning\.capacity_setting/, [row({ gate_name: "FADL", mc: 2 }), row({ gate_name: "FADL", shift_code: "night", mc: 2 })]],
+    [/FROM planning\.capacity_special_day/, [
+      special("2026-11-21", { shift_code: "night", day_type: "ot" }),
+      special("2026-11-22", { shift_code: "night", day_type: "off" }),
+      special("2026-11-24", { shift_code: "night", mc: 4 }),
+    ]],
+  ]);
   await withApi(pool, async (api) => {
     const body = { gates: [{ gate: "FADL", shifts: {
       day: shiftInput,
-      // 21st stays OT, 22nd is cleared, 23rd becomes a day off.
-      night: { ...shiftInput, specialDays: { "2026-11-21": "ot", "2026-11-23": "off" } } } }] };
+      // 21st stays OT, 22nd is cleared, 23rd becomes a day off, 24th keeps MC 4.
+      night: { ...shiftInput, specialDays: { "2026-11-21": "ot", "2026-11-23": "off" }, specialMc: { "2026-11-24": 4 } } } }] };
     assert.equal((await api("/capacity", { method: "PUT", body })).status, 200);
     const invalid = { gates: [{ gate: "FADL", shifts: { day: { ...shiftInput, specialDays: { "2026-11-21": "holiday" } }, night: shiftInput } }] };
     assert.equal((await api("/capacity", { method: "PUT", body: invalid })).status, 400);
   });
-  const retire = pool.log.filter((entry) => entry.sql.startsWith("UPDATE"));
-  assert.equal(retire.length, 1);
-  assert.deepEqual(retire[0].params, ["FADL", "night", ["2026-11-22", "2026-11-23"]]);
-  const inserts = pool.log.filter((entry) => entry.sql.startsWith("INSERT INTO planning.capacity_setting"));
-  assert.equal(inserts.length, 1);
-  // exception row, night shift, closed for the day.
-  assert.deepEqual(inserts[0].params.slice(1, 7), ["FADL", "exception", "2026-11-23", "2026-11-23", "night", false]);
-  assert.equal(inserts[0].params[21], "off");
+  const deletes = pool.log.filter((entry) => entry.sql.startsWith("DELETE FROM planning.capacity_special_day"));
+  assert.deepEqual(deletes.map((entry) => entry.params), [["FADL", "night", ["2026-11-22"]]]);
+  const writes = pool.log.filter((entry) => entry.sql.startsWith("INSERT INTO planning.capacity_special_day"));
+  assert.equal(writes.length, 1);
+  assert.deepEqual(writes[0].params, ["FADL", "night", ["2026-11-23"], ["off"], [null], "planner", "planner"]);
+  assert.ok(!pool.log.some((entry) => entry.sql.startsWith("INSERT INTO planning.capacity_setting")), "the shift settings did not change");
   const blocked = fakePool([]);
   await withApi(blocked, async (api) => {
     assert.equal((await api("/capacity", { method: "PUT", body: {} })).status, 401);
@@ -779,9 +798,9 @@ test("special days are saved with the settings for that gate and shift only; wri
   assert.equal(blocked.log.length, 0);
 });
 
-test("an MC-only date is saved as day_type mc and never reopens a holiday shift", async () => {
+test("an MC-only date is saved without a day type and never reopens a holiday shift", async () => {
   const pool = fakePool([[/FROM planning\.capacity_setting/, [
-    row({ gate_name: "FADL", resource_count: 2 }), row({ setting_id: "s2", gate_name: "FADL", shift_code: "night", resource_count: 2 }),
+    row({ gate_name: "FADL", mc: 2 }), row({ gate_name: "FADL", shift_code: "night", mc: 2 }),
   ]]]);
   await withApi(pool, async (api) => {
     const body = { gates: [{ gate: "FADL", shifts: {
@@ -789,17 +808,15 @@ test("an MC-only date is saved as day_type mc and never reopens a holiday shift"
       night: shiftInput } }] };
     assert.equal((await api("/capacity", { method: "PUT", body })).status, 200);
   });
-  const inserts = pool.log.filter((entry) => entry.sql.startsWith("INSERT INTO planning.capacity_setting"));
-  const byDate = Object.fromEntries(inserts.map((entry) => [entry.params[3], entry.params]));
-  // The MC-only date keeps the normal switch values and is marked "mc"; a Special Day keeps its own type.
-  assert.deepEqual([byDate["2026-12-19"][7], byDate["2026-12-19"][21]], [5, "mc"]);
-  assert.deepEqual([byDate["2026-12-20"][7], byDate["2026-12-20"][21]], [null, "work"]);
+  const writes = pool.log.filter((entry) => entry.sql.startsWith("INSERT INTO planning.capacity_special_day"));
+  // Both dates in one statement: the MC-only date has no day type, the Special Day no MC.
+  assert.equal(writes.length, 1);
+  assert.deepEqual(writes[0].params.slice(0, 5), ["FADL", "day", ["2026-12-19", "2026-12-20"], [null, "work"], [5, null]]);
 
-  const config = buildCapacityConfig([
-    row({ resource_count: 2 }),
-    row({ setting_id: "m1", setting_kind: "exception", valid_from: "2026-12-19", resource_count: 5, day_type: "mc" }),
-    row({ setting_id: "m2", setting_kind: "exception", valid_from: "2026-12-20", resource_count: 5, day_type: "mc" }),
-    row({ setting_id: "w1", setting_kind: "exception", valid_from: "2026-12-21", resource_count: null, day_type: "work" }),
+  const config = buildCapacityConfig([row({ mc: 2 })], [
+    special("2026-12-19", { mc: 5 }),
+    special("2026-12-20", { mc: 5 }),
+    special("2026-12-21", { day_type: "work" }),
   ]);
   const fadl = config.find((item) => item.gate === "FADL");
   assert.deepEqual(fadl.shifts.day.specialDays, { "2026-12-21": "work" });
@@ -812,10 +829,10 @@ test("an MC-only date is saved as day_type mc and never reopens a holiday shift"
 });
 
 test("AT-FVAC MC is entered per machine type (Q and P) and saved as their sum", async () => {
-  const atRow = (overrides = {}) => row({ gate_name: "AT-FVAC", resource_count: 6, ...overrides });
+  const atRow = (overrides = {}) => row({ gate_name: "AT-FVAC", mc: 6, ...overrides });
   const pool = fakePool([[/FROM planning\.capacity_setting/, [
     atRow(),
-    atRow({ setting_id: "s2", shift_code: "night", resource_count: 13, mc_types: { P: 9, Q: 4 } }),
+    atRow({ shift_code: "night", mc: 13, mc_types: { P: 9, Q: 4 } }),
   ]]]);
   const types = { Q: 4, P: 9 };
   await withApi(pool, async (api) => {
@@ -829,12 +846,12 @@ test("AT-FVAC MC is entered per machine type (Q and P) and saved as their sum", 
     assert.equal((await bad({ gate: "AT-FVAC", day: { ...shiftInput, mcTypes: { Q: 4, X: 1 } } })).status, 400);
     assert.equal((await bad({ gate: "AT-FVAC", day: { ...shiftInput, mcTypes: { Q: 1.5 } } })).status, 400);
   });
-  const inserts = pool.log.filter((entry) => entry.sql.startsWith("INSERT INTO planning.capacity_setting"));
+  const upserts = pool.log.filter((entry) => entry.sql.startsWith("INSERT INTO planning.capacity_setting"));
   // Only the day row changed (6 -> 13, with types); night keeps its row.
-  assert.equal(inserts.length, 1);
-  assert.deepEqual([inserts[0].params[5], inserts[0].params[7], JSON.parse(inserts[0].params[22])], ["day", 13, types]);
+  assert.equal(upserts.length, 1);
+  assert.deepEqual([upserts[0].params[1], upserts[0].params[3], JSON.parse(upserts[0].params[4])], ["day", 13, types]);
 
-  const config = buildCapacityConfig([atRow({ resource_count: 13, mc_types: { P: 9, Q: 4 } }), row({ resource_count: 2, mc_types: types })]);
+  const config = buildCapacityConfig([atRow({ mc: 13, mc_types: { P: 9, Q: 4 } }), row({ mc: 2, mc_types: types })]);
   assert.deepEqual(config.find((item) => item.gate === "AT-FVAC").shifts.day.mcTypes, types);
   // Other gates have no types even if a row holds some.
   assert.equal(config.find((item) => item.gate === "FADL").shifts.day.mcTypes, null);
@@ -1131,7 +1148,7 @@ test("history schema errors explain setup", async () => {
 
 test("a gate's saved view keeps only that gate and survives changed source, capacity and calendar", async () => {
   let sourceRows = [work(), work({ lot_no: "L101", gate_name: "FVAC" })];
-  let settings = [row({ resource_count: 2 }), row({ setting_id: "night", shift_code: "night", is_working_day: false })];
+  let settings = [row({ mc: 2 }), row({ shift_code: "night", is_open: false })];
   const group = { gate: "FADL", date: "2026-11-16", cardIds: [orderId(sourceRows[0])] };
   const pool = fakePool([
     [/CURRENT_DATE::text/, [{ today: "2026-11-12" }]],
@@ -1157,7 +1174,7 @@ test("a gate's saved view keeps only that gate and survives changed source, capa
     assert.equal(history.revisions[0].hasSnapshot, true);
   });
   sourceRows = [work({ lot_no: "NEW-LOT", qty: 9999 })];
-  settings = [row({ resource_count: 9 })];
+  settings = [row({ mc: 9 })];
   const readStart = pool.log.length;
   await withApi(pool, async api => {
     const response = await api("/gates/FADL/revisions/1");
@@ -1255,7 +1272,8 @@ test("load cache reuses a complete view, reports metadata, and expires against t
     assert.equal(pool.log.filter(entry => /planning_summary_gate/.test(entry.sql)).length, 1);
     await new Promise(resolve => setImmediate(resolve));
     const record = records.find(record => record.cacheStatus === "HIT");
-    assert.equal(record.queryCount, 3); // Current DB date, current capacity and each gate's current revision.
+    // Current DB date, capacity settings, special days and each gate's current revision.
+    assert.equal(record.queryCount, 4);
     assert.equal(record.rowCount, 1);
     assert.ok(record.responseBytes > 0);
     assert.ok(record.totalMs >= 0);
@@ -1299,7 +1317,7 @@ test("fresh capacity, gate revisions and DB day prevent sharing an obsolete view
   await withApi(pool, async api => {
     const url = "/load?startdate=2026-11-12&stopdate=2026-11-20";
     await api(url);
-    settings = [row({ resource_count: 9 })];
+    settings = [row({ mc: 9 })];
     const capacityChanged = await api(url);
     assert.equal(capacityChanged.headers.get("x-capacity-cache"), "MISS");
     // Another backend process saves FADL r1 directly in the database.
@@ -1441,8 +1459,8 @@ test("/load stays on the gate's saved revision until sync=<gate>, /source-check 
   ];
   let liveRows = initialRows;
   let settings = [
-    row({ gate_name: "FVAC", resource_count: 1 }),
-    row({ setting_id: "s2", gate_name: "FVAC", shift_code: "night", is_working_day: false }),
+    row({ gate_name: "FVAC", mc: 1 }),
+    row({ gate_name: "FVAC", shift_code: "night", is_open: false }),
   ];
   const pool = fakePool([
     [/CURRENT_DATE::text/, () => [{ today }]],
@@ -1473,8 +1491,8 @@ test("/load stays on the gate's saved revision until sync=<gate>, /source-check 
       work({ lot_no: "NEW-LOT", gate_name: "FVAC", arrive_by: "2026-11-14", rem_proc_in_gate: 5, pri: 3 }),
     ];
     settings = [
-      row({ gate_name: "FVAC", resource_count: 4 }),
-      row({ setting_id: "s2", gate_name: "FVAC", shift_code: "night", is_working_day: false }),
+      row({ gate_name: "FVAC", mc: 4 }),
+      row({ gate_name: "FVAC", shift_code: "night", is_open: false }),
     ];
 
     // Default /load keeps the saved plan locked (NEW-LOT is NOT silently absorbed when switching pages!).
@@ -1537,7 +1555,7 @@ test("/current (Planning In Gate) keeps a saved gate's lots frozen and merges li
   ];
   const pool = fakePool([
     [/CURRENT_DATE::text/, () => [{ today: "2026-11-12" }]],
-    [/FROM planning\.capacity_setting/, () => [row({ gate_name: "FVAC", resource_count: 2 }), row({ setting_id: "s2", gate_name: "FVAC", shift_code: "night", is_working_day: false })]],
+    [/FROM planning\.capacity_setting/, () => [row({ gate_name: "FVAC", mc: 2 }), row({ gate_name: "FVAC", shift_code: "night", is_open: false })]],
     [/planning_summary_gate/, () => liveRows],
   ]);
 
@@ -1649,10 +1667,10 @@ test("load endpoint returns pre-OT requiredCapacity alongside OT-enabled capacit
   const pool = fakePool([
     [/CURRENT_DATE::text/, [{ today: "2026-11-12" }]],
     [/FROM planning\.capacity_setting/, [
-      row({ gate_name: "FADL", resource_count: 2, ot_enabled: true }),
-      row({ setting_id: "s2", gate_name: "FADL", shift_code: "night", resource_count: 2, ot_enabled: true }),
-      row({ setting_id: "x1", gate_name: "FADL", shift_code: "day", setting_kind: "exception", valid_from: "2026-11-15", ot_enabled: true }),
+      row({ gate_name: "FADL", mc: 2, ot_on: true }),
+      row({ gate_name: "FADL", shift_code: "night", mc: 2, ot_on: true }),
     ]],
+    [/FROM planning\.capacity_special_day/, [special("2026-11-15", { day_type: "ot" })]],
     [/planning_summary_gate/, [work()]],
   ]);
   await withApi(pool, async (api) => {
@@ -1703,7 +1721,7 @@ test("GET /current?compact=true returns every gate's current plan in one call, s
   ];
   const pool = fakePool([
     [/CURRENT_DATE::text/, () => [{ today: "2026-11-12" }]],
-    [/FROM planning\.capacity_setting/, () => [row({ gate_name: "FVAC", resource_count: 2 })]],
+    [/FROM planning\.capacity_setting/, () => [row({ gate_name: "FVAC", mc: 2 })]],
     [/planning_summary_gate/, () => initialRows],
   ]);
 
@@ -1771,7 +1789,7 @@ test("edge cases: concurrent /current calls coalesce into one load, a failed liv
 
   const pool = fakePool([
     [/CURRENT_DATE::text/, () => [{ today: "2026-11-12" }]],
-    [/FROM planning\.capacity_setting/, () => [row({ gate_name: "FVAC", resource_count: 2 })]],
+    [/FROM planning\.capacity_setting/, () => [row({ gate_name: "FVAC", mc: 2 })]],
     // Passed rows of the saved lots (PASSED_ROWS_SQL) are a separate, smaller read; count the live load only.
     [/gate_state = 'passed'/, () => []],
     [/planning_summary_gate/, () => {
@@ -1903,24 +1921,22 @@ test("saved capacity covers cards outside the 28-day window and the live current
   const pastRow = work({ lot_no: "L-PAST", gate_name: "FADL", arrive_by: "2026-11-02", must_out: "2026-11-04" });
   const futureRow = work({ lot_no: "L-FUTURE", gate_name: "FADL", arrive_by: "2026-12-15", must_out: "2026-12-17" });
   let settings = [
-    row({ setting_id: "s1", gate_name: "FADL", shift_code: "day", resource_count: 2 }),
-    row({ setting_id: "s2", gate_name: "FADL", shift_code: "night", resource_count: 2 }),
+    row({ gate_name: "FADL", shift_code: "day", mc: 2 }),
+    row({ gate_name: "FADL", shift_code: "night", mc: 2 }),
   ];
   const pool = fakePool([
     [/CURRENT_DATE::text/, () => [{ today: "2026-11-12" }]],
     [/FROM planning\.capacity_setting/, () => settings],
-    [/UPDATE planning\.capacity_setting/, (params) => {
-      settings = settings.filter((item) => item.setting_id !== params[0]);
-      return [];
-    }],
+    // The save updates the gate and shift's row in place.
     [/INSERT INTO planning\.capacity_setting/, (params) => {
-      settings.push({
-        setting_id: params[0], gate_name: params[1], setting_kind: params[2], valid_from: params[3],
-        shift_code: params[5], is_working_day: params[6], resource_count: params[7], manpower: params[8],
-        regular_minutes_per_shift: params[9], ot_enabled: params[10], ot_minutes_per_shift: params[11],
-        break1_enabled: params[12], break1_minutes: params[13], break2_enabled: params[14], break2_minutes: params[15],
-        lunch_enabled: params[16], lunch_minutes: params[17], efficiency: params[18],
-      });
+      settings = settings.filter((item) => !(item.gate_name === params[0] && item.shift_code === params[1]));
+      settings.push(row({
+        gate_name: params[0], shift_code: params[1], is_open: params[2], mc: params[3],
+        mc_types: params[4] === null ? null : JSON.parse(params[4]), manpower: params[5], shift_minutes: params[6],
+        ot_on: params[7], ot_minutes: params[8], break1_on: params[9], break1_minutes: params[10],
+        break2_on: params[11], break2_minutes: params[12], lunch_on: params[13], lunch_minutes: params[14],
+        efficiency: params[15],
+      }));
       return [];
     }],
     [/planning_summary_gate/, () => [pastRow, futureRow]],

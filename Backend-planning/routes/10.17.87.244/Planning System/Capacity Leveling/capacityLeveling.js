@@ -16,24 +16,23 @@ const GATE_GROUP = {
   "NON-FADL": "FPC", "NON-FBLK": "FPC", "NON-FIN": "FPC",
   MMOT: "SMT", MBLK: "SMT", MFIN: "SMT",
 };
+// The Process Group filters of the board. Capacity is set per gate only, so every group reads the
+// same grid (capacityGridsByGroup).
 const CAPACITY_RESOURCE_GROUPS = ["EFPC_GEN", "EFPC_AUTO", "EFPC_NON", "SMT"];
-const VALID_RESOURCE_GROUPS = ["ALL", ...CAPACITY_RESOURCE_GROUPS];
 const SHIFTS = ["day", "night"];
 // The 08:00 national anthem: a fixed 10 minutes off every Day shift, on top of its breaks. Not a
 // setting. Frontend levelingCalculations.ts has the same rule.
 const ANTHEM_MIN = Object.freeze({ day: 10, night: 0 });
-// Gates whose MC is entered per machine type. MC (resource_count) is the sum of the types and is
-// still what capacity uses; the counts per type are kept in capacity_setting.mc_types.
+// Gates whose MC is entered per machine type. MC (capacity_setting.mc) is the sum of the types and
+// is still what capacity uses; the counts per type are kept in capacity_setting.mc_types.
 // Frontend Capacity_Leveling/utils/mcTypes.ts lists the same gates and keys.
 const MC_TYPE_GATES = Object.freeze({ "AT-FVAC": Object.freeze(["Q", "P"]) });
 const SPECIAL_ACTIONS = ["ot", "work", "off"];
-const NORMAL_VALID_FROM = "1900-01-01";
-const NORMAL_VALID_TO = "9999-12-31";
 
 // 720-minute shift = 540 regular + 180 OT. Default baseline: 1 MC, 1 manpower, OT closed
 // (Day 465 min after the anthem, Night 475 min = 940 min/day).
 const DEFAULT_SHIFT = Object.freeze({
-  settingId: null, enabled: true, mcLines: 1, mcTypes: null, manpower: 1, minPerShift: 540,
+  enabled: true, mcLines: 1, mcTypes: null, manpower: 1, minPerShift: 540,
   otEnabled: false, otMinutes: 180, break1: true, break1Min: 10, break2: true, break2Min: 10,
   lunch: true, lunchMin: 45, efficiency: 1,
 });
@@ -216,76 +215,15 @@ const capacityGrid = (config, days, options) => Object.fromEntries(config.map((g
   Object.fromEntries(days.map((day) => [day.date, dayCapacity(gate, day.date, day.shifts ?? day.isWorking, options)])),
 ]));
 
-const sumShiftCapacity = (a, b) => {
-  const open = Boolean(a?.open || b?.open);
-  if (!open) return { open: false, otOn: false, capacityMin: 0, isDefaultMc: false };
-  const aMin = a?.open ? a.capacityMin : 0;
-  const bMin = b?.open ? b.capacityMin : 0;
-  const capacityMin = aMin === null || bMin === null ? null : round2(aMin + bMin);
-  return {
-    open: true,
-    otOn: Boolean((a?.open && a.otOn) || (b?.open && b.otOn)),
-    capacityMin,
-    isDefaultMc: Boolean((a?.open && a.isDefaultMc) || (b?.open && b.isDefaultMc)),
-  };
-};
-
-const sumDayCapacity = (a, b) => {
-  const shifts = Object.fromEntries(SHIFTS.map((code) => [code, sumShiftCapacity(a?.shifts?.[code], b?.shifts?.[code])]));
-  const open = SHIFTS.map((code) => shifts[code]).filter((shift) => shift.open);
-  const configured = open.every((shift) => shift.capacityMin !== null);
-  return {
-    off: open.length === 0,
-    hasOt: open.some((shift) => shift.otOn),
-    isDefaultMc: open.some((shift) => shift.isDefaultMc),
-    capacityMin: open.length === 0 ? 0 : configured
-      ? round2(open.reduce((sum, shift) => sum + shift.capacityMin, 0)) : null,
-    shifts,
-  };
-};
-
-// Build capacity grids per resource group plus a combined grid for "ALL" view.
-// When an FPC gate has dedicated EFPC_GEN or EFPC_AUTO rows, "ALL" sums GEN + AUTO;
-// otherwise it keeps the legacy "ALL" row without double-counting.
-// The FPC-NON gates belong to EFPC_NON alone, like the SMT gates to SMT.
-const capacityGridsByGroup = (configByGroup, fallbackConfig, days, options) => {
-  const byGroup = Object.fromEntries(
-    CAPACITY_RESOURCE_GROUPS.map((group) => [group, capacityGrid(configByGroup[group], days, options)])
-  );
-  const fallbackGrid = capacityGrid(fallbackConfig, days, options);
-  const combined = {};
-  for (const gate of LEVELING_GATES) {
-    if (GATE_GROUP[gate] === "SMT") {
-      combined[gate] = byGroup.SMT[gate] ?? fallbackGrid[gate];
-    } else if (FPC_NON_GATES.has(gate)) {
-      combined[gate] = byGroup.EFPC_NON[gate] ?? fallbackGrid[gate];
-    } else {
-      const genCfg = configByGroup.EFPC_GEN.find((item) => item.gate === gate);
-      const autoCfg = configByGroup.EFPC_AUTO.find((item) => item.gate === gate);
-      const hasSplit = Boolean(genCfg?.hasOwnGroupRows || autoCfg?.hasOwnGroupRows);
-      if (!hasSplit) {
-        combined[gate] = fallbackGrid[gate];
-      } else {
-        combined[gate] = Object.fromEntries(
-          days.map((day) => [day.date, sumDayCapacity(byGroup.EFPC_GEN[gate]?.[day.date], byGroup.EFPC_AUTO[gate]?.[day.date])])
-        );
-      }
-    }
-  }
-  return { combined, byGroup };
+// The capacity grid for the whole board (combined) and per Process Group (byGroup). Capacity is set
+// per gate only, so each group gets the same grid; byGroup keeps the response shape the frontend reads.
+const capacityGridsByGroup = (config, days, options) => {
+  const combined = capacityGrid(config, days, options);
+  return { combined, byGroup: Object.fromEntries(CAPACITY_RESOURCE_GROUPS.map((group) => [group, combined])) };
 };
 
 // Green up to 80%, yellow up to 90%, red above.
 const loadStatus = (pct) => (pct > 90 ? "red" : pct > 80 ? "yellow" : "green");
-
-// The Special Day an exception row sets, or undefined for an MC-only row. Rows saved before the
-// day_type column (NULL) take it from is_working_day / ot_enabled, as they always did.
-const SPECIAL_DAY_TYPES = new Set(["off", "ot", "work"]);
-const specialFromRow = (row) => {
-  if (row.day_type === "mc") return undefined;
-  if (SPECIAL_DAY_TYPES.has(row.day_type)) return row.day_type;
-  return !row.is_working_day ? "off" : row.ot_enabled ? "ot" : "work";
-};
 
 // MC per machine type of a gate listed in MC_TYPE_GATES, in its type order, or null.
 const mcTypesFromRow = (row) => {
@@ -297,63 +235,44 @@ const mcTypesFromRow = (row) => {
   ]));
 };
 
+const countOrNull = (value) => (value === null || value === undefined ? null : Number(value));
+
+// One planning.capacity_setting row as the shift settings the board and the modal use.
 const shiftFromRow = (row) => ({
-  settingId: row.setting_id,
-  enabled: row.is_working_day,
-  mcLines: row.resource_count === null || row.resource_count === undefined ? null : Number(row.resource_count),
+  enabled: row.is_open,
+  mcLines: countOrNull(row.mc),
   mcTypes: mcTypesFromRow(row),
-  manpower: row.manpower === null || row.manpower === undefined ? null : Number(row.manpower),
-  minPerShift: Number(row.regular_minutes_per_shift),
-  otEnabled: row.ot_enabled,
-  otMinutes: Number(row.ot_minutes_per_shift),
-  break1: row.break1_enabled, break1Min: Number(row.break1_minutes),
-  break2: row.break2_enabled, break2Min: Number(row.break2_minutes),
-  lunch: row.lunch_enabled, lunchMin: Number(row.lunch_minutes),
+  manpower: countOrNull(row.manpower),
+  minPerShift: Number(row.shift_minutes),
+  otEnabled: row.ot_on,
+  otMinutes: Number(row.ot_minutes),
+  break1: row.break1_on, break1Min: Number(row.break1_minutes),
+  break2: row.break2_on, break2Min: Number(row.break2_minutes),
+  lunch: row.lunch_on, lunchMin: Number(row.lunch_minutes),
   efficiency: Number(row.efficiency),
 });
 
-// Normal rows give the settings; exception rows only contribute the day type, so a later
-// change of MC or breaks also applies to special days.
-// When resourceGroup is specified (e.g. EFPC_GEN / EFPC_AUTO / EFPC_NON / SMT), rows for that group take
-// precedence and fall back to legacy 'ALL' rows if the group has no saved settings yet.
-const buildCapacityConfig = (rows, resourceGroup = "ALL") => LEVELING_GATES.map((gate) => {
+// The settings of every leveled gate and shift from planning.capacity_setting (one row each; a
+// missing row is the default shift) and planning.capacity_special_day (one row per date: a day
+// type, a machine count for that date, or both). Special days keep only the day type and MC, so a
+// later change of breaks or OT also applies to them.
+const buildCapacityConfig = (rows, specialRows = []) => LEVELING_GATES.map((gate) => {
   const shifts = {};
-  let hasOwnGroupRows = false;
   for (const code of SHIFTS) {
-    const matching = rows.filter((row) => row.gate_name === gate && row.shift_code === code);
-    const groupOwn = resourceGroup === "ALL"
-      ? matching.filter((row) => !row.resource_group || row.resource_group === "ALL")
-      : matching.filter((row) => row.resource_group === resourceGroup);
-    if (resourceGroup !== "ALL" && groupOwn.length > 0) hasOwnGroupRows = true;
-    const fallbackOwn = matching.filter((row) => !row.resource_group || row.resource_group === "ALL");
-    const ownNormal = groupOwn.find((row) => row.setting_kind === "normal");
-    const fallbackNormal = ownNormal ?? fallbackOwn.find((row) => row.setting_kind === "normal");
-    const normalRow = ownNormal ?? fallbackNormal;
-    const exceptionRows = groupOwn.some((row) => row.setting_kind === "exception") || ownNormal
-      ? groupOwn.filter((row) => row.setting_kind === "exception")
-      : fallbackOwn.filter((row) => row.setting_kind === "exception");
+    const row = rows.find((item) => item.gate_name === gate && item.shift_code === code);
+    const specials = specialRows.filter((item) => item.gate_name === gate && item.shift_code === code);
     shifts[code] = {
-      ...(normalRow ? shiftFromRow(normalRow) : DEFAULT_SHIFT),
-      // Only expose settingId when it belongs to this exact resourceGroup so saving never retires 'ALL'.
-      settingId: ownNormal ? ownNormal.setting_id : null,
+      ...(row ? shiftFromRow(row) : DEFAULT_SHIFT),
       specialDays: Object.fromEntries(
-        exceptionRows
-          .map((row) => [row.valid_from, specialFromRow(row)])
-          .filter(([, special]) => special !== undefined)
+        specials.filter((item) => SPECIAL_ACTIONS.includes(item.day_type)).map((item) => [item.special_date, item.day_type])
       ),
       specialMc: Object.fromEntries(
-        exceptionRows
-          .filter((row) => row.resource_count !== null && row.resource_count !== undefined)
-          .map((row) => [row.valid_from, Number(row.resource_count)])
+        specials.filter((item) => countOrNull(item.mc) !== null).map((item) => [item.special_date, Number(item.mc)])
       ),
     };
   }
-  return { gate, group: GATE_GROUP[gate], resourceGroup, hasOwnGroupRows, shifts };
+  return { gate, group: GATE_GROUP[gate], shifts };
 });
-
-const buildCapacityConfigByGroup = (rows) => Object.fromEntries(
-  CAPACITY_RESOURCE_GROUPS.map((group) => [group, buildCapacityConfig(rows, group)])
-);
 
 const minutes = (value, name) => {
   const number = Number(value);
@@ -756,7 +675,7 @@ const enrichSnapshotWithLiveStatus = (snapshotData, liveRows) => {
   return { ...snapshotData, arrivalRows, cards };
 };
 
-const applyCapacityConfigToSnapshot = (snapshotData, config, extraCalendarDays = [], configByGroup = null) => {
+const applyCapacityConfigToSnapshot = (snapshotData, config, extraCalendarDays = []) => {
   if (!snapshotData || !Array.isArray(snapshotData.cards) || !snapshotData.capacity || typeof snapshotData.capacity !== "object") {
     return snapshotData;
   }
@@ -805,9 +724,7 @@ const applyCapacityConfigToSnapshot = (snapshotData, config, extraCalendarDays =
     : snapshotData.gates;
 
   const updateGrid = (existingGrid, options) => {
-    const freshGrid = configByGroup
-      ? capacityGridsByGroup(configByGroup, config, daysForCapacity, options).combined
-      : capacityGrid(config, daysForCapacity, options);
+    const freshGrid = capacityGrid(config, daysForCapacity, options);
     const next = { ...existingGrid };
     for (const cfg of config) {
       next[cfg.gate] = { ...(existingGrid[cfg.gate] ?? {}), ...freshGrid[cfg.gate] };
@@ -818,12 +735,11 @@ const applyCapacityConfigToSnapshot = (snapshotData, config, extraCalendarDays =
   const requiredCapacity = snapshotData.requiredCapacity && typeof snapshotData.requiredCapacity === "object"
     ? updateGrid(snapshotData.requiredCapacity, { includeOt: false })
     : snapshotData.requiredCapacity;
-  const capacityByGroup = configByGroup
-    ? capacityGridsByGroup(configByGroup, config, daysForCapacity).byGroup
-    : snapshotData.capacityByGroup;
-  const requiredCapacityByGroup = configByGroup
-    ? capacityGridsByGroup(configByGroup, config, daysForCapacity, { includeOt: false }).byGroup
-    : snapshotData.requiredCapacityByGroup;
+  // Every Process Group reads the gate's own capacity (capacityGridsByGroup).
+  const byGroup = (grid) => Object.fromEntries(CAPACITY_RESOURCE_GROUPS.map((group) => [group, grid]));
+  const capacityByGroup = snapshotData.capacityByGroup ? byGroup(capacity) : undefined;
+  const requiredCapacityByGroup = snapshotData.requiredCapacityByGroup && requiredCapacity
+    ? byGroup(requiredCapacity) : undefined;
 
   const cards = snapshotData.cards.map((card) => {
     const gateCfg = configByGate.get(card.gate);
@@ -1034,9 +950,9 @@ const resolveBoardCardOrder = (groups, cards, today, strict = false) => {
 };
 
 module.exports = {
-  LEVELING_GATES, FPC_NON_GATES, GATE_GROUP, CAPACITY_RESOURCE_GROUPS, VALID_RESOURCE_GROUPS, SHIFTS, ANTHEM_MIN, MC_TYPE_GATES, SPECIAL_ACTIONS, NORMAL_VALID_FROM, NORMAL_VALID_TO, DEFAULT_SHIFT,
+  LEVELING_GATES, FPC_NON_GATES, GATE_GROUP, CAPACITY_RESOURCE_GROUPS, SHIFTS, ANTHEM_MIN, MC_TYPE_GATES, SPECIAL_ACTIONS, DEFAULT_SHIFT,
   ValidationError, isDate, dateRange, shiftMinutesPerMachine, effectiveShift, dayCapacity, capacityGrid, capacityGridsByGroup,
-  loadStatus, buildCapacityConfig, buildCapacityConfigByGroup, parseSettingsPayload, sameShift,
+  loadStatus, buildCapacityConfig, parseSettingsPayload, sameShift,
   workKey, occupancyCalendarRange, parsePlanPayload, parseGateSavePayload, arrivalWorkKey, buildArrivalCards, arrivalEndDate, resolveBoardCardOrder,
   carryMovesToNewCards, renameMoveHistory,
   mergeLiveStatusIntoLockedRows, enrichSnapshotWithLiveStatus, applyCapacityConfigToSnapshot,

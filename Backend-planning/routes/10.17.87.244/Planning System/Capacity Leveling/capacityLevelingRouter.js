@@ -1,6 +1,6 @@
 const express = require("express");
 const { createInGateRoutingRouter } = require("../Planning In Gate/inGateRouting");
-const { randomUUID, createHash } = require("node:crypto");
+const { createHash } = require("node:crypto");
 const { performance } = require("node:perf_hooks");
 const { createGateTableCache } = require("../Planning Summary Gate/gateTableCache");
 const { createCapacityLoadProfiler } = require("./capacityLoadPerformance");
@@ -15,8 +15,8 @@ const {
   cardRowsById, buildRevisionCards, cardsSignature, newChanges, restoreChanges, gateView, baselineRowsFor,
 } = require("./capacityLevelingPlanMerge");
 const {
-  LEVELING_GATES, VALID_RESOURCE_GROUPS, SHIFTS, NORMAL_VALID_FROM, NORMAL_VALID_TO, ValidationError,
-  isDate, dayCapacity, buildCapacityConfig, buildCapacityConfigByGroup, parseSettingsPayload, sameShift,
+  LEVELING_GATES, SHIFTS, ValidationError,
+  isDate, dayCapacity, buildCapacityConfig, parseSettingsPayload, sameShift,
   arrivalWorkKey, buildArrivalCards, arrivalEndDate, parseGateSavePayload, resolveBoardCardOrder,
   mergeLiveStatusIntoLockedRows, attachRouteRuntimes, dropUnroutedFromSnapshot, carryMovesToNewCards, renameMoveHistory,
 } = require("./capacityLeveling");
@@ -29,33 +29,55 @@ const MAX_RANGE_DAYS = 62;
 // Special days older than this are kept on record but no longer read or edited.
 const SPECIAL_WINDOW_DAYS = 62;
 
+// One row per gate and shift (planning.capacity_setting) and one row per special date
+// (planning.capacity_special_day). Both are changed in place; no history is kept.
 const SETTINGS_SQL = `
-  SELECT setting_id, gate_name, resource_group, shift_code, setting_kind, to_char(valid_from, 'YYYY-MM-DD') AS valid_from,
-         is_working_day, resource_count, manpower, regular_minutes_per_shift::float8, ot_enabled,
-         ot_minutes_per_shift::float8, break1_enabled, break1_minutes::float8, break2_enabled,
-         break2_minutes::float8, lunch_enabled, lunch_minutes::float8, efficiency::float8, day_type, mc_types
+  SELECT gate_name, shift_code, is_open, mc, mc_types, manpower, shift_minutes::float8, ot_on, ot_minutes::float8,
+         break1_on, break1_minutes::float8, break2_on, break2_minutes::float8, lunch_on, lunch_minutes::float8,
+         efficiency::float8
   FROM planning.capacity_setting
-  WHERE is_active AND resource_group = ANY($2) AND gate_name = ANY($1)
-    AND (setting_kind = 'normal' OR valid_from >= CURRENT_DATE - ${SPECIAL_WINDOW_DAYS})`;
+  WHERE gate_name = ANY($1)`;
 
-const INSERT_SETTING_SQL = `
+const SPECIAL_DAY_SQL = `
+  SELECT gate_name, shift_code, to_char(special_date, 'YYYY-MM-DD') AS special_date, day_type, mc
+  FROM planning.capacity_special_day
+  WHERE gate_name = ANY($1) AND special_date >= CURRENT_DATE - ${SPECIAL_WINDOW_DAYS}`;
+
+const UPSERT_SETTING_SQL = `
   INSERT INTO planning.capacity_setting (
-    setting_id, gate_name, resource_group, resource_unit, setting_kind, valid_from, valid_to,
-    shift_code, is_working_day, resource_count, manpower, regular_minutes_per_shift, ot_enabled,
-    ot_minutes_per_shift, break1_enabled, break1_minutes, break2_enabled, break2_minutes,
-    lunch_enabled, lunch_minutes, efficiency, created_by, day_type, mc_types
-  ) VALUES ($1, $2, $21, 'machine', $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $22,
-    $23::jsonb)`;
+    gate_name, shift_code, is_open, mc, mc_types, manpower, shift_minutes, ot_on, ot_minutes,
+    break1_on, break1_minutes, break2_on, break2_minutes, lunch_on, lunch_minutes, efficiency,
+    updated_by, updated_by_name, updated_at
+  ) VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, CURRENT_TIMESTAMP)
+  ON CONFLICT (gate_name, shift_code) DO UPDATE SET
+    is_open = EXCLUDED.is_open, mc = EXCLUDED.mc, mc_types = EXCLUDED.mc_types, manpower = EXCLUDED.manpower,
+    shift_minutes = EXCLUDED.shift_minutes, ot_on = EXCLUDED.ot_on, ot_minutes = EXCLUDED.ot_minutes,
+    break1_on = EXCLUDED.break1_on, break1_minutes = EXCLUDED.break1_minutes,
+    break2_on = EXCLUDED.break2_on, break2_minutes = EXCLUDED.break2_minutes,
+    lunch_on = EXCLUDED.lunch_on, lunch_minutes = EXCLUDED.lunch_minutes, efficiency = EXCLUDED.efficiency,
+    updated_by = EXCLUDED.updated_by, updated_by_name = EXCLUDED.updated_by_name, updated_at = CURRENT_TIMESTAMP`;
 
-// dayType is null on a normal row; an exception row names what it overrides: a Special Day
-// (off / ot / work) or only the machine count (mc). mcTypes (MC per machine type) is kept on
-// normal rows only.
-const settingParams = (gate, code, kind, from, to, shift, actor, resourceGroup = "ALL", dayType = null) => [
-  randomUUID(), gate, kind, from, to, code, shift.enabled, shift.mcLines, shift.manpower, shift.minPerShift,
-  shift.otEnabled, shift.otMinutes, shift.break1, shift.break1Min, shift.break2, shift.break2Min,
-  shift.lunch, shift.lunchMin, shift.efficiency, actor, resourceGroup, dayType,
-  kind === "normal" && shift.mcTypes ? JSON.stringify(shift.mcTypes) : null,
+const settingParams = (gate, code, shift, actor, actorName) => [
+  gate, code, shift.enabled, shift.mcLines, shift.mcTypes ? JSON.stringify(shift.mcTypes) : null, shift.manpower,
+  shift.minPerShift, shift.otEnabled, shift.otMinutes, shift.break1, shift.break1Min, shift.break2, shift.break2Min,
+  shift.lunch, shift.lunchMin, shift.efficiency, actor, actorName,
 ];
+
+// The dates of one gate and shift set in one statement: a day type (off / ot / work) and/or a
+// machine count for that date. A date with neither is deleted instead.
+const UPSERT_SPECIAL_DAYS_SQL = `
+  INSERT INTO planning.capacity_special_day (
+    gate_name, shift_code, special_date, day_type, mc, updated_by, updated_by_name, updated_at
+  )
+  SELECT $1, $2, d.special_date, d.day_type, d.mc, $6, $7, CURRENT_TIMESTAMP
+  FROM unnest($3::date[], $4::varchar[], $5::int[]) AS d(special_date, day_type, mc)
+  ON CONFLICT (gate_name, shift_code, special_date) DO UPDATE SET
+    day_type = EXCLUDED.day_type, mc = EXCLUDED.mc, updated_by = EXCLUDED.updated_by,
+    updated_by_name = EXCLUDED.updated_by_name, updated_at = CURRENT_TIMESTAMP`;
+
+const DELETE_SPECIAL_DAYS_SQL = `
+  DELETE FROM planning.capacity_special_day
+  WHERE gate_name = $1 AND shift_code = $2 AND special_date = ANY($3::date[])`;
 
 // Summary Gate already resolves the routing-specific lead time from the gate master.
 // Keep every allocation for the arrival grid; board cards group the same physical lot and source arrival date.
@@ -400,21 +422,15 @@ const createCapacityLevelingRouter = ({ pool, verifyPlanner, loadCalendar, cache
     }
   };
 
+  // Capacity is set per gate only. The client still names the scope "ALL"; any other group is refused.
   const parseResourceGroup = (raw) => {
-    if (raw === undefined || raw === null || raw === "") return "ALL";
-    if (typeof raw !== "string" || !VALID_RESOURCE_GROUPS.includes(raw)) {
-      throw new ValidationError("Unknown capacity resource group.");
-    }
-    return raw;
+    if (raw === undefined || raw === null || raw === "" || raw === "ALL") return "ALL";
+    throw new ValidationError("Capacity is set per gate; resource groups are no longer supported.");
   };
-  const readConfigRows = async (db) => (await db.query(SETTINGS_SQL, [LEVELING_GATES, VALID_RESOURCE_GROUPS])).rows;
-  const readConfig = async (db, resourceGroup = "ALL") => buildCapacityConfig(await readConfigRows(db), resourceGroup);
-  const readConfigBundle = async (db) => {
-    const rows = await readConfigRows(db);
-    return {
-      config: buildCapacityConfig(rows, "ALL"),
-      configByGroup: buildCapacityConfigByGroup(rows),
-    };
+  const readConfig = async (db) => {
+    const settings = await db.query(SETTINGS_SQL, [LEVELING_GATES]);
+    const specialDays = await db.query(SPECIAL_DAY_SQL, [LEVELING_GATES]);
+    return buildCapacityConfig(settings.rows, specialDays.rows);
   };
   const actorOf = (req) => String(req.user?.username || "admin").slice(0, 150);
 
@@ -474,14 +490,14 @@ const createCapacityLevelingRouter = ({ pool, verifyPlanner, loadCalendar, cache
     res.set("Cache-Control", "no-store");
     try {
       const compact = req.query.compact === "true";
-      const [todayResult, current, { config, configByGroup }] = await Promise.all([
+      const [todayResult, current, config] = await Promise.all([
         pool.query("SELECT CURRENT_DATE::text AS today"),
         store.readCurrentRevisions(pool),
-        readConfigBundle(pool),
+        readConfig(pool),
       ]);
       if (!current.length) return res.json({ status: "OK", data: null });
       const today = todayResult.rows[0].today;
-      const key = JSON.stringify(["current", today, capacityRevision({ config, configByGroup }), revisionFingerprint(current), compact]);
+      const key = JSON.stringify(["current", today, capacityRevision(config), revisionFingerprint(current), compact]);
       const cached = await livePlanCache.read(key, async () => {
         const worksPromise = pool.query(WORKS_SQL, [LEVELING_GATES]);
         const statePromise = store.readBoardState(pool, current);
@@ -495,7 +511,7 @@ const createCapacityLevelingRouter = ({ pool, verifyPlanner, loadCalendar, cache
         const routes = await readRouteRows(pool, composed.map((row) => row.prd_name));
         const sourceRows = attachRouteRuntimes(dropUnroutedFromSnapshot({ arrivalRows: composed, cards: [] }, routes).arrivalRows, routes);
         const revisions = current.map(revisionInfo);
-        const view = await buildLevelingView({ sourceRows, moves: state.moves, config, configByGroup, today,
+        const view = await buildLevelingView({ sourceRows, moves: state.moves, config, today,
           start: addDays(today, -CURRENT_PAST_DAYS), end: addDays(today, CURRENT_FUTURE_DAYS), loadCalendar,
           history: state.moveHistory, order: state.boardCardOrder, revisions, calculationMethod: PLAN_METHOD });
         return JSON.stringify({ status: "OK", data: {
@@ -514,21 +530,24 @@ const createCapacityLevelingRouter = ({ pool, verifyPlanner, loadCalendar, cache
     res.set("Cache-Control", "no-store");
     try {
       const resourceGroup = parseResourceGroup(req.query.resourceGroup);
-      const gates = await readConfig(pool, resourceGroup);
+      const gates = await readConfig(pool);
       return res.json({ status: "OK", data: { gates, resourceGroup, revision: capacityRevision(gates) } });
     } catch (error) {
       return fail(res, error, "Unable to load capacity settings. Please try again.");
     }
   });
 
-  // Changed shifts are retired and re-inserted so earlier settings stay on record. Special days
-  // are saved in the same transaction: a day type per date, for that gate, resource group and shift only.
+  // Each gate and shift is one capacity_setting row, changed in place when it differs. Special days
+  // are one capacity_special_day row per date: changed dates are written, cleared dates deleted;
+  // dates the client did not send (older than the editable window) are left as they are.
   router.put("/capacity", verifyPlanner, async (req, res) => {
     try {
       const resourceGroup = parseResourceGroup(req.body?.resourceGroup);
       const gates = parseSettingsPayload(req.body);
+      const actor = actorOf(req);
+      const actorName = nameOf(req);
       const config = await inTransaction(async (client) => {
-        const current = await readConfig(client, resourceGroup);
+        const current = await readConfig(client);
         if (req.body.baseRevision !== undefined && req.body.baseRevision !== capacityRevision(current)) {
           const error = new Error("Someone updated capacity settings. Reopen Capacity Configuration to load the latest settings before saving again.");
           error.code = "CAPACITY_VERSION_CONFLICT";
@@ -539,57 +558,30 @@ const createCapacityLevelingRouter = ({ pool, verifyPlanner, loadCalendar, cache
           for (const code of SHIFTS) {
             const before = existing.shifts[code];
             const { specialDays, specialMc, ...after } = gate.shifts[code];
-            if (!before.settingId || !sameShift(before, after)) {
-              if (before.settingId) {
-                await client.query(`UPDATE planning.capacity_setting SET is_active = false, updated_at = CURRENT_TIMESTAMP
-                  WHERE setting_id = $1`, [before.settingId]);
-              }
-              await client.query(INSERT_SETTING_SQL, settingParams(
-                gate.gate, code, "normal", NORMAL_VALID_FROM, NORMAL_VALID_TO, after, actorOf(req), resourceGroup));
+            if (!sameShift(before, after)) {
+              await client.query(UPSERT_SETTING_SQL, settingParams(gate.gate, code, after, actor, actorName));
             }
             if (!specialDays && !specialMc) continue;
             const beforeDays = before.specialDays || {};
             const beforeMc = before.specialMc || {};
             const nextDays = specialDays ?? beforeDays;
             const nextMc = specialMc ?? beforeMc;
-            const allDates = [...new Set([
+            const changed = [...new Set([
               ...Object.keys(beforeDays), ...Object.keys(beforeMc),
               ...Object.keys(nextDays), ...Object.keys(nextMc),
-            ])];
-            const changed = allDates.filter((date) =>
-              beforeDays[date] !== nextDays[date] || beforeMc[date] !== nextMc[date]
-            );
-            const hasException = (day) => nextDays[day] !== undefined || nextMc[day] !== undefined;
-            // When saving a group for the first time (migrating from 'ALL' fallback), persist all active exceptions for this group.
-            const datesToWrite = before.settingId
-              ? changed.filter(hasException)
-              : allDates.filter(hasException);
-            if (changed.length) {
-              if (resourceGroup === "ALL") {
-                await client.query(`UPDATE planning.capacity_setting SET is_active = false, updated_at = CURRENT_TIMESTAMP
-                  WHERE is_active AND setting_kind = 'exception' AND resource_group = 'ALL'
-                    AND gate_name = $1 AND shift_code = $2 AND valid_from = ANY($3::date[])`, [gate.gate, code, changed]);
-              } else {
-                await client.query(`UPDATE planning.capacity_setting SET is_active = false, updated_at = CURRENT_TIMESTAMP
-                  WHERE is_active AND setting_kind = 'exception' AND resource_group = $4
-                    AND gate_name = $1 AND shift_code = $2 AND valid_from = ANY($3::date[])`, [gate.gate, code, changed, resourceGroup]);
-              }
-            }
-            for (const date of datesToWrite) {
-              const dayType = nextDays[date];
-              const enabled = dayType === "off" ? false : (dayType === "ot" || dayType === "work") ? true : after.enabled;
-              const otEnabled = dayType === "ot" ? true : (dayType === "work" || dayType === "off") ? false : after.otEnabled;
-              // Null resource_count means "inherit normal MC"; an integer overrides MC for that specific date only.
-              const mcOverride = nextMc[date] !== undefined ? nextMc[date] : null;
-              const row = { ...after, enabled, otEnabled, mcLines: mcOverride };
-              // An MC-only date is stored as "mc" so reading it back never turns it into a Special Day
-              // (which would reopen a holiday shift).
-              await client.query(INSERT_SETTING_SQL, settingParams(
-                gate.gate, code, "exception", date, date, row, actorOf(req), resourceGroup, dayType ?? "mc"));
+            ])].filter((date) => beforeDays[date] !== nextDays[date] || beforeMc[date] !== nextMc[date]).sort();
+            const isSet = (date) => nextDays[date] !== undefined || nextMc[date] !== undefined;
+            const cleared = changed.filter((date) => !isSet(date));
+            const written = changed.filter(isSet);
+            if (cleared.length) await client.query(DELETE_SPECIAL_DAYS_SQL, [gate.gate, code, cleared]);
+            if (written.length) {
+              await client.query(UPSERT_SPECIAL_DAYS_SQL, [gate.gate, code, written,
+                written.map((date) => nextDays[date] ?? null), written.map((date) => nextMc[date] ?? null),
+                actor, actorName]);
             }
           }
         }
-        return readConfig(client, resourceGroup);
+        return readConfig(client);
       });
       loadCache.invalidate();
       livePlanCache.invalidate();
@@ -652,13 +644,13 @@ const createCapacityLevelingRouter = ({ pool, verifyPlanner, loadCalendar, cache
       const fullSyncGates = parseLiveGates(input.sync).filter((gate) => !syncLotsByGate.has(gate));
       const liveGates = new Set([...resetGates, ...fullSyncGates]);
       // Small dependency reads stay fresh, including changes made by another backend process.
-      const [{ config, configByGroup }, current] = await Promise.all([
-        readConfigBundle(db),
+      const [config, current] = await Promise.all([
+        readConfig(db),
         store.readCurrentRevisions(db),
       ]);
       const compact = input.compact === true || input.compact === "true";
       const force = input.refresh === true || input.refresh === "true";
-      const key = JSON.stringify([today, start, end, capacityRevision({ config, configByGroup }),
+      const key = JSON.stringify([today, start, end, capacityRevision(config),
         revisionFingerprint(current), [...liveGates].sort(), serializeSyncLotsKey(syncLotsByGate), compact]);
       const reading = performance.now();
       const cached = await loadCache.read(key, async () => {
@@ -673,7 +665,7 @@ const createCapacityLevelingRouter = ({ pool, verifyPlanner, loadCalendar, cache
         const sourceRows = await withRouteRuntimes(db,
           composeSourceRows(state, works.rows, liveGates, syncLotsByGate, passedRows));
         const { moves, history } = carrySyncedMoves(state, sourceRows, new Set([...fullSyncGates, ...syncLotsByGate.keys()]));
-        const view = await buildLevelingView({ sourceRows, moves, config, configByGroup, today, start, end,
+        const view = await buildLevelingView({ sourceRows, moves, config, today, start, end,
           loadCalendar: force ? (from, to) => loadCalendar(from, to, { force: true }) : loadCalendar,
           history, order: state?.boardCardOrder,
           revisions: current.map(revisionInfo), legacy: false, calculationMethod: PLAN_METHOD });
@@ -732,7 +724,7 @@ const createCapacityLevelingRouter = ({ pool, verifyPlanner, loadCalendar, cache
         const passedRows = await readPassedRows(client, state);
         const sourceRows = await withRouteRuntimes(client,
           composeSourceRows(state, liveRows, liveGates, syncLotsByGate, passedRows));
-        const { config, configByGroup } = await readConfigBundle(client);
+        const config = await readConfig(client);
         const { cards } = buildArrivalCards(sourceRows, [], today, config);
         const source = new Map(cards.map((card) => [`${card.workKey}|${card.gate}`, card]));
         const moves = entries.flatMap((entry) => entry.moves);
@@ -830,7 +822,7 @@ const createCapacityLevelingRouter = ({ pool, verifyPlanner, loadCalendar, cache
             saved_pri: row.pri,
           };
         });
-        const view = await buildLevelingView({ sourceRows: snapshotSourceRows, config, configByGroup, today, start: today, end, loadCalendar,
+        const view = await buildLevelingView({ sourceRows: snapshotSourceRows, config, today, start: today, end, loadCalendar,
           moves: storedMoves.map((move) => ({ work_key: move.workKey, gate_name: move.gate,
             original_date: source.get(`${move.workKey}|${move.gate}`)?.baseDate ?? move.plannedDate, planned_date: move.plannedDate })),
           history, order, calculationMethod: PLAN_METHOD });
