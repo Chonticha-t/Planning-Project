@@ -26,7 +26,7 @@ import type {
   SpecialDay,
 } from "../types";
 import { fetchCapacity, saveCapacity, toApiFailure } from "../hooks/api";
-import { formatMinutes, shiftCapacityMin } from "../utils/levelingCalculations";
+import { ANTHEM_MIN, formatMinutes, shiftCapacityMin } from "../utils/levelingCalculations";
 import { mcTypesLabel, mcTypesOf, sameMcTypes, withMcType } from "../utils/mcTypes";
 import type { EditingScope } from "../utils/editingPresence";
 import { fpcLineOf, gateInCategory, SMT_GATES } from "../../Planning_Summary_Gate/gateUnits";
@@ -132,7 +132,7 @@ const toResourceGroup = (category?: ProcessCategory, gate?: string | null): Capa
 };
 
 const calcGateDayMin = (cfg: GateShiftConfig): number | null => {
-  const vals = [cfg.shifts.day, cfg.shifts.night].map((s) => shiftCapacityMin(s, s.otEnabled));
+  const vals = (["day", "night"] as const).map((code) => shiftCapacityMin(cfg.shifts[code], code, cfg.shifts[code].otEnabled));
   return vals.some((v) => v === null) ? null : Math.round(vals.reduce<number>((sum, v) => sum + (v ?? 0), 0));
 };
 
@@ -342,7 +342,8 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
     activeGroupConfigs[activeGroupGateNames[0]] ||
     Object.values(activeGroupConfigs)[0];
   const activeGate = gateCfg.gate;
-  const cfg = selectedShift === "night" ? gateCfg.shifts.night : gateCfg.shifts.day;
+  const cfgCode: Shift = selectedShift === "night" ? "night" : "day";
+  const cfg = gateCfg.shifts[cfgCode];
   const dayNightDiffer =
     gateCfg.shifts.day.enabled !== gateCfg.shifts.night.enabled ||
     gateCfg.shifts.day.mcLines !== gateCfg.shifts.night.mcLines ||
@@ -357,7 +358,7 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
     gateCfg.shifts.day.break2Min !== gateCfg.shifts.night.break2Min ||
     gateCfg.shifts.day.lunch !== gateCfg.shifts.night.lunch ||
     gateCfg.shifts.day.lunchMin !== gateCfg.shifts.night.lunchMin;
-  const shiftCapMin = shiftCapacityMin(cfg, cfg.otEnabled);
+  const shiftCapMin = shiftCapacityMin(cfg, cfgCode, cfg.otEnabled);
   const activeCapMin = calcGateDayMin(gateCfg);
   const activeMcTypes = mcTypesOf(activeGate);
   const mcText = (shift: ShiftConfig) => {
@@ -415,7 +416,7 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
       : `All ${RESOURCE_GROUP_LABEL[gateScope]} (${targetEntries.length})`;
 
   const overrideCapMin = (otOn: boolean, mcOverride?: number): number | null => {
-    const values = targetShifts.map((s) => shiftCapacityMin({ ...gateCfg.shifts[s], enabled: true }, otOn, mcOverride));
+    const values = targetShifts.map((s) => shiftCapacityMin({ ...gateCfg.shifts[s], enabled: true }, s, otOn, mcOverride));
     return values.some((v) => v === null) ? null : values.reduce<number>((sum, v) => sum + (v ?? 0), 0);
   };
 
@@ -864,11 +865,17 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
                 {/* Row 3: Breaks & Shift Time */}
                 <div className={`p-5 space-y-3.5 ${cfg.enabled ? "" : "opacity-45 pointer-events-none"}`}>
                   {(() => {
-                    const totalBreaks =
-                      (cfg.break1 ? cfg.break1Min : 0) +
-                      (cfg.break2 ? cfg.break2Min : 0) +
-                      (cfg.lunch ? cfg.lunchMin : 0);
-                    const netPerMc = Math.max(0, cfg.minPerShift - totalBreaks);
+                    const breaksOf = (s: ShiftConfig) =>
+                      (s.break1 ? s.break1Min : 0) + (s.break2 ? s.break2Min : 0) + (s.lunch ? s.lunchMin : 0);
+                    const totalBreaks = breaksOf(cfg);
+                    const anthemMin = ANTHEM_MIN[cfgCode];
+                    const netPerMc = Math.max(0, cfg.minPerShift - totalBreaks - anthemMin);
+                    // "Both" edits show the Day values; Night has no anthem, so show its own figure too.
+                    const night = gateCfg.shifts.night;
+                    const nightNetPerMc =
+                      selectedShift === "both" && night.enabled
+                        ? Math.max(0, night.minPerShift - breaksOf(night) - ANTHEM_MIN.night)
+                        : null;
                     return (
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="text-[13px] font-bold text-slate-900">Breaks</div>
@@ -901,8 +908,19 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
                         ) : (
                           <div className="inline-flex items-center gap-2 text-[11.5px] text-slate-500">
                             <span>
-                              Shift <strong className="font-semibold text-slate-700">{cfg.minPerShift}m</strong> − {totalBreaks}m ={" "}
+                              Shift <strong className="font-semibold text-slate-700">{cfg.minPerShift}m</strong> − {totalBreaks}m
+                              {anthemMin > 0 && (
+                                <span title="National anthem (เคารพธงชาติ) at 08:00: a fixed deduction on the Day shift">
+                                  {" "}− {anthemMin}m anthem
+                                </span>
+                              )}{" "}
+                              ={" "}
                               <strong className="font-semibold text-slate-800">{netPerMc} min/shift</strong>
+                              {nightNetPerMc !== null && (
+                                <>
+                                  {" "}· Night <strong className="font-semibold text-slate-800">{nightNetPerMc}</strong>
+                                </>
+                              )}
                             </span>
                             <button
                               type="button"
@@ -1385,6 +1403,7 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
                     ? 0
                     : shiftCapacityMin(
                         { ...sh, enabled: true },
+                        s,
                         dayType === "ot" ? true : dayType === "work" ? false : sh.otEnabled,
                         mc
                       );
@@ -1564,7 +1583,7 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
                                     )}
                                   </td>
                                   <td className="py-2.5 px-2.5 text-right text-slate-600 whitespace-nowrap">
-                                    {d.enabled ? formatMinutes(shiftCapacityMin(d, d.otEnabled)) : <span className="text-slate-300">0 min</span>}
+                                    {d.enabled ? formatMinutes(shiftCapacityMin(d, "day", d.otEnabled)) : <span className="text-slate-300">0 min</span>}
                                   </td>
 
                                   {/* Night Shift: MC | OT | Cap */}
@@ -1581,7 +1600,7 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
                                     )}
                                   </td>
                                   <td className="py-2.5 px-2.5 text-right text-slate-600 whitespace-nowrap">
-                                    {n.enabled ? formatMinutes(shiftCapacityMin(n, n.otEnabled)) : <span className="text-slate-300">0 min</span>}
+                                    {n.enabled ? formatMinutes(shiftCapacityMin(n, "night", n.otEnabled)) : <span className="text-slate-300">0 min</span>}
                                   </td>
 
                                   {/* Base / Day */}

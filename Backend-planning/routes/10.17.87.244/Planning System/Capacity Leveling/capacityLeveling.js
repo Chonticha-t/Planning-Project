@@ -19,6 +19,9 @@ const GATE_GROUP = {
 const CAPACITY_RESOURCE_GROUPS = ["EFPC_GEN", "EFPC_AUTO", "EFPC_NON", "SMT"];
 const VALID_RESOURCE_GROUPS = ["ALL", ...CAPACITY_RESOURCE_GROUPS];
 const SHIFTS = ["day", "night"];
+// The 08:00 national anthem: a fixed 10 minutes off every Day shift, on top of its breaks. Not a
+// setting. Frontend levelingCalculations.ts has the same rule.
+const ANTHEM_MIN = Object.freeze({ day: 10, night: 0 });
 // Gates whose MC is entered per machine type. MC (resource_count) is the sum of the types and is
 // still what capacity uses; the counts per type are kept in capacity_setting.mc_types.
 // Frontend Capacity_Leveling/utils/mcTypes.ts lists the same gates and keys.
@@ -27,7 +30,8 @@ const SPECIAL_ACTIONS = ["ot", "work", "off"];
 const NORMAL_VALID_FROM = "1900-01-01";
 const NORMAL_VALID_TO = "9999-12-31";
 
-// 720-minute shift = 540 regular + 180 OT. Default baseline: 1 MC, 1 manpower, OT closed (475 min/shift = 950 min/day).
+// 720-minute shift = 540 regular + 180 OT. Default baseline: 1 MC, 1 manpower, OT closed
+// (Day 465 min after the anthem, Night 475 min = 940 min/day).
 const DEFAULT_SHIFT = Object.freeze({
   settingId: null, enabled: true, mcLines: 1, mcTypes: null, manpower: 1, minPerShift: 540,
   otEnabled: false, otMinutes: 180, break1: true, break1Min: 10, break2: true, break2Min: 10,
@@ -156,16 +160,18 @@ const routeRuntimeBasis = (rows) => {
   return { runtimeMin: 0, reason: sawMissingUph ? "missing_uph" : "not_in_routing" };
 };
 
-// Minutes one machine can run in the shift: regular - enabled breaks (+ OT when open).
-const shiftMinutesPerMachine = (shift, otOn = shift.otEnabled) => {
-  const breaks = (shift.break1 ? shift.break1Min : 0) + (shift.break2 ? shift.break2Min : 0) +
-    (shift.lunch ? shift.lunchMin : 0);
-  return Math.max(0, shift.minPerShift - breaks + (otOn ? shift.otMinutes : 0));
-};
+// Breaks plus the anthem that come off a shift's regular minutes.
+const shiftDeductions = (shift, code) => (shift.break1 ? shift.break1Min : 0) +
+  (shift.break2 ? shift.break2Min : 0) + (shift.lunch ? shift.lunchMin : 0) + (ANTHEM_MIN[code] ?? 0);
+
+// Minutes one machine can run in the shift (day / night): regular - enabled breaks - anthem
+// (+ OT when open).
+const shiftMinutesPerMachine = (shift, code, otOn = shift.otEnabled) =>
+  Math.max(0, shift.minPerShift - shiftDeductions(shift, code) + (otOn ? shift.otMinutes : 0));
 
 // A special day replaces the calendar and the shift switch for that date and shift only.
 // When includeOt is false (Required baseline), both default OT and Special-Day OT overrides are omitted.
-const effectiveShift = (shift, { isWorkingDay, special, mcOverride }, { includeOt = true } = {}) => {
+const effectiveShift = (shift, { isWorkingDay, special, mcOverride, code }, { includeOt = true } = {}) => {
   let open = shift.enabled && isWorkingDay;
   let otOn = includeOt ? shift.otEnabled : false;
   if (special === "off") open = false;
@@ -176,7 +182,7 @@ const effectiveShift = (shift, { isWorkingDay, special, mcOverride }, { includeO
   // Unconfigured machine count defaults to 1 MC for calculation without persisting 1 to DB.
   const isDefaultMc = !hasMcOverride && shift.mcLines === null;
   const mc = hasMcOverride ? mcOverride : isDefaultMc ? 1 : shift.mcLines;
-  const capacityMin = round2(mc * shift.efficiency * shiftMinutesPerMachine(shift, otOn));
+  const capacityMin = round2(mc * shift.efficiency * shiftMinutesPerMachine(shift, code, otOn));
   return { open: true, otOn, capacityMin, isDefaultMc };
 };
 
@@ -189,7 +195,7 @@ const dayCapacity = (gateConfig, date, working, options) => {
     const isWorkingDay = typeof working === "boolean" ? working : working?.[code] === true;
     shifts[code] = effectiveShift(
       shift,
-      { isWorkingDay, special: shift.specialDays?.[date], mcOverride: shift.specialMc?.[date] },
+      { isWorkingDay, special: shift.specialDays?.[date], mcOverride: shift.specialMc?.[date], code },
       options
     );
   }
@@ -384,7 +390,7 @@ const parseMcTypes = (input, label, gate) => {
   return types.some((type) => counts[type] !== null) ? counts : null;
 };
 
-const parseShift = (input, label, gate) => {
+const parseShift = (input, label, gate, code) => {
   if (!input || typeof input !== "object") throw new ValidationError(`${label} settings are missing.`);
   const mcTypes = parseMcTypes(input.mcTypes, label, gate);
   const shift = {
@@ -406,9 +412,10 @@ const parseShift = (input, label, gate) => {
   if (!Number.isFinite(shift.efficiency) || shift.efficiency <= 0 || shift.efficiency > 1) {
     throw new ValidationError(`${label} efficiency must be above 0 and at most 1.`);
   }
-  const breaks = (shift.break1 ? shift.break1Min : 0) + (shift.break2 ? shift.break2Min : 0) +
-    (shift.lunch ? shift.lunchMin : 0);
-  if (breaks > shift.minPerShift) throw new ValidationError(`${label} breaks exceed the shift minutes.`);
+  // The Day shift also loses the anthem minutes.
+  if (shiftDeductions(shift, code) > shift.minPerShift) {
+    throw new ValidationError(`${label} breaks${ANTHEM_MIN[code] ? " and the national anthem" : ""} exceed the shift minutes.`);
+  }
   if (shift.minPerShift + shift.otMinutes > 1440) {
     throw new ValidationError(`${label} shift minutes plus OT exceed one day.`);
   }
@@ -449,7 +456,7 @@ const parseSettingsPayload = (body) => {
     }
     seen.add(gate.gate);
     return { gate: gate.gate, shifts: Object.fromEntries(SHIFTS.map((code) => [
-      code, parseShift(gate.shifts?.[code], `${gate.gate} ${code}`, gate.gate),
+      code, parseShift(gate.shifts?.[code], `${gate.gate} ${code}`, gate.gate, code),
     ])) };
   });
 };
@@ -603,7 +610,7 @@ const buildArrivalCards = (rows, moves, today, config = buildCapacityConfig([]))
     const need = row.gate_state === "need_wip" || row.lot_no?.trim().toUpperCase() === "NEED WIP";
     const kind = need ? "need" : row.lot_no?.trim() ? "lot" : "unidentified";
     const gate = config.find((item) => item.gate === row.gate_name);
-    const standardShiftMin = Object.fromEntries(SHIFTS.map((code) => [code, gate ? shiftMinutesPerMachine(gate.shifts[code], false) : 0]));
+    const standardShiftMin = Object.fromEntries(SHIFTS.map((code) => [code, gate ? shiftMinutesPerMachine(gate.shifts[code], code, false) : 0]));
     const durations = allocations.map((item) => Number(item.lead_days));
     const leadDays = durations.every((value) => Number.isInteger(value) && value > 0 && value <= 366) ? Math.max(...durations) : null;
     const procCounts = allocations.map((item) => positiveInt(item.total_proc_in_gate)).filter((v) => v !== null);
@@ -791,7 +798,7 @@ const applyCapacityConfigToSnapshot = (snapshotData, config, extraCalendarDays =
         return {
           ...item,
           standardShiftMin: Object.fromEntries(
-            SHIFTS.map((code) => [code, shiftMinutesPerMachine(cfg.shifts[code], false)])
+            SHIFTS.map((code) => [code, shiftMinutesPerMachine(cfg.shifts[code], code, false)])
           ),
         };
       })
@@ -822,7 +829,7 @@ const applyCapacityConfigToSnapshot = (snapshotData, config, extraCalendarDays =
     const gateCfg = configByGate.get(card.gate);
     if (!gateCfg) return card;
     const standardShiftMin = Object.fromEntries(
-      SHIFTS.map((code) => [code, shiftMinutesPerMachine(gateCfg.shifts[code], false)])
+      SHIFTS.map((code) => [code, shiftMinutesPerMachine(gateCfg.shifts[code], code, false)])
     );
     let loadMin;
     if (card.kind !== "lot" && card.kind !== "need") {
@@ -1027,7 +1034,7 @@ const resolveBoardCardOrder = (groups, cards, today, strict = false) => {
 };
 
 module.exports = {
-  LEVELING_GATES, FPC_NON_GATES, GATE_GROUP, CAPACITY_RESOURCE_GROUPS, VALID_RESOURCE_GROUPS, SHIFTS, MC_TYPE_GATES, SPECIAL_ACTIONS, NORMAL_VALID_FROM, NORMAL_VALID_TO, DEFAULT_SHIFT,
+  LEVELING_GATES, FPC_NON_GATES, GATE_GROUP, CAPACITY_RESOURCE_GROUPS, VALID_RESOURCE_GROUPS, SHIFTS, ANTHEM_MIN, MC_TYPE_GATES, SPECIAL_ACTIONS, NORMAL_VALID_FROM, NORMAL_VALID_TO, DEFAULT_SHIFT,
   ValidationError, isDate, dateRange, shiftMinutesPerMachine, effectiveShift, dayCapacity, capacityGrid, capacityGridsByGroup,
   loadStatus, buildCapacityConfig, buildCapacityConfigByGroup, parseSettingsPayload, sameShift,
   workKey, occupancyCalendarRange, parsePlanPayload, parseGateSavePayload, arrivalWorkKey, buildArrivalCards, arrivalEndDate, resolveBoardCardOrder,
