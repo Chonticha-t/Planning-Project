@@ -5,6 +5,7 @@ import type {
   LevelingData, LotNoteEntry, Shift, ShiftNoteEntry,
 } from "../types";
 import type { SharedGateDraft } from "../utils/sharedDraft";
+import { parseFactoryCalendar } from "../utils/capacityCalendar";
 
 const BASE = `${getApiBaseUrl()}/capacity_leveling`;
 
@@ -154,6 +155,15 @@ export const fetchCapacity = async (signal?: AbortSignal, resourceGroup?: Capaci
     signal,
   });
   return data.data;
+};
+
+/** The factory calendar (tbl_date) per shift for up to 32 days, read through Summary Gate's calendar route. */
+export const fetchFactoryCalendar = async (start: string, end: string, signal?: AbortSignal) => {
+  const { data } = await axios.get<{ data: unknown }>(`${getApiBaseUrl()}/planning_summary_gate/calendar`, {
+    params: { startdate: start, stopdate: end },
+    signal,
+  });
+  return parseFactoryCalendar(data.data);
 };
 
 export const saveCapacity = async (

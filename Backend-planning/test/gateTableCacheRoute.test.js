@@ -13,6 +13,7 @@ async function withGate(callback, env = {}) {
   const records = [];
   let clock = 0, queries = 0, fail = false;
   let source = [{ lot_no: "SYNTHETIC_PRIVATE_LOT", process_group: "SMT" }];
+  let calendarRows = [];
   const query = async (sql, params) => {
     assert.equal(typeof sql, "string");
     queries++;
@@ -25,7 +26,10 @@ async function withGate(callback, env = {}) {
     require(name) {
       if (name === "express") return { Router: () => router };
       if (name.endsWith("/config")) return { pool_smart: pool };
-      if (name.endsWith("/workingCalendar")) return {};
+      if (name.endsWith("/workingCalendar")) {
+        const { createCalendarIndex } = require("../routes/10.17.87.244/Planning System/WorkingDayCalendar/workingCalendar");
+        return { createCalendarIndex, loadCalendar: async (start, end) => createCalendarIndex(calendarRows, start, end) };
+      }
       if (name === "./gateTablePerformance") return {
         createGateTableProfiler: pool => createGateTableProfiler(pool, { enabled: true, log: record => records.push(record) }),
       };
@@ -55,6 +59,11 @@ async function withGate(callback, env = {}) {
         const response = await fetch(`${base}/table${query}`);
         return { response, body: await response.json() };
       },
+      getCalendar: async (query = "") => {
+        const response = await fetch(`${base}/calendar${query}`);
+        return { response, body: await response.json() };
+      },
+      setCalendarRows(value) { calendarRows = value; },
       getView: async (query = "") => {
         const response = await fetch(`${base}/view${query}`);
         return { response, body: await response.json() };
@@ -206,4 +215,21 @@ test("view route serves summary and paginated rows from a single cached snapshot
   assert.equal(filtered.body.data.totalRows, 1);
   assert.equal(filtered.body.data.rows[0].lot_no, "LOT-000");
   assert.equal(h.queries(), 1);
+}));
+
+test("calendar route reports each shift's own tbl_date result next to the day result", async () => withGate(async h => {
+  const day = (date, ds, ns) => [{ w_date: date, w_w: "D/S", w_result: ds }, { w_date: date, w_w: "N/S", w_result: ns }];
+  h.setCalendarRows([
+    ...day("18/12/2026", "Working day", "Working day"),
+    ...day("19/12/2026", "Working day", "Holiday"),
+    ...day("20/12/2026", "Holiday", "Holiday"),
+  ]);
+  const { response, body } = await h.getCalendar("?startdate=2026-12-18&stopdate=2026-12-20");
+  assert.equal(response.status, 200);
+  assert.deepEqual(body.data, [
+    { date: "2026-12-18", is_working: true, shifts: { day: true, night: true } },
+    { date: "2026-12-19", is_working: true, shifts: { day: true, night: false } },
+    { date: "2026-12-20", is_working: false, shifts: { day: false, night: false } },
+  ]);
+  assert.equal((await h.getCalendar("?startdate=2026-12-01&stopdate=2027-01-15")).response.status, 400);
 }));

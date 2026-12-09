@@ -705,7 +705,7 @@ test("calendar endpoint shares cached ranges, supports forced reads and rejects 
           reads++;
           if (fail) throw new Error("Synthetic calendar outage");
           const working = !holiday;
-          return { isWorking: () => working };
+          return { isWorking: () => working, shiftsOpen: () => ({ day: working, night: working }) };
         },
       };
       throw new Error("Unexpected dependency");

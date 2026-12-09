@@ -32,7 +32,8 @@ const asStr = (val) => {
 
 const escapeLike = (str) => str.replace(/[\\%_]/g, "\\$&");
 
-// Read the same working-day source and shift rules as the gate scheduler.
+// Read the same working-day source and shift rules as the gate scheduler. shifts is each shift's own
+// tbl_date result (D/S, N/S), as Capacity Leveling opens shifts; is_working is true when either is.
 router.get("/calendar", async (req, res) => {
   setNoCache(res);
   const start = asStr(req.query.startdate);
@@ -54,7 +55,7 @@ router.get("/calendar", async (req, res) => {
     const days = [];
     for (let date = first; date <= last; date += 86400000) {
       const dateStr = new Date(date).toISOString().slice(0, 10);
-      days.push({ date: dateStr, is_working: calendar.isWorking(dateStr) });
+      days.push({ date: dateStr, is_working: calendar.isWorking(dateStr), shifts: calendar.shiftsOpen(dateStr) });
     }
     return res.json({ status: "OK", data: days, cache_ttl_ms: maxAgeMs });
   } catch {

@@ -25,7 +25,8 @@ import type {
   ShiftConfig,
   SpecialDay,
 } from "../types";
-import { fetchCapacity, saveCapacity, toApiFailure } from "../hooks/api";
+import { fetchCapacity, fetchFactoryCalendar, saveCapacity, toApiFailure } from "../hooks/api";
+import { calendarShiftOpen, monthRange, shiftRuns, type FactoryCalendar } from "../utils/capacityCalendar";
 import { ANTHEM_MIN, formatMinutes, shiftCapacityMin } from "../utils/levelingCalculations";
 import { mcTypesLabel, mcTypesOf, sameMcTypes, withMcType } from "../utils/mcTypes";
 import type { EditingScope } from "../utils/editingPresence";
@@ -180,6 +181,9 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
   const [gateMenuOpen, setGateMenuOpen] = useState(false);
   const gateMenuRef = useRef<HTMLDivElement>(null);
   const paintModeRef = useRef<"set" | "clear" | null>(null);
+  // The factory calendar (tbl_date) of the month shown; null while loading or when it failed.
+  const [factoryCalendar, setFactoryCalendar] = useState<FactoryCalendar | null>(null);
+  const [calendarFailed, setCalendarFailed] = useState(false);
 
   // Config & save state
   const [configsByGroup, setConfigsByGroup] = useState<ConfigsByGroup | null>(null);
@@ -289,6 +293,21 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
     void loadAllConfigs(controller.signal);
     return () => controller.abort();
   }, [isOpen, initialGate, initialCategory, initialTab, initialDate, loadAllConfigs]);
+
+  // Load the factory calendar of the month shown, so holidays match what the board uses.
+  useEffect(() => {
+    if (!isOpen || activeTab !== "special") return;
+    const controller = new AbortController();
+    const { start, end } = monthRange(dayjs().startOf("month").add(monthOffset, "month").format("YYYY-MM-DD"));
+    setFactoryCalendar(null);
+    setCalendarFailed(false);
+    fetchFactoryCalendar(start, end, controller.signal)
+      .then((calendar) => setFactoryCalendar(calendar))
+      .catch(() => {
+        if (!controller.signal.aborted) setCalendarFailed(true);
+      });
+    return () => controller.abort();
+  }, [isOpen, activeTab, monthOffset]);
 
   if (!isOpen) return null;
 
@@ -1214,6 +1233,13 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
                 <div className="flex items-center gap-2.5">
                   <span className="text-base font-bold text-slate-900">{scopeLabel}</span>
                   <span className="text-xs text-slate-400">· Click or drag dates</span>
+                  {calendarFailed ? (
+                    <span className="text-xs text-amber-600" title="Could not load tbl_date for this month.">
+                      · Factory calendar unavailable: only Sundays shown as holidays
+                    </span>
+                  ) : factoryCalendar === null ? (
+                    <span className="text-xs text-slate-400">· Loading factory calendar…</span>
+                  ) : null}
                 </div>
                 <div className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-1 py-0.5">
                   <button
@@ -1252,7 +1278,15 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
                   {Array.from({ length: daysInMonth }, (_, i) => i + 1).map((d) => {
                     const dateObj = currentMonth.date(d);
                     const date = dateObj.format("YYYY-MM-DD");
-                    const isSun = dateObj.day() === 0;
+                    const calOpen = {
+                      day: calendarShiftOpen(factoryCalendar, date, "day"),
+                      night: calendarShiftOpen(factoryCalendar, date, "night"),
+                    };
+                    // Holiday for every shift being edited (tbl_date, or Sunday while it is not loaded).
+                    const isHoliday = targetShifts.every((s) => !calOpen[s]);
+                    const holidayLabel = (["day", "night"] as const)
+                      .map((s) => `${s === "day" ? "Day" : "Night"} ${calOpen[s] ? "working" : "holiday"}`)
+                      .join(", ");
                     const isToday = date === dayjs().format("YYYY-MM-DD");
                     const ov = overrideFor(date);
                     const mcOv = mcOverrideFor(date);
@@ -1273,7 +1307,7 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
                         ? "bg-emerald-50 text-emerald-800 border border-emerald-200"
                         : ov === "mix" || mcOv === "mix"
                         ? "bg-white text-slate-700 border border-dashed border-slate-300"
-                        : isSun
+                        : isHoliday
                         ? "bg-rose-100/70 text-rose-600 hover:bg-rose-100"
                         : "bg-slate-100 hover:bg-slate-200/70 text-slate-700";
 
@@ -1285,15 +1319,13 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
                         if (!isMultiGate && overrideTarget === "both") {
                           const dSh = gateCfg.shifts.day;
                           const nSh = gateCfg.shifts.night;
-                          const fmtSide = (sh: ShiftConfig, dType: SpecialDay | undefined, mcVal: number | undefined) => {
-                            if (dType === "off") return "Off";
+                          const fmtSide = (sh: ShiftConfig, s: Shift, dType: SpecialDay | undefined, mcVal: number | undefined) => {
+                            if (!shiftRuns(sh.enabled, calOpen[s], dType)) return "Off";
                             if (mcVal !== undefined) return `${mcVal}${dType === "ot" ? "+OT" : ""}`;
                             if (dType === "ot") return `${sh.mcLines ?? 1}+OT`;
-                            if (dType === "work") return `${sh.mcLines ?? 1}`;
-                            if (!sh.enabled || isSun) return "Off";
                             return `${sh.mcLines ?? 1}`;
                           };
-                          return `D:${fmtSide(dSh, dayOv, dayMc)} · N:${fmtSide(nSh, nightOv, nightMc)}`;
+                          return `D:${fmtSide(dSh, "day", dayOv, dayMc)} · N:${fmtSide(nSh, "night", nightOv, nightMc)}`;
                         }
                         return "Mixed";
                       }
@@ -1303,20 +1335,21 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
                     // Subtle base label for normal (non-overridden) days when viewing a single gate
                     const baseSubText = (() => {
                       if (badgeText || isMultiGate) return null;
-                      if (isSun) return "Off";
                       if (overrideTarget === "both") {
                         const dSh = gateCfg.shifts.day;
                         const nSh = gateCfg.shifts.night;
-                        if (!dSh.enabled && !nSh.enabled) return "Off";
-                        const dMc = dSh.enabled ? (dSh.mcLines ?? 1) : 0;
-                        const nMc = nSh.enabled ? (nSh.mcLines ?? 1) : 0;
-                        if (dSh.enabled === nSh.enabled && dMc === nMc && dSh.otEnabled === nSh.otEnabled) {
+                        const dRuns = shiftRuns(dSh.enabled, calOpen.day);
+                        const nRuns = shiftRuns(nSh.enabled, calOpen.night);
+                        if (!dRuns && !nRuns) return "Off";
+                        const dMc = dSh.mcLines ?? 1;
+                        const nMc = nSh.mcLines ?? 1;
+                        if (dRuns && nRuns && dMc === nMc && dSh.otEnabled === nSh.otEnabled) {
                           return `${dMc} MC${dSh.otEnabled ? " · OT" : ""}`;
                         }
-                        return `D:${dSh.enabled ? dMc : "Off"} · N:${nSh.enabled ? nMc : "Off"}`;
+                        return `D:${dRuns ? dMc : "Off"} · N:${nRuns ? nMc : "Off"}`;
                       }
                       const sh = gateCfg.shifts[overrideTarget];
-                      if (!sh.enabled) return "Off";
+                      if (!shiftRuns(sh.enabled, calOpen[overrideTarget])) return "Off";
                       return `${sh.mcLines ?? 1} MC${sh.otEnabled ? " · OT" : ""}`;
                     })();
 
@@ -1327,8 +1360,8 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
                         aria-label={`${date}${badgeText ? ` · ${badgeText}` : baseSubText ? ` · base ${baseSubText}` : ""}`}
                         title={
                           isMultiGate
-                            ? dateObj.format("ddd DD/MM")
-                            : `${dateObj.format("ddd DD/MM")} · Day: ${dayMc !== undefined ? `${dayMc} MC ` : ""}${dayOv ? SPECIAL_LABEL[dayOv] : "normal"} · Night: ${nightMc !== undefined ? `${nightMc} MC ` : ""}${nightOv ? SPECIAL_LABEL[nightOv] : "normal"}`
+                            ? `${dateObj.format("ddd DD/MM")} · Calendar: ${holidayLabel}`
+                            : `${dateObj.format("ddd DD/MM")} · Calendar: ${holidayLabel} · Day: ${dayMc !== undefined ? `${dayMc} MC ` : ""}${dayOv ? SPECIAL_LABEL[dayOv] : "normal"} · Night: ${nightMc !== undefined ? `${nightMc} MC ` : ""}${nightOv ? SPECIAL_LABEL[nightOv] : "normal"}`
                         }
                         onMouseDown={(e) => {
                           if (e.button !== 0) return;
@@ -1339,15 +1372,19 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
                         onClick={(e) => {
                           if (e.detail === 0) startPaint(date);
                         }}
-                        className={`h-14 rounded-xl font-semibold text-xs transition-colors cursor-pointer flex flex-col items-center justify-center gap-0.5 ${tileClass} ${
+                        className={`relative h-14 rounded-xl font-semibold text-xs transition-colors cursor-pointer flex flex-col items-center justify-center gap-0.5 ${tileClass} ${
                           isToday ? "ring-1 ring-slate-400" : ""
                         }`}
                       >
+                        {isHoliday && badgeText && ov !== "off" && (
+                          // A special day set on a factory holiday: the date would otherwise be off.
+                          <span aria-hidden className="absolute right-1.5 top-1.5 h-1.5 w-1.5 rounded-full bg-rose-400" />
+                        )}
                         <span className={ov === "off" ? "line-through" : ""}>{d}</span>
                         {badgeText ? (
                           <span className="text-[9.5px] uppercase leading-none font-bold">{badgeText}</span>
                         ) : baseSubText ? (
-                          <span className={`text-[9.5px] leading-none font-medium ${isSun ? "text-rose-400/80" : "text-slate-400"}`}>
+                          <span className={`text-[9.5px] leading-none font-medium ${isHoliday ? "text-rose-400/80" : "text-slate-400"}`}>
                             {baseSubText}
                           </span>
                         ) : null}
@@ -1363,6 +1400,9 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
                   <span className="inline-flex items-center gap-1.5"><span className="h-2 w-2 rounded-full bg-amber-400" />OT</span>
                   <span className="inline-flex items-center gap-1.5"><span className="h-2 w-2 rounded-full bg-emerald-500" />Normal</span>
                   <span className="inline-flex items-center gap-1.5"><span className="h-2 w-2 rounded-full bg-slate-300" />Off</span>
+                  <span className="inline-flex items-center gap-1.5" title="Holiday in the factory calendar (tbl_date). A dot marks a holiday opened by a special day.">
+                    <span className="h-2 w-2 rounded-full bg-rose-400" />Holiday
+                  </span>
                   {(overrideTarget === "both" || isMultiGate) && (
                     <span className="inline-flex items-center gap-1.5"><span className="h-2 w-2 rounded-full border border-dashed border-slate-400" />Mix</span>
                   )}
