@@ -1984,6 +1984,7 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
             currentGate={boardGate}
             gates={gateNames}
             workingDates={grid.filter((d) => d.date >= today && !d.gates[boardGate]?.off).map((d) => d.date)}
+            lastDate={grid[grid.length - 1]?.date}
             today={today}
             activeCategory={category}
             pendingNewLots={pendingNewLots}
