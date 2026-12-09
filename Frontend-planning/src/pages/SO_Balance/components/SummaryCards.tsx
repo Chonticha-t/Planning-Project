@@ -1,5 +1,5 @@
 import { memo } from "react";
-import { CheckCircle2, Clock, Factory, Package, SkipForward } from "lucide-react";
+import { CheckCircle2, Clock, CornerUpLeft, Factory, Package } from "lucide-react";
 import dayjs from "dayjs";
 import { KpiCard, KpiFooter, KpiHeader, KpiMetric, KpiRatioBar, KpiValue } from "@/components/KpiCard";
 import type { PlanningSummaryRow } from "../types";
@@ -138,12 +138,12 @@ const SummaryCards = ({
         </KpiFooter>
       </KpiCard>
 
-      {/* ── Not Calculated (Skipped + SO Return) ── */}
+      {/* ── PO Return: 2Z (so return) + OPR marked by a planner (skipped); neither is calculated ── */}
       <KpiCard className={cardBorder}>
         <KpiHeader
-          icon={SkipForward}
-          tone="neutral"
-          title="Not Calculated"
+          icon={CornerUpLeft}
+          tone="violet"
+          title="PO Return"
           right={
             pendingTotal > 0 ? (
               <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10.5px] font-bold leading-none text-amber-800 border border-amber-200 tabular-nums shrink-0">
@@ -152,16 +152,16 @@ const SummaryCards = ({
             ) : undefined
           }
         />
-        <KpiValue value={fmt(excludedRows)} unit="SO lines" />
+        <KpiValue value={fmt(excludedRows)} unit="SO lines" tone="violet" />
         <KpiFooter layout="flex">
           <KpiMetric
-            label={`Skipped (${fmt(skippedRows)})`}
-            value={`${fmt(skippedPo)} pcs`}
-            valueClass={`text-base-content ${metricSize}`}
+            label={`2Z (${fmt(returnOnlyRows)})`}
+            value={`${fmt(totalReturn)} pcs`}
+            valueClass={`text-violet-600 ${metricSize}`}
           />
           <KpiMetric
-            label={`PO Return (${fmt(returnOnlyRows)})`}
-            value={`${fmt(totalReturn)} pcs`}
+            label={`OPR (${fmt(skippedRows)})`}
+            value={`${fmt(skippedPo)} pcs`}
             valueClass={`text-violet-600 ${metricSize}`}
             align="right"
           />

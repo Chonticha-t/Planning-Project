@@ -186,8 +186,8 @@ const STATUS_OPTIONS: { value: PlanningFilter["status"]; label: string }[] = [
   { value: "", label: "All" },
   { value: "ready", label: "Ready" },
   { value: "production plan", label: "Production Plan" },
-  { value: "so return", label: "PO Return" },
-  { value: "skipped", label: "Skipped" },
+  // One option for both kinds of PO Return: 2Z ("so return") and OPR ("skipped").
+  { value: "po return", label: "PO Return" },
 ];
 
 // Same pill switcher as Planning Summary Gate / Capacity Leveling

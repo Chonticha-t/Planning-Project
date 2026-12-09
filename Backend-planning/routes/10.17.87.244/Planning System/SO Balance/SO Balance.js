@@ -192,6 +192,11 @@ const isValidDateParam = (str) => {
   );
 };
 
+// The page shows two statuses as "PO Return": due dates with only 2Z lines ('so return') and OPR due
+// dates a planner marked through /stock_skip ('skipped'). Its one PO Return filter sends status=po return.
+// A Map, so a query value such as "constructor" never matches an Object prototype key.
+const STATUS_FILTER_GROUPS = new Map([["po return", ["so return", "skipped"]]]);
+
 // สร้าง WHERE clause และ params ที่ใช้ร่วมกันระหว่าง /table และ /summary
 const buildPlanningFilter = (queryObj) => {
   const status = asStr(queryObj.status);
@@ -210,7 +215,11 @@ const buildPlanningFilter = (queryObj) => {
   const where = [];
   const params = [];
 
-  if (status) {
+  const statusGroup = STATUS_FILTER_GROUPS.get(status);
+  if (statusGroup) {
+    params.push([...statusGroup]);
+    where.push(`v.status = ANY($${params.length}::text[])`);
+  } else if (status) {
     params.push(status);
     where.push(`v.status = $${params.length}`);
   }
@@ -235,6 +244,8 @@ const buildPlanningFilter = (queryObj) => {
 };
 
 // ── Skip Stock (OPR) ───────────────────────────────────────────────
+// The page calls this "PO Return" (tag OPR), next to the automatic 2Z PO Return; the routes,
+// the table and the 'skipped' status keep the Skip Stock names. Messages here reach the page.
 // planning.so_balance_stock_skip is created by smartfactory so_balance.py. Until its first run the
 // table is missing: /table then works without Skip columns and the write routes answer 503.
 // The OPR prefix rule is also in so_balance.py (and frontend isOprProduct): change them together.
@@ -271,7 +282,7 @@ const schemaNotReady = (res) =>
   res.status(503).json({
     status: "ERROR",
     code: "SCHEMA_NOT_READY",
-    message: "Skip Stock table is not ready yet. Wait for the next so_balance run.",
+    message: "PO Return (OPR) table is not ready yet. Wait for the next so_balance run.",
   });
 
 // GET /api_p1/planning/table?status=ready&prd_name=ABC&startdate=2026-10-01&stopdate=2026-10-31&item_prefix=94
@@ -638,7 +649,7 @@ const checkStockSkipEligibility = async (runner, prd_name, due_date) => {
       ok: false,
       httpStatus: 409,
       code: "NOTHING_TO_SKIP",
-      message: "This due date has only PO Return (2Z) lines, which are not calculated already.",
+      message: "This due date is already PO Return (2Z): it has only 2Z lines, which are not calculated.",
       assignedLots: [],
     };
   }
@@ -655,7 +666,7 @@ const checkStockSkipEligibility = async (runner, prd_name, due_date) => {
       ok: false,
       httpStatus: 409,
       code: "ASSIGNED_LOTS",
-      message: "Lots are assigned to this due date (Assign Due). Unassign them before Skip Stock.",
+      message: "Lots are assigned to this due date (Assign Due). Unassign them before marking it PO Return.",
       assignedLots: assigned.map((r) => r.lot_no),
     };
   }
@@ -745,7 +756,7 @@ router.post("/stock_skip", verifyPlanner, async (req, res) => {
       return res.status(409).json({
         status: "ERROR",
         code: "ALREADY_SKIPPED",
-        message: "This due date is already skipped.",
+        message: "This due date is already PO Return.",
       });
     }
     await client.query("COMMIT");
@@ -756,8 +767,8 @@ router.post("/stock_skip", verifyPlanner, async (req, res) => {
       status: "OK",
       data: { ...inserted[0], recalculated },
       message: recalculated
-        ? "Skip Stock saved and recalculated."
-        : "Skip Stock saved. It applies on the next SO balance run.",
+        ? "PO Return saved and recalculated."
+        : "PO Return saved. It applies on the next SO balance run.",
     });
   } catch (err) {
     if (client) await client.query("ROLLBACK").catch(() => {});
@@ -801,10 +812,10 @@ router.put("/stock_skip", verifyPlanner, async (req, res) => {
       [prd_name, due_date, reason, username, fullName]
     );
     if (rows.length === 0) {
-      return res.status(404).json({ status: "ERROR", code: "NOT_SKIPPED", message: "This due date is not skipped." });
+      return res.status(404).json({ status: "ERROR", code: "NOT_SKIPPED", message: "This due date is not PO Return." });
     }
     broadcastChange();
-    return res.json({ status: "OK", data: rows[0], message: "Skip Stock reason updated." });
+    return res.json({ status: "OK", data: rows[0], message: "PO Return reason updated." });
   } catch (err) {
     if (isSchemaNotReady(err)) return schemaNotReady(res);
     console.error("Error updating Skip Stock reason:", err);
@@ -881,7 +892,7 @@ router.post("/stock_skip/bulk", verifyPlanner, async (req, res) => {
       return res.status(409).json({
         status: "ERROR",
         code: "ALREADY_SKIPPED",
-        message: "All selected due dates are already skipped.",
+        message: "All selected due dates are already PO Return.",
       });
     }
 
@@ -892,8 +903,8 @@ router.post("/stock_skip/bulk", verifyPlanner, async (req, res) => {
       status: "OK",
       data: { count: insertedRows.length, items: insertedRows, recalculated },
       message: recalculated
-        ? `Skipped ${insertedRows.length} due date(s) and recalculated.`
-        : `Skipped ${insertedRows.length} due date(s). Applies on the next SO balance run.`,
+        ? `PO Return set for ${insertedRows.length} due date(s) and recalculated.`
+        : `PO Return set for ${insertedRows.length} due date(s). Applies on the next SO balance run.`,
     });
   } catch (err) {
     if (client) await client.query("ROLLBACK").catch(() => {});
@@ -950,7 +961,7 @@ router.post("/stock_skip/bulk_undo", verifyPlanner, async (req, res) => {
       return res.status(404).json({
         status: "ERROR",
         code: "NOT_SKIPPED",
-        message: "None of the selected due dates are currently skipped.",
+        message: "None of the selected due dates are PO Return.",
       });
     }
 
@@ -962,7 +973,7 @@ router.post("/stock_skip/bulk_undo", verifyPlanner, async (req, res) => {
       data: { count: deletedRows.length, items: deletedRows, recalculated },
       message: recalculated
         ? `Restored ${deletedRows.length} due date(s) and recalculated.`
-        : `Removed Skip Stock for ${deletedRows.length} due date(s). Applies on the next SO balance run.`,
+        : `Removed PO Return for ${deletedRows.length} due date(s). Applies on the next SO balance run.`,
     });
   } catch (err) {
     if (client) await client.query("ROLLBACK").catch(() => {});
@@ -990,7 +1001,7 @@ router.delete("/stock_skip", verifyPlanner, async (req, res) => {
       [prd_name, due_date]
     );
     if (rows.length === 0) {
-      return res.status(404).json({ status: "ERROR", code: "NOT_SKIPPED", message: "This due date is not skipped." });
+      return res.status(404).json({ status: "ERROR", code: "NOT_SKIPPED", message: "This due date is not PO Return." });
     }
     const recalculated = await triggerStockSkipRecalc([prd_name]);
     broadcastChange();
@@ -998,8 +1009,8 @@ router.delete("/stock_skip", verifyPlanner, async (req, res) => {
       status: "OK",
       data: { ...rows[0], recalculated },
       message: recalculated
-        ? "Skip Stock removed and recalculated."
-        : "Skip Stock removed. It applies on the next SO balance run.",
+        ? "PO Return removed and recalculated."
+        : "PO Return removed. It applies on the next SO balance run.",
     });
   } catch (err) {
     if (isSchemaNotReady(err)) return schemaNotReady(res);

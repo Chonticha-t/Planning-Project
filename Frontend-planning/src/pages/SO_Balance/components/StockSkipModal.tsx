@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import axios from "axios";
 import toast from "react-hot-toast";
-import { Info, Loader2, SkipForward, Undo2, X } from "lucide-react";
+import { CornerUpLeft, Info, Loader2, Undo2, X } from "lucide-react";
 import {
   SO_BALANCE_STOCK_SKIP_API,
   SO_BALANCE_STOCK_SKIP_BULK_API,
@@ -20,7 +20,7 @@ interface StockSkipModalProps {
   allRows?: PlanningRow[];
   mode: StockSkipMode;
   onClose: () => void;
-  /** Called after the backend saved the Skip, Edit, or Undo */
+  /** Called after the backend saved the PO Return, Edit, or Undo */
   onDone: () => void;
 }
 
@@ -86,7 +86,7 @@ const StockSkipModal = ({
         const result = res.data?.data;
         if (result && !result.canSkip) {
           setPreCheck(result);
-          setError(result.message || "This due date cannot be skipped.");
+          setError(result.message || "This due date cannot be marked PO Return.");
           if (result.assignedLots?.length > 0) {
             setAssignedLots(result.assignedLots);
           }
@@ -141,8 +141,8 @@ const StockSkipModal = ({
         const recalc = Boolean(res.data?.data?.recalculated);
         toast.success(
           recalc
-            ? `Skip Stock ${row.prd_name} ${toDMY(row.due_date)} — recalculated.`
-            : `Skip Stock ${row.prd_name} ${toDMY(row.due_date)} — applies on the next run.`,
+            ? `PO Return ${row.prd_name} ${toDMY(row.due_date)} — recalculated.`
+            : `PO Return ${row.prd_name} ${toDMY(row.due_date)} — applies on the next run.`,
         );
       } else if (activeMode === "edit" && row) {
         await axios.put(SO_BALANCE_STOCK_SKIP_API, {
@@ -150,7 +150,7 @@ const StockSkipModal = ({
           due_date: row.due_date,
           reason: trimmed,
         });
-        toast.success("Skip Stock reason updated.");
+        toast.success("PO Return reason updated.");
       } else if (activeMode === "undo" && row) {
         const res = await axios.delete(SO_BALANCE_STOCK_SKIP_API, {
           data: { prd_name: row.prd_name, due_date: row.due_date },
@@ -158,8 +158,8 @@ const StockSkipModal = ({
         const recalc = Boolean(res.data?.data?.recalculated);
         toast.success(
           recalc
-            ? `Undo Skip Stock ${row.prd_name} ${toDMY(row.due_date)} — recalculated.`
-            : `Undo Skip Stock ${row.prd_name} ${toDMY(row.due_date)} — applies on the next run.`,
+            ? `Undo PO Return ${row.prd_name} ${toDMY(row.due_date)} — recalculated.`
+            : `Undo PO Return ${row.prd_name} ${toDMY(row.due_date)} — applies on the next run.`,
         );
       } else if (activeMode === "bulk-skip") {
         const res = await axios.post(SO_BALANCE_STOCK_SKIP_BULK_API, {
@@ -170,8 +170,8 @@ const StockSkipModal = ({
         const recalc = Boolean(res.data?.data?.recalculated);
         toast.success(
           recalc
-            ? `Skipped ${count} due date(s) — recalculated.`
-            : `Skipped ${count} due date(s) — applies on the next run.`,
+            ? `PO Return set for ${count} due date(s) — recalculated.`
+            : `PO Return set for ${count} due date(s) — applies on the next run.`,
         );
       } else if (activeMode === "bulk-undo") {
         const res = await axios.post(SO_BALANCE_STOCK_SKIP_BULK_UNDO_API, {
@@ -198,14 +198,14 @@ const StockSkipModal = ({
 
   const titleText =
     activeMode === "skip"
-      ? "Skip Stock"
+      ? "PO Return"
       : activeMode === "edit"
-      ? "Skip Stock Reason"
+      ? "PO Return Reason"
       : activeMode === "undo"
-      ? "Undo Skip Stock"
+      ? "Undo PO Return"
       : activeMode === "bulk-skip"
-      ? `Skip Stock (${bulkRows.length})`
-      : `Undo Skip (${bulkRows.length})`;
+      ? `PO Return (${bulkRows.length})`
+      : `Undo PO Return (${bulkRows.length})`;
 
   const bulkTotalPcs = bulkRows.reduce((sum, r) => sum + (Number(r.po_bal) || 0), 0);
   const firstImpact = impact?.affectedDueDates[0];
@@ -229,7 +229,7 @@ const StockSkipModal = ({
               {activeMode === "undo" || activeMode === "bulk-undo" ? (
                 <Undo2 size={16} />
               ) : (
-                <SkipForward size={16} />
+                <CornerUpLeft size={16} />
               )}
             </span>
             <div className="min-w-0">
@@ -299,7 +299,7 @@ const StockSkipModal = ({
           {(activeMode === "edit" || activeMode === "undo") && row && (
             <div className="rounded-xl border border-base-300 bg-base-200/50 p-3 text-xs text-base-content/75">
               <div>
-                Skipped by{" "}
+                Marked PO Return by{" "}
                 <strong>{row.stock_skipped_by_name || row.stock_skipped_by || "-"}</strong>
                 {row.stock_skipped_at
                   ? ` · ${toDMY(row.stock_skipped_at)} ${row.stock_skipped_at.slice(11, 16)}`
@@ -365,7 +365,7 @@ const StockSkipModal = ({
                 className="btn btn-xs btn-ghost rounded-full px-3 text-error hover:bg-error/10 gap-1"
               >
                 <Undo2 size={13} />
-                <span>Undo Skip</span>
+                <span>Undo PO Return</span>
               </button>
             )}
           </div>
@@ -386,13 +386,13 @@ const StockSkipModal = ({
             >
               {saving && <Loader2 size={14} className="animate-spin" />}
               {activeMode === "skip"
-                ? "Skip Stock"
+                ? "Mark PO Return"
                 : activeMode === "edit"
                 ? "Save"
                 : activeMode === "undo"
-                ? "Undo Skip"
+                ? "Undo PO Return"
                 : activeMode === "bulk-skip"
-                ? `Skip ${bulkRows.length}`
+                ? `Mark ${bulkRows.length} PO Return`
                 : `Undo ${bulkRows.length}`}
             </button>
           </div>

@@ -1,3 +1,5 @@
+import type { PlanningStatus } from "./types.ts";
+
 // "YYYY-MM-DD" (หรือ "YYYY-MM-DD HH:MI:SS") จาก API -> "DD/MM/YYYY" สำหรับแสดงผล
 export const toDMY = (value: string | null | undefined) => {
   if (!value) return "";
@@ -18,10 +20,27 @@ export const localTodayISO = () => {
 export const isSoReturn = (soNo: string | null | undefined) =>
   !!soNo && soNo.trim().toUpperCase().startsWith("2Z");
 
-// Skip Stock ใช้ได้เฉพาะสินค้าที่ชื่อขึ้นต้นด้วย OPR — ต้องตรงกับ backend SO Balance.js และ
-// smartfactory so_balance.py (UPPER(TRIM(prd_name)) LIKE 'OPR%'); แก้คู่กัน
+// Skip Stock (หน้าจอเรียก "PO Return" แท็ก OPR) ใช้ได้เฉพาะสินค้าที่ชื่อขึ้นต้นด้วย OPR — ต้องตรงกับ
+// backend SO Balance.js และ smartfactory so_balance.py (UPPER(TRIM(prd_name)) LIKE 'OPR%'); แก้คู่กัน
 export const isOprProduct = (prdName: string | null | undefined) =>
   !!prdName && prdName.trim().toUpperCase().startsWith("OPR");
+
+// What the page shows for each so_balance status. A due date with only 2Z lines ("so return") and an
+// OPR due date a planner marked through the stock_skip routes ("skipped") are both "PO Return"; the
+// tag says which. The status filter "po return" covers both (backend SO Balance.js).
+export const STATUS_LABEL: Record<PlanningStatus, { label: string; tag?: string }> = {
+  ready: { label: "Ready" },
+  "production plan": { label: "Production Plan" },
+  "so return": { label: "PO Return", tag: "2Z" },
+  skipped: { label: "PO Return", tag: "OPR" },
+};
+
+/** One-line status text, e.g. "PO Return (OPR)"; an unknown status is returned as it is. */
+export const statusText = (status: string) => {
+  if (!Object.prototype.hasOwnProperty.call(STATUS_LABEL, status)) return status;
+  const entry = STATUS_LABEL[status as PlanningStatus];
+  return entry.tag ? `${entry.label} (${entry.tag})` : entry.label;
+};
 
 export type StockSkipState = "none" | "skipped" | "pending_skip" | "pending_undo";
 

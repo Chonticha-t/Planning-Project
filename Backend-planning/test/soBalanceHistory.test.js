@@ -264,6 +264,24 @@ test("table returns the Skip Stock details and whether so_balance still has to a
   });
 });
 
+test("status=po return filters both kinds of PO Return: 2Z (so return) and OPR (skipped)", async () => {
+  await withSOBalanceApi({ respond: skipResponder() }, async (get, queries) => {
+    const tableQuery = () => queries.find((q) => q.sql.includes("FROM planning.v_so_amount"));
+
+    assert.equal((await get("/table?status=po%20return")).status, 200);
+    assert.match(tableQuery().sql, /v\.status = ANY\(\$1::text\[\]\)/);
+    assert.deepEqual(Array.from(tableQuery().params[0]), ["so return", "skipped"]);
+
+    // Any other value is still one exact status, including names of Object prototype keys.
+    for (const status of ["ready", "skipped", "constructor"]) {
+      queries.length = 0;
+      assert.equal((await get(`/table?status=${status}`)).status, 200);
+      assert.match(tableQuery().sql, /v\.status = \$1/);
+      assert.equal(tableQuery().params[0], status);
+    }
+  });
+});
+
 test("stock_skip rejects bad input before touching the database", async () => {
   await withSOBalanceApi({ respond: skipResponder() }, async (_get, queries, _errors, send) => {
     const bad = [
