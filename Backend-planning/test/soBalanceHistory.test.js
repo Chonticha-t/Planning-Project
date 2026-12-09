@@ -227,16 +227,16 @@ const skipResponder = ({ tableReady = true, balance, assigned = [], inserted = t
       err.code = error.code;
       throw err;
     }
-    if (sql.includes("to_regclass('planning.so_balance_stock_skip')")) return [{ ready: tableReady }];
+    if (sql.includes("to_regclass('planning.so_balance_po_return')")) return [{ ready: tableReady }];
     if (sql.includes("FROM planning.so_balance\n")) return balance ? [balance] : [];
     if (sql.includes("FROM planning.planning_lot_assign")) return assigned.map((lot_no) => ({ lot_no }));
-    if (sql.includes("INSERT INTO planning.so_balance_stock_skip")) {
+    if (sql.includes("INSERT INTO planning.so_balance_po_return")) {
       return inserted ? [{ prd_name: "OPR-100", due_date: "2026-12-10", reason: "r" }] : [];
     }
-    if (sql.includes("UPDATE planning.so_balance_stock_skip")) {
+    if (sql.includes("UPDATE planning.so_balance_po_return")) {
       return updated ? [{ prd_name: "OPR-100", due_date: "2026-12-10", reason: "Updated reason" }] : [];
     }
-    if (sql.includes("DELETE FROM planning.so_balance_stock_skip")) {
+    if (sql.includes("DELETE FROM planning.so_balance_po_return")) {
       return deleted ? [{ prd_name: "OPR-100", due_date: "2026-12-10" }] : [];
     }
     return [];
@@ -249,7 +249,7 @@ test("table leaves out Skip Stock columns until so_balance has created the table
   await withSOBalanceApi({ respond: skipResponder({ tableReady: false }) }, async (get, queries) => {
     assert.equal((await get("/table")).status, 200);
     const { sql } = queries.find((q) => q.sql.includes("FROM planning.v_so_amount"));
-    assert.doesNotMatch(sql, /so_balance_stock_skip/);
+    assert.doesNotMatch(sql, /so_balance_po_return/);
   });
 });
 
@@ -257,7 +257,7 @@ test("table returns the Skip Stock details and whether so_balance still has to a
   await withSOBalanceApi({ respond: skipResponder() }, async (get, queries) => {
     assert.equal((await get("/table")).status, 200);
     const { sql } = queries.find((q) => q.sql.includes("FROM planning.v_so_amount"));
-    assert.match(sql, /LEFT JOIN planning\.so_balance_stock_skip k\s+ON k\.prd_name = v\.prd_name AND k\.due_date = v\.due_date/);
+    assert.match(sql, /LEFT JOIN planning\.so_balance_po_return k\s+ON k\.prd_name = v\.prd_name AND k\.due_date = v\.due_date/);
     assert.match(sql, /AS stock_skip_reason/);
     assert.match(sql, /WHEN k\.prd_name IS NOT NULL THEN v\.status NOT IN \('skipped', 'so return'\)/);
     assert.match(sql, /ELSE v\.status = 'skipped'/);
@@ -313,7 +313,7 @@ test("stock_skip saves the skip with the logged-in planner and commits", async (
     const res = await send("POST", "/stock_skip", skipBody);
     assert.equal(res.status, 200);
     assert.equal(res.body.status, "OK");
-    const insert = queries.find((q) => q.sql.includes("INSERT INTO planning.so_balance_stock_skip"));
+    const insert = queries.find((q) => q.sql.includes("INSERT INTO planning.so_balance_po_return"));
     assert.deepEqual(Array.from(insert.params), ["OPR-100", "2026-12-10", "Customer postponed", "planner1", "Planner One"]);
     assert.deepEqual(queries.map((q) => q.sql).filter((sql) => /^(BEGIN|COMMIT|ROLLBACK)$/.test(sql)), ["BEGIN", "COMMIT"]);
   });
@@ -372,7 +372,7 @@ test("stock_skip reports a due date that is already skipped", async () => {
 });
 
 test("stock_skip answers 503 SCHEMA_NOT_READY while the table is missing", async () => {
-  const error = { match: /so_balance_stock_skip/, code: "42P01" };
+  const error = { match: /so_balance_po_return/, code: "42P01" };
   await withSOBalanceApi({ respond: skipResponder({ balance: okBalance, error }) }, async (_g, _q, _e, send) => {
     const res = await send("POST", "/stock_skip", skipBody);
     assert.equal(res.status, 503);
@@ -386,7 +386,7 @@ test("Undo Skip Stock deletes the row and reports one that was not skipped", asy
   await withSOBalanceApi({ respond: skipResponder() }, async (_g, queries, _e, send) => {
     const res = await send("DELETE", "/stock_skip", { prd_name: "OPR-100", due_date: "2026-12-10" });
     assert.equal(res.status, 200);
-    const del = queries.find((q) => q.sql.includes("DELETE FROM planning.so_balance_stock_skip"));
+    const del = queries.find((q) => q.sql.includes("DELETE FROM planning.so_balance_po_return"));
     assert.deepEqual(Array.from(del.params), ["OPR-100", "2026-12-10"]);
   });
   await withSOBalanceApi({ respond: skipResponder({ deleted: false }) }, async (_g, _q, _e, send) => {
@@ -417,7 +417,7 @@ test("PUT /stock_skip updates the reason for an existing skip and rejects missin
     const res = await send("PUT", "/stock_skip", { prd_name: "OPR-100", due_date: "2026-12-10", reason: "Updated reason" });
     assert.equal(res.status, 200);
     assert.equal(res.body.data.reason, "Updated reason");
-    assert.ok(queries.some((q) => q.sql.includes("UPDATE planning.so_balance_stock_skip")));
+    assert.ok(queries.some((q) => q.sql.includes("UPDATE planning.so_balance_po_return")));
   });
   await withSOBalanceApi({ respond: skipResponder({ updated: false }) }, async (_g, _q, _e, send) => {
     const res = await send("PUT", "/stock_skip", { prd_name: "OPR-100", due_date: "2026-12-10", reason: "Updated reason" });
@@ -438,7 +438,7 @@ test("POST /stock_skip/bulk and /stock_skip/bulk_undo validate, deduplicate, and
     });
     assert.equal(res.status, 200);
     assert.equal(res.body.data.count, 2);
-    assert.equal(queries.filter((q) => q.sql.includes("INSERT INTO planning.so_balance_stock_skip")).length, 2);
+    assert.equal(queries.filter((q) => q.sql.includes("INSERT INTO planning.so_balance_po_return")).length, 2);
   });
 
   await withSOBalanceApi({ respond: skipResponder({ balance: okBalance, assigned: ["LOT-X"] }) }, async (_g, queries, _e, send) => {
@@ -460,13 +460,13 @@ test("POST /stock_skip/bulk and /stock_skip/bulk_undo validate, deduplicate, and
     });
     assert.equal(res.status, 200);
     assert.equal(res.body.data.count, 2);
-    assert.equal(queries.filter((q) => q.sql.includes("DELETE FROM planning.so_balance_stock_skip")).length, 2);
+    assert.equal(queries.filter((q) => q.sql.includes("DELETE FROM planning.so_balance_po_return")).length, 2);
   });
 });
 
 test("table returns recalculation timing metadata computed on the database clock", async () => {
   const respond = (sql) => {
-    if (sql.includes("to_regclass('planning.so_balance_stock_skip')")) return [{ ready: true }];
+    if (sql.includes("to_regclass('planning.so_balance_po_return')")) return [{ ready: true }];
     if (sql.includes("EXTRACT(EPOCH FROM (LOCALTIMESTAMP - MAX(updated_at)))")) {
       return [{ last_updated_at: "2026-12-08 13:10:00", elapsed_sec: 42.5 }];
     }
@@ -484,7 +484,7 @@ test("table returns recalculation timing metadata computed on the database clock
 
   // Clamps sub-zero clock jitter to 0 and handles an empty table cleanly
   const negativeRespond = (sql) => {
-    if (sql.includes("to_regclass('planning.so_balance_stock_skip')")) return [{ ready: true }];
+    if (sql.includes("to_regclass('planning.so_balance_po_return')")) return [{ ready: true }];
     if (sql.includes("EXTRACT(EPOCH FROM (LOCALTIMESTAMP - MAX(updated_at)))")) {
       return [{ last_updated_at: "2026-12-08 13:10:00", elapsed_sec: -0.4 }];
     }
@@ -497,7 +497,7 @@ test("table returns recalculation timing metadata computed on the database clock
   });
 
   const emptyRespond = (sql) => {
-    if (sql.includes("to_regclass('planning.so_balance_stock_skip')")) return [{ ready: true }];
+    if (sql.includes("to_regclass('planning.so_balance_po_return')")) return [{ ready: true }];
     if (sql.includes("EXTRACT(EPOCH FROM (LOCALTIMESTAMP - MAX(updated_at)))")) {
       return [{ last_updated_at: null, elapsed_sec: null }];
     }

@@ -243,11 +243,12 @@ const buildPlanningFilter = (queryObj) => {
   return { where, params };
 };
 
-// ── Skip Stock (OPR) ───────────────────────────────────────────────
-// The page calls this "PO Return" (tag OPR), next to the automatic 2Z PO Return; the routes,
-// the table and the 'skipped' status keep the Skip Stock names. Messages here reach the page.
-// planning.so_balance_stock_skip is created by smartfactory so_balance.py. Until its first run the
-// table is missing: /table then works without Skip columns and the write routes answer 503.
+// ── PO Return for OPR (formerly Skip Stock) ────────────────────────
+// The page calls this "PO Return", like the automatic 2Z PO Return; the routes, the columns and the
+// 'skipped' status keep the Skip Stock names. Messages here reach the page.
+// planning.so_balance_po_return is created by smartfactory so_balance.py, which also renames the
+// older so_balance_stock_skip to it. Until then the table is missing: /table works without the
+// PO Return columns and the write routes answer 503.
 // The OPR prefix rule is also in so_balance.py (and frontend isOprProduct): change them together.
 const OPR_PREFIX_RE = /^OPR/i;
 const isOprProduct = (prdName) => OPR_PREFIX_RE.test(String(prdName || "").trim());
@@ -257,7 +258,7 @@ let stockSkipTableReady = false;
 // Cache only a positive answer: the table never disappears once so_balance has created it.
 const hasStockSkipTable = async () => {
   if (stockSkipTableReady) return true;
-  const { rows } = await query("SELECT to_regclass('planning.so_balance_stock_skip') IS NOT NULL AS ready");
+  const { rows } = await query("SELECT to_regclass('planning.so_balance_po_return') IS NOT NULL AS ready");
   stockSkipTableReady = rows[0]?.ready === true;
   return stockSkipTableReady;
 };
@@ -274,7 +275,7 @@ const STOCK_SKIP_COLUMNS_SQL = `,
           ELSE v.status = 'skipped'
         END                                             AS stock_skip_pending`;
 const STOCK_SKIP_JOIN_SQL = `
-      LEFT JOIN planning.so_balance_stock_skip k
+      LEFT JOIN planning.so_balance_po_return k
         ON k.prd_name = v.prd_name AND k.due_date = v.due_date`;
 
 const isSchemaNotReady = (err) => err?.code === "42P01" || err?.code === "42703";
@@ -744,7 +745,7 @@ router.post("/stock_skip", verifyPlanner, async (req, res) => {
     }
 
     const { rows: inserted } = await client.query(
-      `INSERT INTO planning.so_balance_stock_skip (prd_name, due_date, reason, skipped_by, skipped_by_name)
+      `INSERT INTO planning.so_balance_po_return (prd_name, due_date, reason, skipped_by, skipped_by_name)
        VALUES ($1, $2::date, $3, $4, $5)
        ON CONFLICT (prd_name, due_date) DO NOTHING
        RETURNING prd_name, to_char(due_date, 'YYYY-MM-DD') AS due_date, reason,
@@ -801,7 +802,7 @@ router.put("/stock_skip", verifyPlanner, async (req, res) => {
 
   try {
     const { rows } = await query(
-      `UPDATE planning.so_balance_stock_skip
+      `UPDATE planning.so_balance_po_return
        SET reason = $3,
            skipped_by = $4,
            skipped_by_name = $5,
@@ -877,7 +878,7 @@ router.post("/stock_skip/bulk", verifyPlanner, async (req, res) => {
       }
 
       const { rows: inserted } = await client.query(
-        `INSERT INTO planning.so_balance_stock_skip (prd_name, due_date, reason, skipped_by, skipped_by_name)
+        `INSERT INTO planning.so_balance_po_return (prd_name, due_date, reason, skipped_by, skipped_by_name)
          VALUES ($1, $2::date, $3, $4, $5)
          ON CONFLICT (prd_name, due_date) DO NOTHING
          RETURNING prd_name, to_char(due_date, 'YYYY-MM-DD') AS due_date, reason,
@@ -948,7 +949,7 @@ router.post("/stock_skip/bulk_undo", verifyPlanner, async (req, res) => {
     const deletedRows = [];
     for (const { prd_name, due_date } of items) {
       const { rows } = await client.query(
-        `DELETE FROM planning.so_balance_stock_skip
+        `DELETE FROM planning.so_balance_po_return
          WHERE prd_name = $1 AND due_date = $2::date
          RETURNING prd_name, to_char(due_date, 'YYYY-MM-DD') AS due_date`,
         [prd_name, due_date]
@@ -995,7 +996,7 @@ router.delete("/stock_skip", verifyPlanner, async (req, res) => {
 
   try {
     const { rows } = await query(
-      `DELETE FROM planning.so_balance_stock_skip
+      `DELETE FROM planning.so_balance_po_return
        WHERE prd_name = $1 AND due_date = $2::date
        RETURNING prd_name, to_char(due_date, 'YYYY-MM-DD') AS due_date`,
       [prd_name, due_date]
