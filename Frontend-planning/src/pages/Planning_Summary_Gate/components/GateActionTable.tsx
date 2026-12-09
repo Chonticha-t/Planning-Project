@@ -1085,7 +1085,7 @@ export const GateActionTable: React.FC<GateActionTableProps> = memo(({
                       return (
                         <div key={`${step.gateRaw}-${sIdx}`} className="inline-flex items-start">
                           {/* Compact Gate Node Column */}
-                          <div className="flex flex-col items-center w-[64px]">
+                          <div className="flex flex-col items-center min-w-[64px]">
                             {/* Top Track (h-5) with continuous horizontal line behind Gate Pill */}
                             <div className="relative flex items-center justify-center w-full h-5">
                               {!isFirst && (
@@ -1095,7 +1095,7 @@ export const GateActionTable: React.FC<GateActionTableProps> = memo(({
                                 <div className="absolute left-1/2 right-0 top-1/2 -translate-y-1/2 h-[1.5px] bg-slate-300" />
                               )}
                               <span
-                                className={`relative z-10 inline-flex items-center justify-center px-2 py-0.5 rounded-md text-[11px] font-bold tracking-wide leading-none border transition-all ${
+                                className={`relative z-10 inline-flex items-center justify-center whitespace-nowrap px-2 py-0.5 rounded-md text-[11px] font-bold tracking-wide leading-none border transition-all ${
                                   step.isCurrentGate
                                     ? "bg-[#4f46e5] border-[#4f46e5] text-white shadow-2xs"
                                     : isHighlighted
