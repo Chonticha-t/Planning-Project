@@ -692,7 +692,7 @@ test("zero capacity with arrivals is unavailable and counts as an overloaded gat
 
 test("shift capacity: Night 475 min per machine, Day 465 after the anthem, OT on top, empty MC defaults to 1 MC", () => {
   const shift: ShiftConfig = {
-    settingId: null, enabled: true, mcLines: 2, manpower: null, minPerShift: 540, otEnabled: false, otMinutes: 180,
+    enabled: true, mcLines: 2, manpower: null, minPerShift: 540, otEnabled: false, otMinutes: 180,
     break1: true, break1Min: 10, break2: true, break2Min: 10, lunch: true, lunchMin: 45, efficiency: 1, specialDays: {},
   };
   assert.deepEqual(ANTHEM_MIN, { day: 10, night: 0 });
