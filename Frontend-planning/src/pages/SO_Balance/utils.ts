@@ -27,7 +27,8 @@ export const isOprProduct = (prdName: string | null | undefined) =>
 
 // What the page shows for each so_balance status. A due date with only 2Z lines ("so return") and an
 // OPR due date a planner marked through the stock_skip routes ("skipped") are both "PO Return"; the
-// tag says which. The status filter "po return" covers both (backend SO Balance.js).
+// tag says which. The status filter "po return" covers both, plus due dates that mix regular SO with 2Z
+// lines (backend SO Balance.js).
 export const STATUS_LABEL: Record<PlanningStatus, { label: string; tag?: string }> = {
   ready: { label: "Ready" },
   "production plan": { label: "Production Plan" },

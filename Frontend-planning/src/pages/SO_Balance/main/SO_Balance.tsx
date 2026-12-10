@@ -38,7 +38,8 @@ const SO_Balance = ({ defaultTab = "balance" }: SOBalanceProps) => {
     bulkRows?: PlanningRow[];
     mode: StockSkipMode;
   } | null>(null);
-  const { rows, summary, products, lastUpdatedAt, recalcMeta, loading, fetchData, dbVersion } = useSOBalance();
+  const { rows, summary, products, lastUpdatedAt, recalcMeta, loading, hasLoaded, fetchData, dbVersion } =
+    useSOBalance();
   const { requirePlanner } = useAuth();
 
   // PO Return for OPR (Skip Stock) is a planner action: ask for login first when needed (viewing/editing still checked on save)
@@ -223,6 +224,7 @@ const SO_Balance = ({ defaultTab = "balance" }: SOBalanceProps) => {
             onReset={handleReset}
           />
           <SummaryCards
+            loading={!hasLoaded}
             summary={summary}
             lastUpdatedAt={lastUpdatedAt}
             productCount={productCount}

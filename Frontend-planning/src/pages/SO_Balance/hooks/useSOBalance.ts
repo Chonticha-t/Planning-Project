@@ -41,6 +41,7 @@ export const computeSummaryFromRows = (rows: PlanningRow[]): PlanningSummaryRow[
       products: Set<string>;
       po_bal: number;
       so_return_bal: number;
+      so_return_rows: number;
       net_required_pcs: number;
       wh_fg_amount: number;
       output_amount: number;
@@ -55,6 +56,7 @@ export const computeSummaryFromRows = (rows: PlanningRow[]): PlanningSummaryRow[
         products: new Set(),
         po_bal: 0,
         so_return_bal: 0,
+        so_return_rows: 0,
         net_required_pcs: 0,
         wh_fg_amount: 0,
         output_amount: 0,
@@ -66,6 +68,7 @@ export const computeSummaryFromRows = (rows: PlanningRow[]): PlanningSummaryRow[
     s.products.add(r.prd_name);
     s.po_bal += Number(r.po_bal) || 0;
     s.so_return_bal += Number(r.so_return_bal) || 0;
+    if (Number(r.so_return_bal) > 0) s.so_return_rows += 1;
     s.net_required_pcs += Number(r.net_required_pcs) || 0;
     s.wh_fg_amount += Number(r.wh_fg_amount) || 0;
     s.output_amount += Number(r.output_amount) || 0;
@@ -80,6 +83,7 @@ export const computeSummaryFromRows = (rows: PlanningRow[]): PlanningSummaryRow[
     total_products: s.products.size,
     po_bal: s.po_bal,
     so_return_bal: s.so_return_bal,
+    so_return_rows: s.so_return_rows,
     net_required_pcs: s.net_required_pcs,
     wh_fg_amount: s.wh_fg_amount,
     output_amount: s.output_amount,
@@ -95,6 +99,8 @@ const useSOBalance = () => {
   const [lastUpdatedAt, setLastUpdatedAt] = useState<string>("-");
   const [recalcMeta, setRecalcMeta] = useState<RecalcMeta | null>(null);
   const [loading, setLoading] = useState(false);
+  // False until the first table response arrives: before that summary is empty, not zero
+  const [hasLoaded, setHasLoaded] = useState(false);
   const [dbVersion, setDbVersion] = useState(0);
 
   const activeFilterRef = useRef<PlanningFilter>(EMPTY_FILTER);
@@ -205,6 +211,7 @@ const useSOBalance = () => {
           setRows(tableData);
           const nextSummary = computeSummaryFromRows(tableData);
           setSummary(nextSummary);
+          setHasLoaded(true);
           const maxUpdated = nextSummary
             .map((s) => s.updated_at)
             .filter(Boolean)
@@ -296,7 +303,7 @@ const useSOBalance = () => {
     };
   }, [fetchData]);
 
-  return { rows, summary, products, lastUpdatedAt, recalcMeta, loading, fetchData, dbVersion };
+  return { rows, summary, products, lastUpdatedAt, recalcMeta, loading, hasLoaded, fetchData, dbVersion };
 };
 
 export default useSOBalance;

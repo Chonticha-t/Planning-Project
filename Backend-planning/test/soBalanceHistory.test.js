@@ -264,13 +264,22 @@ test("table returns the Skip Stock details and whether so_balance still has to a
   });
 });
 
-test("status=po return filters both kinds of PO Return: 2Z (so return) and OPR (skipped)", async () => {
+test("status=po return filters every PO Return: 2Z (so return), OPR (skipped) and due dates mixed with 2Z", async () => {
   await withSOBalanceApi({ respond: skipResponder() }, async (get, queries) => {
     const tableQuery = () => queries.find((q) => q.sql.includes("FROM planning.v_so_amount"));
+    const poReturnWhere = /\(v\.status = ANY\(\$1::text\[\]\) OR COALESCE\(pb\.so_return_bal, 0\) > 0\)/;
 
     assert.equal((await get("/table?status=po%20return")).status, 200);
-    assert.match(tableQuery().sql, /v\.status = ANY\(\$1::text\[\]\)/);
+    assert.match(tableQuery().sql, poReturnWhere);
+    assert.match(tableQuery().sql, /LEFT JOIN planning\.so_balance pb/);
     assert.deepEqual(Array.from(tableQuery().params[0]), ["so return", "skipped"]);
+
+    // The summary applies the same filter and joins so_balance the same way.
+    queries.length = 0;
+    assert.equal((await get("/summary?status=po%20return&prd_name=SYL")).status, 200);
+    assert.match(tableQuery().sql, poReturnWhere);
+    assert.match(tableQuery().sql, /LEFT JOIN planning\.so_balance pb/);
+    assert.match(tableQuery().sql, /v\.prd_name ILIKE \$2/);
 
     // Any other value is still one exact status, including names of Object prototype keys.
     for (const status of ["ready", "skipped", "constructor"]) {

@@ -3,7 +3,8 @@
 // หน้าจอแสดงทั้งสองเป็น "PO Return" แท็ก 2Z / OPR (STATUS_LABEL ใน utils.ts)
 export type PlanningStatus = "ready" | "production plan" | "so return" | "skipped";
 
-// "po return" = filter เดียวที่รวม "so return" และ "skipped" (backend SO Balance.js)
+// "po return" = filter เดียวที่รวม "so return", "skipped" และ due date ที่มี SO ปกติปน 2Z (so_return_bal > 0)
+// (backend SO Balance.js)
 export type PlanningStatusFilter = "" | PlanningStatus | "po return";
 
 export type ItemUnitFilter = "" | "94" | "95";
@@ -65,6 +66,8 @@ export interface PlanningSummaryRow {
   total_products: number;
   po_bal: number;
   so_return_bal?: number;
+  // Due dates with any 2Z quantity: "so return" rows and rows that mix regular SO with 2Z
+  so_return_rows?: number;
   net_required_pcs: number;
   wh_fg_amount?: number;
   output_amount?: number;

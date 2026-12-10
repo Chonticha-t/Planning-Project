@@ -6,6 +6,8 @@ import type { PlanningSummaryRow } from "../types";
 import { toDMY } from "../utils";
 
 interface SummaryCardsProps {
+  /** No data yet (first load): show a dash, not zeros from the empty summary */
+  loading?: boolean;
   summary: PlanningSummaryRow[];
   lastUpdatedAt?: string;
   /** Distinct products in the current rows */
@@ -31,6 +33,7 @@ const PctPill = ({ value, className }: { value: number; className: string }) => 
 );
 
 const SummaryCards = ({
+  loading = false,
   summary,
   lastUpdatedAt,
   productCount,
@@ -39,7 +42,6 @@ const SummaryCards = ({
 }: SummaryCardsProps) => {
   const ready = summary.find((s) => s.status === "ready");
   const plan = summary.find((s) => s.status === "production plan");
-  const soReturn = summary.find((s) => s.status === "so return");
   const skipped = summary.find((s) => s.status === "skipped");
   const totalRows = summary.reduce((sum, s) => sum + s.total_rows, 0);
   const totalPo = summary.reduce((sum, s) => sum + s.po_bal, 0);
@@ -49,12 +51,14 @@ const SummaryCards = ({
   const readyPct = pct(readyRows, totalRows);
   const planPct = pct(planRows, totalRows);
   // ยอด SO Return (2Z) ทุกแถว รวมแถวที่มี SO ปกติปนอยู่ — ไม่รวมใน SO Balance และไม่ถูกคำนวณ
+  // จำนวนแถวนับแบบเดียวกับยอด pcs: ทุก due date ที่มียอด 2Z (ไม่ใช่เฉพาะสถานะ "so return")
   const totalReturn = summary.reduce((sum, s) => sum + (s.so_return_bal ?? 0), 0);
-  const returnOnlyRows = soReturn?.total_rows ?? 0;
+  const returnRows = summary.reduce((sum, s) => sum + (s.so_return_rows ?? 0), 0);
   const skippedRows = skipped?.total_rows ?? 0;
   const skippedPo = skipped?.po_bal ?? 0;
   const pendingTotal = pendingSkipCount + pendingUndoCount;
-  const excludedRows = skippedRows + returnOnlyRows;
+  // Due dates with any PO Return; an OPR due date that also has 2Z counts once
+  const poReturnRows = skippedRows + returnRows - (skipped?.so_return_rows ?? 0);
   const updatedAt =
     summary
       .map((s) => s.updated_at)
@@ -65,6 +69,10 @@ const SummaryCards = ({
     "-";
   const hasUpdated = updatedAt !== "-";
 
+  const show = (text: string) => (loading ? "–" : text);
+  // "2Z (3)" once loaded, plain "2Z" while loading
+  const withCount = (label: string, count: number) => (loading ? label : `${label} (${fmt(count)})`);
+
   const cardBorder = "border-base-content/9! [&_.border-t]:border-base-content/8 px-3!";
   const metricSize = "text-[11.5px]! xl:text-[12.5px]!";
 
@@ -73,10 +81,10 @@ const SummaryCards = ({
       {/* ── Total SO ── */}
       <KpiCard className={cardBorder}>
         <KpiHeader icon={Package} tone="blue" title="Total SO" />
-        <KpiValue value={fmt(totalRows)} unit="SO lines" tone="blue" />
+        <KpiValue value={show(fmt(totalRows))} unit="SO lines" tone="blue" />
         <KpiFooter layout="flex">
-          <KpiMetric label="SO Balance" value={`${fmt(totalPo)} pcs`} valueClass={`text-base-content ${metricSize}`} />
-          <KpiMetric label="Products" value={fmt(totalProducts)} align="right" valueClass={`text-base-content ${metricSize}`} />
+          <KpiMetric label="SO Balance" value={show(`${fmt(totalPo)} pcs`)} valueClass={`text-base-content ${metricSize}`} />
+          <KpiMetric label="Products" value={show(fmt(totalProducts))} align="right" valueClass={`text-base-content ${metricSize}`} />
         </KpiFooter>
       </KpiCard>
 
@@ -86,9 +94,9 @@ const SummaryCards = ({
           icon={CheckCircle2}
           tone="green"
           title="Ready"
-          right={<PctPill value={readyPct} className="bg-emerald-100 text-emerald-700" />}
+          right={loading ? undefined : <PctPill value={readyPct} className="bg-emerald-100 text-emerald-700" />}
         />
-        <KpiValue value={fmt(readyRows)} unit="SO lines" tone="green" />
+        <KpiValue value={show(fmt(readyRows))} unit="SO lines" tone="green" />
         <KpiRatioBar
           segments={[
             { value: readyRows, tone: "green", label: "Ready" },
@@ -97,10 +105,10 @@ const SummaryCards = ({
           className="[&>div:last-child]:bg-transparent"
         />
         <KpiFooter layout="flex">
-          <KpiMetric label="Ready" value={`${fmt(ready?.po_bal ?? 0)} pcs`} valueClass={`text-emerald-600 ${metricSize}`} />
+          <KpiMetric label="Ready" value={show(`${fmt(ready?.po_bal ?? 0)} pcs`)} valueClass={`text-emerald-600 ${metricSize}`} />
           <KpiMetric
             label="W/H F/G"
-            value={`${fmtMoney(ready?.wh_fg_amount ?? 0)} THB`}
+            value={show(`${fmtMoney(ready?.wh_fg_amount ?? 0)} THB`)}
             align="right"
             valueClass={`text-emerald-600 ${metricSize}`}
           />
@@ -113,9 +121,9 @@ const SummaryCards = ({
           icon={Factory}
           tone="red"
           title="Production Plan"
-          right={<PctPill value={planPct} className="bg-rose-100 text-rose-700" />}
+          right={loading ? undefined : <PctPill value={planPct} className="bg-rose-100 text-rose-700" />}
         />
-        <KpiValue value={fmt(planRows)} unit="SO lines" tone="red" />
+        <KpiValue value={show(fmt(planRows))} unit="SO lines" tone="red" />
         <KpiRatioBar
           segments={[
             { value: planRows, tone: "red", label: "Production Plan" },
@@ -126,19 +134,19 @@ const SummaryCards = ({
         <KpiFooter layout="flex">
           <KpiMetric
             label="Net Req"
-            value={`${fmt(plan?.net_required_pcs ?? 0)} pcs`}
+            value={show(`${fmt(plan?.net_required_pcs ?? 0)} pcs`)}
             valueClass={`text-rose-600 ${metricSize}`}
           />
           <KpiMetric
             label="Output"
-            value={`${fmtMoney(plan?.output_amount ?? 0)} THB`}
+            value={show(`${fmtMoney(plan?.output_amount ?? 0)} THB`)}
             align="right"
             valueClass={`text-rose-600 ${metricSize}`}
           />
         </KpiFooter>
       </KpiCard>
 
-      {/* ── PO Return: 2Z (so return) + OPR marked by a planner (skipped); neither is calculated ── */}
+      {/* ── PO Return: due dates with 2Z quantity (so return, or mixed with regular SO) + OPR marked by a planner (skipped); neither quantity is calculated ── */}
       <KpiCard className={cardBorder}>
         <KpiHeader
           icon={CornerUpLeft}
@@ -152,16 +160,16 @@ const SummaryCards = ({
             ) : undefined
           }
         />
-        <KpiValue value={fmt(excludedRows)} unit="SO lines" tone="violet" />
+        <KpiValue value={show(fmt(poReturnRows))} unit="SO lines" tone="violet" />
         <KpiFooter layout="flex">
           <KpiMetric
-            label={`2Z (${fmt(returnOnlyRows)})`}
-            value={`${fmt(totalReturn)} pcs`}
+            label={withCount("2Z", returnRows)}
+            value={show(`${fmt(totalReturn)} pcs`)}
             valueClass={`text-violet-600 ${metricSize}`}
           />
           <KpiMetric
-            label={`OPR (${fmt(skippedRows)})`}
-            value={`${fmt(skippedPo)} pcs`}
+            label={withCount("OPR", skippedRows)}
+            value={show(`${fmt(skippedPo)} pcs`)}
             valueClass={`text-violet-600 ${metricSize}`}
             align="right"
           />

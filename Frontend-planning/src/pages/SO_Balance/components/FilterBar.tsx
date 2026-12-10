@@ -186,7 +186,7 @@ const STATUS_OPTIONS: { value: PlanningFilter["status"]; label: string }[] = [
   { value: "", label: "All" },
   { value: "ready", label: "Ready" },
   { value: "production plan", label: "Production Plan" },
-  // One option for both kinds of PO Return: 2Z ("so return") and OPR ("skipped").
+  // One option for every PO Return: 2Z ("so return"), OPR ("skipped") and due dates that mix regular SO with 2Z.
   { value: "po return", label: "PO Return" },
 ];
 

@@ -193,9 +193,13 @@ const isValidDateParam = (str) => {
 };
 
 // The page shows two statuses as "PO Return": due dates with only 2Z lines ('so return') and OPR due
-// dates a planner marked through /stock_skip ('skipped'). Its one PO Return filter sends status=po return.
+// dates a planner marked through /stock_skip ('skipped'). Its one PO Return filter sends status=po return,
+// which also matches due dates that mix regular SO lines with 2Z lines (status ready or production plan,
+// so_return_bal > 0), the same due dates the page's PO Return card counts.
 // A Map, so a query value such as "constructor" never matches an Object prototype key.
-const STATUS_FILTER_GROUPS = new Map([["po return", ["so return", "skipped"]]]);
+const STATUS_FILTER_GROUPS = new Map([
+  ["po return", { statuses: ["so return", "skipped"], withSoReturnQty: true }],
+]);
 
 // สร้าง WHERE clause และ params ที่ใช้ร่วมกันระหว่าง /table และ /summary
 const buildPlanningFilter = (queryObj) => {
@@ -217,8 +221,10 @@ const buildPlanningFilter = (queryObj) => {
 
   const statusGroup = STATUS_FILTER_GROUPS.get(status);
   if (statusGroup) {
-    params.push([...statusGroup]);
-    where.push(`v.status = ANY($${params.length}::text[])`);
+    params.push([...statusGroup.statuses]);
+    const byStatus = `v.status = ANY($${params.length}::text[])`;
+    // pb is planning.so_balance, joined by /table and /summary
+    where.push(statusGroup.withSoReturnQty ? `(${byStatus} OR COALESCE(pb.so_return_bal, 0) > 0)` : byStatus);
   } else if (status) {
     params.push(status);
     where.push(`v.status = $${params.length}`);
