@@ -54,6 +54,7 @@ export interface ShiftNoteEntry {
 /**
  * How an actual lot's load was derived.
  * runtime = pcs_lot / uph * 60 of the gate's own process (prd_routing_master), other steps add none;
+ * a gate process without uph uses uph_wc, borrowed from the nearest earlier step with uph in the same gate and wc.
  * missing_uph / not_in_routing = 0 min counted (alert shown in UI).
  */
 export type LoadReason = "runtime" | "missing_uph" | "not_in_routing";

@@ -156,12 +156,16 @@ const allLeveledGatesSaved = (current) => {
 };
 
 // Gate load uses only the gate's own process: the last routing step of each gate group
-// (rem_proc_in_gate = 1), hours/lot = pcs_lot / uph, using the real uph, not uph_calc, which
-// shares the uph with steps before it on the same wc. The other steps of the gate add no load.
+// (rem_proc_in_gate = 1), hours/lot = pcs_lot / uph, using the real uph of that step. The other
+// steps of the gate add no load. A gate step without uph uses uph_wc instead: smartfactory
+// prd_routing_master copies it, undivided, from the nearest earlier step with uph in the same gate and wc
+// (an MFIN whose std time IE recorded as "MINT+MFIN" on the MINT row); uph_wc_from names that step.
+// prd_routing_master keeps no runtime column (uph_calc, runtime_per_hr and runtime_per_days were dropped
+// on 2026-12-10); runtime_per_hr below is only an alias.
 // Every gate group is read so a gate missing from a routed product is known to be never visited.
 const ROUTE_RUNTIME_SQL = `
   SELECT prd_name, gate_name,
-         (MAX(pcs_lot / NULLIF(uph, 0)) FILTER (WHERE rem_proc_in_gate = 1))::float8 AS runtime_per_hr,
+         (MAX(pcs_lot / NULLIF(COALESCE(NULLIF(uph, 0), uph_wc), 0)) FILTER (WHERE rem_proc_in_gate = 1))::float8 AS runtime_per_hr,
          (MAX(pcs_lot) FILTER (WHERE rem_proc_in_gate = 1))::float8 AS pcs_lot,
          BOOL_OR(UPPER(TRIM(proc_disp)) = 'TF-2') AS has_tf2
   FROM planning.prd_routing_master

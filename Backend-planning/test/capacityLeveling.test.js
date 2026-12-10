@@ -602,8 +602,9 @@ test("load reads routing for the shown products, drops never-visited gates and l
   });
   const route = pool.log.find((entry) => /prd_routing_master/.test(entry.sql) && !/planning_summary_gate/.test(entry.sql));
   assert.deepEqual(route.params, [["PRD-A", "PRD-B"]]);
-  // Load is the gate's own process with its real uph; the other steps of the gate add none.
-  assert.match(route.sql, /MAX\(pcs_lot \/ NULLIF\(uph, 0\)\) FILTER \(WHERE rem_proc_in_gate = 1\)/);
+  // Load is the gate's own process with its real uph, or the uph borrowed from the same wc in the gate
+  // (uph_wc) when it has none; the other steps of the gate add none.
+  assert.match(route.sql, /MAX\(pcs_lot \/ NULLIF\(COALESCE\(NULLIF\(uph, 0\), uph_wc\), 0\)\) FILTER \(WHERE rem_proc_in_gate = 1\)/);
   assert.doesNotMatch(route.sql, /SUM\(runtime_per_hr\)|uph_calc/);
   assert.match(route.sql, /GROUP BY prd_name, gate_name/);
   // Summary Gate neighbours skip gates outside the product routing, and the next gate follows them too.

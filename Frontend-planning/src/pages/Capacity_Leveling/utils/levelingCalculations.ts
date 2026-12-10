@@ -183,7 +183,7 @@ export const zeroLoadReason = (lot: Pick<LotItem, "kind" | "label" | "gateState"
 export const ZERO_LOAD_TEXT: Record<"missing_uph" | "not_in_routing", { short: string; detail: string }> = {
   missing_uph: {
     short: "No UPH / Runtime",
-    detail: "The gate's own process has no UPH in prd_routing_master for this product, so 0 min is counted. The card can still be moved.",
+    detail: "The gate's own process has no UPH in prd_routing_master for this product, and no earlier step on the same WC in this gate has one to borrow, so 0 min is counted. The card can still be moved.",
   },
   not_in_routing: {
     short: "Not in product routing",
