@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "motion/react";
+import dayjs from "dayjs";
 import {
   ArrowLeft,
   ArrowLeftRight,
@@ -137,6 +138,12 @@ const BADGE_TEXT_CLASS: Record<PlanUpdateBadgeTone, string> = {
 };
 
 const INITIAL_RENDER_LIMIT = 120;
+
+const fmtPlanDate = (iso: string | undefined): string => {
+  if (!iso) return "—";
+  const parsed = dayjs(iso);
+  return parsed.isValid() ? parsed.format("DD/MM/YY") : iso;
+};
 
 const buildActionSummary = (items: readonly PlanUpdateItem[]): string => {
   const counts: Record<PlanUpdateAction, number> = {
@@ -396,6 +403,17 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
     });
   };
 
+  const toggleGroupItems = (groupItems: readonly PlanUpdateItem[], select: boolean) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      for (const item of groupItems) {
+        if (select) next.add(item.id);
+        else next.delete(item.id);
+      }
+      return next;
+    });
+  };
+
   const handleApplyCategory = (items: readonly PlanUpdateItem[]) => {
     if (busy || items.length === 0) return;
     setOpenRowMenu(null);
@@ -426,8 +444,53 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
   const totalCount = updates.length;
   const badgeLabel = totalCount.toLocaleString("en-US");
   const activeCatMeta = activeCategory !== "ALL" ? CATEGORY_META[activeCategory] : null;
+  const isDateChangedDetail = view === "detail" && activeCategory === "date_changed";
   const renderedItems = visibleDetailItems.slice(0, renderLimit);
   const hiddenCount = Math.max(0, visibleDetailItems.length - renderedItems.length);
+
+  // Split Arrival Date Changed items into Late (Delay) first, then Earlier, then Other.
+  const dateChangedBands = useMemo(() => {
+    if (!isDateChangedDetail) return [];
+    const lateAll = visibleDetailItems.filter((item) => item.shiftDirection === "later");
+    const earlierAll = visibleDetailItems.filter((item) => item.shiftDirection === "earlier");
+    const otherAll = visibleDetailItems.filter(
+      (item) => item.shiftDirection !== "later" && item.shiftDirection !== "earlier"
+    );
+    const lateShown = renderedItems.filter((item) => item.shiftDirection === "later");
+    const earlierShown = renderedItems.filter((item) => item.shiftDirection === "earlier");
+    const otherShown = renderedItems.filter(
+      (item) => item.shiftDirection !== "later" && item.shiftDirection !== "earlier"
+    );
+    return [
+      {
+        key: "later" as const,
+        label: "Late (Delay)",
+        allItems: lateAll,
+        shownItems: lateShown,
+        bandCls: "bg-amber-50/80 text-amber-800",
+        newDateCls: "text-amber-700",
+        deltaPrefix: "+",
+      },
+      {
+        key: "earlier" as const,
+        label: "Earlier",
+        allItems: earlierAll,
+        shownItems: earlierShown,
+        bandCls: "bg-indigo-50/60 text-[#4f46e5]",
+        newDateCls: "text-[#4f46e5]",
+        deltaPrefix: "-",
+      },
+      {
+        key: "changed" as const,
+        label: "Changed",
+        allItems: otherAll,
+        shownItems: otherShown,
+        bandCls: "bg-slate-50 text-slate-700",
+        newDateCls: "text-slate-800",
+        deltaPrefix: "",
+      },
+    ].filter((band) => band.shownItems.length > 0);
+  }, [isDateChangedDetail, visibleDetailItems, renderedItems]);
 
   return (
     <div className="relative">
@@ -490,7 +553,7 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
                       ? { top: anchorPos.top, right: anchorPos.right }
                       : { top: 68, right: 20 }
                   }
-                  className="fixed z-10 flex w-[540px] max-w-[calc(100vw-1.5rem)] max-h-[calc(100vh-5.5rem)] flex-col overflow-hidden rounded-2xl border border-slate-200/90 bg-white text-slate-900 shadow-2xl tabular-nums"
+                  className={`fixed z-10 flex ${isDateChangedDetail ? "w-[620px]" : "w-[540px]"} max-w-[calc(100vw-1.5rem)] max-h-[calc(100vh-5.5rem)] flex-col overflow-hidden rounded-2xl border border-slate-200/90 bg-white text-slate-900 shadow-2xl tabular-nums transition-[width] duration-150`}
                 >
             {/* Header */}
             <div className="flex items-center justify-between gap-2 px-6 pt-5 pb-3">
@@ -772,6 +835,109 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
                   <p className="mt-0.5 text-xs text-slate-500">
                     Try clearing your search or switching gate scope.
                   </p>
+                </div>
+              ) : isDateChangedDetail ? (
+                <div>
+                  {/* Sticky Column Header: Current plan vs New plan */}
+                  <div className="sticky top-0 z-10 grid grid-cols-[18px_1fr_64px_96px_88px] items-center gap-2 border-b border-slate-200 bg-slate-50 px-5 py-1.5 text-[10.5px] font-semibold uppercase tracking-wide text-slate-500 whitespace-nowrap">
+                    <span />
+                    <span>Product / Lot</span>
+                    <span>Gate</span>
+                    <span>Current plan</span>
+                    <span>New plan</span>
+                  </div>
+
+                  {dateChangedBands.map((band) => {
+                    const selectedInBand = band.allItems.filter((item) => selectedIds.has(item.id)).length;
+                    const allInBand = band.allItems.length > 0 && selectedInBand === band.allItems.length;
+                    const someInBand = selectedInBand > 0 && selectedInBand < band.allItems.length;
+                    return (
+                      <div key={band.key}>
+                        {/* Band Header (Late first, then Earlier) */}
+                        <div className={`flex items-center justify-between border-y border-slate-100 px-5 py-1 text-[11px] font-semibold ${band.bandCls}`}>
+                          <label className="inline-flex items-center gap-2 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              disabled={busy}
+                              checked={allInBand}
+                              ref={(el) => {
+                                if (el) el.indeterminate = someInBand;
+                              }}
+                              onChange={() => toggleGroupItems(band.allItems, !allInBand)}
+                              className="h-3.5 w-3.5 rounded accent-[#4f46e5] cursor-pointer"
+                            />
+                            <span>
+                              {band.label} · {band.allItems.length}
+                            </span>
+                          </label>
+                          <span className="text-[10.5px] font-medium opacity-75">
+                            {selectedInBand}/{band.allItems.length} selected
+                          </span>
+                        </div>
+
+                        <div className="divide-y divide-slate-100">
+                          {band.shownItems.map((item) => {
+                            const checked = selectedIds.has(item.id);
+                            return (
+                              <div
+                                key={item.id}
+                                onClick={() => {
+                                  if (!busy) toggleItem(item.id);
+                                }}
+                                className={`grid grid-cols-[18px_1fr_64px_96px_88px] items-center gap-2 px-5 py-1.5 transition-colors cursor-pointer ${
+                                  checked
+                                    ? "bg-slate-50/90 hover:bg-slate-100/70"
+                                    : "bg-white hover:bg-slate-50/70"
+                                }`}
+                              >
+                                <input
+                                  type="checkbox"
+                                  disabled={busy}
+                                  checked={checked}
+                                  onChange={() => toggleItem(item.id)}
+                                  onClick={(e) => e.stopPropagation()}
+                                  aria-label={`Select ${item.prdName} ${item.lotNo} on ${item.gate}`}
+                                  className="h-3.5 w-3.5 rounded accent-[#4f46e5] cursor-pointer"
+                                />
+                                <div className="min-w-0 leading-tight">
+                                  <div className="truncate text-[12px] font-semibold text-slate-900">
+                                    {item.prdName || "—"}
+                                  </div>
+                                  <div className="truncate font-mono text-[10.5px] text-slate-500">
+                                    {item.lotNo}
+                                    {item.dueDate ? (
+                                      <span className="font-sans text-slate-400"> · Due {fmtPlanDate(item.dueDate)}</span>
+                                    ) : null}
+                                  </div>
+                                </div>
+                                <span className="font-mono text-[11px] font-medium text-slate-600">
+                                  {item.gate}
+                                </span>
+                                <span className="font-mono text-[11.5px] text-slate-500">
+                                  {fmtPlanDate(item.currentPlanDate)}
+                                </span>
+                                <span className={`font-mono text-[11.5px] font-semibold ${band.newDateCls}`}>
+                                  {fmtPlanDate(item.newPlanDate ?? item.arriveBy)}
+                                </span>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    );
+                  })}
+
+                  {hiddenCount > 0 && (
+                    <div className="border-t border-slate-100 px-6 py-3 text-center">
+                      <button
+                        type="button"
+                        onClick={() => setRenderLimit((prev) => prev + 150)}
+                        className="text-xs font-medium text-slate-600 hover:text-[#4f46e5] cursor-pointer"
+                      >
+                        Show more ({hiddenCount} remaining)
+                      </button>
+                    </div>
+                  )}
                 </div>
               ) : (
                 <>

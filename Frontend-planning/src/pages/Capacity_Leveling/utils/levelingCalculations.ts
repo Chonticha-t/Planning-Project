@@ -816,6 +816,11 @@ export interface PlanUpdateItem {
   processGroup: string | null;
   prdCategory: string | null;
   sortDate: string;
+  /** Structured dates & shift direction for date_changed table view. */
+  currentPlanDate?: string;
+  newPlanDate?: string;
+  shiftDirection?: DateShiftDirection;
+  shiftDays?: number;
 }
 
 export const PLAN_UPDATE_CATEGORY_ORDER: readonly PlanUpdateCategory[] = [
@@ -1128,8 +1133,10 @@ export const classifyPlanUpdates = (
     if (live.arriveBy && card.baseDate && live.arriveBy !== card.baseDate) {
       if (!inSavedWindow && live.arriveBy > lastDay) continue;
       const diff = dayjs(live.arriveBy).diff(dayjs(card.baseDate), "day");
+      const shiftDirection: DateShiftDirection =
+        diff > 0 ? "later" : diff < 0 ? "earlier" : "changed";
       const badge =
-        diff < 0 ? `${Math.abs(diff)}d earlier` : diff > 0 ? `${diff}d later` : "Changed";
+        diff > 0 ? `${diff}d later` : diff < 0 ? `${Math.abs(diff)}d earlier` : "Changed";
       const dueAlsoChanged = Boolean(live.dueDate && card.dueDate && live.dueDate !== card.dueDate);
       updates.push({
         id: `date_changed|${lgKey}|${live.arriveBy}`,
@@ -1139,16 +1146,20 @@ export const classifyPlanUpdates = (
         lotNo,
         syncTokens: [lotNo],
         addedLotKeys: [],
-        oldText: `Arrive ${formatShortPlanDate(card.baseDate)}`,
-        newText: `Arrive ${formatShortPlanDate(live.arriveBy)}${dueAlsoChanged ? ` · Due ${formatShortPlanDate(live.dueDate)}` : ""}`,
+        oldText: `In ${card.gate} ${formatShortPlanDate(card.baseDate)}`,
+        newText: `${formatShortPlanDate(live.arriveBy)}${dueAlsoChanged ? ` · Due ${formatShortPlanDate(live.dueDate)}` : ""}`,
         badge,
-        badgeTone: diff < 0 ? "amber" : "slate",
+        badgeTone: diff > 0 ? "amber" : "indigo",
         actionLabel: "Update",
         arriveBy: live.arriveBy,
         dueDate: live.dueDate || card.dueDate || "",
         processGroup: live.processGroup ?? card.processGroup ?? null,
         prdCategory: live.prdCategory ?? card.prdCategory ?? null,
         sortDate: live.arriveBy,
+        currentPlanDate: card.baseDate,
+        newPlanDate: live.arriveBy,
+        shiftDirection,
+        shiftDays: Math.abs(diff),
       });
     } else if (live.dueDate && card.dueDate && live.dueDate !== card.dueDate) {
       if (!inSavedWindow) continue;
@@ -1321,9 +1332,16 @@ export const classifyPlanUpdates = (
   }
 
   const catRank = new Map(PLAN_UPDATE_CATEGORY_ORDER.map((cat, idx) => [cat, idx]));
+  const shiftRank = (item: PlanUpdateItem): number => {
+    if (item.category !== "date_changed") return 0;
+    if (item.shiftDirection === "later") return 0;
+    if (item.shiftDirection === "earlier") return 1;
+    return 2;
+  };
   return updates.sort(
     (a, b) =>
       (catRank.get(a.category) ?? 99) - (catRank.get(b.category) ?? 99) ||
+      shiftRank(a) - shiftRank(b) ||
       a.sortDate.localeCompare(b.sortDate) ||
       a.gate.localeCompare(b.gate) ||
       a.prdName.localeCompare(b.prdName) ||

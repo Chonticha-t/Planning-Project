@@ -1210,8 +1210,10 @@ test("classifyPlanUpdates classifies all 7 categories with strict priority dedup
     card({ id: "c-need-rep", workKey: "NEED|P-REP", gate: "FVAC", kind: "need", gateState: "need_wip", prdName: "P-REP", lotNo: "NEED WIP", dueDate: "2026-12-22", baseDate: "2026-12-15", plannedDate: "2026-12-15", qty: 3200 }),
     // 4. Need WIP Changed (qty changed from 2000 -> 4000)
     card({ id: "c-need-qty", workKey: "NEED|P-QTY", gate: "FIN", kind: "need", gateState: "need_wip", prdName: "P-QTY", lotNo: "NEED WIP", dueDate: "2026-12-24", baseDate: "2026-12-16", plannedDate: "2026-12-16", qty: 2000 }),
-    // 6. Arrival Date Changed (16/12 -> 12/12 = 4d earlier)
+    // 6a. Arrival Date Changed earlier (16/12 -> 12/12 = 4d earlier)
     card({ id: "c-date", workKey: "LOT|L-DATE", gate: "FVAC", prdName: "P-DATE", lotNo: "L-DATE", dueDate: "2026-12-20", baseDate: "2026-12-16", plannedDate: "2026-12-16" }),
+    // 6b. Arrival Date Changed later (14/12 -> 19/12 = 5d later) -> must sort BEFORE earlier!
+    card({ id: "c-late", workKey: "LOT|L-LATE", gate: "FVAC", prdName: "P-LATE", lotNo: "L-LATE", dueDate: "2026-12-24", baseDate: "2026-12-14", plannedDate: "2026-12-14" }),
     // 7. SO Due Changed (same arriveBy 15/12, due 18/12 -> 16/12)
     card({ id: "c-due", workKey: "LOT|L-DUE", gate: "FIN", prdName: "P-DUE", lotNo: "L-DUE", dueDate: "2026-12-18", mustOut: "2026-12-16", baseDate: "2026-12-15", plannedDate: "2026-12-15" }),
     // Passed card must NEVER trigger removal or drift alerts
@@ -1226,6 +1228,8 @@ test("classifyPlanUpdates classifies all 7 categories with strict priority dedup
       { key: "FVAC|L-NEW|2026-12-13", gate: "FVAC", lotNo: "L-NEW", prdName: "P-NEW", dueDate: "2026-12-21", mustOut: "2026-12-18", processGroup: "EFPC_GEN", prdCategory: "FPC", arriveBy: "2026-12-13", gateState: "coming" },
       // Arrival date changed earlier + due changed -> must only emit date_changed (not also due_changed)
       { key: "FVAC|L-DATE|2026-12-12", gate: "FVAC", lotNo: "L-DATE", prdName: "P-DATE", dueDate: "2026-12-19", mustOut: "2026-12-17", processGroup: "EFPC_GEN", prdCategory: "FPC", arriveBy: "2026-12-12", gateState: "coming" },
+      // Arrival date changed later -> must appear before earlier in date_changed
+      { key: "FVAC|L-LATE|2026-12-19", gate: "FVAC", lotNo: "L-LATE", prdName: "P-LATE", dueDate: "2026-12-24", mustOut: "2026-12-22", processGroup: "EFPC_GEN", prdCategory: "FPC", arriveBy: "2026-12-19", gateState: "coming" },
       // Due changed only
       { key: "FIN|L-DUE|2026-12-15", gate: "FIN", lotNo: "L-DUE", prdName: "P-DUE", dueDate: "2026-12-16", mustOut: "2026-12-14", processGroup: "EFPC_GEN", prdCategory: "FPC", arriveBy: "2026-12-15", gateState: "coming" },
     ],
@@ -1235,7 +1239,7 @@ test("classifyPlanUpdates classifies all 7 categories with strict priority dedup
       // Brand new Need WIP
       { gate: "FADL", prdName: "P-NEW-NEED", dueDate: "2026-12-25", arriveBy: "2026-12-18", mustOut: "2026-12-22", qty: 1500, rowCount: 1, processGroup: "EFPC_GEN", prdCategory: "FPC" },
     ],
-    wipLots: ["L-UNROUTED", "L-NOSO", "L-FROM-NEED", "L-NEW", "L-DATE", "L-DUE"],
+    wipLots: ["L-UNROUTED", "L-NOSO", "L-FROM-NEED", "L-NEW", "L-DATE", "L-LATE", "L-DUE"],
     routedGatesByPrd: {
       "P-UNROUTED": ["FIN"],
       "P-NOSO": ["FADL", "FIN"],
@@ -1254,6 +1258,7 @@ test("classifyPlanUpdates classifies all 7 categories with strict priority dedup
       ["need_changed", "FIN", "NEED WIP", "Need WIP", "Update", ["NEED:P-QTY"]],
       ["need_changed", "FADL", "NEED WIP", "New Need", "Update", ["NEED:P-NEW-NEED"]],
       ["new_lot", "FVAC", "L-NEW", "New lot", "Add", ["L-NEW"]],
+      ["date_changed", "FVAC", "L-LATE", "5d later", "Update", ["L-LATE"]],
       ["date_changed", "FVAC", "L-DATE", "4d earlier", "Update", ["L-DATE"]],
       ["due_changed", "FIN", "L-DUE", "Earlier", "Update", ["L-DUE"]],
     ]
