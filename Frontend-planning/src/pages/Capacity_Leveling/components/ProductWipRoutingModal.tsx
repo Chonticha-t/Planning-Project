@@ -1,7 +1,12 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { ChevronDown, Search, X } from "lucide-react";
-import { fetchProductWipRouting, toApiFailure, type ProductWipRoutingData } from "../hooks/api";
+import {
+  fetchProductWipRouting,
+  getCachedProductWipRouting,
+  toApiFailure,
+  type ProductWipRoutingData,
+} from "../hooks/api";
 
 interface ProductWipRoutingModalProps {
   isOpen: boolean;
@@ -26,12 +31,21 @@ export const ProductWipRoutingModal: React.FC<ProductWipRoutingModalProps> = ({
 
   useEffect(() => {
     if (!isOpen || !prdName) return;
-    const controller = new AbortController();
-    setLoading(true);
     setError(null);
     setOnlyWithWip(false);
     setQuery("");
     setExpandedSeq(null);
+
+    const cached = getCachedProductWipRouting(prdName, lotNo);
+    if (cached) {
+      setData(cached);
+      setLoading(false);
+      return;
+    }
+
+    const controller = new AbortController();
+    setData(null);
+    setLoading(true);
     fetchProductWipRouting(prdName, lotNo, controller.signal)
       .then((res) => {
         if (!controller.signal.aborted) setData(res);

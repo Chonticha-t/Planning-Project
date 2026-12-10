@@ -15,6 +15,7 @@ import { adjacentGateDates, expandBoardLots, occupancyWindow, buildGrid, cellPct
 import { DatePickerPopover } from "./DatePickerPopover";
 import { LotNoteBox } from "./LotNoteBox";
 import { ProductWipRoutingModal } from "./ProductWipRoutingModal";
+import { prefetchProductWipRouting } from "../hooks/api";
 import {
   countMoveHistoryKinds,
   filterMoveHistory,
@@ -143,6 +144,16 @@ const LotDetailSidePanelView: React.FC<LotDetailSidePanelProps> = ({
       window.removeEventListener("keydown", handleKeyDown);
     };
   }, [isOpen, popoverOpen, wipRoutingOpen, onCancel]);
+
+  // Quietly prefetch Routing WIP shortly after opening Lot Detail so clicking "Routing WIP" opens instantly.
+  useEffect(() => {
+    if (!isOpen || !activeLot?.product) return;
+    const lotStr = lotKind(activeLot) === "lot" ? activeLot.label.trim() || null : null;
+    const timer = window.setTimeout(() => {
+      prefetchProductWipRouting(activeLot.product, lotStr);
+    }, 120);
+    return () => window.clearTimeout(timer);
+  }, [isOpen, activeLot]);
 
   // Group all active SO Due Dates for the same product at the same gate so the planner can see every due date at a glance.
   const sameProductDues = useMemo(() => {
@@ -348,6 +359,7 @@ const LotDetailSidePanelView: React.FC<LotDetailSidePanelProps> = ({
                 </span>
                 <button
                   type="button"
+                  onMouseEnter={() => prefetchProductWipRouting(activeLot.product, noteLotNo)}
                   onClick={() => setWipRoutingOpen(true)}
                   title={`View full routing and WIP lot count per process for ${activeLot.product}`}
                   className="inline-flex items-center gap-1.5 rounded-md bg-[#4f46e5] px-2.5 py-1 text-[11px] font-semibold text-white shadow-xs hover:bg-[#4338ca] active:bg-[#3730a3] transition-colors cursor-pointer"

@@ -381,17 +381,113 @@ export interface ProductWipRoutingData {
   rows: ProductWipRoutingRow[];
 }
 
+const WIP_ROUTING_CACHE_TTL_MS = 30_000;
+const WIP_ROUTING_CACHE_MAX = 40;
+
+const wipRoutingCache = new Map<string, { data: ProductWipRoutingData; fetchedAt: number }>();
+const wipRoutingInflight = new Map<string, Promise<ProductWipRoutingData>>();
+
+const projectWipRoutingForLot = (
+  base: ProductWipRoutingData,
+  lotNo?: string | null
+): ProductWipRoutingData => {
+  const trimmedLot = lotNo?.trim() || "";
+  if (!trimmedLot) {
+    if (base.lotNo === null && base.currentSeq === null) return base;
+    return {
+      ...base,
+      lotNo: null,
+      currentSeq: null,
+      rows: base.rows.map((row) => (row.isCurrentLot ? { ...row, isCurrentLot: false } : row)),
+    };
+  }
+  if (base.lotNo === trimmedLot) return base;
+  let currentSeq: number | null = null;
+  const rows = base.rows.map((row) => {
+    const match = (row.lots ?? []).some((item) => item.lot.trim() === trimmedLot);
+    if (match && currentSeq === null) currentSeq = row.seq;
+    return row.isCurrentLot === match ? row : { ...row, isCurrentLot: match };
+  });
+  return { ...base, lotNo: trimmedLot, currentSeq, rows };
+};
+
+export const getCachedProductWipRouting = (
+  prdName: string,
+  lotNo?: string | null
+): ProductWipRoutingData | null => {
+  const key = prdName.trim();
+  if (!key) return null;
+  const cached = wipRoutingCache.get(key);
+  if (!cached) return null;
+  if (Date.now() - cached.fetchedAt > WIP_ROUTING_CACHE_TTL_MS) {
+    wipRoutingCache.delete(key);
+    return null;
+  }
+  return projectWipRoutingForLot(cached.data, lotNo);
+};
+
 export const fetchProductWipRouting = async (
   prdName: string,
   lotNo?: string | null,
   signal?: AbortSignal
 ): Promise<ProductWipRoutingData> => {
-  const { data } = await axios.get<{ data: ProductWipRoutingData }>(`${BASE}/product-wip-routing`, {
-    params: {
-      prd_name: prdName,
-      ...(lotNo ? { lot_no: lotNo } : {}),
-    },
-    signal,
+  const key = prdName.trim();
+  const cached = getCachedProductWipRouting(key, lotNo);
+  if (cached) return cached;
+
+  let inflight = wipRoutingInflight.get(key);
+  if (!inflight) {
+    inflight = axios
+      .get<{ data: ProductWipRoutingData }>(`${BASE}/product-wip-routing`, {
+        params: {
+          prd_name: key,
+          ...(lotNo ? { lot_no: lotNo } : {}),
+        },
+      })
+      .then(({ data }) => {
+        const result = data.data;
+        wipRoutingCache.delete(key);
+        wipRoutingCache.set(key, { data: result, fetchedAt: Date.now() });
+        while (wipRoutingCache.size > WIP_ROUTING_CACHE_MAX) {
+          const oldest = wipRoutingCache.keys().next().value;
+          if (oldest !== undefined) wipRoutingCache.delete(oldest);
+          else break;
+        }
+        return result;
+      })
+      .finally(() => {
+        if (wipRoutingInflight.get(key) === inflight) {
+          wipRoutingInflight.delete(key);
+        }
+      });
+    wipRoutingInflight.set(key, inflight);
+  }
+
+  if (!signal) {
+    return projectWipRoutingForLot(await inflight, lotNo);
+  }
+  if (signal.aborted) {
+    throw new DOMException("Aborted", "AbortError");
+  }
+  const base = await new Promise<ProductWipRoutingData>((resolve, reject) => {
+    const onAbort = () => reject(new DOMException("Aborted", "AbortError"));
+    signal.addEventListener("abort", onAbort, { once: true });
+    inflight!.then(
+      (res) => {
+        signal.removeEventListener("abort", onAbort);
+        resolve(res);
+      },
+      (err) => {
+        signal.removeEventListener("abort", onAbort);
+        reject(err);
+      }
+    );
   });
-  return data.data;
+  return projectWipRoutingForLot(base, lotNo);
+};
+
+export const prefetchProductWipRouting = (prdName: string, lotNo?: string | null): void => {
+  const key = prdName.trim();
+  if (!key || getCachedProductWipRouting(key, lotNo) || wipRoutingInflight.has(key)) return;
+  void fetchProductWipRouting(key, lotNo).catch(() => {});
 };
