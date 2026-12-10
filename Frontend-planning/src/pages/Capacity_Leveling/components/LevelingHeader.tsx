@@ -12,7 +12,6 @@ import {
   Undo2,
   ChevronRight,
   MoreHorizontal,
-  PackagePlus,
 } from "lucide-react";
 import type { GateRevisionInfo, ProcessCategory } from "../types";
 import { formatPlanLabel } from "../utils/levelingCalculations";
@@ -41,9 +40,8 @@ interface LevelingHeaderProps {
   onDiscardDraft?: () => void;
   onResetRequired: () => void;
   canReset: boolean;
-  /** Number of new lots detected in Summary Gate while editing */
-  pendingNewLots?: number;
-  onUpdateLots?: () => void;
+  /** Notification bell + popover for live Summary Gate / WIP updates */
+  planUpdatesPopover?: React.ReactNode;
   /** The gate shown on the board and its current revision (null = never saved). */
   boardGate: string;
   gateRevision: GateRevisionInfo | null;
@@ -68,8 +66,7 @@ export const LevelingHeader: React.FC<LevelingHeaderProps> = ({
   onDiscardDraft,
   onResetRequired,
   canReset,
-  pendingNewLots = 0,
-  onUpdateLots,
+  planUpdatesPopover,
   boardGate,
   gateRevision,
   isDraftModified,
@@ -239,20 +236,9 @@ export const LevelingHeader: React.FC<LevelingHeaderProps> = ({
 
         <div className="h-5 w-[1px] bg-base-300 hidden sm:block mx-0.5" />
 
-        {/* Action Group: Update Lots (when new lots arrive) + Discard Draft + Save Plan + More Options */}
+        {/* Action Group: Notification Bell + Discard Draft + Save Plan + More Options */}
         <div className="inline-flex items-center gap-1.5">
-          {!readOnly && pendingNewLots > 0 && onUpdateLots && (
-            <button
-              type="button"
-              onClick={onUpdateLots}
-              disabled={isLoading}
-              title={`Pull ${pendingNewLots} new lot(s) from Summary Gate without losing your unsaved draft moves`}
-              className="btn btn-xs h-8 px-3 rounded-lg bg-sky-600 hover:bg-sky-700 border-0 text-xs font-bold text-white flex items-center gap-1.5 cursor-pointer shadow-xs transition-colors tabular-nums"
-            >
-              <PackagePlus size={14} className="text-white" />
-              <span>Update Lots (+{pendingNewLots})</span>
-            </button>
-          )}
+          {!readOnly && planUpdatesPopover}
 
           {/* Discard Draft button (scoped to the currently viewed gate) */}
           {showDiscardDraft && onDiscardDraft && !readOnly && (

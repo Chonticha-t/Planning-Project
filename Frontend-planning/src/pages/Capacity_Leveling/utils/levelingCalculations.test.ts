@@ -38,6 +38,7 @@ import {
   requiredLots,
   zeroLoadReason,
   classifyPendingSourceLots,
+  classifyPlanUpdates,
 } from "./levelingCalculations.ts";
 
 test("gate load uses the gate process runtime (pcs_lot / uph * 60); missing UPH and gates outside routing add 0", () => {
@@ -1195,4 +1196,80 @@ test("allocatePreviewMoveShifts matches full-board allocation across gates and m
       assert.deepEqual(incremental.get(srcId), full.get(srcId));
     }
   }
+});
+
+test("classifyPlanUpdates classifies all 7 categories with strict priority deduplication and safety guards", () => {
+  const savedCards: ApiCard[] = [
+    // 1. Removed from WIP (not in live lots, not in wipLots)
+    card({ id: "c-ghost", workKey: "LOT|L-GHOST", gate: "FVAC", prdName: "P-GHOST", lotNo: "L-GHOST", baseDate: "2026-12-12", plannedDate: "2026-12-12", currentProc: "PRE_FFPC" }),
+    // 2. Not in Routing (in wipLots, not in live lots, FVAC removed from routing)
+    card({ id: "c-unrouted", workKey: "LOT|L-UNROUTED", gate: "FVAC", prdName: "P-UNROUTED", lotNo: "L-UNROUTED", baseDate: "2026-12-13", plannedDate: "2026-12-13" }),
+    // Still in wipLots & routed, transiently absent from Summary Gate -> must NOT be flagged (no flickering No SO alerts)
+    card({ id: "c-noso", workKey: "LOT|L-NOSO", gate: "FADL", prdName: "P-NOSO", lotNo: "L-NOSO", dueDate: "2026-12-20", baseDate: "2026-12-14", plannedDate: "2026-12-14" }),
+    // 3. Need WIP -> Real Lot (disappeared from needWips, replaced by L-FROM-NEED)
+    card({ id: "c-need-rep", workKey: "NEED|P-REP", gate: "FVAC", kind: "need", gateState: "need_wip", prdName: "P-REP", lotNo: "NEED WIP", dueDate: "2026-12-22", baseDate: "2026-12-15", plannedDate: "2026-12-15", qty: 3200 }),
+    // 4. Need WIP Changed (qty changed from 2000 -> 4000)
+    card({ id: "c-need-qty", workKey: "NEED|P-QTY", gate: "FIN", kind: "need", gateState: "need_wip", prdName: "P-QTY", lotNo: "NEED WIP", dueDate: "2026-12-24", baseDate: "2026-12-16", plannedDate: "2026-12-16", qty: 2000 }),
+    // 6. Arrival Date Changed (16/12 -> 12/12 = 4d earlier)
+    card({ id: "c-date", workKey: "LOT|L-DATE", gate: "FVAC", prdName: "P-DATE", lotNo: "L-DATE", dueDate: "2026-12-20", baseDate: "2026-12-16", plannedDate: "2026-12-16" }),
+    // 7. SO Due Changed (same arriveBy 15/12, due 18/12 -> 16/12)
+    card({ id: "c-due", workKey: "LOT|L-DUE", gate: "FIN", prdName: "P-DUE", lotNo: "L-DUE", dueDate: "2026-12-18", mustOut: "2026-12-16", baseDate: "2026-12-15", plannedDate: "2026-12-15" }),
+    // Passed card must NEVER trigger removal or drift alerts
+    card({ id: "c-passed", workKey: "LOT|L-PASSED", gate: "FVAC", prdName: "P-PASSED", lotNo: "L-PASSED", passedGate: true, baseDate: "2026-12-10", plannedDate: "2026-12-10" }),
+  ];
+
+  const source = {
+    lots: [
+      // Replaces Need WIP P-REP on FVAC @ due 2026-12-22 -> must be claimed by need_to_lot (NOT duplicated in new_lot!)
+      { key: "FVAC|L-FROM-NEED|2026-12-15", gate: "FVAC", lotNo: "L-FROM-NEED", prdName: "P-REP", dueDate: "2026-12-22", mustOut: "2026-12-19", processGroup: "EFPC_GEN", prdCategory: "FPC", arriveBy: "2026-12-15", gateState: "coming" },
+      // Brand new lot
+      { key: "FVAC|L-NEW|2026-12-13", gate: "FVAC", lotNo: "L-NEW", prdName: "P-NEW", dueDate: "2026-12-21", mustOut: "2026-12-18", processGroup: "EFPC_GEN", prdCategory: "FPC", arriveBy: "2026-12-13", gateState: "coming" },
+      // Arrival date changed earlier + due changed -> must only emit date_changed (not also due_changed)
+      { key: "FVAC|L-DATE|2026-12-12", gate: "FVAC", lotNo: "L-DATE", prdName: "P-DATE", dueDate: "2026-12-19", mustOut: "2026-12-17", processGroup: "EFPC_GEN", prdCategory: "FPC", arriveBy: "2026-12-12", gateState: "coming" },
+      // Due changed only
+      { key: "FIN|L-DUE|2026-12-15", gate: "FIN", lotNo: "L-DUE", prdName: "P-DUE", dueDate: "2026-12-16", mustOut: "2026-12-14", processGroup: "EFPC_GEN", prdCategory: "FPC", arriveBy: "2026-12-15", gateState: "coming" },
+    ],
+    needWips: [
+      // P-QTY qty changed 2000 -> 4000
+      { gate: "FIN", prdName: "P-QTY", dueDate: "2026-12-24", arriveBy: "2026-12-16", mustOut: "2026-12-20", qty: 4000, rowCount: 1, processGroup: "EFPC_GEN", prdCategory: "FPC" },
+      // Brand new Need WIP
+      { gate: "FADL", prdName: "P-NEW-NEED", dueDate: "2026-12-25", arriveBy: "2026-12-18", mustOut: "2026-12-22", qty: 1500, rowCount: 1, processGroup: "EFPC_GEN", prdCategory: "FPC" },
+    ],
+    wipLots: ["L-UNROUTED", "L-NOSO", "L-FROM-NEED", "L-NEW", "L-DATE", "L-DUE"],
+    routedGatesByPrd: {
+      "P-UNROUTED": ["FIN"],
+      "P-NOSO": ["FADL", "FIN"],
+    },
+  };
+
+  const savedGates = new Set(["FVAC", "FADL", "FIN"]);
+  const updates = classifyPlanUpdates(savedCards, source, "2026-12-10", "2027-01-06", savedGates);
+
+  assert.deepEqual(
+    updates.map((u) => [u.category, u.gate, u.lotNo, u.badge, u.actionLabel, u.syncTokens]),
+    [
+      ["removed_wip", "FVAC", "L-GHOST", "Removed", "Remove", ["L-GHOST"]],
+      ["not_in_routing", "FVAC", "L-UNROUTED", "Unrouted", "Remove", ["L-UNROUTED"]],
+      ["need_to_lot", "FVAC", "L-FROM-NEED", "Input WIP", "Replace", ["NEED:P-REP", "L-FROM-NEED"]],
+      ["need_changed", "FIN", "NEED WIP", "Need WIP", "Update", ["NEED:P-QTY"]],
+      ["need_changed", "FADL", "NEED WIP", "New Need", "Update", ["NEED:P-NEW-NEED"]],
+      ["new_lot", "FVAC", "L-NEW", "New lot", "Add", ["L-NEW"]],
+      ["date_changed", "FVAC", "L-DATE", "4d earlier", "Update", ["L-DATE"]],
+      ["due_changed", "FIN", "L-DUE", "Earlier", "Update", ["L-DUE"]],
+    ]
+  );
+
+  // Safety guard: when wipLots is empty, L-GHOST must NOT be flagged as removed_wip
+  const withoutWip = classifyPlanUpdates(savedCards, { ...source, wipLots: [] }, "2026-12-10", "2027-01-06", savedGates);
+  assert.equal(withoutWip.filter((u) => u.category === "removed_wip").length, 0);
+
+  // A lot that just passed its gate in live Summary Gate must NEVER be flagged as removed_wip
+  const withPassed = classifyPlanUpdates(
+    savedCards,
+    { ...source, passedGateLotKeys: ["FVAC|L-GHOST"] },
+    "2026-12-10",
+    "2027-01-06",
+    savedGates
+  );
+  assert.equal(withPassed.some((u) => u.lotNo === "L-GHOST"), false);
 });

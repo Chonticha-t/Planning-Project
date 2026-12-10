@@ -510,6 +510,8 @@ const mergeLiveStatusIntoLockedRows = (lockedRows, liveRows) => {
       is_hold: Boolean(live.is_hold),
       status: live.status ?? row.status,
       pri: live.pri !== undefined ? live.pri : row.pri,
+      qty: live.qty !== undefined && live.qty !== null ? live.qty : row.qty,
+      sheets: live.sheets !== undefined && live.sheets !== null ? live.sheets : row.sheets,
       passed_gate: false,
     };
   });
@@ -945,7 +947,7 @@ const parseSyncLotList = (raw) => {
   for (const item of raw) {
     if (typeof item !== "string") throw new ValidationError("Selected lots to update are invalid.");
     const trimmed = item.trim();
-    if (!trimmed || trimmed.length > 100) throw new ValidationError("Selected lots to update are invalid.");
+    if (!trimmed || trimmed.length > 200) throw new ValidationError("Selected lots to update are invalid.");
     if (!seen.has(trimmed)) {
       seen.add(trimmed);
       list.push(trimmed);

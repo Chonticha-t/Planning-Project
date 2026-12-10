@@ -756,11 +756,77 @@ export interface SourceLotInput {
   lotNo: string;
   prdName: string;
   dueDate: string;
+  mustOut?: string;
   processGroup: string | null;
   prdCategory: string | null;
   arriveBy: string;
   gateState: string | null;
 }
+
+export interface SourceNeedWipInput {
+  gate: string;
+  prdName: string;
+  dueDate: string;
+  arriveBy: string;
+  mustOut?: string;
+  qty: number;
+  rowCount?: number;
+  processGroup: string | null;
+  prdCategory: string | null;
+}
+
+export interface SourceCheckInput {
+  lots: ReadonlyArray<SourceLotInput>;
+  needWips?: ReadonlyArray<SourceNeedWipInput>;
+  wipLots?: ReadonlyArray<string>;
+  routedGatesByPrd?: Readonly<Record<string, ReadonlyArray<string>>>;
+  /** Live "gate|lotNo" pairs already marked gate_state='passed' in Summary Gate (never flag as removed). */
+  passedGateLotKeys?: ReadonlyArray<string>;
+}
+
+export type PlanUpdateCategory =
+  | "removed_wip"
+  | "not_in_routing"
+  | "need_to_lot"
+  | "need_changed"
+  | "new_lot"
+  | "date_changed"
+  | "due_changed";
+
+export type PlanUpdateAction = "Remove" | "Replace" | "Add" | "Update";
+export type PlanUpdateBadgeTone = "red" | "slate" | "emerald" | "indigo" | "amber";
+
+export interface PlanUpdateItem {
+  id: string;
+  category: PlanUpdateCategory;
+  gate: string;
+  prdName: string;
+  lotNo: string;
+  /** Exact tokens for syncLotsByGate[gate] (lotNo or "NEED:<prdName>"). */
+  syncTokens: string[];
+  /** Newly pulled real lot keys ("gate|lotNo|arriveBy") for board highlight. */
+  addedLotKeys: string[];
+  oldText: string;
+  newText: string;
+  badge: string;
+  badgeTone: PlanUpdateBadgeTone;
+  actionLabel: PlanUpdateAction;
+  arriveBy: string;
+  dueDate: string;
+  processGroup: string | null;
+  prdCategory: string | null;
+  sortDate: string;
+}
+
+export const PLAN_UPDATE_CATEGORY_ORDER: readonly PlanUpdateCategory[] = [
+  "removed_wip",
+  "not_in_routing",
+  "need_to_lot",
+  "need_changed",
+  "new_lot",
+  "date_changed",
+  "due_changed",
+];
 
 export interface ClassifiedPendingLot extends SourceLotInput {
   changeType: PendingLotChangeType;
@@ -836,4 +902,431 @@ export const classifyPendingSourceLots = (
     }
   }
   return result;
+};
+
+const formatShortPlanDate = (iso: string | null | undefined): string => {
+  if (!iso) return "—";
+  const parsed = dayjs(iso);
+  return parsed.isValid() ? parsed.format("DD/MM/YYYY") : iso;
+};
+
+const formatWholeQty = (value: number | null | undefined): string =>
+  Math.round(Number(value) || 0).toLocaleString("en-US");
+
+type PlanCardInput = Pick<
+  ApiCard,
+  | "kind"
+  | "passedGate"
+  | "gate"
+  | "lotNo"
+  | "prdName"
+  | "dueDate"
+  | "mustOut"
+  | "baseDate"
+  | "plannedDate"
+  | "qty"
+  | "currentProc"
+  | "processGroup"
+  | "prdCategory"
+  | "gateState"
+>;
+
+/**
+ * Compares currently loaded plan cards against live Summary Gate, WIP, and Routing,
+ * classifying every actionable drift into 7 mutually exclusive categories.
+ * Qty/Sheets changes on existing lots auto-sync on load and are intentionally excluded here.
+ */
+export const classifyPlanUpdates = (
+  cards: ReadonlyArray<PlanCardInput>,
+  source: SourceCheckInput,
+  firstDay: string,
+  lastDay: string,
+  savedGates?: ReadonlySet<string>
+): PlanUpdateItem[] => {
+  const isSavedGate = (gate: string) => !savedGates || savedGates.has(gate);
+  const hasLiveLots = source.lots.length > 0;
+  const wipSet =
+    Array.isArray(source.wipLots) && source.wipLots.length > 0
+      ? new Set(source.wipLots.map((s) => s.trim()).filter(Boolean))
+      : null;
+  const routedMap = source.routedGatesByPrd ?? null;
+  const hasRoutedMap = Boolean(routedMap && Object.keys(routedMap).length > 0);
+  const passedGateLotSet = new Set(source.passedGateLotKeys ?? []);
+  const checkNeedWips =
+    Array.isArray(source.needWips) && (source.needWips.length > 0 || hasLiveLots);
+
+  const liveLotsByGateLot = new Map<string, SourceLotInput>();
+  const liveLotsByGatePrdDue = new Map<string, SourceLotInput[]>();
+  for (const item of source.lots) {
+    const lotNo = item.lotNo.trim();
+    if (!lotNo || !item.gate) continue;
+    const normalized: SourceLotInput = { ...item, lotNo };
+    const lgKey = `${item.gate}|${lotNo}`;
+    const existing = liveLotsByGateLot.get(lgKey);
+    if (!existing || (item.arriveBy && (!existing.arriveBy || item.arriveBy < existing.arriveBy))) {
+      liveLotsByGateLot.set(lgKey, normalized);
+    }
+    const prd = item.prdName.trim();
+    if (prd && item.dueDate) {
+      const gpdKey = `${item.gate}|${prd}|${item.dueDate}`;
+      const list = liveLotsByGatePrdDue.get(gpdKey);
+      if (list) list.push(normalized);
+      else liveLotsByGatePrdDue.set(gpdKey, [normalized]);
+    }
+  }
+
+  const liveNeedsByKey = new Map<string, SourceNeedWipInput>();
+  if (checkNeedWips && source.needWips) {
+    for (const item of source.needWips) {
+      const prd = item.prdName.trim();
+      if (!item.gate || !prd || !item.dueDate) continue;
+      const key = `${item.gate}|${prd}|${item.dueDate}`;
+      const existing = liveNeedsByKey.get(key);
+      if (!existing) {
+        liveNeedsByKey.set(key, { ...item, prdName: prd });
+      } else {
+        existing.qty = (Number(existing.qty) || 0) + (Number(item.qty) || 0);
+        if (item.arriveBy && (!existing.arriveBy || item.arriveBy < existing.arriveBy)) {
+          existing.arriveBy = item.arriveBy;
+        }
+      }
+    }
+  }
+
+  const anySavedGateLot = new Set<string>();
+  const savedActiveLots = new Map<string, PlanCardInput>();
+  const savedActiveNeeds = new Map<
+    string,
+    {
+      gate: string;
+      prdName: string;
+      dueDate: string;
+      arriveBy: string;
+      plannedDate: string;
+      qty: number;
+      processGroup: string | null;
+      prdCategory: string | null;
+    }
+  >();
+
+  for (const card of cards) {
+    const isNeed =
+      card.kind === "need" ||
+      card.gateState === "need_wip" ||
+      (card.lotNo?.trim().toUpperCase() === "NEED WIP");
+    if (isNeed) {
+      if (card.passedGate) continue;
+      const prd = card.prdName?.trim();
+      if (!card.gate || !prd || !card.dueDate) continue;
+      const key = `${card.gate}|${prd}|${card.dueDate}`;
+      const existing = savedActiveNeeds.get(key);
+      if (!existing) {
+        savedActiveNeeds.set(key, {
+          gate: card.gate,
+          prdName: prd,
+          dueDate: card.dueDate,
+          arriveBy: card.baseDate || "",
+          plannedDate: card.plannedDate || card.baseDate || "",
+          qty: Number(card.qty) || 0,
+          processGroup: card.processGroup ?? null,
+          prdCategory: card.prdCategory ?? null,
+        });
+      } else {
+        existing.qty += Number(card.qty) || 0;
+        if (card.baseDate && (!existing.arriveBy || card.baseDate < existing.arriveBy)) {
+          existing.arriveBy = card.baseDate;
+        }
+        if (card.plannedDate && (!existing.plannedDate || card.plannedDate < existing.plannedDate)) {
+          existing.plannedDate = card.plannedDate;
+        }
+      }
+      continue;
+    }
+
+    if (card.kind && card.kind !== "lot") continue;
+    const lotNo = card.lotNo?.trim();
+    if (!lotNo || !card.gate) continue;
+    const lgKey = `${card.gate}|${lotNo}`;
+    anySavedGateLot.add(lgKey);
+    if (card.passedGate) continue;
+    const existing = savedActiveLots.get(lgKey);
+    if (!existing || (card.baseDate && (!existing.baseDate || card.baseDate < existing.baseDate))) {
+      savedActiveLots.set(lgKey, card);
+    }
+  }
+
+  const updates: PlanUpdateItem[] = [];
+
+  // 1. Saved active real lots: Removed from WIP / Not in Routing / SO Ready / Date Changed / Due Changed
+  for (const [lgKey, card] of savedActiveLots) {
+    const lotNo = card.lotNo.trim();
+    const prdName = card.prdName?.trim() || "";
+    const live = liveLotsByGateLot.get(lgKey);
+    const inSavedWindow =
+      (!card.plannedDate || card.plannedDate <= lastDay) ||
+      (!card.baseDate || card.baseDate <= lastDay);
+
+    if (!live) {
+      if (!hasLiveLots || !isSavedGate(card.gate) || !inSavedWindow) continue;
+      // A lot that just passed this gate since the board loaded auto-updates to Passed on reload; never flag as No SO.
+      if (passedGateLotSet.has(lgKey)) continue;
+      if (wipSet && !wipSet.has(lotNo)) {
+        updates.push({
+          id: `removed_wip|${lgKey}`,
+          category: "removed_wip",
+          gate: card.gate,
+          prdName,
+          lotNo,
+          syncTokens: [lotNo],
+          addedLotKeys: [],
+          oldText: `Plan ${formatShortPlanDate(card.plannedDate)}${card.currentProc ? ` · ${card.currentProc}` : ""}`,
+          newText: "Not found in WIP",
+          badge: "Removed",
+          badgeTone: "red",
+          actionLabel: "Remove",
+          arriveBy: card.baseDate || "",
+          dueDate: card.dueDate || "",
+          processGroup: card.processGroup ?? null,
+          prdCategory: card.prdCategory ?? null,
+          sortDate: card.plannedDate || card.baseDate || "",
+        });
+      } else if (
+        hasRoutedMap &&
+        prdName &&
+        Array.isArray(routedMap![prdName]) &&
+        !routedMap![prdName].includes(card.gate)
+      ) {
+        const routedGates = routedMap![prdName];
+        const routeSummary =
+          routedGates.length > 0
+            ? routedGates.slice(0, 4).join(" → ") + (routedGates.length > 4 ? ` +${routedGates.length - 4}` : "")
+            : "No leveled gates";
+        updates.push({
+          id: `not_in_routing|${lgKey}`,
+          category: "not_in_routing",
+          gate: card.gate,
+          prdName,
+          lotNo,
+          syncTokens: [lotNo],
+          addedLotKeys: [],
+          oldText: `Saved in ${card.gate} @ ${formatShortPlanDate(card.plannedDate)}`,
+          newText: `Routing: ${routeSummary}`,
+          badge: "Unrouted",
+          badgeTone: "slate",
+          actionLabel: "Remove",
+          arriveBy: card.baseDate || "",
+          dueDate: card.dueDate || "",
+          processGroup: card.processGroup ?? null,
+          prdCategory: card.prdCategory ?? null,
+          sortDate: card.plannedDate || card.baseDate || "",
+        });
+      }
+      continue;
+    }
+
+    // Live lot still exists in Summary Gate: check arrival date change, then SO due date change.
+    if (live.arriveBy && card.baseDate && live.arriveBy !== card.baseDate) {
+      if (!inSavedWindow && live.arriveBy > lastDay) continue;
+      const diff = dayjs(live.arriveBy).diff(dayjs(card.baseDate), "day");
+      const badge =
+        diff < 0 ? `${Math.abs(diff)}d earlier` : diff > 0 ? `${diff}d later` : "Changed";
+      const dueAlsoChanged = Boolean(live.dueDate && card.dueDate && live.dueDate !== card.dueDate);
+      updates.push({
+        id: `date_changed|${lgKey}|${live.arriveBy}`,
+        category: "date_changed",
+        gate: card.gate,
+        prdName: live.prdName || prdName,
+        lotNo,
+        syncTokens: [lotNo],
+        addedLotKeys: [],
+        oldText: `Arrive ${formatShortPlanDate(card.baseDate)}`,
+        newText: `Arrive ${formatShortPlanDate(live.arriveBy)}${dueAlsoChanged ? ` · Due ${formatShortPlanDate(live.dueDate)}` : ""}`,
+        badge,
+        badgeTone: diff < 0 ? "amber" : "slate",
+        actionLabel: "Update",
+        arriveBy: live.arriveBy,
+        dueDate: live.dueDate || card.dueDate || "",
+        processGroup: live.processGroup ?? card.processGroup ?? null,
+        prdCategory: live.prdCategory ?? card.prdCategory ?? null,
+        sortDate: live.arriveBy,
+      });
+    } else if (live.dueDate && card.dueDate && live.dueDate !== card.dueDate) {
+      if (!inSavedWindow) continue;
+      const earlier = live.dueDate < card.dueDate;
+      const oldOut = card.mustOut ? ` (Out ${formatShortPlanDate(card.mustOut)})` : "";
+      const newOut = live.mustOut ? ` (Out ${formatShortPlanDate(live.mustOut)})` : "";
+      updates.push({
+        id: `due_changed|${lgKey}|${live.dueDate}`,
+        category: "due_changed",
+        gate: card.gate,
+        prdName: live.prdName || prdName,
+        lotNo,
+        syncTokens: [lotNo],
+        addedLotKeys: [],
+        oldText: `Due ${formatShortPlanDate(card.dueDate)}${oldOut}`,
+        newText: `Due ${formatShortPlanDate(live.dueDate)}${newOut}`,
+        badge: earlier ? "Earlier" : "Later",
+        badgeTone: earlier ? "amber" : "slate",
+        actionLabel: "Update",
+        arriveBy: live.arriveBy || card.baseDate || "",
+        dueDate: live.dueDate,
+        processGroup: live.processGroup ?? card.processGroup ?? null,
+        prdCategory: live.prdCategory ?? card.prdCategory ?? null,
+        sortDate: live.dueDate,
+      });
+    }
+  }
+
+  // 2. Need WIP -> Real Lot & Need WIP Changed
+  const claimedNewLots = new Set<string>();
+  const handledNeedKeys = new Set<string>();
+
+  if (checkNeedWips) {
+    for (const [key, saved] of savedActiveNeeds) {
+      if (!isSavedGate(saved.gate)) continue;
+      if (saved.plannedDate > lastDay && saved.arriveBy > lastDay) continue;
+      const liveNeed = liveNeedsByKey.get(key);
+      if (!liveNeed) {
+        const candidates = (liveLotsByGatePrdDue.get(key) ?? []).filter(
+          (l) => !anySavedGateLot.has(`${l.gate}|${l.lotNo}`)
+        );
+        handledNeedKeys.add(key);
+        if (candidates.length > 0) {
+          for (const lot of candidates) claimedNewLots.add(`${lot.gate}|${lot.lotNo}`);
+          const primary = candidates[0];
+          const lotLabel =
+            candidates.length === 1 ? primary.lotNo : `${primary.lotNo} (+${candidates.length - 1})`;
+          updates.push({
+            id: `need_to_lot|${key}`,
+            category: "need_to_lot",
+            gate: saved.gate,
+            prdName: saved.prdName,
+            lotNo: lotLabel,
+            syncTokens: [`NEED:${saved.prdName}`, ...candidates.map((l) => l.lotNo)],
+            addedLotKeys: candidates.map((l) => `${l.gate}|${l.lotNo}|${l.arriveBy}`),
+            oldText: "",
+            newText: `Arrive ${formatShortPlanDate(primary.arriveBy)}${saved.dueDate ? ` · Due ${formatShortPlanDate(saved.dueDate)}` : ""}`,
+            badge: "Input WIP",
+            badgeTone: "emerald",
+            actionLabel: "Replace",
+            arriveBy: primary.arriveBy || saved.arriveBy,
+            dueDate: saved.dueDate,
+            processGroup: primary.processGroup ?? saved.processGroup,
+            prdCategory: primary.prdCategory ?? saved.prdCategory,
+            sortDate: primary.arriveBy || saved.arriveBy,
+          });
+        } else {
+          updates.push({
+            id: `need_changed|removed|${key}`,
+            category: "need_changed",
+            gate: saved.gate,
+            prdName: saved.prdName,
+            lotNo: "NEED WIP",
+            syncTokens: [`NEED:${saved.prdName}`],
+            addedLotKeys: [],
+            oldText: `Need WIP · Due ${formatShortPlanDate(saved.dueDate)} (${formatWholeQty(saved.qty)} pcs)`,
+            newText: "Removed from Summary Gate",
+            badge: "Removed",
+            badgeTone: "slate",
+            actionLabel: "Update",
+            arriveBy: saved.arriveBy,
+            dueDate: saved.dueDate,
+            processGroup: saved.processGroup,
+            prdCategory: saved.prdCategory,
+            sortDate: saved.arriveBy || saved.dueDate,
+          });
+        }
+      } else {
+        const arriveChanged = Boolean(liveNeed.arriveBy && saved.arriveBy && liveNeed.arriveBy !== saved.arriveBy);
+        const qtyChanged = Math.abs((Number(liveNeed.qty) || 0) - saved.qty) >= 1;
+        if (arriveChanged || qtyChanged) {
+          handledNeedKeys.add(key);
+          const delta = Math.round((Number(liveNeed.qty) || 0) - saved.qty);
+          updates.push({
+            id: `need_changed|mod|${key}|${liveNeed.arriveBy}|${Math.round(liveNeed.qty)}`,
+            category: "need_changed",
+            gate: saved.gate,
+            prdName: saved.prdName,
+            lotNo: "NEED WIP",
+            syncTokens: [`NEED:${saved.prdName}`],
+            addedLotKeys: [],
+            oldText: arriveChanged
+              ? `Need WIP @ ${formatShortPlanDate(saved.arriveBy)} (${formatWholeQty(saved.qty)} pcs)`
+              : `Due ${formatShortPlanDate(saved.dueDate)} · ${formatWholeQty(saved.qty)} pcs`,
+            newText: arriveChanged
+              ? `Arrive ${formatShortPlanDate(liveNeed.arriveBy)} (${formatWholeQty(liveNeed.qty)} pcs)`
+              : `New qty ${formatWholeQty(liveNeed.qty)} pcs (${delta > 0 ? `+${formatWholeQty(delta)}` : formatWholeQty(delta)})`,
+            badge: "Need WIP",
+            badgeTone: "slate",
+            actionLabel: "Update",
+            arriveBy: liveNeed.arriveBy || saved.arriveBy,
+            dueDate: saved.dueDate,
+            processGroup: liveNeed.processGroup ?? saved.processGroup,
+            prdCategory: liveNeed.prdCategory ?? saved.prdCategory,
+            sortDate: liveNeed.arriveBy || saved.arriveBy,
+          });
+        }
+      }
+    }
+
+    // Newly added Need WIP rows inside [firstDay, lastDay]
+    for (const [key, liveNeed] of liveNeedsByKey) {
+      if (savedActiveNeeds.has(key) || handledNeedKeys.has(key)) continue;
+      if (!liveNeed.arriveBy || liveNeed.arriveBy < firstDay || liveNeed.arriveBy > lastDay) continue;
+      updates.push({
+        id: `need_changed|new|${key}|${liveNeed.arriveBy}`,
+        category: "need_changed",
+        gate: liveNeed.gate,
+        prdName: liveNeed.prdName,
+        lotNo: "NEED WIP",
+        syncTokens: [`NEED:${liveNeed.prdName}`],
+        addedLotKeys: [],
+        oldText: "",
+        newText: `Need WIP @ ${formatShortPlanDate(liveNeed.arriveBy)} · Due ${formatShortPlanDate(liveNeed.dueDate)} (${formatWholeQty(liveNeed.qty)} pcs)`,
+        badge: "New Need",
+        badgeTone: "indigo",
+        actionLabel: "Update",
+        arriveBy: liveNeed.arriveBy,
+        dueDate: liveNeed.dueDate,
+        processGroup: liveNeed.processGroup ?? null,
+        prdCategory: liveNeed.prdCategory ?? null,
+        sortDate: liveNeed.arriveBy,
+      });
+    }
+  }
+
+  // 3. New real lots inside [firstDay, lastDay] not already in saved cards or claimed by need_to_lot
+  for (const [lgKey, live] of liveLotsByGateLot) {
+    if (!live.arriveBy || live.arriveBy < firstDay || live.arriveBy > lastDay) continue;
+    if (anySavedGateLot.has(lgKey) || claimedNewLots.has(lgKey)) continue;
+    updates.push({
+      id: `new_lot|${lgKey}|${live.arriveBy}`,
+      category: "new_lot",
+      gate: live.gate,
+      prdName: live.prdName.trim(),
+      lotNo: live.lotNo,
+      syncTokens: [live.lotNo],
+      addedLotKeys: [`${live.gate}|${live.lotNo}|${live.arriveBy}`],
+      oldText: "",
+      newText: `Arrive ${formatShortPlanDate(live.arriveBy)}${live.dueDate ? ` · Due ${formatShortPlanDate(live.dueDate)}` : ""}`,
+      badge: "New lot",
+      badgeTone: "indigo",
+      actionLabel: "Add",
+      arriveBy: live.arriveBy,
+      dueDate: live.dueDate || "",
+      processGroup: live.processGroup ?? null,
+      prdCategory: live.prdCategory ?? null,
+      sortDate: live.arriveBy,
+    });
+  }
+
+  const catRank = new Map(PLAN_UPDATE_CATEGORY_ORDER.map((cat, idx) => [cat, idx]));
+  return updates.sort(
+    (a, b) =>
+      (catRank.get(a.category) ?? 99) - (catRank.get(b.category) ?? 99) ||
+      a.sortDate.localeCompare(b.sortDate) ||
+      a.gate.localeCompare(b.gate) ||
+      a.prdName.localeCompare(b.prdName) ||
+      a.lotNo.localeCompare(b.lotNo)
+  );
 };

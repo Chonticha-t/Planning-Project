@@ -31,7 +31,7 @@ import {
   requiredGridSignature,
   resolveCapacityForCategory,
   formatPlanLabel,
-  classifyPendingSourceLots,
+  classifyPlanUpdates,
 } from "../utils/levelingCalculations";
 import { allocateBoardShifts, allocatePreviewMoveShifts } from "../utils/boardShiftAllocation";
 import { applyBoardCardOrder, readBoardCardOrder, reorderBoardCards, type BoardCardOrder } from "../utils/boardCardOrder";
@@ -48,7 +48,7 @@ import {
   shiftNoteKey,
   toApiFailure,
   type ApiFailure,
-  type PendingSourceLot,
+  type PlanUpdateItem,
   type SharedDraftMoveOpItem,
   type SharedDraftOpPayload,
   type SourceCheckLot,
@@ -73,7 +73,7 @@ import { ConfirmReorderModal } from "../components/ConfirmReorderModal";
 import { CapacityModal } from "../components/CapacityModal";
 import { SavePlanModal } from "../components/SavePlanModal";
 import { ResetRequiredModal } from "../components/ResetRequiredModal";
-import { UpdateLotsModal, type UpdateLotsSelection } from "../components/UpdateLotsModal";
+import { PlanUpdatesPopover, type UpdateLotsSelection } from "../components/UpdateLotsModal";
 import { GateHistoryModal } from "../components/GateHistoryModal";
 import { useAuth } from "@/context/AuthContext";
 import { useEditingPresence } from "../hooks/useEditingPresence";
@@ -180,15 +180,12 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
     setResetGates(reset);
     setSyncGates(sync);
   }, []);
-  const [pendingNewLotsList, setPendingNewLotsList] = useState<PendingSourceLot[]>([]);
+  const [planUpdatesList, setPlanUpdatesList] = useState<PlanUpdateItem[]>([]);
   const [lotNotes, setLotNotes] = useState<Readonly<Record<string, LotNoteEntry>>>({});
   const [shiftNotes, setShiftNotes] = useState<Readonly<Record<string, ShiftNoteEntry>>>({});
   const [justAddedLotKeys, setJustAddedLotKeys] = useState<ReadonlySet<string>>(() => new Set());
   const [updateLotsModalOpen, setUpdateLotsModalOpen] = useState(false);
-  const pendingNewLots = useMemo(
-    () => new Set(pendingNewLotsList.map((item) => item.lotNo.trim()).filter(Boolean)).size,
-    [pendingNewLotsList]
-  );
+  const pendingNewLots = planUpdatesList.length;
   // Unsaved moves survive a reload (for example after capacity settings change).
   const draftRef = useRef(new Map<string, string>());
   const draftHistoryRef = useRef(new Map<string, MoveHistoryEntry[]>());
@@ -366,7 +363,7 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
         syncGatesRef.current.size > 0 ||
         Object.keys(syncLotsByGateRef.current).length > 0
       ) {
-        setPendingNewLotsList([]);
+        setPlanUpdatesList([]);
       }
       setLots(mergedLots);
 
@@ -518,8 +515,21 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
             });
         const firstDay = data.days[0]?.date ?? data.today;
         const lastDay = data.days[data.days.length - 1]?.date ?? dayjs(data.today).add(RANGE_DAYS - 1, "day").format("YYYY-MM-DD");
-        const classified = classifyPendingSourceLots(data.cards, incomingLots, firstDay, lastDay);
-        setPendingNewLotsList(classified);
+        const savedGates = new Set(data.revisions.map((item) => item.gate));
+        const classified = classifyPlanUpdates(
+          data.cards,
+          {
+            lots: incomingLots,
+            needWips: res.needWips,
+            wipLots: res.wipLots,
+            routedGatesByPrd: res.routedGatesByPrd,
+            passedGateLotKeys: res.passedGateLotKeys,
+          },
+          firstDay,
+          lastDay,
+          savedGates
+        );
+        setPlanUpdatesList(classified);
       } catch {
         // Background check is best-effort; ignore transient network errors.
       }
@@ -539,9 +549,9 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
     };
   }, [readOnly, preview, data]);
 
-  const handleOpenUpdateLotsModal = useCallback(() => {
-    setSelectedLotId(null);
-    setUpdateLotsModalOpen(true);
+  const handleTogglePlanUpdates = useCallback((open: boolean) => {
+    if (open) setSelectedLotId(null);
+    setUpdateLotsModalOpen(open);
   }, []);
 
   const pushSharedDraftOp = useCallback(
@@ -572,11 +582,10 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
     [readOnly, snapshot, load]
   );
 
-  // Update Lots: pull either the selected lot numbers (selective sync) or full gates from Summary Gate; moved dates are kept.
+  // Plan Updates: apply selected changes (removals, Need WIP -> Lot replacements, new lots, date/due updates) or full gate refresh.
   const handleConfirmUpdateLots = useCallback((selection: UpdateLotsSelection) => {
     const chosen = selection.gates;
     if (chosen.length === 0) return;
-    const chosenSet = new Set(chosen);
     const previous = {
       reset: resetGatesRef.current,
       sync: syncGatesRef.current,
@@ -594,20 +603,16 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
         delete nextSyncLots[gate];
       }
     }
-    const incoming = pendingNewLotsList.filter((item) => {
-      if (!chosenSet.has(item.gate)) return false;
-      const selectedOnGate = selection.syncLotsByGate[item.gate];
-      if (!selectedOnGate) return true;
-      return selectedOnGate.includes(item.lotNo.trim());
-    });
-    const count = new Set(incoming.map((item) => item.lotNo.trim()).filter(Boolean)).size;
-    const incomingKeys = incoming.map((item) => `${item.gate}|${item.lotNo.trim()}|${item.arriveBy}`);
+    const count = selection.selectedCount;
+    const incomingKeys = selection.addedLotKeys;
     setLiveGates(previous.reset, new Set([...previous.sync, ...chosen]), nextSyncLots);
     void load(true, "keep").then((ok) => {
       if (ok) {
-        setJustAddedLotKeys((prev) => new Set([...prev, ...incomingKeys]));
+        if (incomingKeys.length > 0) {
+          setJustAddedLotKeys((prev) => new Set([...prev, ...incomingKeys]));
+        }
         setUpdateLotsModalOpen(false);
-        // Undo steps hold earlier card references from before the new lots arrived.
+        // Undo steps hold earlier card references from before the plan updates were applied.
         setUndoStack([]);
         setRedoStack([]);
         for (const gate of chosen) {
@@ -616,19 +621,21 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
             type: "sync",
             baseRevision,
             syncLots: [...(nextSyncLots[gate] ?? [])],
-            summary: count > 0 ? `pulled ${count} lot(s) into ${gate}` : `updated lots on ${gate}`,
+            summary: count > 0
+              ? `applied ${count} plan update(s) on ${gate}${selection.summaryText ? ` (${selection.summaryText})` : ""}`
+              : `refreshed ${gate} from Summary Gate`,
           });
         }
         toast.success(
           count > 0
-            ? `Pulled ${count} selected lot(s) into ${chosen.join(", ")} as draft. Review % Load and click Save.`
-            : `Updated the lots of ${chosen.join(", ")} from Summary Gate.`
+            ? `Applied ${count} update(s) (${selection.summaryText}) to ${chosen.join(", ")} as draft. Review % Load and click Save.`
+            : `Refreshed ${chosen.join(", ")} from Summary Gate.`
         );
       } else if (ok === false) {
         setLiveGates(previous.reset, previous.sync, previous.syncLots);
       }
     });
-  }, [load, pendingNewLotsList, setLiveGates, pushSharedDraftOp]);
+  }, [load, setLiveGates, pushSharedDraftOp]);
 
   // Reset to Required: the chosen gates drop their draft and load the source arrivals and order.
   const handleConfirmReset = useCallback((chosen: string[]) => {
@@ -1768,8 +1775,19 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
         }
         draftChangesCount={draftChangesCount}
         onDiscardDraft={handleDiscardDraft}
-        pendingNewLots={pendingNewLots}
-        onUpdateLots={handleOpenUpdateLotsModal}
+        planUpdatesPopover={
+          <PlanUpdatesPopover
+            isOpen={updateLotsModalOpen}
+            onOpenChange={handleTogglePlanUpdates}
+            busy={loading}
+            updates={planUpdatesList}
+            dateRangeText={dateRangeText}
+            draftChangesCount={draftChangesCount}
+            gates={gateNames}
+            currentGate={boardGate}
+            onConfirm={handleConfirmUpdateLots}
+          />
+        }
         boardGate={boardGate}
         gateRevision={data?.revisions?.find((item) => item.gate === boardGate) ?? null}
         isDraftModified={isDraftModified}
@@ -1820,17 +1838,6 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
       {resetModalOpen && !readOnly && <ResetRequiredModal busy={loading} error={failure?.message}
         gates={gateNames} currentGate={boardGate}
         onCancel={() => setResetModalOpen(false)} onConfirm={handleConfirmReset} />}
-      {updateLotsModalOpen && !readOnly && <UpdateLotsModal
-        isOpen={updateLotsModalOpen}
-        busy={loading}
-        lots={pendingNewLotsList}
-        dateRangeText={dateRangeText}
-        draftChangesCount={draftChangesCount}
-        gates={gateNames}
-        currentGate={boardGate}
-        onCancel={() => setUpdateLotsModalOpen(false)}
-        onConfirm={handleConfirmUpdateLots}
-      />}
 
       {failure && (
         <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-900">

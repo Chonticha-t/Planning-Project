@@ -29,6 +29,15 @@ export const toApiFailure = (error: unknown): ApiFailure => {
   return { code: "UNKNOWN", message: "Something went wrong. Please try again." };
 };
 
+export type {
+  PlanUpdateAction,
+  PlanUpdateBadgeTone,
+  PlanUpdateCategory,
+  PlanUpdateItem,
+  SourceNeedWipInput as SourceCheckNeedWip,
+} from "../utils/levelingCalculations";
+import type { SourceNeedWipInput } from "../utils/levelingCalculations";
+
 export type PendingLotChangeType = "new_lot" | "date_changed";
 export type DateShiftDirection = "earlier" | "later" | "changed";
 
@@ -38,6 +47,7 @@ export interface SourceCheckLot {
   lotNo: string;
   prdName: string;
   dueDate: string;
+  mustOut?: string;
   processGroup: string | null;
   prdCategory: string | null;
   arriveBy: string;
@@ -54,6 +64,10 @@ export interface SourceCheckData {
   lotKeys: string[];
   lots?: SourceCheckLot[];
   totalLots: number;
+  needWips?: SourceNeedWipInput[];
+  wipLots?: string[];
+  routedGatesByPrd?: Record<string, string[]>;
+  passedGateLotKeys?: string[];
 }
 
 export const fetchSourceCheck = async (signal?: AbortSignal) => {

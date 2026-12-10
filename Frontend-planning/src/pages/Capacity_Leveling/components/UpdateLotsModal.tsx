@@ -1,777 +1,920 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import dayjs from "dayjs";
-import { Search, X } from "lucide-react";
-import type { DateShiftDirection, PendingLotChangeType, PendingSourceLot } from "../hooks/api";
-import type { ProcessCategory } from "../types";
-import { fpcLineOf, SMT_GATES } from "../../Planning_Summary_Gate/gateUnits";
+import { AnimatePresence, motion } from "motion/react";
+import {
+  ArrowLeft,
+  ArrowLeftRight,
+  Ban,
+  Bell,
+  Calendar,
+  Check,
+  Clock,
+  FileText,
+  MoreHorizontal,
+  Plus,
+  RefreshCw,
+  Search,
+  Trash2,
+  X,
+} from "lucide-react";
+import type {
+  PlanUpdateAction,
+  PlanUpdateBadgeTone,
+  PlanUpdateCategory,
+  PlanUpdateItem,
+} from "../hooks/api";
+import { PLAN_UPDATE_CATEGORY_ORDER } from "../utils/levelingCalculations";
 
 export interface UpdateLotsSelection {
   gates: string[];
-  /** Per-gate selected lot numbers; omitted for gates with 0 pending lots (full gate refresh). */
+  /** Per-gate tokens to sync selectively (lotNo or "NEED:<prdName>"). Omitted for full gate refresh. */
   syncLotsByGate: Record<string, string[]>;
-  /** Total unique physical lots selected across the chosen gates. */
-  selectedLotCount: number;
+  /** Total PlanUpdateItem entries selected. */
+  selectedCount: number;
+  /** Newly pulled real lot keys ("gate|lotNo|arriveBy") for board highlight. */
+  addedLotKeys: string[];
+  /** Concise human-readable summary for toast and shared draft log. */
+  summaryText: string;
 }
 
-interface UpdateLotsModalProps {
+interface PlanUpdatesPopoverProps {
   isOpen: boolean;
+  onOpenChange: (open: boolean) => void;
   busy: boolean;
-  lots: PendingSourceLot[];
+  updates: PlanUpdateItem[];
   dateRangeText?: string;
   draftChangesCount: number;
-  /** Every leveled gate, in board order. */
   gates: readonly string[];
   currentGate: string;
-  onCancel: () => void;
-  /** The chosen gates and per-gate lot numbers to pull from Summary Gate. */
   onConfirm: (selection: UpdateLotsSelection) => void;
 }
 
-type ChangeFilter = "all" | PendingLotChangeType;
+type PopoverView = "overview" | "detail";
+type GateScope = "ALL" | "CURRENT";
+type OverviewTab = "all" | "remove" | "need" | "lots";
 
-interface GroupedPendingLot {
-  lotNo: string;
-  prdName: string;
-  dueDate: string;
-  processGroup: string | null;
-  prdCategory: string | null;
-  earliestArriveBy: string;
-  /** The leveled gates it changed at: FVAC/FADL/FIN (FPC-GEN), AT- gates (FPC-AUTO), NON- gates (FPC-NON), SMT gates. */
-  hasGenGate: boolean;
-  hasAutoGate: boolean;
-  hasNonGate: boolean;
-  hasSmtGate: boolean;
-  gates: string[];
-  changeType: PendingLotChangeType;
-  shiftDirection: DateShiftDirection | null;
-  oldArriveBy: string | null;
-  newArriveBy: string | null;
+interface CategoryMeta {
+  id: PlanUpdateCategory;
+  tab: Exclude<OverviewTab, "all">;
+  title: string;
+  desc: string;
+  actionLabel: PlanUpdateAction;
+  Icon: React.FC<{ size?: number; strokeWidth?: number }>;
 }
 
+const CATEGORY_META: Record<PlanUpdateCategory, CategoryMeta> = {
+  removed_wip: {
+    id: "removed_wip",
+    tab: "remove",
+    title: "Removed from WIP",
+    desc: "No longer in WIP (scrapped / cancelled)",
+    actionLabel: "Remove",
+    Icon: Trash2,
+  },
+  not_in_routing: {
+    id: "not_in_routing",
+    tab: "remove",
+    title: "Not in Routing",
+    desc: "Product routing no longer visits this gate",
+    actionLabel: "Remove",
+    Icon: Ban,
+  },
+  need_to_lot: {
+    id: "need_to_lot",
+    tab: "need",
+    title: "Input WIP",
+    desc: "Real lot created to replace saved Need WIP",
+    actionLabel: "Replace",
+    Icon: ArrowLeftRight,
+  },
+  need_changed: {
+    id: "need_changed",
+    tab: "need",
+    title: "Need WIP changed",
+    desc: "Need WIP added, removed, or qty adjusted",
+    actionLabel: "Update",
+    Icon: FileText,
+  },
+  new_lot: {
+    id: "new_lot",
+    tab: "lots",
+    title: "New lots",
+    desc: "New WIP lots waiting in Summary Gate",
+    actionLabel: "Add",
+    Icon: Plus,
+  },
+  date_changed: {
+    id: "date_changed",
+    tab: "lots",
+    title: "Arrival date changed",
+    desc: "Gate arrival shifted earlier or later",
+    actionLabel: "Update",
+    Icon: Calendar,
+  },
+  due_changed: {
+    id: "due_changed",
+    tab: "lots",
+    title: "SO due changed",
+    desc: "Customer due date or must-out changed",
+    actionLabel: "Update",
+    Icon: Clock,
+  },
+};
 
-const GROUP_OPTIONS: { value: ProcessCategory; label: string }[] = [
-  { value: "ALL", label: "All groups" },
-  { value: "EFPC_GEN", label: "FPC-GEN" },
-  { value: "EFPC_AUTO", label: "FPC-AUTO" },
-  { value: "EFPC_NON", label: "FPC-NON" },
-  { value: "SMT", label: "SMT" },
+const TABS: { id: OverviewTab; label: string }[] = [
+  { id: "all", label: "All" },
+  { id: "remove", label: "Remove" },
+  { id: "need", label: "Need WIP" },
+  { id: "lots", label: "Lots & Dates" },
 ];
 
-const formatTypeLabel = (processGroup: string | null, prdCategory: string | null): string => {
-  if (processGroup === "EFPC_GEN") return "FPC-GEN";
-  if (processGroup === "EFPC_AUTO") return "FPC-AUTO";
-  if (processGroup === "EFPC_NON") return "FPC-NON";
-  if (processGroup === "SMT") return "SMT";
-  if (processGroup) return processGroup;
-  if (prdCategory) return prdCategory;
-  return "—";
+const BADGE_TEXT_CLASS: Record<PlanUpdateBadgeTone, string> = {
+  red: "text-rose-600",
+  slate: "text-slate-500",
+  emerald: "text-emerald-700",
+  indigo: "text-indigo-600",
+  amber: "text-amber-700",
 };
 
-const formatDateFull = (value: string) => {
-  if (!value) return "—";
-  const parsed = dayjs(value);
-  return parsed.isValid() ? parsed.format("DD/MM/YYYY") : value;
+const INITIAL_RENDER_LIMIT = 120;
+
+const buildActionSummary = (items: readonly PlanUpdateItem[]): string => {
+  const counts: Record<PlanUpdateAction, number> = {
+    Remove: 0,
+    Replace: 0,
+    Add: 0,
+    Update: 0,
+  };
+  for (const item of items) {
+    counts[item.actionLabel] = (counts[item.actionLabel] || 0) + 1;
+  }
+  return (Object.entries(counts) as [PlanUpdateAction, number][])
+    .filter(([, count]) => count > 0)
+    .map(([label, count]) => `${label} ${count}`)
+    .join(" · ");
 };
 
-const formatDateShort = (value: string | null) => {
-  if (!value) return "—";
-  const parsed = dayjs(value);
-  return parsed.isValid() ? parsed.format("DD/MM") : value;
+const buildSelectionFromItems = (
+  items: readonly PlanUpdateItem[],
+  gateOrder: readonly string[]
+): UpdateLotsSelection => {
+  const tokensByGate = new Map<string, Set<string>>();
+  const addedLotKeys = new Set<string>();
+
+  for (const item of items) {
+    let set = tokensByGate.get(item.gate);
+    if (!set) {
+      set = new Set<string>();
+      tokensByGate.set(item.gate, set);
+    }
+    for (const token of item.syncTokens) {
+      const trimmed = token.trim();
+      if (trimmed) set.add(trimmed);
+    }
+    for (const key of item.addedLotKeys) {
+      if (key) addedLotKeys.add(key);
+    }
+  }
+
+  const orderedGates = [
+    ...gateOrder.filter((gate) => tokensByGate.has(gate)),
+    ...[...tokensByGate.keys()].filter((gate) => !gateOrder.includes(gate)).sort(),
+  ];
+
+  const syncLotsByGate: Record<string, string[]> = {};
+  for (const gate of orderedGates) {
+    const tokens = [...(tokensByGate.get(gate) ?? [])].sort();
+    if (tokens.length > 0) syncLotsByGate[gate] = tokens;
+  }
+
+  return {
+    gates: orderedGates,
+    syncLotsByGate,
+    selectedCount: items.length,
+    addedLotKeys: [...addedLotKeys],
+    summaryText: buildActionSummary(items),
+  };
 };
 
-const shiftPriority = (dir: DateShiftDirection | null): number => {
-  if (dir === "earlier") return 0;
-  if (dir === "later") return 1;
-  return 2;
-};
-
-const sortPriority = (item: GroupedPendingLot): number => {
-  if (item.changeType !== "new_lot" && item.shiftDirection === "later") return 0;
-  if (item.changeType === "new_lot") return 1;
-  if (item.shiftDirection === "earlier") return 2;
-  return 3;
-};
-
-type ChangeBand = "delay" | "new" | "earlier" | "changed";
-
-const BAND_META: Record<ChangeBand, { label: string; rowClass: string; textClass: string }> = {
-  delay: { label: "Delay", rowClass: "bg-amber-50", textClass: "text-amber-800" },
-  new: { label: "New", rowClass: "bg-sky-50", textClass: "text-sky-800" },
-  earlier: { label: "Earlier", rowClass: "bg-rose-50", textClass: "text-rose-800" },
-  changed: { label: "Date changed", rowClass: "bg-slate-100", textClass: "text-slate-700" },
-};
-
-const BAND_ORDER: ChangeBand[] = ["delay", "new", "earlier", "changed"];
-
-const bandOf = (item: GroupedPendingLot): ChangeBand => {
-  if (item.changeType === "new_lot") return "new";
-  if (item.shiftDirection === "later") return "delay";
-  if (item.shiftDirection === "earlier") return "earlier";
-  return "changed";
-};
-
-type GroupFlags = Pick<
-  GroupedPendingLot,
-  "processGroup" | "prdCategory" | "hasGenGate" | "hasAutoGate" | "hasNonGate" | "hasSmtGate"
->;
-
-// The group follows the gates the lot changed at, so a FULL product (FPC-GEN or FPC-AUTO, then SMT)
-// shows as SMT once its change is at an SMT gate, and lists every group when it changed at several.
-const groupLabel = (item: GroupFlags): string => {
-  const parts = [
-    item.hasGenGate && "FPC-GEN",
-    item.hasAutoGate && "FPC-AUTO",
-    item.hasNonGate && "FPC-NON",
-    item.hasSmtGate && "SMT",
-  ].filter(Boolean);
-  return parts.length ? parts.join(" · ") : formatTypeLabel(item.processGroup, item.prdCategory);
-};
-
-// The FPC line an SMT-only change came from, when the product started on FPC.
-const smtOrigin = (item: GroupFlags): string | null =>
-  item.hasSmtGate && !item.hasGenGate && !item.hasAutoGate && !item.hasNonGate
-    && (item.processGroup === "EFPC_GEN" || item.processGroup === "EFPC_AUTO" || item.processGroup === "EFPC_NON")
-    ? formatTypeLabel(item.processGroup, item.prdCategory) : null;
-
-const matchesGroupTab = (item: GroupedPendingLot, tab: ProcessCategory): boolean => {
-  if (tab === "ALL") return true;
-  if (tab === "SMT") return item.hasSmtGate || item.processGroup === "SMT";
-  if (tab === "EFPC_AUTO") return item.hasAutoGate;
-  if (tab === "EFPC_NON") return item.hasNonGate;
-  return item.hasGenGate;
-};
-
-const matchesChangeTab = (item: GroupedPendingLot, tab: ChangeFilter): boolean => {
-  if (tab === "all") return true;
-  return item.changeType === tab;
-};
-
-export const UpdateLotsModal: React.FC<UpdateLotsModalProps> = ({
+export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
   isOpen,
+  onOpenChange,
   busy,
-  lots,
-  dateRangeText,
+  updates,
   draftChangesCount,
   gates,
   currentGate,
-  onCancel,
   onConfirm,
 }) => {
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const selectAllRef = useRef<HTMLInputElement>(null);
+
+  const [anchorPos, setAnchorPos] = useState<{ top: number; right: number } | null>(null);
+  const [view, setView] = useState<PopoverView>("overview");
+  const [activeTab, setActiveTab] = useState<OverviewTab>("all");
+  const [activeCategory, setActiveCategory] = useState<PlanUpdateCategory | "ALL">("ALL");
+  const [gateScope, setGateScope] = useState<GateScope>("ALL");
   const [search, setSearch] = useState("");
-  const lotsByGate = useMemo(() => {
-    const counts = new Map<string, Set<string>>();
-    for (const item of lots) {
-      const lotNo = item.lotNo.trim();
-      if (!lotNo) continue;
-      counts.set(item.gate, (counts.get(item.gate) ?? new Set()).add(lotNo));
-    }
-    return counts;
-  }, [lots]);
+  const [selectedIds, setSelectedIds] = useState<ReadonlySet<string>>(new Set());
+  const [renderLimit, setRenderLimit] = useState(INITIAL_RENDER_LIMIT);
+  const [openRowMenu, setOpenRowMenu] = useState<PlanUpdateCategory | null>(null);
 
-  const [selectedGates, setSelectedGates] = useState<ReadonlySet<string>>(new Set());
-  const [selectedLotNos, setSelectedLotNos] = useState<ReadonlySet<string>>(new Set());
-  const pendingGateKey = gates.filter((gate) => lotsByGate.has(gate)).join("|");
-  const allPendingLotNos = useMemo(() => {
-    const set = new Set<string>();
-    for (const item of lots) {
-      const lotNo = item.lotNo.trim();
-      if (lotNo) set.add(lotNo);
-    }
-    return set;
-  }, [lots]);
-
-  useEffect(() => {
-    if (!isOpen) return;
-    setSelectedGates(new Set(pendingGateKey ? pendingGateKey.split("|") : [currentGate]));
-    setSelectedLotNos(new Set(allPendingLotNos));
-    setSearch("");
-    setGroupTab("ALL");
-    setChangeTab("all");
-    // Only reset selection & filters when the modal opens.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isOpen]);
-
-  const chosenGates = gates.filter((gate) => selectedGates.has(gate));
-  const [groupTab, setGroupTab] = useState<ProcessCategory>("ALL");
-  const [changeTab, setChangeTab] = useState<ChangeFilter>("all");
-  const headerCheckboxRef = useRef<HTMLInputElement>(null);
-
-  useEffect(() => {
-    if (!isOpen) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !busy) onCancel();
-    };
-    document.addEventListener("keydown", onKeyDown);
-    return () => document.removeEventListener("keydown", onKeyDown);
-  }, [isOpen, busy, onCancel]);
-
-  const toggleGate = (gate: string) => {
-    setSelectedGates((prev) => {
-      const next = new Set(prev);
-      if (next.has(gate)) next.delete(gate);
-      else next.add(gate);
-      return next;
+  const updateAnchorPos = useCallback(() => {
+    const rect = triggerRef.current?.getBoundingClientRect();
+    if (!rect || typeof window === "undefined") return;
+    setAnchorPos({
+      top: Math.round(rect.bottom + 8),
+      right: Math.max(12, Math.round(window.innerWidth - rect.right)),
     });
-  };
+  }, []);
 
-  // Collapse per-gate arrivals on the currently chosen gates into 1 row per physical Lot.
-  const groupedLots = useMemo<GroupedPendingLot[]>(() => {
-    const map = new Map<string, GroupedPendingLot>();
-    for (const item of lots) {
-      if (!selectedGates.has(item.gate)) continue;
-      const lotNo = item.lotNo.trim();
-      if (!lotNo) continue;
-      let entry = map.get(lotNo);
-      if (!entry) {
-        entry = {
-          lotNo,
-          prdName: item.prdName || "",
-          dueDate: item.dueDate || "",
-          processGroup: item.processGroup,
-          prdCategory: item.prdCategory,
-          earliestArriveBy: item.arriveBy || "",
-          hasGenGate: false,
-          hasAutoGate: false,
-          hasNonGate: false,
-          hasSmtGate: false,
-          gates: [],
-          changeType: item.changeType,
-          shiftDirection: item.shiftDirection,
-          oldArriveBy: item.oldArriveBy,
-          newArriveBy: item.changeType === "date_changed" ? item.arriveBy : null,
-        };
-        map.set(lotNo, entry);
-      }
-      if (!entry.gates.includes(item.gate)) entry.gates.push(item.gate);
-      if (!entry.prdName && item.prdName) entry.prdName = item.prdName;
-      if (item.dueDate && (!entry.dueDate || item.dueDate < entry.dueDate)) {
-        entry.dueDate = item.dueDate;
-      }
-      if (item.arriveBy && (!entry.earliestArriveBy || item.arriveBy < entry.earliestArriveBy)) {
-        entry.earliestArriveBy = item.arriveBy;
-      }
-      if (SMT_GATES.has(item.gate)) entry.hasSmtGate = true;
-      else {
-        const line = fpcLineOf(item.gate);
-        if (line === "EFPC_AUTO") entry.hasAutoGate = true;
-        else if (line === "EFPC_NON") entry.hasNonGate = true;
-        else entry.hasGenGate = true;
-      }
+  useEffect(() => {
+    if (!isOpen) return;
+    updateAnchorPos();
+    setView("overview");
+    setActiveTab("all");
+    setActiveCategory("ALL");
+    setGateScope("ALL");
+    setSearch("");
+    setSelectedIds(new Set());
+    setRenderLimit(INITIAL_RENDER_LIMIT);
+    setOpenRowMenu(null);
+  }, [isOpen, updateAnchorPos]);
 
-      if (item.changeType === "date_changed") {
-        entry.changeType = "date_changed";
-        const curPrio = shiftPriority(entry.shiftDirection);
-        const nextPrio = shiftPriority(item.shiftDirection);
-        if (
-          nextPrio < curPrio ||
-          (nextPrio === curPrio && item.arriveBy && (!entry.newArriveBy || item.arriveBy < entry.newArriveBy))
-        ) {
-          entry.shiftDirection = item.shiftDirection;
-          entry.oldArriveBy = item.oldArriveBy;
-          entry.newArriveBy = item.arriveBy;
+  useEffect(() => {
+    if (!isOpen) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !busy) {
+        if (openRowMenu) {
+          setOpenRowMenu(null);
+        } else if (view === "detail") {
+          setView("overview");
+          setSelectedIds(new Set());
+        } else {
+          onOpenChange(false);
         }
       }
-    }
-    return [...map.values()].sort(
-      (a, b) =>
-        sortPriority(a) - sortPriority(b) ||
-        a.earliestArriveBy.localeCompare(b.earliestArriveBy) ||
-        a.lotNo.localeCompare(b.lotNo)
-    );
-  }, [lots, selectedGates]);
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    window.addEventListener("resize", updateAnchorPos);
+    window.addEventListener("scroll", updateAnchorPos, true);
+    return () => {
+      window.removeEventListener("keydown", handleKeyDown);
+      window.removeEventListener("resize", updateAnchorPos);
+      window.removeEventListener("scroll", updateAnchorPos, true);
+    };
+  }, [isOpen, busy, openRowMenu, view, onOpenChange, updateAnchorPos]);
 
-  const changeCounts = useMemo(() => {
-    let newLot = 0;
-    let dateChanged = 0;
-    for (const item of groupedLots) {
-      if (item.changeType === "new_lot") newLot += 1;
-      else dateChanged += 1;
-    }
-    return { all: groupedLots.length, new_lot: newLot, date_changed: dateChanged };
-  }, [groupedLots]);
-
-  const changeFiltered = useMemo(
-    () => groupedLots.filter((item) => matchesChangeTab(item, changeTab)),
-    [groupedLots, changeTab]
-  );
-
-  const tabCounts = useMemo(
+  const scopedItems = useMemo(
     () =>
-      Object.fromEntries(
-        GROUP_OPTIONS.map(({ value }) => [
-          value,
-          changeFiltered.filter((item) => matchesGroupTab(item, value)).length,
-        ])
-      ) as Record<ProcessCategory, number>,
-    [changeFiltered]
+      gateScope === "ALL" || !currentGate
+        ? updates
+        : updates.filter((item) => item.gate === currentGate),
+    [updates, gateScope, currentGate]
   );
 
-  const filtered = useMemo(() => {
+  const tabCounts = useMemo(() => {
+    const counts: Record<OverviewTab, number> = { all: scopedItems.length, remove: 0, need: 0, lots: 0 };
+    for (const item of scopedItems) {
+      counts[CATEGORY_META[item.category].tab] += 1;
+    }
+    return counts;
+  }, [scopedItems]);
+
+  const allCategoryGroups = useMemo(() => {
+    const byCat = new Map<PlanUpdateCategory, PlanUpdateItem[]>();
+    for (const item of scopedItems) {
+      const list = byCat.get(item.category);
+      if (list) list.push(item);
+      else byCat.set(item.category, [item]);
+    }
+    return PLAN_UPDATE_CATEGORY_ORDER.map((id) => ({
+      meta: CATEGORY_META[id],
+      items: byCat.get(id) ?? [],
+    })).filter((group) => group.items.length > 0);
+  }, [scopedItems]);
+
+  const visibleCategoryGroups = useMemo(
+    () =>
+      activeTab === "all"
+        ? allCategoryGroups
+        : allCategoryGroups.filter((group) => group.meta.tab === activeTab),
+    [allCategoryGroups, activeTab]
+  );
+
+  const visibleDetailItems = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return changeFiltered.filter((item) => {
-      if (!matchesGroupTab(item, groupTab)) return false;
+    return scopedItems.filter((item) => {
+      if (activeCategory !== "ALL" && item.category !== activeCategory) return false;
       if (!q) return true;
-      const changeText =
-        item.changeType === "new_lot"
-          ? "new"
-          : item.shiftDirection === "earlier"
-            ? "earlier date changed"
-            : item.shiftDirection === "later"
-              ? "delay later date changed"
-              : "date changed";
       return (
         item.prdName.toLowerCase().includes(q) ||
         item.lotNo.toLowerCase().includes(q) ||
-        item.dueDate.toLowerCase().includes(q) ||
-        `${groupLabel(item)} ${smtOrigin(item) ?? ""}`.toLowerCase().includes(q) ||
-        changeText.includes(q)
+        item.gate.toLowerCase().includes(q) ||
+        item.badge.toLowerCase().includes(q) ||
+        item.oldText.toLowerCase().includes(q) ||
+        item.newText.toLowerCase().includes(q)
       );
     });
-  }, [changeFiltered, groupTab, search]);
+  }, [scopedItems, activeCategory, search]);
 
-  const visibleSelectedCount = useMemo(
-    () => filtered.filter((item) => selectedLotNos.has(item.lotNo)).length,
-    [filtered, selectedLotNos]
+  const selectedVisibleCount = useMemo(
+    () => visibleDetailItems.filter((item) => selectedIds.has(item.id)).length,
+    [visibleDetailItems, selectedIds]
   );
-  const allVisibleSelected = filtered.length > 0 && visibleSelectedCount === filtered.length;
-  const someVisibleSelected = visibleSelectedCount > 0 && visibleSelectedCount < filtered.length;
+  const allVisibleSelected =
+    visibleDetailItems.length > 0 && selectedVisibleCount === visibleDetailItems.length;
+  const someVisibleSelected =
+    selectedVisibleCount > 0 && selectedVisibleCount < visibleDetailItems.length;
 
   useEffect(() => {
-    if (headerCheckboxRef.current) {
-      headerCheckboxRef.current.indeterminate = someVisibleSelected;
+    if (selectAllRef.current) {
+      selectAllRef.current.indeterminate = someVisibleSelected;
     }
   }, [someVisibleSelected]);
 
-  const toggleLot = (lotNo: string) => {
-    setSelectedLotNos((prev) => {
+  const selectedScopedItems = useMemo(
+    () => scopedItems.filter((item) => selectedIds.has(item.id)),
+    [scopedItems, selectedIds]
+  );
+
+  const selectedSummary = useMemo(
+    () => buildActionSummary(selectedScopedItems),
+    [selectedScopedItems]
+  );
+
+  const handleOpenCategory = (cat: PlanUpdateCategory | "ALL") => {
+    const matching =
+      cat === "ALL" ? scopedItems : scopedItems.filter((item) => item.category === cat);
+    setActiveCategory(cat);
+    setView("detail");
+    setSearch("");
+    setRenderLimit(INITIAL_RENDER_LIMIT);
+    setOpenRowMenu(null);
+    setSelectedIds(new Set(matching.map((item) => item.id)));
+  };
+
+  const handleBack = () => {
+    setView("overview");
+    setActiveCategory("ALL");
+    setSearch("");
+    setSelectedIds(new Set());
+    setOpenRowMenu(null);
+  };
+
+  const handleToggleScope = () => {
+    const nextScope: GateScope = gateScope === "ALL" ? "CURRENT" : "ALL";
+    setGateScope(nextScope);
+    setRenderLimit(INITIAL_RENDER_LIMIT);
+    setOpenRowMenu(null);
+    const nextScoped =
+      nextScope === "ALL" || !currentGate
+        ? updates
+        : updates.filter((item) => item.gate === currentGate);
+    const validIds = new Set(nextScoped.map((item) => item.id));
+    setSelectedIds((prev) => new Set([...prev].filter((id) => validIds.has(id))));
+  };
+
+  const toggleItem = (id: string) => {
+    setSelectedIds((prev) => {
       const next = new Set(prev);
-      if (next.has(lotNo)) next.delete(lotNo);
-      else next.add(lotNo);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
       return next;
     });
   };
 
   const toggleAllVisible = () => {
-    setSelectedLotNos((prev) => {
+    setSelectedIds((prev) => {
       const next = new Set(prev);
       if (allVisibleSelected) {
-        for (const item of filtered) next.delete(item.lotNo);
+        for (const item of visibleDetailItems) next.delete(item.id);
       } else {
-        for (const item of filtered) next.add(item.lotNo);
+        for (const item of visibleDetailItems) next.add(item.id);
       }
       return next;
     });
   };
 
-  // The visible lots split into one band per change type, in a fixed order (Delay first).
-  const bands = useMemo(
-    () =>
-      BAND_ORDER.map((band) => ({
-        band,
-        items: filtered.filter((item) => bandOf(item) === band),
-      })).filter((entry) => entry.items.length > 0),
-    [filtered]
-  );
-
-  const toggleBand = (items: GroupedPendingLot[], select: boolean) => {
-    setSelectedLotNos((prev) => {
-      const next = new Set(prev);
-      for (const item of items) {
-        if (select) next.add(item.lotNo);
-        else next.delete(item.lotNo);
-      }
-      return next;
-    });
+  const handleApplyCategory = (items: readonly PlanUpdateItem[]) => {
+    if (busy || items.length === 0) return;
+    setOpenRowMenu(null);
+    onConfirm(buildSelectionFromItems(items, gates));
   };
 
-  // Compute the exact gates + per-gate lot lists that will be sent on Confirm.
-  const selection = useMemo<UpdateLotsSelection>(() => {
-    const syncLotsByGate: Record<string, string[]> = {};
-    const effectiveGates: string[] = [];
-    const uniqueLots = new Set<string>();
-
-    for (const gate of chosenGates) {
-      const pendingOnGate = lotsByGate.get(gate);
-      if (!pendingOnGate || pendingOnGate.size === 0) {
-        effectiveGates.push(gate);
-        continue;
-      }
-      const checkedOnGate = [...pendingOnGate].filter((lotNo) => selectedLotNos.has(lotNo)).sort();
-      if (checkedOnGate.length > 0) {
-        effectiveGates.push(gate);
-        syncLotsByGate[gate] = checkedOnGate;
-        for (const lotNo of checkedOnGate) uniqueLots.add(lotNo);
-      }
+  const handleApplyAll = () => {
+    if (busy) return;
+    if (scopedItems.length === 0) {
+      if (!currentGate) return;
+      onConfirm({
+        gates: [currentGate],
+        syncLotsByGate: {},
+        selectedCount: 0,
+        addedLotKeys: [],
+        summaryText: `Refresh ${currentGate}`,
+      });
+      return;
     }
+    onConfirm(buildSelectionFromItems(scopedItems, gates));
+  };
 
-    return {
-      gates: effectiveGates,
-      syncLotsByGate,
-      selectedLotCount: uniqueLots.size,
-    };
-  }, [chosenGates, lotsByGate, selectedLotNos]);
+  const handleApplySelected = () => {
+    if (busy || selectedScopedItems.length === 0) return;
+    onConfirm(buildSelectionFromItems(selectedScopedItems, gates));
+  };
 
-  if (!isOpen || typeof document === "undefined") return null;
+  const totalCount = updates.length;
+  const badgeLabel = totalCount.toLocaleString("en-US");
+  const activeCatMeta = activeCategory !== "ALL" ? CATEGORY_META[activeCategory] : null;
+  const renderedItems = visibleDetailItems.slice(0, renderLimit);
+  const hiddenCount = Math.max(0, visibleDetailItems.length - renderedItems.length);
 
-  const unselectedCount = Math.max(0, groupedLots.length - selection.selectedLotCount);
-  const confirmLabel = busy
-    ? "Updating…"
-    : selection.selectedLotCount > 0
-      ? `Update ${selection.selectedLotCount} ${selection.selectedLotCount === 1 ? "Lot" : "Lots"}`
-      : selection.gates.length === 1
-        ? `Refresh ${selection.gates[0]}`
-        : `Refresh ${selection.gates.length} Gates`;
-
-  return createPortal(
-    <div className="planning-summary-gate fixed inset-0 z-[120] flex items-center justify-center bg-slate-900/40 p-4">
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="update-lots-title"
-        aria-busy={busy}
-        className="flex max-h-[86vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-base-100 text-slate-900 shadow-2xl"
+  return (
+    <div className="relative">
+      {/* Clean Notification Bell Trigger */}
+      <button
+        ref={triggerRef}
+        type="button"
+        onClick={() => onOpenChange(!isOpen)}
+        disabled={busy && !isOpen}
+        aria-label={totalCount > 0 ? `Plan updates (${totalCount})` : "Plan updates"}
+        aria-expanded={isOpen}
+        aria-haspopup="dialog"
+        title={
+          totalCount > 0
+            ? `${totalCount} plan update(s) detected against live Summary Gate & WIP`
+            : "Plan updates (up to date)"
+        }
+        className={`relative inline-flex h-8 w-8 items-center justify-center rounded-lg border transition-colors cursor-pointer shadow-2xs ${
+          isOpen
+            ? "border-[#4f46e5] bg-indigo-50 text-[#4f46e5]"
+            : "border-base-content/15 bg-base-100 text-base-content/80 hover:border-[#4f46e5]/40 hover:bg-indigo-50/50 hover:text-[#4f46e5]"
+        }`}
       >
-        {/* 1. Clean Header */}
-        <div className="flex items-start justify-between gap-3 border-b border-slate-200 bg-base-100 px-6 py-4">
-          <div>
-            <div className="flex items-center gap-2">
-              <h3 id="update-lots-title" className="text-[15px] font-bold tracking-tight text-slate-900">
-                Update Lots from Summary Gate
-              </h3>
-              {groupedLots.length > 0 && (
-                <span className="rounded-md bg-sky-50 px-2 py-0.5 text-xs font-semibold text-sky-700 tabular-nums">
-                  +{groupedLots.length}
-                </span>
-              )}
-            </div>
-            <p className="mt-1 text-xs text-slate-500 tabular-nums">
-              {changeCounts.new_lot} new · {changeCounts.date_changed} date changed
-              {dateRangeText ? ` · ${dateRangeText}` : ""}
-              {draftChangesCount > 0 ? ` · ${draftChangesCount} draft change(s) kept` : ""}
-            </p>
-          </div>
-          <button
-            type="button"
-            disabled={busy}
-            onClick={onCancel}
-            aria-label="Close update lots modal"
-            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-700 transition-colors cursor-pointer"
-          >
-            <X size={16} />
-          </button>
-        </div>
+        <Bell size={15} strokeWidth={2} />
+        {totalCount > 0 && (
+          <span className="pointer-events-none absolute -top-1.5 -right-1.5 inline-flex h-[17px] min-w-[17px] items-center justify-center whitespace-nowrap rounded-full bg-rose-600 px-1.5 text-[10px] font-bold leading-none text-white ring-2 ring-white tabular-nums">
+            {badgeLabel}
+          </span>
+        )}
+      </button>
 
-        {/* 2. Compact Monochrome Gate Strip */}
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200/80 bg-slate-50/70 px-6 py-2.5">
-          <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Gates to update">
-            <span className="mr-1 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
-              Gates
-            </span>
-            {gates.map((gate) => {
-              const active = selectedGates.has(gate);
-              const count = lotsByGate.get(gate)?.size ?? 0;
-              return (
-                <button
-                  key={gate}
-                  type="button"
-                  disabled={busy}
-                  aria-pressed={active}
-                  onClick={() => toggleGate(gate)}
-                  className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-xs font-semibold tabular-nums transition-colors cursor-pointer ${
-                    active
-                      ? "border-sky-600 bg-sky-600 text-white"
-                      : "border-slate-200 bg-base-100 text-slate-600 hover:border-slate-300 hover:text-slate-900"
-                  }`}
-                >
-                  <span>{gate}</span>
-                  {count > 0 && (
-                    <span className={`text-[10.5px] font-medium ${active ? "text-white/75" : "text-slate-400"}`}>
-                      {count}
-                    </span>
-                  )}
-                </button>
-              );
-            })}
-          </div>
-          {gates.length > 1 && (
-            <div className="flex items-center gap-2.5 text-[11.5px] font-medium text-slate-500">
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => setSelectedGates(new Set(gates))}
-                className="hover:text-slate-900 transition-colors cursor-pointer"
-              >
-                All gates
-              </button>
-              {currentGate && gates.includes(currentGate) && (
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={() => setSelectedGates(new Set([currentGate]))}
-                  className="hover:text-slate-900 transition-colors cursor-pointer"
-                >
-                  Only {currentGate}
-                </button>
-              )}
-            </div>
-          )}
-        </div>
-
-        {/* 3. Body: Unified Filter Row + Table */}
-        <div className="flex min-h-0 flex-1 flex-col gap-3 px-6 py-4">
-          {/* Unified Filter & Search Row */}
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex flex-wrap items-center gap-2">
-              {/* Calm monochrome segmented control for Change Type */}
-              <div
-                role="group"
-                aria-label="Filter by change type"
-                className="inline-flex h-8 items-center rounded-lg bg-slate-100 p-0.5 tabular-nums"
-              >
-                {(
-                  [
-                    { value: "all" as ChangeFilter, label: "All", count: changeCounts.all },
-                    { value: "new_lot" as ChangeFilter, label: "New", count: changeCounts.new_lot },
-                    { value: "date_changed" as ChangeFilter, label: "Date changed", count: changeCounts.date_changed },
-                  ]
-                ).map(({ value, label, count }) => {
-                  const active = changeTab === value;
-                  return (
-                    <button
-                      key={value}
-                      type="button"
-                      aria-pressed={active}
-                      onClick={() => setChangeTab(value)}
-                      className={`inline-flex h-full items-center gap-1.5 rounded-md px-2.5 text-xs font-semibold transition-all cursor-pointer ${
-                        active
-                          ? "bg-base-100 text-slate-900 shadow-2xs"
-                          : "text-slate-600 hover:text-slate-900"
-                      }`}
-                    >
-                      <span>{label}</span>
-                      <span className={`text-[11px] font-medium ${active ? "text-slate-500" : "text-slate-400"}`}>
-                        {count}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-
-              {/* Compact Process Group selector */}
-              <select
-                aria-label="Filter by process group"
-                value={groupTab}
-                onChange={(e) => setGroupTab(e.target.value as ProcessCategory)}
-                className="h-8 rounded-lg border border-slate-200 bg-base-100 px-2.5 text-xs font-medium text-slate-700 focus:border-slate-400 focus:outline-none cursor-pointer tabular-nums"
-              >
-                {GROUP_OPTIONS.map(({ value, label }) => (
-                  <option key={value} value={value}>
-                    {label} ({tabCounts[value]})
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            {groupedLots.length > 5 && (
-              <label className="relative flex items-center">
-                <Search size={13} className="pointer-events-none absolute left-2.5 text-slate-400" />
-                <input
-                  type="text"
-                  value={search}
-                  onChange={(e) => setSearch(e.target.value)}
-                  placeholder="Search PRD, lot, due…"
-                  className="h-8 w-48 rounded-lg border border-slate-200 bg-base-100 pl-8 pr-2.5 text-xs text-slate-800 placeholder:text-slate-400 focus:border-slate-400 focus:outline-none"
+      {/* Plain gray backdrop + floating popover via portal */}
+      {typeof document !== "undefined" &&
+        createPortal(
+          <AnimatePresence>
+            {isOpen && (
+              <div className="planning-summary-gate fixed inset-0 z-[120]">
+                <motion.div
+                  initial={{ opacity: 0 }}
+                  animate={{ opacity: 1 }}
+                  exit={{ opacity: 0 }}
+                  transition={{ duration: 0.16 }}
+                  onClick={() => {
+                    if (!busy) onOpenChange(false);
+                  }}
+                  className="fixed inset-0 bg-slate-900/45"
                 />
-              </label>
-            )}
-          </div>
 
-          {/* Selection summary & quiet quick actions */}
-          {groupedLots.length > 0 && (
-            <div className="flex items-center justify-between text-xs tabular-nums">
-              <span className="font-medium text-slate-600">
-                <span className="font-semibold text-slate-900">{selection.selectedLotCount}</span> of {groupedLots.length} lots selected
-              </span>
-              <div className="flex items-center gap-3 font-medium text-slate-500">
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={() => setSelectedLotNos(new Set(groupedLots.map((item) => item.lotNo)))}
-                  className="hover:text-slate-900 transition-colors cursor-pointer"
+                <motion.div
+                  role="dialog"
+                  aria-modal="true"
+                  aria-label="Plan Updates"
+                  aria-busy={busy}
+                  initial={{ opacity: 0, y: 8, scale: 0.97 }}
+                  animate={{ opacity: 1, y: 0, scale: 1 }}
+                  exit={{ opacity: 0, y: 6, scale: 0.97 }}
+                  transition={{ duration: 0.16, ease: "easeOut" }}
+                  style={
+                    anchorPos
+                      ? { top: anchorPos.top, right: anchorPos.right }
+                      : { top: 68, right: 20 }
+                  }
+                  className="fixed z-10 flex w-[540px] max-w-[calc(100vw-1.5rem)] max-h-[calc(100vh-5.5rem)] flex-col overflow-hidden rounded-2xl border border-slate-200/90 bg-white text-slate-900 shadow-2xl tabular-nums"
                 >
-                  Select all
-                </button>
-                {changeCounts.new_lot > 0 && changeCounts.date_changed > 0 && (
+            {/* Header */}
+            <div className="flex items-center justify-between gap-2 px-6 pt-5 pb-3">
+              <div className="flex items-center gap-2 min-w-0">
+                {view === "detail" && (
                   <button
                     type="button"
                     disabled={busy}
-                    onClick={() =>
-                      setSelectedLotNos(
-                        new Set(groupedLots.filter((item) => item.changeType === "new_lot").map((item) => item.lotNo))
-                      )
-                    }
-                    className="hover:text-slate-900 transition-colors cursor-pointer"
+                    onClick={handleBack}
+                    aria-label="Back to overview"
+                    className="-ml-1 inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 hover:text-slate-900 transition-colors cursor-pointer shrink-0"
                   >
-                    New only ({changeCounts.new_lot})
+                    <ArrowLeft size={16} />
+                  </button>
+                )}
+                <h3 className="truncate text-[16px] font-bold tracking-tight text-slate-900">
+                  {view === "overview"
+                    ? "Plan Updates"
+                    : activeCatMeta
+                      ? activeCatMeta.title
+                      : "All Updates"}
+                </h3>
+                {view === "detail" && (
+                  <span className="text-[13px] font-medium text-slate-400">
+                    {visibleDetailItems.length}
+                  </span>
+                )}
+              </div>
+
+              <div className="flex items-center gap-1.5 shrink-0">
+                {currentGate && (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={handleToggleScope}
+                    title={
+                      gateScope === "ALL"
+                        ? `Showing all gates · Click to filter ${currentGate} only`
+                        : `Showing ${currentGate} only · Click to show all gates`
+                    }
+                    className="h-7 rounded-md px-2.5 text-xs font-medium text-slate-600 hover:bg-indigo-50 hover:text-[#4f46e5] transition-colors cursor-pointer"
+                  >
+                    {gateScope === "ALL" ? "All gates" : `${currentGate} only`}
                   </button>
                 )}
                 <button
                   type="button"
-                  disabled={busy || selection.selectedLotCount === 0}
-                  onClick={() => setSelectedLotNos(new Set())}
-                  className="hover:text-slate-900 disabled:opacity-40 transition-colors cursor-pointer"
+                  disabled={busy}
+                  onClick={() => onOpenChange(false)}
+                  aria-label="Close Plan Updates"
+                  className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-700 transition-colors cursor-pointer"
                 >
-                  Clear
+                  <X size={17} />
                 </button>
               </div>
             </div>
-          )}
 
-          {/* Clean Bordered Table */}
-          <div className="min-h-0 flex-1 overflow-auto rounded-xl border border-slate-200 bg-base-100">
-            <table className="w-full border-collapse text-left tabular-nums">
-              <thead className="sticky top-0 z-10 bg-slate-50 text-[11px] font-semibold uppercase tracking-wider text-slate-500 border-b border-slate-200">
-                <tr>
-                  <th className="w-10 px-3 py-2.5 text-center">
-                    <input
-                      ref={headerCheckboxRef}
-                      type="checkbox"
-                      aria-label="Select all visible lots"
-                      disabled={busy || filtered.length === 0}
-                      checked={allVisibleSelected}
-                      onChange={toggleAllVisible}
-                      className="h-3.5 w-3.5 rounded border-slate-300 accent-sky-600 cursor-pointer align-middle"
-                    />
-                  </th>
-                  <th className="px-3 py-2.5">Product</th>
-                  <th className="px-3 py-2.5">Lot No.</th>
-                  <th className="px-3 py-2.5">SO Due</th>
-                  <th className="px-3 py-2.5">Group</th>
-                  <th className="px-3 py-2.5">Current plan</th>
-                  <th className="px-3 py-2.5">New plan</th>
-                </tr>
-              </thead>
-              <tbody className="text-[12.5px]">
-                {bands.map(({ band, items }) => {
-                  const meta = BAND_META[band];
-                  const selectedInBand = items.filter((item) => selectedLotNos.has(item.lotNo)).length;
-                  const allInBand = selectedInBand === items.length;
+            {/* Overview: Clean Underline Tabs */}
+            {view === "overview" && (
+              <div className="flex items-center gap-6 border-b border-slate-100 px-6">
+                {TABS.map((tab) => {
+                  const active = activeTab === tab.id;
+                  const count = tabCounts[tab.id];
                   return (
-                    <React.Fragment key={band}>
-                      <tr className={`${meta.rowClass} border-y border-slate-200`}>
-                        <td className="w-10 px-3 py-2 text-center">
-                          <input
-                            type="checkbox"
-                            aria-label={`Select all ${meta.label} lots`}
-                            disabled={busy}
-                            checked={allInBand}
-                            ref={(el) => {
-                              if (el) el.indeterminate = selectedInBand > 0 && !allInBand;
-                            }}
-                            onChange={() => toggleBand(items, !allInBand)}
-                            className="h-3.5 w-3.5 rounded border-slate-300 accent-sky-600 cursor-pointer align-middle"
-                          />
-                        </td>
-                        <td colSpan={6} className={`px-3 py-2 text-xs font-bold ${meta.textClass}`}>
-                          {meta.label} · {items.length} {items.length === 1 ? "lot" : "lots"}
-                        </td>
-                      </tr>
-                      {items.map((item) => {
-                        const checked = selectedLotNos.has(item.lotNo);
-                        const currentPlan = band === "new" ? null : item.oldArriveBy;
-                        const newPlan = band === "new" ? item.earliestArriveBy : item.newArriveBy;
-                        return (
-                          <tr
-                            key={item.lotNo}
-                            onClick={() => {
-                              if (!busy) toggleLot(item.lotNo);
-                            }}
-                            className={`cursor-pointer border-b border-slate-100 transition-colors ${
-                              checked ? "bg-slate-50/90 hover:bg-slate-100/70" : "bg-base-100 hover:bg-slate-50/60"
-                            }`}
-                          >
-                            <td className="px-3 py-2.5 text-center" onClick={(e) => e.stopPropagation()}>
-                              <input
-                                type="checkbox"
-                                aria-label={`Select lot ${item.lotNo}`}
-                                disabled={busy}
-                                checked={checked}
-                                onChange={() => toggleLot(item.lotNo)}
-                                className="h-3.5 w-3.5 rounded border-slate-300 accent-sky-600 cursor-pointer align-middle"
-                              />
-                            </td>
-                            <td className="px-3 py-2.5 font-semibold text-slate-900 whitespace-nowrap">
-                              {item.prdName || "—"}
-                            </td>
-                            <td className="px-3 py-2.5 font-mono text-[12.5px] font-semibold text-slate-800 whitespace-nowrap">
-                              {item.lotNo}
-                            </td>
-                            <td className="px-3 py-2.5 text-slate-600 whitespace-nowrap">
-                              {formatDateFull(item.dueDate)}
-                            </td>
-                            <td className="px-3 py-2.5 text-[11.5px] font-medium text-slate-500 whitespace-nowrap">
-                              {groupLabel(item)}
-                              {smtOrigin(item) && (
-                                <span className="ml-1 text-[10.5px] text-slate-400" title={`${item.prdName} starts on ${smtOrigin(item)}`}>
-                                  from {smtOrigin(item)}
-                                </span>
-                              )}
-                            </td>
-                            <td className="px-3 py-2.5 font-mono text-[12px] text-slate-500 whitespace-nowrap">
-                              {formatDateShort(currentPlan)}
-                            </td>
-                            <td className={`px-3 py-2.5 font-mono text-[12px] font-bold whitespace-nowrap ${meta.textClass}`}>
-                              {formatDateShort(newPlan)}
-                            </td>
-                          </tr>
-                        );
-                      })}
-                    </React.Fragment>
+                    <button
+                      key={tab.id}
+                      type="button"
+                      disabled={busy}
+                      onClick={() => {
+                        setActiveTab(tab.id);
+                        setOpenRowMenu(null);
+                      }}
+                      className={`relative pb-3 text-[13px] transition-colors cursor-pointer ${
+                        active
+                          ? "font-semibold text-[#4f46e5]"
+                          : "font-medium text-slate-500 hover:text-slate-900"
+                      }`}
+                    >
+                      <span>{tab.label}</span>
+                      {count > 0 && (
+                        <span
+                          className={`ml-1.5 text-xs ${
+                            active ? "text-[#4f46e5]/75" : "text-slate-400"
+                          }`}
+                        >
+                          {count}
+                        </span>
+                      )}
+                      {active && (
+                        <span className="absolute inset-x-0 -bottom-px h-[2px] rounded-full bg-[#4f46e5]" />
+                      )}
+                    </button>
                   );
                 })}
-                {filtered.length === 0 && (
-                  <tr>
-                    <td colSpan={7} className="py-10 text-center text-xs text-slate-500">
-                      No matching lots found.
-                    </td>
-                  </tr>
-                )}
-              </tbody>
-            </table>
-          </div>
-        </div>
+              </div>
+            )}
 
-        {/* 4. Clean Footer */}
-        <div className="flex items-center justify-between gap-3 border-t border-slate-200 bg-base-100 px-6 py-3.5">
-          <span className="text-xs text-slate-500">
-            {unselectedCount > 0
-              ? `${unselectedCount} unselected lot(s) will stay pending.`
-              : selection.gates.length > 0
-                ? `Applying to ${selection.gates.join(", ")}`
-                : "Select at least one lot or gate to update."}
-          </span>
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              disabled={busy}
-              onClick={onCancel}
-              className="h-9 rounded-lg border border-slate-300 bg-base-100 px-4 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-colors cursor-pointer"
-            >
-              Cancel
-            </button>
-            <button
-              type="button"
-              disabled={busy || selection.gates.length === 0}
-              onClick={() => onConfirm(selection)}
-              className="h-9 rounded-lg bg-sky-600 px-4 text-xs font-semibold text-white hover:bg-sky-700 disabled:bg-slate-200 disabled:text-slate-400 transition-colors cursor-pointer"
-            >
-              {confirmLabel}
-            </button>
-          </div>
-        </div>
-      </div>
-    </div>,
-    document.body
+            {/* Detail: Clean Search + Select Strip */}
+            {view === "detail" && (
+              <div className="space-y-2.5 border-b border-slate-100 px-6 pt-1 pb-3">
+                <div className="relative flex items-center">
+                  <Search
+                    size={14}
+                    className="pointer-events-none absolute left-3 text-slate-400"
+                  />
+                  <input
+                    type="text"
+                    value={search}
+                    onChange={(e) => {
+                      setSearch(e.target.value);
+                      setRenderLimit(INITIAL_RENDER_LIMIT);
+                    }}
+                    placeholder="Search product, lot, gate..."
+                    className="h-9 w-full rounded-lg border border-slate-200 bg-slate-50/70 pl-9 pr-3 text-[13px] text-slate-900 placeholder:text-slate-400 focus:border-[#4f46e5] focus:bg-white focus:outline-none"
+                  />
+                </div>
+                <div className="flex items-center justify-between text-xs text-slate-500">
+                  <label className="inline-flex items-center gap-2 font-medium text-slate-700 cursor-pointer">
+                    <input
+                      ref={selectAllRef}
+                      type="checkbox"
+                      disabled={busy || visibleDetailItems.length === 0}
+                      checked={allVisibleSelected}
+                      onChange={toggleAllVisible}
+                      className="h-4 w-4 rounded accent-[#4f46e5] cursor-pointer"
+                    />
+                    <span>Select all ({visibleDetailItems.length})</span>
+                  </label>
+                  <div className="flex items-center gap-3">
+                    <span>{selectedScopedItems.length} selected</span>
+                    {selectedScopedItems.length > 0 && (
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => setSelectedIds(new Set())}
+                        className="font-medium text-slate-600 hover:text-slate-900 cursor-pointer"
+                      >
+                        Clear
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* Scrollable Body */}
+            <div className="min-h-0 flex-1 max-h-[520px] overflow-y-auto divide-y divide-slate-100">
+              {view === "overview" ? (
+                visibleCategoryGroups.length === 0 ? (
+                  <div className="px-6 py-14 text-center">
+                    <div className="mx-auto mb-3 inline-flex h-10 w-10 items-center justify-center rounded-full bg-indigo-50 text-[#4f46e5]">
+                      <Check size={18} />
+                    </div>
+                    <div className="text-sm font-semibold text-slate-900">
+                      All caught up
+                    </div>
+                    <p className="mt-1 text-xs text-slate-500">
+                      {scopedItems.length === 0
+                        ? `No pending updates for ${gateScope === "ALL" ? "any gate" : currentGate}.`
+                        : "Nothing in this tab."}
+                    </p>
+                  </div>
+                ) : (
+                  visibleCategoryGroups.map(({ meta, items }) => {
+                    const IconComponent = meta.Icon;
+                    const affectedGates = [...new Set(items.map((i) => i.gate))];
+                    const gateText =
+                      affectedGates.length <= 4
+                        ? affectedGates.join(", ")
+                        : `${affectedGates.slice(0, 4).join(", ")} +${affectedGates.length - 4}`;
+                    const menuOpen = openRowMenu === meta.id;
+
+                    return (
+                      <div
+                        key={meta.id}
+                        onClick={() => {
+                          if (!busy) handleOpenCategory(meta.id);
+                        }}
+                        className="group relative flex items-start gap-3.5 px-6 py-4 hover:bg-slate-50/90 transition-colors cursor-pointer"
+                      >
+                        {/* Soft purple-tinted circular icon matching app theme */}
+                        <div className="mt-0.5 inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-indigo-50 text-[#4f46e5]">
+                          <IconComponent size={16} strokeWidth={1.9} />
+                        </div>
+
+                        {/* Content */}
+                        <div className="min-w-0 flex-1 pr-7">
+                          <div className="flex items-baseline gap-1.5">
+                            <span className="text-[14px] font-semibold text-slate-900">
+                              {meta.title}
+                            </span>
+                            <span className="text-[12.5px] text-slate-400">
+                              · {items.length}
+                            </span>
+                          </div>
+                          <p className="mt-0.5 text-[12.5px] leading-snug text-slate-500">
+                            {meta.desc}{" "}
+                            <span className="text-slate-600">({gateText})</span>
+                          </p>
+                          <div className="mt-2.5 flex items-center gap-2">
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleOpenCategory(meta.id);
+                              }}
+                              className="h-7 rounded-md bg-[#4f46e5] px-3 text-xs font-medium text-white hover:bg-[#4338ca] transition-colors cursor-pointer"
+                            >
+                              View Detail
+                            </button>
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleApplyCategory(items);
+                              }}
+                              className="h-7 rounded-md px-2.5 text-xs font-medium text-slate-600 hover:bg-indigo-50 hover:text-[#4f46e5] transition-colors cursor-pointer"
+                            >
+                              {meta.actionLabel} all
+                            </button>
+                          </div>
+                        </div>
+
+                        {/* Quick ··· menu (matches clean notification popover pattern) */}
+                        <div
+                          className="absolute right-4 top-3.5"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          <button
+                            type="button"
+                            disabled={busy}
+                            aria-label={`More actions for ${meta.title}`}
+                            onClick={() => setOpenRowMenu(menuOpen ? null : meta.id)}
+                            className={`inline-flex h-7 w-7 items-center justify-center rounded-lg text-slate-400 transition-colors cursor-pointer ${
+                              menuOpen
+                                ? "bg-slate-200/80 text-slate-800"
+                                : "opacity-0 group-hover:opacity-100 focus:opacity-100 hover:bg-slate-200/70 hover:text-slate-700"
+                            }`}
+                          >
+                            <MoreHorizontal size={15} />
+                          </button>
+
+                          {menuOpen && (
+                            <div className="absolute right-0 top-full z-20 mt-1 w-44 rounded-xl border border-slate-200 bg-white py-1 shadow-lg">
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() => handleOpenCategory(meta.id)}
+                                className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs font-medium text-slate-700 hover:bg-slate-100 cursor-pointer"
+                              >
+                                <Search size={13} className="text-slate-400" />
+                                <span>View Detail ({items.length})</span>
+                              </button>
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() => handleApplyCategory(items)}
+                                className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs font-medium text-slate-900 hover:bg-slate-100 cursor-pointer"
+                              >
+                                <Check size={13} className="text-slate-500" />
+                                <span>
+                                  {meta.actionLabel} all ({items.length})
+                                </span>
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })
+                )
+              ) : visibleDetailItems.length === 0 ? (
+                <div className="px-6 py-10 text-center">
+                  <div className="text-[13px] font-semibold text-slate-900">
+                    No matching items
+                  </div>
+                  <p className="mt-0.5 text-xs text-slate-500">
+                    Try clearing your search or switching gate scope.
+                  </p>
+                </div>
+              ) : (
+                <>
+                  {renderedItems.map((item) => {
+                    const checked = selectedIds.has(item.id);
+                    return (
+                      <div
+                        key={item.id}
+                        onClick={() => {
+                          if (!busy) toggleItem(item.id);
+                        }}
+                        className={`flex items-start gap-3 px-6 py-3 transition-colors cursor-pointer ${
+                          checked
+                            ? "bg-slate-50/90 hover:bg-slate-100/70"
+                            : "bg-white hover:bg-slate-50/70"
+                        }`}
+                      >
+                        <input
+                          type="checkbox"
+                          disabled={busy}
+                          checked={checked}
+                          onChange={() => toggleItem(item.id)}
+                          onClick={(e) => e.stopPropagation()}
+                          aria-label={`Select ${item.prdName} ${item.lotNo} on ${item.gate}`}
+                          className="mt-1 h-4 w-4 shrink-0 rounded accent-[#4f46e5] cursor-pointer"
+                        />
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="flex items-center gap-2 min-w-0">
+                              <span className="truncate text-[13px] font-semibold text-slate-900">
+                                {item.prdName || "—"}
+                              </span>
+                              <span className="shrink-0 font-mono text-xs text-slate-500">
+                                {item.lotNo}
+                              </span>
+                            </div>
+                            <span
+                              className={`shrink-0 text-[11.5px] font-semibold ${BADGE_TEXT_CLASS[item.badgeTone]}`}
+                            >
+                              {item.badge}
+                            </span>
+                          </div>
+                          <div className="mt-0.5 flex items-center justify-between gap-2 text-[11px]">
+                            <div className="truncate text-slate-500">
+                              {item.oldText && (
+                                <>
+                                  <span className="text-slate-400 line-through">
+                                    {item.oldText}
+                                  </span>{" "}
+                                  <span className="text-slate-400">→</span>{" "}
+                                </>
+                              )}
+                              <span className="font-normal text-slate-600">
+                                {item.newText}
+                              </span>
+                            </div>
+                            <span className="shrink-0 font-mono text-[10.5px] font-medium text-slate-400">
+                              {item.gate}
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                  {hiddenCount > 0 && (
+                    <div className="px-6 py-3 text-center">
+                      <button
+                        type="button"
+                        onClick={() => setRenderLimit((prev) => prev + 150)}
+                        className="text-xs font-medium text-slate-600 hover:text-slate-900 cursor-pointer"
+                      >
+                        Show more ({hiddenCount} remaining)
+                      </button>
+                    </div>
+                  )}
+                </>
+              )}
+            </div>
+
+            {/* Clean Minimal Footer */}
+            <div className="flex items-center justify-between gap-2 border-t border-slate-100 bg-white px-6 py-3.5">
+              {view === "overview" ? (
+                <>
+                  {scopedItems.length > 0 ? (
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => handleOpenCategory("ALL")}
+                      className="text-[12.5px] font-medium text-slate-500 hover:text-[#4f46e5] transition-colors cursor-pointer"
+                    >
+                      Browse all {scopedItems.length}
+                    </button>
+                  ) : (
+                    <span className="text-xs text-slate-400">
+                      {draftChangesCount > 0
+                        ? `${draftChangesCount} draft change(s) kept`
+                        : "Qty & WIP sync auto"}
+                    </span>
+                  )}
+
+                  {scopedItems.length > 0 ? (
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={handleApplyAll}
+                      className="h-9 rounded-lg bg-[#4f46e5] px-4 text-xs font-semibold text-white hover:bg-[#4338ca] disabled:bg-slate-200 disabled:text-slate-400 transition-colors cursor-pointer"
+                    >
+                      {busy ? "Updating..." : `Update all (${scopedItems.length})`}
+                    </button>
+                  ) : currentGate ? (
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={handleApplyAll}
+                      className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 text-xs font-medium text-slate-700 hover:border-[#4f46e5]/40 hover:bg-indigo-50 hover:text-[#4f46e5] transition-colors cursor-pointer"
+                    >
+                      <RefreshCw size={12} />
+                      <span>{busy ? "Refreshing..." : `Refresh ${currentGate}`}</span>
+                    </button>
+                  ) : null}
+                </>
+              ) : (
+                <>
+                  <span className="truncate text-xs text-slate-500">
+                    {selectedSummary || "Select items to apply"}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={busy || selectedScopedItems.length === 0}
+                    onClick={handleApplySelected}
+                    className="h-9 shrink-0 rounded-lg bg-[#4f46e5] px-4 text-xs font-semibold text-white hover:bg-[#4338ca] disabled:bg-slate-200 disabled:text-slate-400 transition-colors cursor-pointer"
+                  >
+                    {busy ? "Applying..." : `Apply (${selectedScopedItems.length})`}
+                  </button>
+                </>
+              )}
+            </div>
+                </motion.div>
+              </div>
+            )}
+          </AnimatePresence>,
+          document.body
+        )}
+    </div>
   );
 };
