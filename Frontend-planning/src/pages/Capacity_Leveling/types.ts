@@ -136,6 +136,8 @@ export interface GateInfo {
 
 export interface GateArrivalRow extends PlanningSummaryGateRow {
   workKey: string;
+  /** Original per-SO Summary Gate arrive_by date before consolidating a multi-due physical lot to MIN(arrive_by). */
+  original_arrive_by?: string | null;
   saved_gate_state?: string | null;
   saved_current_gate?: string | null;
   saved_proc_disp?: string | null;

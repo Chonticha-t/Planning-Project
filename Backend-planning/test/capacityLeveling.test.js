@@ -2682,3 +2682,58 @@ test("readBoardState batches multiple missing gate revisions into 3 batch querie
   assert.equal(calls.length, 3);
   assert.equal(state2.lockedRows.length, 2);
 });
+
+test("a physical lot split across multiple SO arrival dates consolidates into one card at MIN(arrive_by) while preserving all dues", async () => {
+  const due1 = work({
+    gate_name: "FIN", lot_no: "L_SPLIT", due_date: "2026-12-18",
+    arrive_by: "2026-12-15", must_out: "2026-12-16", pri: 10,
+  });
+  const due2 = work({
+    gate_name: "FIN", lot_no: "L_SPLIT", due_date: "2027-01-08",
+    arrive_by: "2027-01-05", must_out: "2027-01-06", pri: 20,
+  });
+  const pool = fakePool([
+    [/CURRENT_DATE::text/, [{ today: "2026-12-10" }]],
+    [/planning_summary_gate/, [due1, due2]],
+  ]);
+  await withApi(pool, async (api) => {
+    const load1 = await (await api("/load?startdate=2026-12-10&stopdate=2027-01-06")).json();
+    assert.equal(load1.data.cards.length, 1, "split lot must collapse into one card per gate");
+    const card = load1.data.cards[0];
+    assert.equal(card.baseDate, "2026-12-15");
+    assert.equal(card.plannedDate, "2026-12-15");
+    assert.equal(card.dueDate, "2026-12-18");
+    assert.equal(card.mustOut, "2026-12-16");
+    assert.equal(card.allocations.length, 2, "both SO allocations must stay attached for Lot Detail");
+    assert.deepEqual(
+      card.allocations.map((a) => [a.due_date, a.original_arrive_by, a.arrive_by]),
+      [
+        ["2026-12-18", "2026-12-15", "2026-12-15"],
+        ["2027-01-08", "2027-01-05", "2026-12-15"],
+      ]
+    );
+
+    // Move the consolidated card earlier, save, and verify reload + /current preserve both dues and the move.
+    const saveRes = await api("/save", {
+      method: "POST",
+      body: saveBody({
+        moves: [{ workKey: card.workKey, gate: "FIN", plannedDate: "2026-12-14" }],
+      }),
+    });
+    assert.equal(saveRes.status, 200);
+
+    const load2 = await (await api("/load?startdate=2026-12-10&stopdate=2027-01-06")).json();
+    assert.equal(load2.data.cards.length, 1);
+    assert.equal(load2.data.cards[0].plannedDate, "2026-12-14");
+    assert.equal(load2.data.cards[0].moved, true);
+    assert.deepEqual(
+      load2.data.cards[0].allocations.map((a) => [a.due_date, a.original_arrive_by]),
+      [["2026-12-18", "2026-12-15"], ["2027-01-08", "2027-01-05"]]
+    );
+
+    const cur = await (await api("/current")).json();
+    assert.equal(cur.data.snapshot.cards.length, 1);
+    assert.equal(cur.data.snapshot.cards[0].plannedDate, "2026-12-14");
+    assert.equal(cur.data.snapshot.cards[0].allocations.length, 2);
+  }, { cacheOptions: { ttlMs: 0 }, inGateCacheOptions: { ttlMs: 0 } });
+});

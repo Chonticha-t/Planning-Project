@@ -156,6 +156,29 @@ const LotDetailSidePanelView: React.FC<LotDetailSidePanelProps> = ({
   }, [isOpen, activeLot]);
 
   // Group all active SO Due Dates for the same product at the same gate so the planner can see every due date at a glance.
+  const combinedDues = useMemo(() => {
+    if (!activeLot?.allocations?.length) return [];
+    const byDue = new Map<string, { dueDate: string; arriveBy: string | null; mustOut: string | null }>();
+    for (const alloc of activeLot.allocations) {
+      const due = alloc.due_date;
+      if (!due) continue;
+      const origArrive = alloc.original_arrive_by || alloc.arrive_by || null;
+      const mustOut = alloc.must_out || null;
+      const existing = byDue.get(due);
+      if (!existing) {
+        byDue.set(due, { dueDate: due, arriveBy: origArrive, mustOut });
+      } else {
+        if (origArrive && (!existing.arriveBy || origArrive < existing.arriveBy)) {
+          existing.arriveBy = origArrive;
+        }
+        if (mustOut && (!existing.mustOut || mustOut < existing.mustOut)) {
+          existing.mustOut = mustOut;
+        }
+      }
+    }
+    return [...byDue.values()].sort((a, b) => a.dueDate.localeCompare(b.dueDate));
+  }, [activeLot]);
+
   const sameProductDues = useMemo(() => {
     if (!activeLot?.product) return [];
     const currentLotNo = lotKind(activeLot) === "lot" ? activeLot.label.trim() : "";
@@ -533,8 +556,47 @@ const LotDetailSidePanelView: React.FC<LotDetailSidePanelProps> = ({
             )}
             <div className="flex items-center justify-between py-0.5">
               <span className="font-medium text-blue-600">SO Due</span>
-              <span className="font-bold text-blue-600">{formatDate(activeLot.dueDate)}</span>
+              <span className="font-bold text-blue-600 inline-flex items-center gap-1.5">
+                <span>{formatDate(activeLot.dueDate)}</span>
+                {combinedDues.length > 1 && (
+                  <span className="rounded bg-blue-600 px-1.5 py-0.5 text-[10.5px] font-semibold leading-none text-white">
+                    +{combinedDues.length - 1} due
+                  </span>
+                )}
+              </span>
             </div>
+
+            {combinedDues.length > 1 && (
+              <div className="mt-1 pt-1.5 flex flex-col gap-1.5">
+                <div className="flex items-center justify-between text-[11.5px]">
+                  <span className="font-medium text-slate-600">Combined SO dues in this lot</span>
+                  <span className="text-slate-500 font-normal">{combinedDues.length} dues</span>
+                </div>
+                <div className="flex flex-col gap-1">
+                  {combinedDues.map((entry, idx) => (
+                    <div
+                      key={entry.dueDate}
+                      className="rounded-lg bg-white px-2.5 py-1.5 flex items-center justify-between gap-2 text-[12px]"
+                    >
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <span className="font-semibold text-slate-900 tabular-nums">
+                          {formatDate(entry.dueDate)}
+                        </span>
+                        {idx === 0 && (
+                          <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] font-semibold leading-none text-white">
+                            Primary
+                          </span>
+                        )}
+                      </div>
+                      <span className="text-[11.5px] text-slate-600 tabular-nums shrink-0">
+                        Arrive {entry.arriveBy ? dayjs(entry.arriveBy).format("DD/MM") : "—"}
+                        {entry.mustOut ? ` · Out ${dayjs(entry.mustOut).format("DD/MM")}` : ""}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
 
             {/* Same-Product SO Dues */}
             {sameProductDues.length > 0 && (

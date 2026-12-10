@@ -531,6 +531,17 @@ const buildArrivalCards = (rows, moves, today, config = buildCapacityConfig([]))
   const byMove = new Map(moves.map((move) => [`${move.work_key}|${move.gate_name}`, move]));
   const used = new Set();
   const cards = [...groups].map(([id, { key, allocations }]) => {
+    // When multiple SO due dates share one consolidated physical-lot card, order allocations by
+    // earliest original arrival then earliest SO due so primary metadata (prev/next gate dates)
+    // reflects the most urgent SO.
+    if (allocations.length > 1) {
+      allocations.sort((a, b) => {
+        const arrA = (isDate(a.original_arrive_by) ? a.original_arrive_by : a.arrive_by) || "";
+        const arrB = (isDate(b.original_arrive_by) ? b.original_arrive_by : b.arrive_by) || "";
+        if (arrA !== arrB) return arrA.localeCompare(arrB);
+        return String(a.due_date || "").localeCompare(String(b.due_date || ""));
+      });
+    }
     const row = allocations[0];
     const move = byMove.get(id);
     if (move) used.add(id);
@@ -592,6 +603,66 @@ const rowKind = (row) => {
   const lot = text(row.lot_no);
   if (row.gate_state === "need_wip" || lot.toUpperCase() === "NEED WIP") return "need";
   return lot ? "lot" : "unidentified";
+};
+
+// Consolidate a physical lot split across multiple SO arrival dates on the same gate into one
+// canonical arrival date: MIN(arrive_by) per (gate_name, TRIM(lot_no)).
+// Each allocation retains its own due_date, must_out, and original_arrive_by so Lot Detail can
+// list every SO due combined into the lot, while the board and load grid count the lot once.
+const consolidateLotArrivals = (rows) => {
+  if (!Array.isArray(rows) || rows.length === 0) return [];
+  const earliestByGateLot = new Map();
+  for (const row of rows) {
+    if (!row || row.gate_state === "passed" || !isDate(row.arrive_by)) continue;
+    if (rowKind(row) !== "lot") continue;
+    const lot = text(row.lot_no);
+    if (!lot) continue;
+    const key = `${row.gate_name}\u0000${lot}`;
+    const prev = earliestByGateLot.get(key);
+    if (!prev || row.arrive_by < prev) earliestByGateLot.set(key, row.arrive_by);
+  }
+  if (earliestByGateLot.size === 0) return rows;
+  return rows.map((row) => {
+    if (!row || row.gate_state === "passed" || !isDate(row.arrive_by)) return row;
+    if (rowKind(row) !== "lot") return row;
+    const lot = text(row.lot_no);
+    if (!lot) return row;
+    const earliest = earliestByGateLot.get(`${row.gate_name}\u0000${lot}`);
+    if (!earliest) return row;
+    const originalArrive = isDate(row.original_arrive_by) ? row.original_arrive_by : row.arrive_by;
+    const canonicalKey = `LOT:${lot}@${earliest}`;
+    if (row.arrive_by === earliest && row.card_key === canonicalKey && row.original_arrive_by === originalArrive) {
+      return row;
+    }
+    return {
+      ...row,
+      original_arrive_by: originalArrive,
+      arrive_by: earliest,
+      card_key: canonicalKey,
+    };
+  });
+};
+
+// Drop obsolete saved moves that belonged to secondary split-date cards of a physical lot after
+// consolidation, while keeping every primary move and genuine orphan move intact.
+const consolidateLotMoves = (moves, consolidatedRows) => {
+  if (!Array.isArray(moves) || moves.length === 0) return [];
+  const activeIds = new Set();
+  const consolidatedGateLots = new Set();
+  consolidatedRows.forEach((row, index) => {
+    if (!row || row.gate_state === "passed" || !isDate(row.arrive_by)) return;
+    activeIds.add(`${arrivalWorkKey(row, index)}|${row.gate_name}`);
+    if (rowKind(row) === "lot") {
+      const lot = text(row.lot_no);
+      if (lot) consolidatedGateLots.add(`${row.gate_name}\u0000${lot}`);
+    }
+  });
+  return moves.filter((move) => {
+    if (activeIds.has(`${move.work_key}|${move.gate_name}`)) return true;
+    const lot = text(move.lot_no);
+    if (lot && consolidatedGateLots.has(`${move.gate_name}\u0000${lot}`)) return false;
+    return true;
+  });
 };
 const carryMovesToNewCards = (moves, previousCards, rows, gates) => {
   const previousById = new Map();
@@ -977,7 +1048,7 @@ module.exports = {
   ValidationError, isDate, dateRange, shiftMinutesPerMachine, manpowerFactor, effectiveShift, dayCapacity, capacityGrid, capacityGridsByGroup,
   loadStatus, buildCapacityConfig, parseSettingsPayload, sameShift,
   workKey, occupancyCalendarRange, parsePlanPayload, parseGateSavePayload, arrivalWorkKey, buildArrivalCards, arrivalEndDate, resolveBoardCardOrder,
-  carryMovesToNewCards, renameMoveHistory,
+  carryMovesToNewCards, renameMoveHistory, consolidateLotArrivals, consolidateLotMoves,
   mergeLiveStatusIntoLockedRows, enrichSnapshotWithLiveStatus, applyCapacityConfigToSnapshot,
   ROUTE_GATE_ALIASES, attachRouteRuntimes, routeRuntimeBasis, dropUnroutedFromSnapshot,
 };

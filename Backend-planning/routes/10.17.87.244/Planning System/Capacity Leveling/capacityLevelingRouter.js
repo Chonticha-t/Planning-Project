@@ -21,7 +21,8 @@ const {
   LEVELING_GATES, SHIFTS, ValidationError,
   isDate, dayCapacity, buildCapacityConfig, parseSettingsPayload, sameShift,
   arrivalWorkKey, buildArrivalCards, arrivalEndDate, parseGateSavePayload, resolveBoardCardOrder,
-  mergeLiveStatusIntoLockedRows, attachRouteRuntimes, dropUnroutedFromSnapshot, carryMovesToNewCards, renameMoveHistory,
+  mergeLiveStatusIntoLockedRows, attachRouteRuntimes, dropUnroutedFromSnapshot,
+  consolidateLotArrivals, consolidateLotMoves, carryMovesToNewCards, renameMoveHistory,
 } = require("./capacityLeveling");
 const { ROUTED_SUMMARY_GATE_SQL } = require("../Planning Summary Gate/routedGates");
 
@@ -178,7 +179,7 @@ const withRouteRuntimes = async (db, rows) => attachRouteRuntimes(rows, await re
 const SOURCE_CHECK_SQL = `
   SELECT g.gate_name,
          TRIM(g.lot_no) AS lot_no,
-         to_char(g.arrive_by, 'YYYY-MM-DD') AS arrive_by,
+         to_char(MIN(g.arrive_by), 'YYYY-MM-DD') AS arrive_by,
          MIN(g.prd_name) AS prd_name,
          to_char(MIN(g.due_date), 'YYYY-MM-DD') AS due_date,
          MIN(g.process_group) AS process_group,
@@ -192,8 +193,8 @@ const SOURCE_CHECK_SQL = `
     AND g.lot_no IS NOT NULL
     AND TRIM(g.lot_no) <> ''
     AND UPPER(TRIM(g.lot_no)) <> 'NEED WIP'
-  GROUP BY g.gate_name, TRIM(g.lot_no), g.arrive_by
-  ORDER BY g.arrive_by ASC, g.gate_name ASC, TRIM(g.lot_no) ASC`;
+  GROUP BY g.gate_name, TRIM(g.lot_no)
+  ORDER BY MIN(g.arrive_by) ASC, g.gate_name ASC, TRIM(g.lot_no) ASC`;
 
 // WORKS_SQL leaves out the gates a lot already passed. Saved cards still need those rows: a lot past
 // its last leveled gate (FIN, AT-FIN, NON-FIN, MFIN) has no later live row, so only its 'passed' row tells
@@ -605,9 +606,12 @@ const createCapacityLevelingRouter = ({ pool, verifyPlanner, loadCalendar, cache
         // Saved rows at gates the product's routing no longer visits are left out of the floor view.
         const composed = composeSourceRows(state, works.rows, undefined, undefined, passedRows);
         const routes = await readRouteRows(pool, composed.map((row) => row.prd_name));
-        const sourceRows = attachRouteRuntimes(dropUnroutedFromSnapshot({ arrivalRows: composed, cards: [] }, routes).arrivalRows, routes);
+        const sourceRows = consolidateLotArrivals(
+          attachRouteRuntimes(dropUnroutedFromSnapshot({ arrivalRows: composed, cards: [] }, routes).arrivalRows, routes)
+        );
+        const consolidatedMoves = consolidateLotMoves(state.moves, sourceRows);
         const revisions = current.map(revisionInfo);
-        const view = await buildLevelingView({ sourceRows, moves: state.moves, config, today,
+        const view = await buildLevelingView({ sourceRows, moves: consolidatedMoves, config, today,
           start: addDays(today, -CURRENT_PAST_DAYS), end: addDays(today, CURRENT_FUTURE_DAYS), loadCalendar,
           history: state.moveHistory, order: state.boardCardOrder, revisions, calculationMethod: PLAN_METHOD });
         // Respect each gate's releasedThroughDate cutoff on Planning In Gate (NULL = show all dates).
@@ -615,7 +619,7 @@ const createCapacityLevelingRouter = ({ pool, verifyPlanner, loadCalendar, cache
           revisions.filter((r) => Boolean(r.releasedThroughDate)).map((r) => [r.gate, r.releasedThroughDate])
         );
         let filteredView = view;
-        let filteredMoves = publicMoves(state.moves);
+        let filteredMoves = publicMoves(consolidatedMoves);
         let filteredOrder = state.boardCardOrder;
         if (releaseCutoffByGate.size > 0) {
           const plannedDateByKey = new Map(view.cards.map((card) => [`${card.workKey}|${card.gate}`, card.plannedDate]));
@@ -806,9 +810,11 @@ const createCapacityLevelingRouter = ({ pool, verifyPlanner, loadCalendar, cache
           statePromise,
           statePromise.then((board) => readPassedRows(queryDb, board)),
         ]);
-        const sourceRows = await withRouteRuntimes(queryDb,
-          composeSourceRows(state, works.rows, liveGates, syncLotsByGate, passedRows));
-        const { moves, history } = carrySyncedMoves(state, sourceRows, new Set([...fullSyncGates, ...syncLotsByGate.keys()]));
+        const sourceRows = consolidateLotArrivals(
+          await withRouteRuntimes(queryDb, composeSourceRows(state, works.rows, liveGates, syncLotsByGate, passedRows))
+        );
+        const { moves: carriedMoves, history } = carrySyncedMoves(state, sourceRows, new Set([...fullSyncGates, ...syncLotsByGate.keys()]));
+        const moves = consolidateLotMoves(carriedMoves, sourceRows);
         const view = await buildLevelingView({ sourceRows, moves, config, today, start, end,
           loadCalendar: force && !background ? (from, to) => loadCalendar(from, to, { force: true }) : loadCalendar,
           history, order: state?.boardCardOrder,
@@ -866,16 +872,18 @@ const createCapacityLevelingRouter = ({ pool, verifyPlanner, loadCalendar, cache
 
         const liveRows = (await client.query(WORKS_SQL, [LEVELING_GATES])).rows;
         const passedRows = await readPassedRows(client, state);
-        const sourceRows = await withRouteRuntimes(client,
-          composeSourceRows(state, liveRows, liveGates, syncLotsByGate, passedRows));
+        const sourceRows = consolidateLotArrivals(
+          await withRouteRuntimes(client, composeSourceRows(state, liveRows, liveGates, syncLotsByGate, passedRows))
+        );
         const config = await readConfig(client);
         const { cards } = buildArrivalCards(sourceRows, [], today, config);
         const source = new Map(cards.map((card) => [`${card.workKey}|${card.gate}`, card]));
         const moves = entries.flatMap((entry) => entry.moves);
         const missing = moves.filter((move) => !source.has(`${move.workKey}|${move.gate}`));
         if (missing.length) return { conflict: "WORK_NOT_FOUND", missing: missing.length };
-        const { moves: previousMoves, history: previousHistory } = carrySyncedMoves(state, sourceRows,
+        const { moves: carriedPreviousMoves, history: previousHistory } = carrySyncedMoves(state, sourceRows,
           new Set(entries.filter((entry) => entry.mode === "sync").map((entry) => entry.gate)));
+        const previousMoves = consolidateLotMoves(carriedPreviousMoves, sourceRows);
         const submittedKeys = new Set(moves.map((move) => `${move.workKey}|${move.gate}`));
         // Gates not saved now keep every saved move; saved gates keep past moves unless reset.
         const keptMoves = previousMoves.filter((move) => {

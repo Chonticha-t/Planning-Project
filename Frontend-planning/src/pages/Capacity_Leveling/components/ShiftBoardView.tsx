@@ -380,6 +380,18 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
       lot.hasTf2 ? "TF-2" : null,
       isNew ? "NEW (Just pulled from Summary Gate)" : null,
       `${lot.product} · ${lot.label}`,
+      (() => {
+        const dues = [
+          ...new Set(
+            (lot.allocations ?? [])
+              .map((row) => row.due_date)
+              .filter((d): d is string => Boolean(d))
+          ),
+        ].sort();
+        return dues.length > 1
+          ? `Combined SO Dues (${dues.length}): ${dues.map((d) => dayjs(d).format("DD/MM")).join(", ")}`
+          : null;
+      })(),
       lot.loadMin !== null && !passed ? `Load: ${formatMinutes(lot.loadMin)}` : null,
       alloc?.reason ? alloc.reason : null,
       moved
