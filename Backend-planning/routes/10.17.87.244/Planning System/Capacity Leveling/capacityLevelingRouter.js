@@ -181,6 +181,23 @@ const PASSED_ROWS_SQL = `
     AND g.gate_name = ANY($1::text[])
     AND TRIM(g.lot_no) = ANY($2::text[])`;
 
+// A lot that has left WIP (finished into stock) has no Summary Gate row at all, so nothing above shows
+// that it passed. smartfactory gate_output_log.py records, once per lot and gate, that a saved lot left the
+// gate (the next gate's first scan-in, or the gate's last scan-out); Planning In Gate shows Finish from the
+// same rows. The merge reads this only when the lot has no live row at the gate, so a lot that is still
+// there, or came back for rework, stays unpassed.
+const OUTPUT_LOG_PASSED_SQL = `
+  SELECT o.gate_name, o.lot_no, o.prd_name, o.next_gate
+  FROM planning.gate_output_log o
+  WHERE o.gate_name = ANY($1::text[])
+    AND o.lot_no = ANY($2::text[])`;
+
+const outputLogPassedRow = (row) => ({
+  gate_name: row.gate_name, lot_no: row.lot_no, prd_name: row.prd_name, item: null, po_no: null, due_date: null,
+  // Where the lot went when it left the gate; it may have moved on since, so no process is named.
+  gate_state: "passed", current_gate: row.next_gate, proc_disp: null, is_hold: false,
+});
+
 const readPassedRows = async (db, state) => {
   if (!state?.lockedRows?.length) return [];
   const gates = new Set();
@@ -192,9 +209,17 @@ const readPassedRows = async (db, state) => {
     lots.add(lot);
   }
   if (!lots.size) return [];
-  const { rows } = await db.query(PASSED_ROWS_SQL, [[...gates], [...lots]]);
+  const params = [[...gates], [...lots]];
+  const [summary, outputLog] = await Promise.all([
+    db.query(PASSED_ROWS_SQL, params),
+    db.query(OUTPUT_LOG_PASSED_SQL, params),
+  ]);
+  // Output log rows come first: where both exist, the later Summary Gate row wins, as it knows where the lot is now.
   // The merge reads any other row as live status, so keep only rows Summary Gate marks passed.
-  return rows.filter((row) => row.gate_state === "passed");
+  return [
+    ...outputLog.rows.map(outputLogPassedRow),
+    ...summary.rows.filter((row) => row.gate_state === "passed"),
+  ];
 };
 
 // Public shape of one gate revision: one save of that gate.

@@ -1900,12 +1900,65 @@ test("a saved lot past its last leveled gate is marked passed from its Summary G
   });
 });
 
+test("a saved lot that left WIP is marked passed from its gate_output_log row; a lot still at the gate is not", async () => {
+  const rowBase = { gate_name: "FIN", arrive_by: "2026-11-14", prev_gate: "FADL", next_gate: "W/H", next_must_out: null };
+  const saved = [
+    work({ ...rowBase, lot_no: "LOT-GONE", gate_state: "in_gate", current_gate: "FIN", proc_disp: "FIN", pri: 1 }),
+    work({ ...rowBase, lot_no: "LOT-REWORK", gate_state: "in_gate", current_gate: "FIN", proc_disp: "FOST2", pri: 2 }),
+    work({ ...rowBase, lot_no: "LOT-WH", gate_state: "in_gate", current_gate: "FIN", proc_disp: "FIN", pri: 3 }),
+  ];
+  const logRow = (lot) => ({ gate_name: "FIN", lot_no: lot, prd_name: "PRD-A", next_gate: "W/H" });
+  let live = saved;
+  let passed = [];
+  let outputLog = [];
+  const logParams = [];
+  const pool = fakePool([
+    [/CURRENT_DATE::text/, [{ today: "2026-11-12" }]],
+    [/FROM planning\.gate_output_log/, (params) => (logParams.push(params), outputLog)],
+    [/gate_state = 'passed'/, () => passed],
+    [/planning_summary_gate/, () => live],
+  ]);
+  await withApi(pool, async (api) => {
+    assert.equal((await api("/save", { method: "POST", body: saveBody({ gates: ["FIN"] }) })).status, 200);
+    // LOT-GONE finished into stock: no Summary Gate row at any gate. LOT-REWORK is still at FIN.
+    // LOT-WH is at W/H, so Summary Gate still has its FIN row marked passed.
+    live = [saved[1]];
+    passed = [{ gate_name: "FIN", lot_no: "LOT-WH", prd_name: "PRD-A", item: "94-1", po_no: null, due_date: "2026-11-25",
+      gate_state: "passed", current_gate: "W/H", proc_disp: "PAK", is_hold: false }];
+    const url = "/load?startdate=2026-11-12&stopdate=2026-11-20&refresh=true";
+    const cardOf = (data, lot) => data.cards.find((card) => card.lotNo === lot);
+    const before = (await (await api(url)).json()).data;
+    assert.equal(cardOf(before, "LOT-GONE").passedGate, false, "without its output log row nothing shows LOT-GONE passed");
+
+    outputLog = [logRow("LOT-GONE"), logRow("LOT-REWORK"), logRow("LOT-WH")];
+    const loaded = (await (await api(url)).json()).data;
+    assert.deepEqual(logParams.at(-1).map((list) => [...list].sort()), [["FIN"], ["LOT-GONE", "LOT-REWORK", "LOT-WH"]]);
+    assert.equal(cardOf(loaded, "LOT-GONE").passedGate, true);
+    assert.equal(cardOf(loaded, "LOT-GONE").currentGate, "W/H");
+    assert.equal(cardOf(loaded, "LOT-GONE").currentProc, null, "the log names where the lot went, not where it is now");
+    // A live row at the gate outranks the log: the lot is there again (rework), so it has not passed.
+    assert.equal(cardOf(loaded, "LOT-REWORK").passedGate, false);
+    // Where both say passed, Summary Gate's row wins, as it knows where the lot is now.
+    assert.equal(cardOf(loaded, "LOT-WH").passedGate, true);
+    assert.equal(cardOf(loaded, "LOT-WH").currentProc, "PAK");
+    // Output log rows never become source rows.
+    assert.deepEqual(loaded.arrivalRows.map((item) => item.lot_no).sort(), ["LOT-GONE", "LOT-REWORK", "LOT-WH"]);
+
+    // Planning In Gate reads the same state through /current, and a save reads it too.
+    const current = (await (await api("/current")).json()).data;
+    assert.equal(current.snapshot.cards.find((card) => card.lotNo === "LOT-GONE").passedGate, true);
+    assert.equal(current.snapshot.cards.find((card) => card.lotNo === "LOT-REWORK").passedGate, false);
+    assert.equal((await api("/save", { method: "POST", body: saveBody({ base: { FIN: 1 }, gates: ["FIN"] }) })).status, 200);
+  });
+});
+
 test("passed rows are read only for saved gates: a board with no saved gate skips the query", async () => {
   const pool = fakePool([[/CURRENT_DATE::text/, [{ today: "2026-11-12" }]], [/planning_summary_gate/, [work()]]]);
   await withApi(pool, async (api) => {
     assert.equal((await api("/load?startdate=2026-11-12&stopdate=2026-11-20")).status, 200);
   });
   assert.ok(!pool.log.some((entry) => /gate_state = 'passed'/.test(entry.sql)));
+  assert.ok(!pool.log.some((entry) => /gate_output_log/.test(entry.sql)));
 });
 
 test("edge case: a moved Need WIP card is stored without a lot or item and with zero quantity", async () => {
