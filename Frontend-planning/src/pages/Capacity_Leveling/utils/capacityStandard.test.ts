@@ -65,7 +65,7 @@ test("a reset also returns the shift to the default time, breaks, OT and efficie
 
 test("FADL standard capacity counts manpower: 5 MC × 4 man", () => {
   const day = resetGateToStandard(gate("FADL")).shifts.day;
-  // (540 - 65 breaks - 10 anthem) × 5 MC × 4 man.
+  // (540 - 65 breaks - 10 fixed) × 5 MC × 4 man.
   assert.equal(shiftCapacityMin(day, "day", "FADL"), 465 * 5 * 4);
 });
 

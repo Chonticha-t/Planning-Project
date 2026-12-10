@@ -27,7 +27,7 @@ import type {
 } from "../types";
 import { fetchCapacity, fetchFactoryCalendar, saveCapacity, toApiFailure } from "../hooks/api";
 import { calendarShiftOpen, monthRange, shiftRuns, type FactoryCalendar } from "../utils/capacityCalendar";
-import { ANTHEM_MIN, MANPOWER_GATES, formatMinutes, shiftCapacityMin } from "../utils/levelingCalculations";
+import { SHIFT_FIXED_MIN, MANPOWER_GATES, formatMinutes, shiftCapacityMin } from "../utils/levelingCalculations";
 import { mcTypesLabel, mcTypesOf, sameMcTypes, withMcType } from "../utils/mcTypes";
 import { hasStandard, resetGateToStandard, standardChanges, standardLabel } from "../utils/capacityStandard";
 import type { EditingScope } from "../utils/editingPresence";
@@ -924,14 +924,13 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
                     const breaksOf = (s: ShiftConfig) =>
                       (s.break1 ? s.break1Min : 0) + (s.break2 ? s.break2Min : 0) + (s.lunch ? s.lunchMin : 0);
                     const totalBreaks = breaksOf(cfg);
-                    const anthemMin = ANTHEM_MIN[cfgCode];
-                    const netPerMc = Math.max(0, cfg.minPerShift - totalBreaks - anthemMin);
-                    // "Both" edits show the Day values; Night has no anthem, so show its own figure too.
+                    const fixedMin = SHIFT_FIXED_MIN[cfgCode];
+                    const netPerMc = Math.max(0, cfg.minPerShift - totalBreaks - fixedMin);
+                    // "Both" edits show the Day values; show Night's own figure only when it differs.
                     const night = gateCfg.shifts.night;
+                    const nightNet = Math.max(0, night.minPerShift - breaksOf(night) - SHIFT_FIXED_MIN.night);
                     const nightNetPerMc =
-                      selectedShift === "both" && night.enabled
-                        ? Math.max(0, night.minPerShift - breaksOf(night) - ANTHEM_MIN.night)
-                        : null;
+                      selectedShift === "both" && night.enabled && nightNet !== netPerMc ? nightNet : null;
                     return (
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="text-[13px] font-bold text-slate-900">Breaks</div>
@@ -965,9 +964,9 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
                           <div className="inline-flex items-center gap-2 text-[11.5px] text-slate-500">
                             <span>
                               Shift <strong className="font-semibold text-slate-700">{cfg.minPerShift}m</strong> − {totalBreaks}m
-                              {anthemMin > 0 && (
-                                <span title="National anthem (เคารพธงชาติ) at 08:00: a fixed deduction on the Day shift">
-                                  {" "}− {anthemMin}m anthem
+                              {fixedMin > 0 && (
+                                <span title="A fixed deduction on every shift, on top of its breaks">
+                                  {" "}− {fixedMin}m fixed
                                 </span>
                               )}{" "}
                               ={" "}

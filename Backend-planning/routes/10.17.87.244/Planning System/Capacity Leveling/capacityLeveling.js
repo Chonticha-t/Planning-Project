@@ -20,9 +20,9 @@ const GATE_GROUP = {
 // same grid (capacityGridsByGroup).
 const CAPACITY_RESOURCE_GROUPS = ["EFPC_GEN", "EFPC_AUTO", "EFPC_NON", "SMT"];
 const SHIFTS = ["day", "night"];
-// The 08:00 national anthem: a fixed 10 minutes off every Day shift, on top of its breaks. Not a
-// setting. Frontend levelingCalculations.ts has the same rule.
-const ANTHEM_MIN = Object.freeze({ day: 10, night: 0 });
+// A fixed 10 minutes off every shift, Day and Night, on top of its breaks (the user's rule, 2026-12-10).
+// Not a setting. Frontend levelingCalculations.ts has the same rule.
+const SHIFT_FIXED_MIN = Object.freeze({ day: 10, night: 10 });
 // Gates whose MC is entered per machine type. MC (capacity_setting.mc) is the sum of the types and
 // is still what capacity uses; the counts per type are kept in capacity_setting.mc_types.
 // Frontend Capacity_Leveling/utils/mcTypes.ts lists the same gates and keys.
@@ -34,7 +34,7 @@ const MANPOWER_GATES = new Set(["FADL"]);
 const SPECIAL_ACTIONS = ["ot", "work", "off"];
 
 // 720-minute shift = 540 regular + 180 OT. Default baseline: 1 MC, 1 manpower, OT closed
-// (Day 465 min after the anthem, Night 475 min = 940 min/day).
+// (Day and Night 465 min each after the fixed 10 minutes = 930 min/day).
 const DEFAULT_SHIFT = Object.freeze({
   enabled: true, mcLines: 1, mcTypes: null, manpower: 1, minPerShift: 540,
   otEnabled: false, otMinutes: 180, break1: true, break1Min: 10, break2: true, break2Min: 10,
@@ -163,11 +163,11 @@ const routeRuntimeBasis = (rows) => {
   return { runtimeMin: 0, reason: sawMissingUph ? "missing_uph" : "not_in_routing" };
 };
 
-// Breaks plus the anthem that come off a shift's regular minutes.
+// Breaks plus the fixed minutes that come off a shift's regular minutes.
 const shiftDeductions = (shift, code) => (shift.break1 ? shift.break1Min : 0) +
-  (shift.break2 ? shift.break2Min : 0) + (shift.lunch ? shift.lunchMin : 0) + (ANTHEM_MIN[code] ?? 0);
+  (shift.break2 ? shift.break2Min : 0) + (shift.lunch ? shift.lunchMin : 0) + (SHIFT_FIXED_MIN[code] ?? 0);
 
-// Minutes one machine can run in the shift (day / night): regular - enabled breaks - anthem
+// Minutes one machine can run in the shift (day / night): regular - enabled breaks - fixed minutes
 // (+ OT when open).
 const shiftMinutesPerMachine = (shift, code, otOn = shift.otEnabled) =>
   Math.max(0, shift.minPerShift - shiftDeductions(shift, code) + (otOn ? shift.otMinutes : 0));
@@ -339,9 +339,9 @@ const parseShift = (input, label, gate, code) => {
   if (!Number.isFinite(shift.efficiency) || shift.efficiency <= 0 || shift.efficiency > 1) {
     throw new ValidationError(`${label} efficiency must be above 0 and at most 1.`);
   }
-  // The Day shift also loses the anthem minutes.
+  // Every shift also loses the fixed minutes.
   if (shiftDeductions(shift, code) > shift.minPerShift) {
-    throw new ValidationError(`${label} breaks${ANTHEM_MIN[code] ? " and the national anthem" : ""} exceed the shift minutes.`);
+    throw new ValidationError(`${label} breaks and the fixed ${SHIFT_FIXED_MIN[code]} minutes exceed the shift minutes.`);
   }
   if (shift.minPerShift + shift.otMinutes > 1440) {
     throw new ValidationError(`${label} shift minutes plus OT exceed one day.`);
@@ -973,7 +973,7 @@ const resolveBoardCardOrder = (groups, cards, today, strict = false) => {
 };
 
 module.exports = {
-  LEVELING_GATES, FPC_NON_GATES, GATE_GROUP, CAPACITY_RESOURCE_GROUPS, SHIFTS, ANTHEM_MIN, MC_TYPE_GATES, MANPOWER_GATES, SPECIAL_ACTIONS, DEFAULT_SHIFT,
+  LEVELING_GATES, FPC_NON_GATES, GATE_GROUP, CAPACITY_RESOURCE_GROUPS, SHIFTS, SHIFT_FIXED_MIN, MC_TYPE_GATES, MANPOWER_GATES, SPECIAL_ACTIONS, DEFAULT_SHIFT,
   ValidationError, isDate, dateRange, shiftMinutesPerMachine, manpowerFactor, effectiveShift, dayCapacity, capacityGrid, capacityGridsByGroup,
   loadStatus, buildCapacityConfig, parseSettingsPayload, sameShift,
   workKey, occupancyCalendarRange, parsePlanPayload, parseGateSavePayload, arrivalWorkKey, buildArrivalCards, arrivalEndDate, resolveBoardCardOrder,

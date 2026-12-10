@@ -710,17 +710,17 @@ export const calculateKpis = (
   };
 };
 
-/** The 08:00 national anthem: a fixed 10 minutes off every Day shift, on top of its breaks. Not a
- *  setting. Backend capacityLeveling.js has the same rule. */
-export const ANTHEM_MIN: Readonly<Record<Shift, number>> = Object.freeze({ day: 10, night: 0 });
+/** A fixed 10 minutes off every shift, Day and Night, on top of its breaks. Not a setting.
+ *  Backend capacityLeveling.js has the same rule. */
+export const SHIFT_FIXED_MIN: Readonly<Record<Shift, number>> = Object.freeze({ day: 10, night: 10 });
 
-/** Minutes one machine can run in the shift: regular - enabled breaks - anthem (+ OT when open). */
+/** Minutes one machine can run in the shift: regular - enabled breaks - fixed minutes (+ OT when open). */
 export const shiftMinutesPerMachine = (cfg: ShiftConfig, code: Shift, otOn = cfg.otEnabled) => {
   const breaks =
     (cfg.break1 ? cfg.break1Min : 0) +
     (cfg.break2 ? cfg.break2Min : 0) +
     (cfg.lunch ? cfg.lunchMin : 0);
-  return Math.max(0, cfg.minPerShift - breaks - ANTHEM_MIN[code] + (otOn ? cfg.otMinutes : 0));
+  return Math.max(0, cfg.minPerShift - breaks - SHIFT_FIXED_MIN[code] + (otOn ? cfg.otMinutes : 0));
 };
 
 /** Gates whose capacity also counts manpower: MC × manpower × minutes × efficiency (FPC-GEN FADL).
