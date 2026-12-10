@@ -127,3 +127,49 @@ test("disabled cache and oversized keys bypass storage for before/after comparis
   const cache = createGateTableCache();
   assert.equal((await cache.read("x".repeat(16385), async () => [])).status, "BYPASS");
 });
+
+test("stale-while-revalidate serves stale immediately, refreshes once in background, and respects invalidation", async () => {
+  let clock = 0;
+  let loads = 0;
+  const bg = deferred();
+  const cache = createGateTableCache({ ttlMs: 1000, staleWhileRevalidateMs: 5000, now: () => clock });
+  const first = await cache.read("k", async () => { loads++; return { v: 1, cacheBytes: 10 }; });
+  assert.equal(first.status, "MISS");
+  assert.equal(cache.stats().bytes, 10 + 1);
+
+  // Inside stale window: returns STALE immediately and starts one background refresh.
+  clock = 1500;
+  let bgFlag = null;
+  const stale1 = await cache.read("k", ({ background }) => { loads++; bgFlag = background; return bg.promise; });
+  const stale2 = await cache.read("k", () => assert.fail("must not start duplicate background refresh"));
+  assert.equal(stale1.status, "STALE");
+  assert.equal(stale1.reason, "STALE_REVALIDATING");
+  assert.equal(stale1.value.v, 1);
+  assert.equal(stale2.status, "STALE");
+  assert.equal(bgFlag, true);
+  assert.equal(loads, 2);
+
+  bg.resolve({ v: 2, cacheBytes: 12 });
+  await new Promise((r) => setImmediate(r));
+  const hit = await cache.read("k", () => assert.fail("must hit refreshed value"));
+  assert.equal(hit.status, "HIT");
+  assert.equal(hit.value.v, 2);
+  assert.equal(cache.stats().bytes, 12 + 1);
+
+  // Past stale window: hard expires and performs foreground MISS.
+  clock = 10000;
+  const expired = await cache.read("k", async () => { loads++; return { v: 3, cacheBytes: 10 }; });
+  assert.equal(expired.status, "MISS");
+  assert.equal(expired.reason, "EXPIRED");
+  assert.equal(expired.value.v, 3);
+  assert.equal(loads, 3);
+
+  // Invalidation while background refresh is in flight prevents stale write-back.
+  clock = 12000;
+  const bg2 = deferred();
+  await cache.read("k", () => bg2.promise);
+  cache.invalidate();
+  bg2.resolve({ v: 99, cacheBytes: 10 });
+  await new Promise((r) => setImmediate(r));
+  assert.equal(cache.stats().entries, 0);
+});

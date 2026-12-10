@@ -1,7 +1,10 @@
 const express = require("express");
+const zlib = require("node:zlib");
+const { promisify } = require("node:util");
 const { createInGateRoutingRouter } = require("../Planning In Gate/inGateRouting");
 const { createHash } = require("node:crypto");
 const { performance } = require("node:perf_hooks");
+const gzipAsync = promisify(zlib.gzip);
 const { createGateTableCache } = require("../Planning Summary Gate/gateTableCache");
 const { createCapacityLoadProfiler } = require("./capacityLoadPerformance");
 const { createPresenceRouter } = require("./capacityLevelingPresence");
@@ -129,6 +132,28 @@ const WORKS_SQL = `
          w.lead_days
   FROM works w
   ORDER BY w.rn`;
+
+// Lightweight live status query used when every leveled gate is already saved and no gate is
+// syncing/resetting: mergeLiveStatusIntoLockedRows only reads live status columns of real lots
+// and skips Need WIP / empty lot_no rows, avoiding expensive WINDOW LAG/LEAD and unused columns.
+const LIVE_STATUS_SQL = `
+  SELECT g.pri, g.gate_order, to_jsonb(g)->>'po_no' AS po_no,
+         g.prd_name, g.item, g.lot_no, to_char(g.due_date, 'YYYY-MM-DD') AS due_date, g.status,
+         g.gate_name, g.gate_state, g.current_gate, g.proc_disp, g.is_hold,
+         g.rem_proc_in_gate, g.total_proc_in_gate
+  FROM (${ROUTED_SUMMARY_GATE_SQL}) g
+  WHERE g.gate_name = ANY($1)
+    AND g.gate_state <> 'passed'
+    AND g.gate_state <> 'need_wip'
+    AND g.lot_no IS NOT NULL
+    AND TRIM(g.lot_no) <> ''
+    AND UPPER(TRIM(g.lot_no)) <> 'NEED WIP'`;
+
+const allLeveledGatesSaved = (current) => {
+  if (!Array.isArray(current) || current.length < LEVELING_GATES.length) return false;
+  const saved = new Set(current.map((row) => row.gate_name));
+  return LEVELING_GATES.every((gate) => saved.has(gate));
+};
 
 // Gate load uses only the gate's own process: the last routing step of each gate group
 // (rem_proc_in_gate = 1), hours/lot = pcs_lot / uph, using the real uph, not uph_calc, which
@@ -365,14 +390,46 @@ const CURRENT_FUTURE_DAYS = 30;
 
 const nameOf = (req) => String(req.user?.full_name || req.user?.username || "admin").trim().slice(0, 150) || "admin";
 
-// Compact live snapshot for Planning In Gate: cards already have allocations in arrivalRows,
-// and Planning In Gate rebuilds board rows from arrivalRows + cards without needing card.allocations duplicated.
+// Compact live snapshot for Capacity Leveling and Planning In Gate:
+// - omits duplicated card.allocations (rehydrated from arrivalRows on the client)
+// - omits duplicated capacityByGroup / requiredCapacityByGroup (4x copies of per-gate capacity)
 const compactLiveSnapshot = (snapshot) => {
   if (!snapshot || !Array.isArray(snapshot.cards)) return snapshot;
+  const {
+    capacityByGroup: _capacityByGroup,
+    requiredCapacityByGroup: _requiredCapacityByGroup,
+    ...rest
+  } = snapshot;
   return {
-    ...snapshot,
+    ...rest,
     cards: snapshot.cards.map(({ allocations: _allocations, ...card }) => card),
   };
+};
+
+// Pre-compress cached JSON responses once (in libuv's threadpool) so cache HIT/STALE requests
+// send the gzip Buffer directly without re-running compression on the Node event loop, and
+// reduce in-memory cache footprint from ~37 MB raw JSON to ~1.5 MB gzip per entry.
+const encodeCachedJson = async (payload) => {
+  const json = JSON.stringify(payload);
+  const gzip = await gzipAsync(json);
+  return { gzip, rawBytes: Buffer.byteLength(json), cacheBytes: gzip.length };
+};
+
+const sendCachedResponse = (req, res, entry, profile) => {
+  const acceptsGzip = typeof req.acceptsEncodings === "function" && Boolean(req.acceptsEncodings("gzip"));
+  if (entry && Buffer.isBuffer(entry.gzip)) {
+    if (acceptsGzip) {
+      if (profile) return profile.json(entry.gzip, { encoding: "gzip" });
+      res.set("Content-Encoding", "gzip");
+      res.set("Vary", "Accept-Encoding");
+      return res.type("application/json").send(entry.gzip);
+    }
+    const plain = zlib.gunzipSync(entry.gzip).toString("utf8");
+    if (profile) return profile.json(plain);
+    return res.type("application/json").send(plain);
+  }
+  if (profile) return profile.json(entry);
+  return res.type("application/json").send(entry);
 };
 
 const createCapacityLevelingRouter = ({ pool, verifyPlanner, loadCalendar, cacheOptions = {}, inGateCacheOptions = {}, logLoadPerformance, planStore }) => {
@@ -381,10 +438,14 @@ const createCapacityLevelingRouter = ({ pool, verifyPlanner, loadCalendar, cache
   const finishedCache = createGateTableCache(observationCacheOptions);
   const monthlyCache = createGateTableCache(observationCacheOptions);
   const configuredTtl = Number(process.env.PLANNING_CAPACITY_CACHE_TTL_MS ?? 60000);
+  const configuredSwr = Number(process.env.PLANNING_CAPACITY_CACHE_SWR_MS ?? 0);
   const configuredMb = Number(process.env.PLANNING_CAPACITY_CACHE_MAX_MB ?? 128);
   const maxCacheBytes = (Number.isFinite(configuredMb) && configuredMb >= 0 ? configuredMb : 128) * 1024 * 1024;
+  const staleWhileRevalidateMs = Number.isFinite(configuredSwr) && configuredSwr > 0 ? configuredSwr : 0;
   // Use the same memory ceiling as loadCache so large live plan snapshots do not get evicted as OVERSIZE.
   const livePlanCache = createGateTableCache({
+    ttlMs: Number.isFinite(configuredTtl) && configuredTtl >= 0 ? configuredTtl : 60000,
+    staleWhileRevalidateMs,
     maxEntries: 2,
     maxBytes: maxCacheBytes,
     ...inGateCacheOptions,
@@ -393,6 +454,7 @@ const createCapacityLevelingRouter = ({ pool, verifyPlanner, loadCalendar, cache
   const loadRowCounts = new Map();
   const loadCache = createGateTableCache({
     ttlMs: Number.isFinite(configuredTtl) && configuredTtl >= 0 ? configuredTtl : 60000,
+    staleWhileRevalidateMs,
     maxBytes: maxCacheBytes,
     ...cacheOptions,
   });
@@ -454,8 +516,15 @@ const createCapacityLevelingRouter = ({ pool, verifyPlanner, loadCalendar, cache
     throw new ValidationError("Capacity is set per gate; resource groups are no longer supported.");
   };
   const readConfig = async (db) => {
-    const settings = await db.query(SETTINGS_SQL, [LEVELING_GATES]);
-    const specialDays = await db.query(SPECIAL_DAY_SQL, [LEVELING_GATES]);
+    if (typeof db?.release === "function") {
+      const settings = await db.query(SETTINGS_SQL, [LEVELING_GATES]);
+      const specialDays = await db.query(SPECIAL_DAY_SQL, [LEVELING_GATES]);
+      return buildCapacityConfig(settings.rows, specialDays.rows);
+    }
+    const [settings, specialDays] = await Promise.all([
+      db.query(SETTINGS_SQL, [LEVELING_GATES]),
+      db.query(SPECIAL_DAY_SQL, [LEVELING_GATES]),
+    ]);
     return buildCapacityConfig(settings.rows, specialDays.rows);
   };
   const actorOf = (req) => String(req.user?.username || "admin").slice(0, 150);
@@ -525,7 +594,8 @@ const createCapacityLevelingRouter = ({ pool, verifyPlanner, loadCalendar, cache
       const today = todayResult.rows[0].today;
       const key = JSON.stringify(["current", today, capacityRevision(config), revisionFingerprint(current), compact]);
       const cached = await livePlanCache.read(key, async () => {
-        const worksPromise = pool.query(WORKS_SQL, [LEVELING_GATES]);
+        const useLightLiveStatus = allLeveledGatesSaved(current);
+        const worksPromise = pool.query(useLightLiveStatus ? LIVE_STATUS_SQL : WORKS_SQL, [LEVELING_GATES]);
         const statePromise = store.readBoardState(pool, current);
         const [works, state, passedRows] = await Promise.all([
           worksPromise,
@@ -575,13 +645,13 @@ const createCapacityLevelingRouter = ({ pool, verifyPlanner, loadCalendar, cache
             return !cutoff || group.date <= cutoff;
           });
         }
-        return JSON.stringify({ status: "OK", data: {
+        return encodeCachedJson({ status: "OK", data: {
           revisions, moves: filteredMoves, boardCardOrder: filteredOrder,
           snapshot: compact ? compactLiveSnapshot(filteredView) : filteredView,
         } });
       }, { force: req.query.refresh === "true" });
       if (cached.status) res.set("X-In-Gate-Cache", cached.status);
-      return res.type("application/json").send(cached.value);
+      return sendCachedResponse(req, res, cached.value);
     } catch (error) {
       return historyFail(res, error);
     }
@@ -688,15 +758,12 @@ const createCapacityLevelingRouter = ({ pool, verifyPlanner, loadCalendar, cache
         ? { ...req.query, ...req.body }
         : req.query;
     try {
-      const today = (await db.query("SELECT CURRENT_DATE::text AS today")).rows[0].today;
-      const start = typeof input.startdate === "string" && input.startdate ? input.startdate : today;
-      if (!isDate(start)) throw new ValidationError("The start date is invalid.");
-      // Two weeks by default.
-      const end = typeof input.stopdate === "string" && input.stopdate
-        ? input.stopdate
-        : new Date(Date.parse(`${start}T00:00:00Z`) + 13 * 86400000).toISOString().slice(0, 10);
-      if (!isDate(end) || end < start ||
-        Date.parse(`${end}T00:00:00Z`) - Date.parse(`${start}T00:00:00Z`) > (MAX_RANGE_DAYS - 1) * 86400000) {
+      // Validate explicit query inputs before touching the database, then run small dependency
+      // reads (today, capacity settings/special days, current gate revisions) in parallel.
+      const hasStart = typeof input.startdate === "string" && input.startdate.length > 0;
+      const hasStop = typeof input.stopdate === "string" && input.stopdate.length > 0;
+      if (hasStart && !isDate(input.startdate)) throw new ValidationError("The start date is invalid.");
+      if (hasStop && !isDate(input.stopdate)) {
         throw new ValidationError(`A valid date range of up to ${MAX_RANGE_DAYS} days is required.`);
       }
       const resetGates = new Set(parseLiveGates(input.reset));
@@ -704,42 +771,58 @@ const createCapacityLevelingRouter = ({ pool, verifyPlanner, loadCalendar, cache
       for (const gate of resetGates) syncLotsByGate.delete(gate);
       const fullSyncGates = parseLiveGates(input.sync).filter((gate) => !syncLotsByGate.has(gate));
       const liveGates = new Set([...resetGates, ...fullSyncGates]);
-      // Small dependency reads stay fresh, including changes made by another backend process.
-      const [config, current] = await Promise.all([
+      const [todayResult, config, current] = await Promise.all([
+        db.query("SELECT CURRENT_DATE::text AS today"),
         readConfig(db),
         store.readCurrentRevisions(db),
       ]);
+      const today = todayResult.rows[0].today;
+      const start = hasStart ? input.startdate : today;
+      if (!isDate(start)) throw new ValidationError("The start date is invalid.");
+      // Two weeks by default.
+      const end = hasStop
+        ? input.stopdate
+        : new Date(Date.parse(`${start}T00:00:00Z`) + 13 * 86400000).toISOString().slice(0, 10);
+      if (!isDate(end) || end < start ||
+        Date.parse(`${end}T00:00:00Z`) - Date.parse(`${start}T00:00:00Z`) > (MAX_RANGE_DAYS - 1) * 86400000) {
+        throw new ValidationError(`A valid date range of up to ${MAX_RANGE_DAYS} days is required.`);
+      }
       const compact = input.compact === true || input.compact === "true";
       const force = input.refresh === true || input.refresh === "true";
       const key = JSON.stringify([today, start, end, capacityRevision(config),
         revisionFingerprint(current), [...liveGates].sort(), serializeSyncLotsKey(syncLotsByGate), compact]);
       const reading = performance.now();
-      const cached = await loadCache.read(key, async () => {
+      const cached = await loadCache.read(key, async ({ background } = {}) => {
+        // Background stale-while-revalidate refreshes use the pool directly so they never touch
+        // an already-completed request's profiler counters.
+        const queryDb = background ? pool : db;
+        const useLightLiveStatus =
+          allLeveledGatesSaved(current) && liveGates.size === 0 && syncLotsByGate.size === 0;
         // Saved moves, order and history still apply after Update Lots; only the source rows go live.
-        const worksPromise = db.query(WORKS_SQL, [LEVELING_GATES]);
-        const statePromise = current.length ? store.readBoardState(db, current) : Promise.resolve(null);
+        const worksPromise = queryDb.query(useLightLiveStatus ? LIVE_STATUS_SQL : WORKS_SQL, [LEVELING_GATES]);
+        const statePromise = current.length ? store.readBoardState(queryDb, current) : Promise.resolve(null);
         const [works, state, passedRows] = await Promise.all([
           worksPromise,
           statePromise,
-          statePromise.then((board) => readPassedRows(db, board)),
+          statePromise.then((board) => readPassedRows(queryDb, board)),
         ]);
-        const sourceRows = await withRouteRuntimes(db,
+        const sourceRows = await withRouteRuntimes(queryDb,
           composeSourceRows(state, works.rows, liveGates, syncLotsByGate, passedRows));
         const { moves, history } = carrySyncedMoves(state, sourceRows, new Set([...fullSyncGates, ...syncLotsByGate.keys()]));
         const view = await buildLevelingView({ sourceRows, moves, config, today, start, end,
-          loadCalendar: force ? (from, to) => loadCalendar(from, to, { force: true }) : loadCalendar,
+          loadCalendar: force && !background ? (from, to) => loadCalendar(from, to, { force: true }) : loadCalendar,
           history, order: state?.boardCardOrder,
           revisions: current.map(revisionInfo), legacy: false, calculationMethod: PLAN_METHOD });
         if (loadRowCounts.size > 32) loadRowCounts.clear();
         loadRowCounts.set(key, view.arrivalRows.length);
-        // Optionally strip duplicate card.allocations (when ?compact=true) and cache serialized JSON.
-        return JSON.stringify({ status: "OK", data: compact ? compactLiveSnapshot(view) : view });
+        // Strip duplicate card.allocations & capacityByGroup (when ?compact=true) and cache pre-gzipped JSON.
+        return encodeCachedJson({ status: "OK", data: compact ? compactLiveSnapshot(view) : view });
       }, { force });
       profile.cache(cached, performance.now() - reading, loadRowCounts.get(key) ?? null);
       res.set("X-Capacity-Cache", cached.status);
       res.set("X-Capacity-Cache-Reason", cached.reason);
       res.set("X-Capacity-Cache-Age-Ms", String(cached.ageMs));
-      return profile.json(cached.value);
+      return sendCachedResponse(req, res, cached.value, profile);
     } catch (error) {
       return fail(res, error, "Unable to load gate capacity data. Please try again.");
     }

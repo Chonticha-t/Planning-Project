@@ -55,6 +55,41 @@ const CHANGES_SQL = `SELECT ch.gate_name, ch.card_key, ch.change_type,
     ON r.gate_name = ch.gate_name AND r.revision_no = ch.revision_no
   WHERE ch.gate_name = $1 AND ch.revision_no <= $2
   ORDER BY ch.revision_no DESC, ch.card_key`;
+const CARDS_BATCH_SQL = `SELECT c.gate_name, c.card_key, c.card_kind, c.lot_no, c.prd_name, c.item,
+    to_char(c.due_date, 'YYYY-MM-DD') AS due_date,
+    to_char(c.source_arrive_date, 'YYYY-MM-DD') AS source_arrive_date,
+    to_char(c.planned_date, 'YYYY-MM-DD') AS planned_date,
+    c.manual_position, c.process_group, c.next_gate,
+    c.qty_pcs::float8 AS qty_pcs, c.qty_sheets::float8 AS qty_sheets, c.pcs_per_sheet::float8 AS pcs_per_sheet,
+    c.gate_state_at_save, c.current_gate_at_save, c.proc_disp_at_save, c.rem_proc_in_gate_at_save, c.pri_at_save
+  FROM planning.capacity_leveling_revision_card c
+  JOIN unnest($1::varchar[], $2::integer[]) AS req(gate_name, revision_no)
+    ON c.gate_name = req.gate_name AND c.revision_no = req.revision_no`;
+const BASELINE_ROWS_BATCH_SQL = `SELECT b.card_key, b.pri, b.gate_order, b.po_no, b.prd_name, b.item, b.lot_no,
+    to_char(b.due_date, 'YYYY-MM-DD') AS due_date, b.status,
+    b.pcs_per_sheet::float8 AS pcs_per_sheet, b.qty::float8 AS qty, b.sheets::float8 AS sheets,
+    b.gate_name, b.gate_state, b.process_group, b.prd_category, b.current_gate, b.proc_disp, b.is_hold,
+    b.rem_proc_in_gate, b.total_proc_in_gate,
+    to_char(b.arrive_by, 'YYYY-MM-DD') AS arrive_by, to_char(b.must_out, 'YYYY-MM-DD') AS must_out,
+    to_char(b.prev_arrive_by, 'YYYY-MM-DD') AS prev_arrive_by,
+    to_char(b.next_arrive_by, 'YYYY-MM-DD') AS next_arrive_by,
+    b.prev_gate, to_char(b.prev_must_out, 'YYYY-MM-DD') AS prev_must_out,
+    b.next_gate, to_char(b.next_must_out, 'YYYY-MM-DD') AS next_must_out,
+    b.lead_days, b.row_no
+  FROM planning.capacity_leveling_baseline_row b
+  JOIN unnest($1::varchar[], $2::integer[]) AS req(gate_name, revision_no)
+    ON b.gate_name = req.gate_name AND b.revision_no = req.revision_no
+  ORDER BY b.gate_name, b.row_no`;
+const CHANGES_BATCH_SQL = `SELECT ch.gate_name, ch.card_key, ch.change_type,
+    to_char(ch.from_date, 'YYYY-MM-DD') AS from_date, to_char(ch.to_date, 'YYYY-MM-DD') AS to_date,
+    ch.from_position, ch.to_position,
+    r.revision_no, r.saved_by, r.saved_at, r.note
+  FROM planning.capacity_leveling_change ch
+  JOIN unnest($1::varchar[], $2::integer[]) AS req(gate_name, revision_no)
+    ON ch.gate_name = req.gate_name AND ch.revision_no <= req.revision_no
+  JOIN planning.capacity_leveling_revision r
+    ON r.gate_name = ch.gate_name AND r.revision_no = ch.revision_no
+  ORDER BY ch.gate_name, ch.revision_no DESC, ch.card_key`;
 const VIEW_SQL = `SELECT view_data FROM planning.capacity_leveling_revision
   WHERE gate_name = $1 AND revision_no = $2`;
 
@@ -115,8 +150,11 @@ const sqlQueries = {
   fetchRevision: async (db, gate, revisionNo) => (await db.query(REVISION_SQL, [gate, revisionNo])).rows[0] ?? null,
   fetchRevisions: async (db, gate, before) => (await db.query(REVISIONS_SQL, [gate, before ?? null])).rows,
   fetchCards: async (db, gate, revisionNo) => (await db.query(CARDS_SQL, [gate, revisionNo])).rows,
+  fetchCardsBatch: async (db, gates, revisionNos) => (await db.query(CARDS_BATCH_SQL, [gates, revisionNos])).rows,
   fetchBaselineRows: async (db, gate, baselineRevisionNo) => (await db.query(BASELINE_ROWS_SQL, [gate, baselineRevisionNo])).rows,
+  fetchBaselineRowsBatch: async (db, gates, baselineRevisionNos) => (await db.query(BASELINE_ROWS_BATCH_SQL, [gates, baselineRevisionNos])).rows,
   fetchChanges: async (db, gate, revisionNo) => (await db.query(CHANGES_SQL, [gate, revisionNo])).rows,
+  fetchChangesBatch: async (db, gates, revisionNos) => (await db.query(CHANGES_BATCH_SQL, [gates, revisionNos])).rows,
   fetchView: async (db, gate, revisionNo) => (await db.query(VIEW_SQL, [gate, revisionNo])).rows[0]?.view_data ?? null,
   insertBaselineRows: async (db, gate, revisionNo, rows) => {
     if (rows.length) await db.query(INSERT_BASELINE_ROWS_SQL, [gate, revisionNo,
@@ -244,8 +282,64 @@ function createPlanStore(queries = sqlQueries) {
     readRevisionCards: async (db, revision) => (await readPiece(db, revision)).cards,
     /** Board inputs built from the given revisions (one per gate). */
     async readBoardState(db, revisions) {
-      const pieces = [];
-      for (const revision of revisions) pieces.push(await readPiece(db, revision));
+      if (!revisions.length) return buildBoardState([]);
+      const keyOf = (revision) => `${revision.gate_name}#${revision.revision_no}`;
+      const missing = [];
+      const seenMissing = new Set();
+      for (const revision of revisions) {
+        const key = keyOf(revision);
+        if (!pieceCache.has(key) && !seenMissing.has(key)) {
+          seenMissing.add(key);
+          missing.push(revision);
+        }
+      }
+      const canBatch =
+        missing.length > 1
+        && typeof queries.fetchCardsBatch === "function"
+        && typeof queries.fetchBaselineRowsBatch === "function"
+        && typeof queries.fetchChangesBatch === "function";
+      if (canBatch) {
+        const gates = missing.map((rev) => rev.gate_name);
+        const revNos = missing.map((rev) => Number(rev.revision_no));
+        const baseRevNos = missing.map((rev) => Number(rev.baseline_revision_no));
+        const groupByGate = (rows) => {
+          const map = new Map();
+          for (const row of rows) {
+            let list = map.get(row.gate_name);
+            if (!list) {
+              list = [];
+              map.set(row.gate_name, list);
+            }
+            list.push(row);
+          }
+          return map;
+        };
+        const batchPromise = runAll(db, [
+          () => queries.fetchCardsBatch(db, gates, revNos),
+          () => queries.fetchBaselineRowsBatch(db, gates, baseRevNos),
+          () => queries.fetchChangesBatch(db, gates, revNos),
+        ]).then(([cards, baselineRows, changes]) => ({
+          cardsByGate: groupByGate(cards),
+          baselineByGate: groupByGate(baselineRows),
+          changesByGate: groupByGate(changes),
+        }));
+        for (const revision of missing) {
+          const key = keyOf(revision);
+          const gate = revision.gate_name;
+          const piecePromise = batchPromise.then(({ cardsByGate, baselineByGate, changesByGate }) => ({
+            revision,
+            cards: cardsByGate.get(gate) ?? [],
+            baselineRows: baselineByGate.get(gate) ?? [],
+            changes: changesByGate.get(gate) ?? [],
+          }));
+          piecePromise.catch(() => { if (pieceCache.get(key) === piecePromise) pieceCache.delete(key); });
+          pieceCache.set(key, piecePromise);
+        }
+        while (pieceCache.size > MAX_PIECES) pieceCache.delete(pieceCache.keys().next().value);
+      }
+      const pieces = typeof db?.release === "function"
+        ? await revisions.reduce((chain, revision) => chain.then(async (list) => [...list, await readPiece(db, revision)]), Promise.resolve([]))
+        : await Promise.all(revisions.map((revision) => readPiece(db, revision)));
       return buildBoardState(pieces);
     },
     /**

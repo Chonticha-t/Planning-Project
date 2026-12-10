@@ -72,10 +72,38 @@ export interface LiveGates {
 const isIsoDate = (value: unknown): value is string =>
   typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value);
 
+const hydrateGroupedCapacity = (
+  grid: LevelingData["capacity"] | undefined
+): LevelingData["capacityByGroup"] =>
+  grid
+    ? {
+        EFPC_GEN: grid,
+        EFPC_AUTO: grid,
+        EFPC_NON: grid,
+        SMT: grid,
+      }
+    : undefined;
+
+const hydrateCompactCapacity = <
+  T extends Pick<LevelingData, "capacity" | "requiredCapacity" | "capacityByGroup" | "requiredCapacityByGroup">
+>(
+  data: T
+): T => {
+  const needsCap = !data.capacityByGroup && Boolean(data.capacity);
+  const needsReq = !data.requiredCapacityByGroup && Boolean(data.requiredCapacity);
+  if (!needsCap && !needsReq) return data;
+  return {
+    ...data,
+    ...(needsCap ? { capacityByGroup: hydrateGroupedCapacity(data.capacity) } : {}),
+    ...(needsReq ? { requiredCapacityByGroup: hydrateGroupedCapacity(data.requiredCapacity) } : {}),
+  };
+};
+
 const hydrateCardAllocations = (data: LevelingData): LevelingData => {
-  if (!data.cards.some((card) => !Array.isArray(card.allocations))) return data;
+  const withCap = hydrateCompactCapacity(data);
+  if (!withCap.cards.some((card) => !Array.isArray(card.allocations))) return withCap;
   const byCardId = new Map<string, LevelingData["arrivalRows"]>();
-  for (const row of data.arrivalRows) {
+  for (const row of withCap.arrivalRows) {
     if (row.gate_state === "passed" || !isIsoDate(row.arrive_by)) continue;
     const cardId = `${row.workKey}|${row.gate_name}`;
     let list = byCardId.get(cardId);
@@ -86,8 +114,8 @@ const hydrateCardAllocations = (data: LevelingData): LevelingData => {
     list.push(row);
   }
   return {
-    ...data,
-    cards: data.cards.map((card) =>
+    ...withCap,
+    cards: withCap.cards.map((card) =>
       Array.isArray(card.allocations)
         ? card
         : { ...card, allocations: byCardId.get(card.id) ?? [] }
@@ -246,7 +274,12 @@ export const fetchCurrentPlan = async (signal?: AbortSignal, refresh = false, co
     },
     signal,
   });
-  return data.data;
+  const detail = data.data;
+  if (!detail?.snapshot) return detail;
+  return {
+    ...detail,
+    snapshot: hydrateCompactCapacity(detail.snapshot),
+  };
 };
 
 export const fetchAllLotNotes = async (signal?: AbortSignal) => {
