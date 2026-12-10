@@ -4,7 +4,27 @@ const createCapacityLoadProfiler = (res, pool, {
   log = record => console.info("[capacity-load-perf]", JSON.stringify(record)),
   enabled = process.env.PLANNING_CAPACITY_PERF !== "false",
 } = {}) => {
-  if (!enabled) return { db: pool, cache() {}, json: body => res.json(body) };
+  if (!enabled) {
+    return {
+      db: pool,
+      cache() {},
+      json: (body, options) => {
+        if (options?.encoding === "gzip" && Buffer.isBuffer(body)) {
+          res.set?.("Content-Encoding", "gzip");
+          res.set?.("Vary", "Accept-Encoding");
+          if (typeof res.type === "function") res.type("application/json");
+          else res.set?.("Content-Type", "application/json; charset=utf-8");
+          return res.send(body);
+        }
+        if (typeof body === "string") {
+          if (typeof res.type === "function") res.type("application/json");
+          else res.set?.("Content-Type", "application/json; charset=utf-8");
+          return res.send(body);
+        }
+        return res.json(body);
+      },
+    };
+  }
   const started = performance.now();
   const metrics = { queryCount: 0, databaseWorkMs: 0, cacheStatus: null, cacheReason: null,
     cacheAgeMs: null, cachePreviousAgeMs: null, cacheStats: null, cacheReadMs: null,
@@ -48,16 +68,27 @@ const createCapacityLoadProfiler = (res, pool, {
           ? cached.value.arrivalRows.length
           : null;
     },
-    json(body) {
+    json(body, options) {
       const send = res.send;
       const start = performance.now();
       res.send = function (payload) {
         res.send = send;
         metrics.jsonMs = performance.now() - start;
-        metrics.responseBytes = typeof payload === "string" ? Buffer.byteLength(payload) : null;
+        metrics.responseBytes = typeof payload === "string"
+          ? Buffer.byteLength(payload)
+          : Buffer.isBuffer(payload)
+            ? payload.length
+            : null;
         return send.call(this, payload);
       };
       try {
+        if (options?.encoding === "gzip" && Buffer.isBuffer(body)) {
+          res.set?.("Content-Encoding", "gzip");
+          res.set?.("Vary", "Accept-Encoding");
+          if (typeof res.type === "function") res.type("application/json");
+          else res.set?.("Content-Type", "application/json; charset=utf-8");
+          return res.send(body);
+        }
         if (typeof body === "string") {
           if (typeof res.type === "function") res.type("application/json");
           else res.set?.("Content-Type", "application/json; charset=utf-8");

@@ -2479,6 +2479,8 @@ test("GET /load?compact=true omits duplicated card allocations, caches JSON stri
     const compactBody = await compactMiss.json();
     assert.equal(compactBody.data.cards.length, 1);
     assert.equal("allocations" in compactBody.data.cards[0], false);
+    assert.equal("capacityByGroup" in compactBody.data, false, "compact mode omits duplicated capacityByGroup");
+    assert.equal("requiredCapacityByGroup" in compactBody.data, false, "compact mode omits duplicated requiredCapacityByGroup");
     assert.equal(compactBody.data.arrivalRows.length, 1);
 
     const compactHit = await api("/load?startdate=2026-11-14&stopdate=2026-11-16&compact=true");
@@ -2579,4 +2581,104 @@ test("POST /save in sync mode prunes shifted/passed boardCardOrder IDs while sti
     });
     assert.equal(forged.status, 400);
   });
+});
+
+test("GET /load serves pre-gzipped responses and uses stale-while-revalidate after TTL", async () => {
+  let clock = 0;
+  let liveRows = [work({ lot_no: "L001", is_hold: false })];
+  const pool = fakePool([
+    [/CURRENT_DATE::text/, [{ today: "2026-11-12" }]],
+    [/planning_summary_gate/, () => liveRows],
+  ]);
+  await withApi(pool, async (api) => {
+    const url = "/load?startdate=2026-11-12&stopdate=2026-11-20&compact=true";
+    const first = await api(url);
+    assert.equal(first.status, 200);
+    assert.equal(first.headers.get("x-capacity-cache"), "MISS");
+    assert.equal(first.headers.get("content-encoding"), "gzip");
+    assert.equal((await first.json()).data.cards[0].isHold, false);
+
+    // Past TTL (60s) but inside SWR window: returns stale immediately and refreshes in background.
+    clock = 65000;
+    liveRows = [work({ lot_no: "L001", is_hold: true })];
+    const stale = await api(url);
+    assert.equal(stale.status, 200);
+    assert.equal(stale.headers.get("x-capacity-cache"), "STALE");
+    assert.equal((await stale.json()).data.cards[0].isHold, false);
+
+    // Wait briefly for async gzip background refresh to settle, then next call hits fresh data.
+    await new Promise((r) => setTimeout(r, 30));
+    const fresh = await api(url);
+    assert.equal(fresh.status, 200);
+    assert.equal(fresh.headers.get("x-capacity-cache"), "HIT");
+    assert.equal((await fresh.json()).data.cards[0].isHold, true);
+  }, { cacheOptions: { now: () => clock, ttlMs: 60000, staleWhileRevalidateMs: 600000 } });
+});
+
+test("GET /load uses lightweight live status query when all leveled gates are saved, and full WORKS_SQL on sync", async () => {
+  const allRows = LEVELING_GATES.map((g, i) => work({ gate_name: g, lot_no: `L${i + 1}`, gate_order: i + 1 }));
+  const pool = fakePool([
+    [/CURRENT_DATE::text/, [{ today: "2026-11-12" }]],
+    [/planning_summary_gate/, allRows],
+  ]);
+  for (const g of LEVELING_GATES) {
+    await seedGate(pool, g, allRows);
+  }
+  await withApi(pool, async (api) => {
+    const startIdx = pool.log.length;
+    const normalRes = await api("/load?startdate=2026-11-12&stopdate=2026-11-20&compact=true");
+    assert.equal(normalRes.status, 200);
+    const normalSql = pool.log.slice(startIdx).find((e) => /planning_summary_gate/.test(e.sql) && !/gate_state = 'passed'/.test(e.sql));
+    assert.ok(normalSql, "expected live status query");
+    assert.doesNotMatch(normalSql.sql, /\bLAG\(/i, "lightweight status query must skip WINDOW LAG/LEAD");
+
+    const syncIdx = pool.log.length;
+    const syncRes = await api("/load?startdate=2026-11-12&stopdate=2026-11-20&compact=true&sync=FADL");
+    assert.equal(syncRes.status, 200);
+    const syncSql = pool.log.slice(syncIdx).find((e) => /planning_summary_gate/.test(e.sql) && !/gate_state = 'passed'/.test(e.sql));
+    assert.ok(syncSql, "expected full works query on sync");
+    assert.match(syncSql.sql, /\bLAG\(/i, "sync mode must run full WORKS_SQL");
+  }, { cacheOptions: { ttlMs: 0 } });
+});
+
+test("readBoardState batches multiple missing gate revisions into 3 batch queries and populates pieceCache", async () => {
+  const calls = [];
+  const revisions = [
+    { gate_name: "FVAC", revision_no: 2, baseline_revision_no: 1 },
+    { gate_name: "FADL", revision_no: 3, baseline_revision_no: 2 },
+  ];
+  const store = createPlanStore({
+    fetchCards: async () => { calls.push("fetchCards"); return []; },
+    fetchBaselineRows: async () => { calls.push("fetchBaselineRows"); return []; },
+    fetchChanges: async () => { calls.push("fetchChanges"); return []; },
+    fetchCardsBatch: async (_db, gates, revNos) => {
+      calls.push(["fetchCardsBatch", gates, revNos]);
+      return [
+        { gate_name: "FVAC", card_key: "LOT:L1@2026-11-16", card_kind: "lot", lot_no: "L1", prd_name: "P1", item: "1", due_date: "2026-11-25", source_arrive_date: "2026-11-16", planned_date: "2026-11-16", manual_position: null, process_group: "EFPC_GEN", next_gate: "FADL", qty_pcs: 100, qty_sheets: 10, pcs_per_sheet: 10, gate_state_at_save: "in_gate", current_gate_at_save: "FVAC", proc_disp_at_save: "A", rem_proc_in_gate_at_save: 1, pri_at_save: 1 },
+        { gate_name: "FADL", card_key: "LOT:L2@2026-11-16", card_kind: "lot", lot_no: "L2", prd_name: "P2", item: "1", due_date: "2026-11-25", source_arrive_date: "2026-11-16", planned_date: "2026-11-18", manual_position: null, process_group: "EFPC_GEN", next_gate: "FIN", qty_pcs: 100, qty_sheets: 10, pcs_per_sheet: 10, gate_state_at_save: "in_gate", current_gate_at_save: "FADL", proc_disp_at_save: "B", rem_proc_in_gate_at_save: 1, pri_at_save: 2 },
+      ];
+    },
+    fetchBaselineRowsBatch: async (_db, gates, baseRevNos) => {
+      calls.push(["fetchBaselineRowsBatch", gates, baseRevNos]);
+      return [
+        { ...work({ gate_name: "FVAC", lot_no: "L1" }), card_key: "LOT:L1@2026-11-16", row_no: 1 },
+        { ...work({ gate_name: "FADL", lot_no: "L2" }), card_key: "LOT:L2@2026-11-16", row_no: 1 },
+      ];
+    },
+    fetchChangesBatch: async (_db, gates, revNos) => {
+      calls.push(["fetchChangesBatch", gates, revNos]);
+      return [];
+    },
+  });
+  const state1 = await store.readBoardState({}, revisions);
+  assert.equal(calls.length, 3);
+  assert.deepEqual(calls.map((c) => c[0]), ["fetchCardsBatch", "fetchBaselineRowsBatch", "fetchChangesBatch"]);
+  assert.equal(state1.lockedRows.length, 2);
+  assert.equal(state1.moves.length, 1);
+  assert.equal(state1.moves[0].gate_name, "FADL");
+
+  // Second read hits pieceCache with 0 queries.
+  const state2 = await store.readBoardState({}, revisions);
+  assert.equal(calls.length, 3);
+  assert.equal(state2.lockedRows.length, 2);
 });
