@@ -10,7 +10,8 @@ const { HISTORY_LIMIT } = require("./capacityLevelingHistory");
 
 const REVISION_COLUMNS = `r.gate_name, r.revision_no, r.save_mode, r.restored_from_revision_no, r.baseline_revision_no,
   r.note, r.saved_by, r.saved_by_name, to_char(r.saved_at, 'YYYY-MM-DD HH24:MI') AS saved_at,
-  r.card_count, r.moved_count, (r.view_data IS NOT NULL) AS has_snapshot`;
+  r.card_count, r.moved_count, (r.view_data IS NOT NULL) AS has_snapshot,
+  to_char(r.released_through_date, 'YYYY-MM-DD') AS released_through_date`;
 // The newest revision of every gate is that gate's current plan.
 const CURRENT_SQL = `SELECT DISTINCT ON (r.gate_name) ${REVISION_COLUMNS}
   FROM planning.capacity_leveling_revision r
@@ -88,8 +89,8 @@ const INSERT_BASELINE_ROWS_SQL = recordsetInsert("capacity_leveling_baseline_row
   [["gate_name", "$1"], ["revision_no", "$2::integer"]], BASELINE_ROW_COLUMNS);
 const INSERT_REVISION_SQL = `INSERT INTO planning.capacity_leveling_revision
   (gate_name, revision_no, save_mode, restored_from_revision_no, baseline_revision_no, note, saved_by, saved_by_name,
-   card_count, moved_count, view_data)
-  VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::jsonb)`;
+   card_count, moved_count, view_data, released_through_date)
+  VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::jsonb, $12::date)`;
 const INSERT_CARDS_SQL = recordsetInsert("capacity_leveling_revision_card",
   [["gate_name", "$1"], ["revision_no", "$2::integer"]], CARD_COLUMNS);
 const INSERT_CHANGES_SQL = recordsetInsert("capacity_leveling_change",
@@ -124,7 +125,8 @@ const sqlQueries = {
   insertRevision: async (db, revision) => {
     await db.query(INSERT_REVISION_SQL, [revision.gate, revision.revisionNo, revision.saveMode,
       revision.restoredFrom ?? null, revision.baselineRevisionNo, revision.note || null, revision.savedBy, revision.savedByName,
-      revision.cardCount, revision.movedCount, revision.view ? JSON.stringify(revision.view) : null]);
+      revision.cardCount, revision.movedCount, revision.view ? JSON.stringify(revision.view) : null,
+      revision.releasedThroughDate ?? null]);
   },
   insertCards: async (db, gate, revisionNo, cards) => {
     if (cards.length) await db.query(INSERT_CARDS_SQL, [gate, revisionNo,
@@ -292,6 +294,7 @@ function createMemoryTables() {
     gate_name: r.gate, revision_no: r.revisionNo, save_mode: r.saveMode, restored_from_revision_no: r.restoredFrom ?? null,
     baseline_revision_no: r.baselineRevisionNo, note: r.note || null, saved_by: r.savedBy, saved_by_name: r.savedByName,
     saved_at: r.savedAtText, card_count: r.cardCount, moved_count: r.movedCount, has_snapshot: r.view !== null,
+    released_through_date: r.releasedThroughDate ?? null,
   });
   const ofRevision = (row, gate, revisionNo) => row.gate_name === gate && row.revisionNo === revisionNo;
   const latest = () => [...t.revisions.reduce((map, r) => (r.revisionNo > (map.get(r.gate)?.revisionNo ?? 0)
@@ -332,6 +335,7 @@ function createMemoryTables() {
         restoredFrom: revision.restoredFrom ?? null, baselineRevisionNo: revision.baselineRevisionNo, note: revision.note || null,
         savedBy: revision.savedBy, savedByName: revision.savedByName, cardCount: revision.cardCount,
         movedCount: revision.movedCount, view: revision.view ? JSON.stringify(revision.view) : null,
+        releasedThroughDate: revision.releasedThroughDate ?? null,
         savedAt: new Date(Date.UTC(2026, 10, 12, 5, 0, clock)), savedAtText: `2026-11-12 12:${String(clock).padStart(2, "0")}` });
     },
     insertCards: async (_db, gate, revisionNo, cards) => {

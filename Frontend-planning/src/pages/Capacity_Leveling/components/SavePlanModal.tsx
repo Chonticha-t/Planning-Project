@@ -1,7 +1,9 @@
 import React, { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
+import { AnimatePresence, motion } from "motion/react";
 import dayjs from "dayjs";
-import { AlertTriangle, Check, CheckCircle2, Info, X } from "lucide-react";
+import { Check, X } from "lucide-react";
+import { CallyDatePicker } from "@/components/CallyCalendar";
 import type { GateRevisionInfo, LevelingKpiData, ProcessCategory } from "../types";
 import type { GateDraftSummary } from "../utils/gateDraft";
 
@@ -9,7 +11,7 @@ interface SavePlanModalProps {
   isOpen: boolean;
   onClose: () => void;
   /** The chosen gates; each one is saved as its own new revision. */
-  onConfirmSave: (reason: string, selectedGates: string[]) => void;
+  onConfirmSave: (reason: string, selectedGates: string[], releasedThroughDate?: string | null) => void;
   isSaving: boolean;
   kpis: LevelingKpiData;
   activeCategory?: ProcessCategory;
@@ -21,33 +23,20 @@ interface SavePlanModalProps {
   currentGate?: string;
   /** Every leveled gate, in board order. A gate never saved can be saved without changes (first save). */
   gates?: readonly string[];
+  /** Working dates from today onward for the active gate, used for 7d / 14d release presets. */
+  workingDates?: readonly string[];
+  /** Last date in the loaded planning window, shown next to "All dates". */
+  lastDate?: string;
+  today?: string;
 }
 
-const MODE_LABEL: Record<GateDraftSummary["mode"], string | null> = {
-  normal: null,
-  sync: "Update Lots",
-  reset: "Reset to Required",
-};
-
-const describeDraft = ({ movedCards, reorderedDays, mode }: GateDraftSummary) => [
-  MODE_LABEL[mode],
-  movedCards > 0 ? `${movedCards} moved card${movedCards === 1 ? "" : "s"}` : null,
-  reorderedDays > 0 ? `${reorderedDays} reordered day${reorderedDays === 1 ? "" : "s"}` : null,
-].filter(Boolean).join(" · ");
+type ReleasePreset = "7d" | "14d" | "all" | "custom";
 
 const QUICK_REASONS = [
-  "Open OT on weekend",
-  "Customer priority / Expedited SO",
-  "Material readiness aligned",
+  { label: "Weekend OT", value: "Open OT on weekend" },
+  { label: "Urgent SO", value: "Customer priority / Expedited SO" },
+  { label: "Material", value: "Material readiness aligned" },
 ];
-
-const CATEGORY_LABELS: Record<ProcessCategory, string> = {
-  ALL: "ALL",
-  EFPC_GEN: "FPC-GEN",
-  EFPC_AUTO: "FPC-AUTO",
-  EFPC_NON: "FPC-NON",
-  SMT: "SMT",
-};
 
 export const SavePlanModal: React.FC<SavePlanModalProps> = ({
   isOpen,
@@ -55,142 +44,200 @@ export const SavePlanModal: React.FC<SavePlanModalProps> = ({
   onConfirmSave,
   isSaving,
   kpis,
-  activeCategory = "ALL",
   pendingNewLots = 0,
   gateDrafts = [],
   revisions = [],
   currentGate,
   gates = [],
+  workingDates = [],
+  lastDate,
+  today,
 }) => {
   const [reason, setReason] = useState("");
   const [errorMsg, setErrorMsg] = useState("");
   const [selectedGates, setSelectedGates] = useState<ReadonlySet<string>>(new Set());
+  const [releasePreset, setReleasePreset] = useState<ReleasePreset>("all");
+  const [customDate, setCustomDate] = useState<string>("");
+
   const hasReset = gateDrafts.some((item) => item.mode === "reset");
+  const week1Date = workingDates[6] ?? workingDates[workingDates.length - 1] ?? "";
+  const week2Date = workingDates[13] ?? "";
+  const primaryGateForRelease = currentGate ?? gateDrafts[0]?.gate ?? gates[0];
+  const initialReleasedThrough =
+    revisions.find((item) => item.gate === primaryGateForRelease)?.releasedThroughDate ?? null;
+
   useEffect(() => {
-    if (isOpen) {
-      setReason(hasReset ? "Reset to Required" : "");
-      setErrorMsg("");
+    if (!isOpen) return;
+    setReason(hasReset ? "Reset to Required" : "");
+    setErrorMsg("");
+    if (!initialReleasedThrough) {
+      setReleasePreset("all");
+      setCustomDate(week1Date || today || "");
+    } else if (week1Date && initialReleasedThrough === week1Date) {
+      setReleasePreset("7d");
+      setCustomDate(initialReleasedThrough);
+    } else if (week2Date && initialReleasedThrough === week2Date) {
+      setReleasePreset("14d");
+      setCustomDate(initialReleasedThrough);
+    } else {
+      setReleasePreset("custom");
+      setCustomDate(initialReleasedThrough);
     }
-  }, [isOpen, hasReset]);
-  const revisionOf = (gate: string) => revisions.find((item) => item.gate === gate)?.revision ?? 0;
-  // Every gate with changes starts selected each time the dialog opens. Without any change, the
-  // board gate starts selected when it has never been saved, so it can be saved as it is.
+  }, [isOpen, hasReset, initialReleasedThrough, week1Date, week2Date, today]);
+
   const draftGateKey = gateDrafts.map((item) => item.gate).join("|");
-  const currentNeverSaved = Boolean(currentGate) && !revisions.some((item) => item.gate === currentGate);
   useEffect(() => {
     if (!isOpen) return;
     if (draftGateKey) setSelectedGates(new Set(draftGateKey.split("|")));
-    else setSelectedGates(new Set(currentGate && currentNeverSaved ? [currentGate] : []));
-  }, [isOpen, draftGateKey, currentGate, currentNeverSaved]);
+    else setSelectedGates(new Set(currentGate ? [currentGate] : []));
+  }, [isOpen, draftGateKey, currentGate]);
 
-  if (!isOpen || typeof document === "undefined") return null;
-
-  // One row per gate: changed gates and never-saved gates can be saved. A saved gate without
-  // changes would get no new revision, so it is shown but cannot be selected.
-  const rowGates = [...gates, ...gateDrafts.map((item) => item.gate).filter((gate) => !gates.includes(gate))];
-  const rows = rowGates.map((gate) => {
-    const draft = gateDrafts.find((item) => item.gate === gate) ?? null;
-    const current = revisionOf(gate);
-    return {
-      gate, draft, current, selectable: Boolean(draft) || current === 0,
-      detail: draft ? describeDraft(draft)
-        : "No changes",
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !isSaving) onClose();
     };
-  });
-  const chosen = rows.filter((row) => row.selectable && selectedGates.has(row.gate));
-  const changedRows = rows.filter((row) => row.draft);
-  const newRows = rows.filter((row) => !row.draft && row.current === 0);
-  const upToDateRows = rows.filter((row) => !row.selectable);
-  const unsavedDrafts = gateDrafts.filter((item) => !selectedGates.has(item.gate)).length;
-  const toggleGate = (gate: string) => setSelectedGates((previous) => {
-    const next = new Set(previous);
-    if (next.has(gate)) next.delete(gate);
-    else next.add(gate);
-    return next;
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [isOpen, isSaving, onClose]);
+
+  if (typeof document === "undefined") return null;
+
+  const effectiveReleasedThroughDate: string | null =
+    releasePreset === "all"
+      ? null
+      : releasePreset === "7d"
+        ? week1Date || null
+        : releasePreset === "14d"
+          ? week2Date || null
+          : customDate || null;
+
+  const rowGates = [...gates, ...gateDrafts.map((item) => item.gate).filter((gate) => !gates.includes(gate))];
+  const allRows = rowGates.map((gate) => {
+    const draft = gateDrafts.find((item) => item.gate === gate) ?? null;
+    const rev = revisions.find((item) => item.gate === gate) ?? null;
+    const current = rev?.revision ?? 0;
+    return { gate, draft, current };
   });
 
-  const movedCount = kpis.movedCount;
+  // Primary gates: changed gates + active board gate (so release date can be updated cleanly without flooding all 11 gates).
+  const primaryRows = allRows.filter((row) => Boolean(row.draft) || row.gate === currentGate);
+  const firstSaveRows = allRows.filter((row) => !row.draft && row.current === 0 && row.gate !== currentGate);
+  const selectableSet = new Set([...primaryRows, ...firstSaveRows].map((row) => row.gate));
+  const chosen = [...primaryRows, ...firstSaveRows].filter(
+    (row) => selectableSet.has(row.gate) && selectedGates.has(row.gate)
+  );
+
+  const toggleGate = (gate: string) =>
+    setSelectedGates((previous) => {
+      const next = new Set(previous);
+      if (next.has(gate)) next.delete(gate);
+      else next.add(gate);
+      return next;
+    });
+
   const hasRedCells = kpis.overloadCells > 0;
-  // Only lateness the planner created needs a reason; overdue work that was not moved does not.
   const hasLateLots = kpis.movedLateCards > 0;
   const requiresReason = hasRedCells || hasLateLots;
 
   const handleSave = () => {
     if (chosen.length === 0) {
-      setErrorMsg("Select at least one gate to save.");
+      setErrorMsg("Select at least one gate.");
       return;
     }
     if (requiresReason && !reason.trim()) {
-      setErrorMsg("Please enter or select a reason before saving.");
+      setErrorMsg("Please enter or select a reason.");
       return;
     }
-    onConfirmSave(reason, chosen.map((item) => item.gate));
+    if (releasePreset === "custom" && !customDate) {
+      setErrorMsg("Please choose a cutoff date.");
+      return;
+    }
+    onConfirmSave(reason, chosen.map((item) => item.gate), effectiveReleasedThroughDate);
   };
 
+  const allEndDate = lastDate || workingDates[workingDates.length - 1] || "";
+  const releaseDetail =
+    releasePreset === "all"
+      ? allEndDate
+        ? `All dates (until ${dayjs(allEndDate).format("DD/MM/YYYY")})`
+        : "All dates"
+      : effectiveReleasedThroughDate
+        ? `Until ${dayjs(effectiveReleasedThroughDate).format("DD/MM/YYYY")}`
+        : "All dates";
+
+  const requiredHint = [
+    hasRedCells ? `${kpis.overloadCells} overloaded` : null,
+    hasLateLots ? `${kpis.movedLateCards} late` : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+
   return createPortal(
-    <div className="planning-summary-gate fixed inset-0 z-[120] flex items-center justify-center bg-slate-900/45 p-3 sm:p-4">
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-label="Save gates"
-        className="w-full max-w-[580px] max-h-[90vh] flex flex-col rounded-2xl bg-base-100 border border-base-300 shadow-2xl overflow-hidden text-base-content"
-      >
-        {/* 1. Header */}
-        <div className="px-5 py-3 border-b border-base-300 flex items-center justify-between bg-base-200/40 shrink-0">
-          <div className="min-w-0">
-            <h3 className="text-sm font-bold text-base-content leading-tight">
-              Save Gates · {dayjs().format("DD MMM · HH:mm")}
-            </h3>
-            <p className="text-[11px] text-base-content/60 mt-0.5">
-              Each chosen gate gets its own new revision; other gates are not touched.
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close"
-            className="btn btn-xs btn-ghost btn-square h-7 w-7 rounded-lg text-base-content/60 hover:text-base-content cursor-pointer shrink-0"
+    <AnimatePresence>
+      {isOpen && (
+        <div className="planning-summary-gate fixed inset-0 z-[120] flex items-center justify-center p-3 sm:p-4">
+          {/* Backdrop */}
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.16 }}
+            onClick={() => {
+              if (!isSaving) onClose();
+            }}
+            className="fixed inset-0 bg-slate-900/45"
+          />
+
+          {/* Modal Dialog */}
+          <motion.div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Save Plan"
+            initial={{ opacity: 0, scale: 0.95, y: 15 }}
+            animate={{ opacity: 1, scale: 1, y: 0 }}
+            exit={{ opacity: 0, scale: 0.95, y: 15 }}
+            transition={{ duration: 0.18, ease: "easeOut" }}
+            className="relative z-10 w-full max-w-[520px] flex flex-col rounded-2xl bg-white border border-slate-300 shadow-2xl overflow-visible text-slate-900 tabular-nums"
           >
-            <X size={16} />
-          </button>
-        </div>
-
-        {/* 2. Scrollable Compact Body */}
-        <div className="px-5 py-3.5 flex-1 min-h-0 overflow-y-auto thin-scrollbar flex flex-col gap-3 tabular-nums">
-          {pendingNewLots > 0 && (
-            <div className="rounded-xl border border-sky-200 bg-sky-50 px-3 py-2 text-[11.5px] text-sky-900 flex items-start gap-2 leading-snug">
-              <Info size={14} className="text-sky-600 shrink-0 mt-0.5" />
-              <span>
-                <strong>+{pendingNewLots} new lot(s)</strong> waiting in Summary Gate. Gates saved without <strong>Update Lots</strong> keep their current lot list.
-              </span>
+            {/* Header */}
+            <div className="px-7 py-4 border-b border-slate-200 rounded-t-2xl flex items-center justify-between gap-2 bg-white">
+              <div>
+                <h3 className="font-bold text-base text-slate-900 leading-snug">Save Plan</h3>
+                <p className="text-xs text-slate-600 mt-0.5">
+                  {dayjs().format("DD MMM YYYY · HH:mm")}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={onClose}
+                aria-label="Close"
+                className="inline-flex size-8 items-center justify-center rounded-full text-slate-600 hover:bg-slate-100 hover:text-slate-900 transition-colors cursor-pointer shrink-0"
+              >
+                <X size={18} />
+              </button>
             </div>
-          )}
 
-          {/* Gates to save: compact 2-column grid when > 3 gates */}
-          <div className="rounded-xl border border-base-300 p-2.5 space-y-2" role="group" aria-label="Gates to save">
-            <div className="flex items-center justify-between gap-2 px-0.5">
-              <span className="text-xs font-bold text-base-content">
-                Gates to save{" "}
-                {changedRows.length > 0 && (
-                  <span className="font-semibold text-base-content/50">
-                    ({chosen.length}/{changedRows.length + newRows.length})
-                  </span>
-                )}
-              </span>
-              {changedRows.length > 1 && (
+        {/* Body */}
+        <div className="px-7 py-5 space-y-5">
+          {/* 1. Gates */}
+          <div className="space-y-2" role="group" aria-label="Gates to save">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-bold text-slate-900">Gates to save</span>
+              {primaryRows.length > 1 && (
                 <div className="flex items-center gap-1 text-[11px]">
                   <button
                     type="button"
-                    className="px-2 py-0.5 rounded-md border border-base-300 hover:bg-base-200 cursor-pointer font-medium"
-                    onClick={() => setSelectedGates(new Set(changedRows.map((row) => row.gate)))}
+                    onClick={() => setSelectedGates(new Set(primaryRows.map((r) => r.gate)))}
+                    className="px-2 py-0.5 rounded-md border border-slate-300 text-slate-800 hover:bg-slate-100 font-semibold cursor-pointer"
                   >
-                    All changed
+                    All
                   </button>
-                  {currentGate && changedRows.some((row) => row.gate === currentGate) && (
+                  {currentGate && (
                     <button
                       type="button"
-                      className="px-2 py-0.5 rounded-md border border-base-300 hover:bg-base-200 cursor-pointer font-medium"
                       onClick={() => setSelectedGates(new Set([currentGate]))}
+                      className="px-2 py-0.5 rounded-md border border-slate-300 text-slate-800 hover:bg-slate-100 font-semibold cursor-pointer"
                     >
                       Only {currentGate}
                     </button>
@@ -199,280 +246,279 @@ export const SavePlanModal: React.FC<SavePlanModalProps> = ({
               )}
             </div>
 
-            {changedRows.length > 0 && (
-              <ul
-                className={`grid gap-1.5 max-h-60 overflow-y-auto thin-scrollbar ${
-                  changedRows.length > 3 ? "grid-cols-1 sm:grid-cols-2" : "grid-cols-1"
-                }`}
-              >
-                {changedRows.map(({ gate, current, detail }) => {
-                  const checked = selectedGates.has(gate);
+            <div className="flex flex-wrap gap-1.5">
+              {primaryRows.map(({ gate, current, draft }) => {
+                const active = selectedGates.has(gate);
+                const summary = [
+                  draft?.movedCards ? `${draft.movedCards} moved` : null,
+                  draft?.reorderedDays ? `${draft.reorderedDays} reordered` : null,
+                ]
+                  .filter(Boolean)
+                  .join(" · ");
+                return (
+                  <button
+                    key={gate}
+                    type="button"
+                    aria-pressed={active}
+                    title={summary || (current ? `r${current} → r${current + 1}` : "First save")}
+                    onClick={() => {
+                      toggleGate(gate);
+                      if (errorMsg) setErrorMsg("");
+                    }}
+                    className={`inline-flex items-center gap-1.5 h-8 rounded-lg border px-3 text-xs font-bold transition-colors cursor-pointer ${
+                      active
+                        ? "border-[#4f46e5] bg-[#4f46e5] text-white"
+                        : "border-slate-300 bg-white text-slate-800 hover:border-slate-400"
+                    }`}
+                  >
+                    {active && <Check size={12} strokeWidth={3} />}
+                    <span>{gate}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            {firstSaveRows.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                <span className="text-[11px] font-semibold text-slate-600">Not saved yet:</span>
+                {firstSaveRows.map(({ gate }) => {
+                  const active = selectedGates.has(gate);
                   return (
-                    <li key={gate}>
-                      <label
-                        className={`flex items-center gap-2 rounded-lg border px-2.5 py-1.5 bg-base-100 cursor-pointer transition-colors ${
-                          checked
-                            ? "border-[#4f46e5]"
-                            : "border-base-300 hover:border-base-content/35"
-                        }`}
-                      >
-                        <input
-                          type="checkbox"
-                          className="sr-only"
-                          checked={checked}
-                          onChange={() => {
-                            toggleGate(gate);
-                            if (errorMsg) setErrorMsg("");
-                          }}
-                        />
-                        <span
-                          aria-hidden="true"
-                          className={`flex size-4 shrink-0 items-center justify-center rounded-full border transition-colors ${
-                            checked
-                              ? "border-[#4f46e5] bg-[#4f46e5] text-white"
-                              : "border-slate-300 bg-base-100"
-                          }`}
-                        >
-                          {checked && <Check size={10} strokeWidth={3} />}
-                        </span>
-                        <div className="min-w-0 flex-1">
-                          <div className="flex items-center justify-between gap-1">
-                            <span className="text-xs font-bold whitespace-nowrap">{gate}</span>
-                            <span
-                              className="text-[10.5px] font-semibold text-base-content/50 whitespace-nowrap"
-                              title={current ? `${gate} is on r${current}; saving creates r${current + 1}` : `${gate} has never been saved`}
-                            >
-                              {current ? `r${current} → r${current + 1}` : "first save"}
-                            </span>
-                          </div>
-                          <div className="truncate text-[11px] text-base-content/60 leading-tight" title={detail}>
-                            {detail}
-                          </div>
-                        </div>
-                      </label>
-                    </li>
+                    <button
+                      key={gate}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => {
+                        toggleGate(gate);
+                        if (errorMsg) setErrorMsg("");
+                      }}
+                      className={`inline-flex items-center gap-1 h-6 rounded-md border px-2 text-[11px] font-semibold transition-colors cursor-pointer ${
+                        active
+                          ? "border-[#4f46e5] bg-[#4f46e5] text-white"
+                          : "border-slate-300 bg-white text-slate-800 hover:border-slate-400"
+                      }`}
+                    >
+                      {active && <Check size={10} strokeWidth={3} />}
+                      {gate}
+                    </button>
                   );
                 })}
-              </ul>
-            )}
-
-            {newRows.length > 0 && (
-              <div className="space-y-1 pt-0.5">
-                <div className="text-[11px] font-semibold text-base-content/60">
-                  Never saved · first save keeps current Summary Gate lots
-                </div>
-                <div className="flex flex-wrap gap-1">
-                  {newRows.map(({ gate }) => {
-                    const active = selectedGates.has(gate);
-                    return (
-                      <button
-                        key={gate}
-                        type="button"
-                        aria-pressed={active}
-                        onClick={() => {
-                          toggleGate(gate);
-                          if (errorMsg) setErrorMsg("");
-                        }}
-                        className={`inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 text-xs font-bold whitespace-nowrap transition-colors cursor-pointer ${
-                          active
-                            ? "border-[#4f46e5] bg-[#4f46e5] text-white"
-                            : "border-base-300 bg-base-100 text-base-content/75 hover:border-base-content/30 hover:text-base-content"
-                        }`}
-                      >
-                        {active && <Check size={11} />}
-                        {gate}
-                      </button>
-                    );
-                  })}
-                </div>
               </div>
-            )}
-
-            {upToDateRows.length > 0 && (
-              <div className="text-[10.5px] text-base-content/50 px-0.5">
-                Up to date:{" "}
-                {upToDateRows.map(({ gate, current }) => `${gate} r${current}`).join(" · ")}
-              </div>
-            )}
-
-            {unsavedDrafts > 0 && chosen.length > 0 && (
-              <p className="text-[10.5px] text-base-content/60 px-0.5">
-                Unselected gates stay on this board as draft.
-              </p>
-            )}
-            {chosen.length === 0 && errorMsg && (
-              <span className="text-xs font-semibold text-rose-600 block px-0.5">{errorMsg}</span>
             )}
           </div>
 
-          {chosen.length === 0 ? (
-            <p className="rounded-xl border border-dashed border-base-300 px-4 py-3 text-center text-xs text-base-content/60">
-              Pick a gate above to see its totals and save it.
-            </p>
-          ) : (
-            <>
-              <div className="space-y-1.5">
-                {activeCategory !== "ALL" && (
-                  <p className="text-[10.5px] text-base-content/55">
-                    Totals cover the whole board, every group (not only {CATEGORY_LABELS[activeCategory]}).
-                  </p>
-                )}
-                {/* Compact Summary 3-Card Row */}
-                <div className="grid grid-cols-3 gap-2">
-                  <div className="px-2.5 py-2 rounded-xl bg-base-200/50 border border-base-300 text-center">
-                    <div className="text-[11px] font-semibold text-base-content/60 leading-tight">
-                      Moved Cards
-                    </div>
-                    <div className="text-base font-extrabold text-[#4f46e5] leading-tight mt-0.5">
-                      {movedCount} <span className="text-[11px] font-semibold">cards</span>
-                    </div>
-                  </div>
-
-                  <div
-                    className={`px-2.5 py-2 rounded-xl border text-center ${
-                      hasRedCells
-                        ? "bg-rose-50/70 border-rose-200 text-rose-800"
-                        : "bg-emerald-50/70 border-emerald-200 text-emerald-800"
-                    }`}
-                  >
-                    <div className="text-[11px] font-semibold opacity-75 leading-tight">
-                      Overload Gates
-                    </div>
-                    <div className="text-base font-extrabold leading-tight mt-0.5">
-                      {kpis.overloadCells}{" "}
-                      <span className="text-[11px] font-semibold">cells</span>
-                    </div>
-                  </div>
-
-                  <div
-                    className={`px-2.5 py-2 rounded-xl border text-center ${
-                      hasLateLots
-                        ? "bg-amber-50/80 border-amber-200 text-amber-900"
-                        : "bg-emerald-50/70 border-emerald-200 text-emerald-800"
-                    }`}
-                  >
-                    <div className="text-[11px] font-semibold opacity-75 leading-tight">
-                      Past Must-out
-                    </div>
-                    <div className="text-base font-extrabold leading-tight mt-0.5">
-                      {kpis.movedLateCards}{" "}
-                      <span className="text-[11px] font-semibold">cards</span>
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              {/* Compact Warning or Ready Banner */}
-              {requiresReason ? (
-                <div className="px-3 py-2 bg-amber-50 border border-amber-200 rounded-xl text-amber-950 flex items-start gap-2">
-                  <AlertTriangle size={15} className="text-amber-600 shrink-0 mt-0.5" />
-                  <div className="text-[11.5px] leading-snug">
-                    <span className="font-bold text-amber-900">Approval Note Required:</span>{" "}
-                    {[
-                      hasRedCells ? `${kpis.overloadCells} overloaded/zero-cap cell(s)` : null,
-                      hasLateLots
-                        ? `${kpis.movedLateCards} moved card(s) past must-out${
-                            kpis.orderCards > 0 ? ` (${kpis.orderCards} overlapping next gate)` : ""
-                          }`
-                        : null,
-                    ]
-                      .filter(Boolean)
-                      .join(" · ")}
-                    .
-                  </div>
-                </div>
-              ) : (
-                <div className="px-3 py-2 bg-emerald-50 border border-emerald-200 rounded-xl text-emerald-950 flex items-center gap-2">
-                  <CheckCircle2 size={15} className="text-emerald-600 shrink-0" />
-                  <span className="text-[11.5px] font-semibold">
-                    No gate-day exceeds capacity and no card was moved past its must-out date.
-                  </span>
-                </div>
-              )}
-
-              {(kpis.missingPlanningCards > 0 || kpis.unsetCapacityGates.length > 0) && (
-                <div className="px-3 py-1.5 bg-base-200/60 border border-base-300 rounded-xl text-[11px] text-base-content/70 leading-snug">
-                  Load % is incomplete:
-                  {kpis.unsetCapacityGates.length > 0 && ` MC is not set for ${kpis.unsetCapacityGates.join(", ")}.`}
-                  {kpis.missingPlanningCards > 0 && ` ${kpis.missingPlanningCards.toLocaleString()} card(s) need valid lead time/shift minutes.`}
-                </div>
-              )}
-
-              {/* Reason: required for overload / late cards, optional otherwise */}
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between gap-2">
-                  <label className="text-xs font-bold text-base-content" htmlFor="save-gates-reason">
-                    {requiresReason ? "Reason / Justification" : "Note"}{" "}
-                    {requiresReason && <span className="text-rose-500">*</span>}
-                  </label>
-                  <span className="text-[10.5px] text-base-content/50">
-                    {requiresReason ? "Required for overload / late cards" : "Optional · shown in gate history"}
-                  </span>
-                </div>
-
-                {requiresReason && (
-                  <div className="flex flex-wrap gap-1">
-                    {QUICK_REASONS.map((preset) => (
-                      <button
-                        key={preset}
-                        type="button"
-                        onClick={() => {
-                          setReason(preset);
-                          if (errorMsg) setErrorMsg("");
-                        }}
-                        className={`px-2 py-0.5 rounded-lg text-[11px] font-semibold border transition-colors cursor-pointer ${
-                          reason === preset
-                            ? "bg-[#eef2ff] border-[#4f46e5] text-[#4f46e5]"
-                            : "bg-base-200/60 border-base-300 text-base-content/75 hover:bg-base-200"
-                        }`}
-                      >
-                        + {preset}
-                      </button>
-                    ))}
-                  </div>
-                )}
-
-                <textarea
-                  id="save-gates-reason"
-                  rows={2}
-                  value={reason}
-                  onChange={(e) => {
-                    setReason(e.target.value);
+          {/* 2. Planning In Gate visibility */}
+          <div className="space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-bold text-slate-900">Show on Planning In Gate</span>
+              <span className="text-xs font-bold text-[#4f46e5]">{releaseDetail}</span>
+            </div>
+            <div className="grid grid-cols-4 gap-1 rounded-lg bg-slate-200/75 p-1 text-[11.5px] font-semibold">
+              {week1Date && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setReleasePreset("7d");
+                    setCustomDate(week1Date);
                     if (errorMsg) setErrorMsg("");
                   }}
-                  placeholder={requiresReason ? "Enter justification or click a quick reason above..." : "Why are you saving these gates?"}
-                  className="w-full rounded-xl border border-base-300 bg-base-100 px-3 py-2 text-xs text-base-content placeholder:text-base-content/40 focus:border-[#4f46e5] focus:outline-none focus:ring-2 focus:ring-[#4f46e5]/15 resize-none"
-                />
-                {errorMsg && chosen.length > 0 && (
-                  <span className="text-xs font-semibold text-rose-600 block">
-                    {errorMsg}
-                  </span>
-                )}
+                  title={`Show through ${dayjs(week1Date).format("DD/MM/YYYY")} (7 working days)`}
+                  className={`py-1.5 rounded-md transition-colors cursor-pointer ${
+                    releasePreset === "7d"
+                      ? "bg-[#4f46e5] text-white"
+                      : "text-slate-800 hover:text-slate-950"
+                  }`}
+                >
+                  7 work days
+                </button>
+              )}
+              {week2Date && week2Date !== week1Date && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setReleasePreset("14d");
+                    setCustomDate(week2Date);
+                    if (errorMsg) setErrorMsg("");
+                  }}
+                  title={`Show through ${dayjs(week2Date).format("DD/MM/YYYY")} (14 working days)`}
+                  className={`py-1.5 rounded-md transition-colors cursor-pointer ${
+                    releasePreset === "14d"
+                      ? "bg-[#4f46e5] text-white"
+                      : "text-slate-800 hover:text-slate-950"
+                  }`}
+                >
+                  14 work days
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  setReleasePreset("all");
+                  if (errorMsg) setErrorMsg("");
+                }}
+                className={`py-1.5 rounded-md transition-colors cursor-pointer ${
+                  releasePreset === "all"
+                    ? "bg-[#4f46e5] text-white"
+                    : "text-slate-800 hover:text-slate-950"
+                }`}
+              >
+                All dates
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setReleasePreset("custom");
+                  if (!customDate) setCustomDate(week1Date || today || "");
+                  if (errorMsg) setErrorMsg("");
+                }}
+                className={`py-1.5 rounded-md transition-colors cursor-pointer ${
+                  releasePreset === "custom"
+                    ? "bg-[#4f46e5] text-white"
+                    : "text-slate-800 hover:text-slate-950"
+                }`}
+              >
+                Pick date
+              </button>
+            </div>
+
+            {releasePreset === "custom" && (
+              <CallyDatePicker
+                value={customDate}
+                min={today}
+                onChange={(val) => {
+                  setCustomDate(val);
+                  if (errorMsg) setErrorMsg("");
+                }}
+                placeholder="Select cutoff date"
+                className="w-full"
+              />
+            )}
+
+            {effectiveReleasedThroughDate && (
+              <p className="text-[11px] font-medium text-slate-700">
+                Dates after {dayjs(effectiveReleasedThroughDate).format("DD/MM/YYYY")} are still saved here, just hidden on Planning In Gate.
+              </p>
+            )}
+          </div>
+
+          {/* 3. Compact Board Summary Strip */}
+          <div className="flex items-center justify-between gap-2 rounded-lg border border-slate-300 px-3 py-2 text-xs">
+            <div className="flex items-center gap-3.5 flex-wrap">
+              <span className="text-slate-700">
+                <strong className="text-slate-900">{kpis.movedCount}</strong> moved
+              </span>
+              <span className="text-slate-700">
+                <strong className={hasRedCells ? "text-rose-600" : "text-slate-900"}>
+                  {kpis.overloadCells}
+                </strong>{" "}
+                overloaded
+              </span>
+              <span className="text-slate-700">
+                <strong className={hasLateLots ? "text-rose-600" : "text-slate-900"}>
+                  {kpis.movedLateCards}
+                </strong>{" "}
+                late
+              </span>
+            </div>
+            {pendingNewLots > 0 && (
+              <span
+                title="New lots waiting in Summary Gate (use Update Lots to pull them)"
+                className="text-[11px] font-semibold text-slate-700 shrink-0"
+              >
+                +{pendingNewLots} in Summary Gate
+              </span>
+            )}
+          </div>
+
+          {/* 4. Note / Reason */}
+          <div className="space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <label className="text-xs font-bold text-slate-900" htmlFor="save-gates-reason">
+                {requiresReason ? "Approval note" : "Note"}{" "}
+                {requiresReason && <span className="text-rose-600">*</span>}
+              </label>
+              <span className="text-[11px] font-medium text-slate-700">
+                {requiresReason ? `Required (${requiredHint})` : "Optional"}
+              </span>
+            </div>
+
+            {requiresReason && (
+              <div className="flex flex-wrap gap-1.5">
+                {QUICK_REASONS.map((preset) => (
+                  <button
+                    key={preset.value}
+                    type="button"
+                    onClick={() => {
+                      setReason(preset.value);
+                      if (errorMsg) setErrorMsg("");
+                    }}
+                    className={`px-2.5 py-1 rounded-md border text-[11px] font-semibold transition-colors cursor-pointer ${
+                      reason === preset.value
+                        ? "border-[#4f46e5] bg-[#4f46e5] text-white"
+                        : "border-slate-300 bg-white text-slate-800 hover:bg-slate-100"
+                    }`}
+                  >
+                    {preset.label}
+                  </button>
+                ))}
               </div>
-            </>
-          )}
+            )}
+
+            <textarea
+              id="save-gates-reason"
+              rows={4}
+              value={reason}
+              onChange={(e) => {
+                setReason(e.target.value);
+                if (errorMsg) setErrorMsg("");
+              }}
+              placeholder={requiresReason ? "Enter reason or pick above..." : "Optional note..."}
+              className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-xs text-slate-900 placeholder:text-slate-500 focus:border-[#4f46e5] focus:outline-none resize-y"
+            />
+
+            {errorMsg && (
+              <span className="text-xs font-semibold text-rose-600 block">
+                {errorMsg}
+              </span>
+            )}
+          </div>
         </div>
 
-        {/* 3. Pinned Compact Footer */}
-        <div className="px-5 py-3 border-t border-base-300 bg-base-200/30 flex items-center justify-end gap-2 shrink-0">
-          <button
-            type="button"
-            onClick={onClose}
-            className="btn btn-sm h-9 px-4 bg-base-100 border border-base-300 hover:bg-base-200 text-base-content text-xs font-semibold rounded-xl cursor-pointer"
-          >
-            Cancel
-          </button>
-          <button
-            type="button"
-            onClick={handleSave}
-            disabled={isSaving || chosen.length === 0}
-            className="btn btn-sm h-9 px-5 bg-[#4f46e5] hover:bg-[#4338ca] text-white text-xs font-bold rounded-xl border-0 shadow-xs cursor-pointer"
-          >
-            {isSaving ? "Saving..." : chosen.length === 0 ? "Select a gate" : chosen.length === 1 ? `Save ${chosen[0].gate}` : `Save ${chosen.length} gates`}
-          </button>
+        {/* Footer */}
+        <div className="px-7 py-4 border-t border-slate-200 rounded-b-2xl flex items-center justify-between gap-2">
+          <span className="text-[11.5px] font-semibold text-slate-700 truncate">
+            {chosen.length > 0
+              ? `${chosen.length === 1 ? chosen[0].gate : `${chosen.length} gates`} · ${releaseDetail}`
+              : ""}
+          </span>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={onClose}
+              className="h-9 px-4 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-slate-800 text-xs font-semibold transition-colors cursor-pointer"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              onClick={handleSave}
+              disabled={isSaving || chosen.length === 0}
+              className="h-9 px-5 rounded-lg bg-[#4f46e5] hover:bg-[#4338ca] disabled:bg-slate-200 disabled:text-slate-400 text-white text-xs font-bold transition-colors cursor-pointer"
+            >
+              {isSaving
+                ? "Saving..."
+                : chosen.length === 0
+                  ? "Save"
+                  : chosen.length === 1
+                    ? `Save ${chosen[0].gate}`
+                    : `Save (${chosen.length})`}
+            </button>
+          </div>
         </div>
-      </div>
-    </div>,
+          </motion.div>
+        </div>
+      )}
+    </AnimatePresence>,
     document.body
   );
 };

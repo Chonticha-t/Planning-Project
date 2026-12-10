@@ -33,6 +33,8 @@ interface ShiftBoardViewProps {
   data: LevelingData;
   boardGate: string;
   boardDays: DayGateLoad[];
+  today?: string;
+  leadingRail?: React.ReactNode;
   lotsByDate: Map<string, LotItem[]>;
   shiftAllocations: ReadonlyMap<string, BoardShiftAllocation>;
   warnings: Map<string, MoveWarning>;
@@ -123,6 +125,8 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
   data,
   boardGate,
   boardDays,
+  today,
+  leadingRail,
   lotsByDate,
   shiftAllocations,
   warnings,
@@ -605,6 +609,7 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
         draggedLot ? "" : "scroll-smooth"
       } ${isFullscreen ? "flex-1 min-h-0" : ""}`}
     >
+      {leadingRail}
       {boardDays.map((col, colIndex) => {
         const colLots = lotsByDate.get(col.date) ?? EMPTY_LOTS;
         const cell = col.gates[boardGate];
@@ -754,6 +759,19 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
                   <span className="text-xs font-bold text-base-content tabular-nums">
                     {col.dayLabel} {col.displayDate}
                   </span>
+                  {(col.isToday || (today && col.date === today)) && (
+                    <span className="px-1.5 py-0.5 rounded bg-[#4f46e5] text-white text-[9px] font-bold leading-none">
+                      Today
+                    </span>
+                  )}
+                  {today && col.date < today && (
+                    <span
+                      title="Unfinished lots from an earlier date"
+                      className="px-1.5 py-0.5 rounded bg-slate-700 text-white text-[9px] font-bold leading-none"
+                    >
+                      PAST
+                    </span>
+                  )}
                   {colHasOt && (
                     <span
                       title="Overtime active"
@@ -763,9 +781,11 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
                     </span>
                   )}
                 </div>
-                <span className={`text-xs font-bold tabular-nums ${pctColorClass}`}>
-                  {colPct === null ? "—" : `${colPct}%`}
-                </span>
+                {!(today && col.date < today && colPct === null) && (
+                  <span className={`text-xs font-bold tabular-nums ${pctColorClass}`}>
+                    {colPct === null ? "—" : `${colPct}%`}
+                  </span>
+                )}
               </div>
 
               {/* Capacity Progress Bar */}
@@ -919,9 +939,9 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
                     onClick={() => {
                       if (isEditMode) toggleGroupSelection(overLots);
                     }}
-                    className={`flex items-center justify-between text-[11px] px-3 py-1.5 bg-rose-50/80 border-b border-slate-200 text-rose-600 ${
+                    className={`flex items-center justify-between text-[11px] px-3 py-1.5 bg-base-100 border-b border-slate-200 text-rose-600 ${
                       isEditMode
-                        ? "cursor-pointer select-none hover:bg-rose-100/70"
+                        ? "cursor-pointer select-none hover:bg-slate-50"
                         : ""
                     }`}
                     title={

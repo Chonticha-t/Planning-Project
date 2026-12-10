@@ -746,6 +746,10 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
     () => gateLots.filter((lot) => rangeDates.has(lot.plannedDate)),
     [gateLots, rangeDates]
   );
+  const pastBoardLots = useMemo(
+    () => gateLots.filter((lot) => !lot.passedGate && lot.plannedDate < today),
+    [gateLots, today]
+  );
   const selectedLot = useMemo(
     () => allBoardLots.find((lot) => lot.id === selectedLotId) ?? null,
     [allBoardLots, selectedLotId]
@@ -754,11 +758,11 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
   const activeMovingLots = useMemo(() => {
     if (draggedLot) {
       return selectedLotIds.has(draggedLot.id)
-        ? boardLots.filter((lot) => selectedLotIds.has(lot.id))
+        ? gateLots.filter((lot) => selectedLotIds.has(lot.id))
         : [draggedLot];
     }
     return pendingMove?.lots || [];
-  }, [draggedLot, selectedLotIds, boardLots, pendingMove]);
+  }, [draggedLot, selectedLotIds, gateLots, pendingMove]);
   const activePreviewTargetDate = hoverTargetDate || pendingMove?.targetDate || null;
 
   // Allocate shifts on ALL lots (matching Planning In Gate) because gate capacity is shared across categories.
@@ -1556,7 +1560,7 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
 
   // Each chosen gate is saved as its own revision; the other gates keep their draft.
   const handleConfirmSave = useCallback(
-    async (reason: string, selectedGates: readonly string[]) => {
+    async (reason: string, selectedGates: readonly string[], releasedThroughDate?: string | null) => {
       if (!data || saving || readOnly || selectedGates.length === 0) return;
       await requirePlanner(async () => {
         setSaving(true);
@@ -1573,7 +1577,9 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
             revisionOf,
             (gate) => gateMode(gate, resetGatesRef.current, syncGatesRef.current),
             (gate) => syncLotsByGateRef.current[gate],
-          );
+          ).map((entry) => (
+            releasedThroughDate !== undefined ? { ...entry, releasedThroughDate } : entry
+          ));
           const result = await saveGates(entries, reason);
           setSaveModalOpen(false);
           for (const lot of lots) {
@@ -1878,6 +1884,7 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
                 onBoardGateChange={handleBoardGateChange}
                 dirtyGates={dirtyGates}
                 lots={boardLots}
+                pastLots={pastBoardLots}
                 shiftAllocations={shiftAllocations}
                 data={categoryData!}
                 beyondRangeCount={beyondRangeCount}
@@ -1967,13 +1974,18 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
           <SavePlanModal
             isOpen={saveModalOpen}
             onClose={() => setSaveModalOpen(false)}
-            onConfirmSave={(reason, selectedGates) => void handleConfirmSave(reason, selectedGates)}
+            onConfirmSave={(reason, selectedGates, releasedThroughDate) =>
+              void handleConfirmSave(reason, selectedGates, releasedThroughDate)
+            }
             isSaving={saving}
             kpis={saveKpis}
             gateDrafts={gateDrafts}
             revisions={data.revisions}
             currentGate={boardGate}
             gates={gateNames}
+            workingDates={grid.filter((d) => d.date >= today && !d.gates[boardGate]?.off).map((d) => d.date)}
+            lastDate={grid[grid.length - 1]?.date}
+            today={today}
             activeCategory={category}
             pendingNewLots={pendingNewLots}
           />
