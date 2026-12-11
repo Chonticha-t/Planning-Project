@@ -1084,8 +1084,8 @@ export const classifyPlanUpdates = (
           lotNo,
           syncTokens: [lotNo],
           addedLotKeys: [],
-          oldText: `In ${card.gate} ${formatShortPlanDate(card.plannedDate)}${card.currentProc ? ` · ${card.currentProc}` : ""}`,
-          newText: "Not found in WIP",
+          oldText: "",
+          newText: `In ${card.gate} ${formatShortPlanDate(card.plannedDate)}${card.currentProc ? ` · ${card.currentProc}` : ""}`,
           badge: "Removed",
           badgeTone: "red",
           actionLabel: "Remove",
@@ -1235,10 +1235,10 @@ export const classifyPlanUpdates = (
             lotNo: "NEED WIP",
             syncTokens: [`NEED:${saved.prdName}`],
             addedLotKeys: [],
-            oldText: `Need WIP · Due ${formatShortPlanDate(saved.dueDate)} (${formatWholeQty(saved.qty)} pcs)`,
-            newText: "Removed from Summary Gate",
+            oldText: "",
+            newText: `In ${saved.gate} ${formatShortPlanDate(saved.arriveBy)} · Due ${formatShortPlanDate(saved.dueDate)} (${formatWholeQty(saved.qty)} pcs)`,
             badge: "Removed",
-            badgeTone: "slate",
+            badgeTone: "red",
             actionLabel: "Update",
             arriveBy: saved.arriveBy,
             dueDate: saved.dueDate,
@@ -1262,13 +1262,15 @@ export const classifyPlanUpdates = (
             syncTokens: [`NEED:${saved.prdName}`],
             addedLotKeys: [],
             oldText: arriveChanged
-              ? `In ${saved.gate} ${formatShortPlanDate(saved.arriveBy)} (${formatWholeQty(saved.qty)} pcs)`
-              : `Due ${formatShortPlanDate(saved.dueDate)} · ${formatWholeQty(saved.qty)} pcs`,
+              ? `In ${saved.gate} ${formatShortPlanDate(saved.arriveBy)}`
+              : `${formatWholeQty(saved.qty)} pcs`,
             newText: arriveChanged
-              ? `${formatShortPlanDate(liveNeed.arriveBy)} (${formatWholeQty(liveNeed.qty)} pcs)`
-              : `New qty ${formatWholeQty(liveNeed.qty)} pcs (${delta > 0 ? `+${formatWholeQty(delta)}` : formatWholeQty(delta)})`,
-            badge: "Need WIP",
-            badgeTone: "slate",
+              ? `${formatShortPlanDate(liveNeed.arriveBy)} · Due ${formatShortPlanDate(saved.dueDate)}`
+              : `${formatWholeQty(liveNeed.qty)} pcs · Due ${formatShortPlanDate(saved.dueDate)}`,
+            badge: arriveChanged
+              ? "Date changed"
+              : `${delta > 0 ? `+${formatWholeQty(delta)}` : formatWholeQty(delta)} pcs`,
+            badgeTone: "amber",
             actionLabel: "Update",
             arriveBy: liveNeed.arriveBy || saved.arriveBy,
             dueDate: saved.dueDate,

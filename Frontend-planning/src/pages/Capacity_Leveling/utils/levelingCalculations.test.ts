@@ -1255,7 +1255,7 @@ test("classifyPlanUpdates classifies all 7 categories with strict priority dedup
       ["removed_wip", "FVAC", "L-GHOST", "Removed", "Remove", ["L-GHOST"]],
       ["not_in_routing", "FVAC", "L-UNROUTED", "Unrouted", "Remove", ["L-UNROUTED"]],
       ["need_to_lot", "FVAC", "L-FROM-NEED", "Input WIP", "Replace", ["NEED:P-REP", "L-FROM-NEED"]],
-      ["need_changed", "FIN", "NEED WIP", "Need WIP", "Update", ["NEED:P-QTY"]],
+      ["need_changed", "FIN", "NEED WIP", "+2,000 pcs", "Update", ["NEED:P-QTY"]],
       ["need_changed", "FADL", "NEED WIP", "New Need", "Update", ["NEED:P-NEW-NEED"]],
       ["new_lot", "FVAC", "L-NEW", "New lot", "Add", ["L-NEW"]],
       ["date_changed", "FVAC", "L-LATE", "5d later", "Update", ["L-LATE"]],
