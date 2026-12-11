@@ -2038,6 +2038,24 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
             onConfirm={handleConfirmUpdateLots}
           />
         }
+        draftChangesPopover={
+          !readOnly && gateDraftDetails.length > 0 ? (
+            <DraftChangesPopover
+              isOpen={draftChangesOpen}
+              onOpenChange={handleToggleDraftChanges}
+              busy={loading || saving}
+              details={gateDraftDetails}
+              draftChangesCount={draftChangesCount}
+              currentGate={boardGate}
+              onJumpToGate={handleJumpToDraftGate}
+              onDiscardGate={(gate) => handleDiscardDraft(gate)}
+              onOpenSave={() => {
+                setSelectedLotId(null);
+                setSaveModalOpen(true);
+              }}
+            />
+          ) : null
+        }
         boardGate={boardGate}
         gateRevision={data?.revisions?.find((item) => item.gate === boardGate) ?? null}
         isDraftModified={isDraftModified}
@@ -2172,23 +2190,6 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
                 onUndo={handleUndo}
                 onRedo={handleRedo}
                 editingPresence={!readOnly && <EditingPresence {...presence} scopes={editingScopes} username={user?.username} />}
-                draftChangesPopover={
-                  !readOnly && (
-                    <DraftChangesPopover
-                      isOpen={draftChangesOpen}
-                      onOpenChange={handleToggleDraftChanges}
-                      busy={loading || saving}
-                      details={gateDraftDetails}
-                      currentGate={boardGate}
-                      onJumpToGate={handleJumpToDraftGate}
-                      onDiscardGate={(gate) => handleDiscardDraft(gate)}
-                      onOpenSave={() => {
-                        setSelectedLotId(null);
-                        setSaveModalOpen(true);
-                      }}
-                    />
-                  )
-                }
                 peerActivities={presence.activities}
                 currentUsername={user?.username}
                 onFocusedLotItemChange={setFocusedBoardLot}
@@ -2262,7 +2263,7 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
       )}
 
       {/* Capacity settings (usable even when work data could not be loaded) */}
-      {historyModalOpen && <GateHistoryModal gates={gateNames.length ? gateNames : [boardGate]} initialGate={boardGate}
+      <GateHistoryModal isOpen={historyModalOpen} gates={gateNames.length ? gateNames : [boardGate]} initialGate={boardGate}
         dirtyGates={dirtyGates} onClose={() => setHistoryModalOpen(false)} onRestored={handleRestored} onPreview={(next) => {
         if (saving || loading) return;
         setHistoryModalOpen(false);
@@ -2272,7 +2273,7 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
         setDraggedLot(null);
         setHoverTargetDate(null);
         (onViewSnapshot ?? setPreview)(next);
-      }} />}
+      }} />
       <CapacityModal
         isOpen={capacityModalOpen}
         onEditingChange={setCapacityEditingScopes}

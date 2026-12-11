@@ -1,8 +1,10 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { AnimatePresence, motion } from "motion/react";
 import dayjs from "dayjs";
 import {
   ArrowRight,
+  ChevronDown,
   ChevronRight,
   Clock,
   FileDiff,
@@ -55,6 +57,7 @@ interface DraftChangesPopoverProps {
   onOpenChange: (open: boolean) => void;
   busy?: boolean;
   details: readonly GateDraftDetail[];
+  draftChangesCount?: number;
   currentGate: string;
   onJumpToGate: (gate: string, date?: string | null, lotId?: string | null) => void;
   onDiscardGate: (gate: string) => void;
@@ -88,6 +91,7 @@ export const DraftChangesPopover: React.FC<DraftChangesPopoverProps> = ({
   onOpenChange,
   busy = false,
   details,
+  draftChangesCount = 0,
   currentGate,
   onJumpToGate,
   onDiscardGate,
@@ -109,13 +113,17 @@ export const DraftChangesPopover: React.FC<DraftChangesPopoverProps> = ({
     setAnchorPos({ top, left, maxHeight });
   }, []);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!isOpen) return;
     updateAnchorPos();
+  }, [isOpen, updateAnchorPos]);
+
+  useEffect(() => {
+    if (!isOpen) return;
     setGateFilter("ALL");
     setConfirmDiscardGate(null);
     setExpandedSections(new Set());
-  }, [isOpen, updateAnchorPos]);
+  }, [isOpen]);
 
   useEffect(() => {
     if (isOpen && details.length === 0) {
@@ -159,55 +167,73 @@ export const DraftChangesPopover: React.FC<DraftChangesPopoverProps> = ({
   if (details.length === 0) return null;
 
   const gateCount = details.length;
+  const triggerLabel =
+    draftChangesCount > 0
+      ? `${draftChangesCount} edited`
+      : `${gateCount} ${gateCount === 1 ? "gate" : "gates"}`;
 
   return (
     <>
       <button
         ref={triggerRef}
         type="button"
-        onClick={() => onOpenChange(!isOpen)}
+        onClick={() => {
+          if (!isOpen) updateAnchorPos();
+          onOpenChange(!isOpen);
+        }}
         aria-haspopup="dialog"
         aria-expanded={isOpen}
         title={`View unsaved changes across ${gateCount} ${gateCount === 1 ? "gate" : "gates"}`}
-        className={`inline-flex h-7 shrink-0 items-center gap-1.5 px-2.5 rounded-lg border text-xs font-semibold transition-colors cursor-pointer shadow-2xs tabular-nums ${
+        className={`inline-flex h-full shrink-0 items-center gap-1.5 px-2.5 text-xs font-semibold transition-colors cursor-pointer tabular-nums whitespace-nowrap ${
           isOpen
-            ? "bg-[#eef2ff] border-[#4f46e5] text-[#4f46e5]"
-            : "bg-base-100 border-base-content/15 text-base-content/85 hover:bg-base-200 hover:border-base-content/25"
+            ? "bg-[#eef2ff] text-[#4f46e5]"
+            : "bg-amber-50/75 text-amber-800 hover:bg-amber-100/80"
         }`}
       >
-        <span className="h-2 w-2 rounded-full bg-amber-500 shrink-0" aria-hidden="true" />
-        <span>Changes</span>
         <span
-          className={`inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 rounded-md text-[10px] font-bold leading-none ${
-            isOpen
-              ? "bg-[#4f46e5] text-white"
-              : "bg-amber-100 text-amber-800"
+          className={`h-1.5 w-1.5 rounded-full shrink-0 ${
+            isOpen ? "bg-[#4f46e5]" : "bg-amber-500"
           }`}
-        >
-          {gateCount}
-        </span>
+          aria-hidden="true"
+        />
+        <span>{triggerLabel}</span>
+        <ChevronDown
+          size={12}
+          className={`shrink-0 transition-transform ${
+            isOpen ? "rotate-180 text-[#4f46e5]" : "text-amber-600/75"
+          }`}
+        />
       </button>
 
-      {isOpen &&
-        typeof document !== "undefined" &&
+      {typeof document !== "undefined" &&
         createPortal(
-          <>
-            <div
-              className="fixed inset-0 z-[119] bg-slate-900/45"
-              onClick={() => !busy && onOpenChange(false)}
-              aria-hidden="true"
-            />
-            <div
-              role="dialog"
-              aria-modal="false"
-              aria-label="Unsaved changes"
-              style={
-                anchorPos
-                  ? { top: anchorPos.top, left: anchorPos.left, maxHeight: anchorPos.maxHeight }
-                  : undefined
-              }
-              className="planning-summary-gate fixed z-[120] w-[520px] max-w-[calc(100vw-24px)] flex flex-col rounded-2xl border border-slate-200/90 bg-white shadow-[0_24px_60px_-15px_rgba(15,23,42,0.22)] text-slate-900 overflow-hidden"
-            >
+          <AnimatePresence>
+            {isOpen && (
+              <div className="planning-summary-gate fixed inset-0 z-[120]">
+                <motion.div
+                  initial={{ opacity: 0 }}
+                  animate={{ opacity: 1 }}
+                  exit={{ opacity: 0 }}
+                  transition={{ duration: 0.18, ease: "easeOut" }}
+                  className="fixed inset-0 bg-slate-900/45"
+                  onClick={() => !busy && onOpenChange(false)}
+                  aria-hidden="true"
+                />
+                <motion.div
+                  role="dialog"
+                  aria-modal="true"
+                  aria-label="Unsaved changes"
+                  initial={{ opacity: 0, y: -6, scale: 0.96 }}
+                  animate={{ opacity: 1, y: 0, scale: 1 }}
+                  exit={{ opacity: 0, y: -4, scale: 0.97 }}
+                  transition={{ type: "spring", stiffness: 420, damping: 32, mass: 0.8 }}
+                  style={
+                    anchorPos
+                      ? { top: anchorPos.top, left: anchorPos.left, maxHeight: anchorPos.maxHeight }
+                      : { top: 64, left: 24, maxHeight: 520 }
+                  }
+                  className="fixed z-10 origin-top-left w-[520px] max-w-[calc(100vw-24px)] flex flex-col rounded-2xl border border-slate-200/90 bg-white shadow-[0_24px_60px_-15px_rgba(15,23,42,0.22)] text-slate-900 overflow-hidden"
+                >
               {/* Header */}
               <div className="shrink-0 flex items-center justify-between gap-3 px-6 py-4 border-b border-slate-100">
                 <div className="flex items-center gap-2.5 min-w-0">
@@ -567,8 +593,10 @@ export const DraftChangesPopover: React.FC<DraftChangesPopoverProps> = ({
                   <span>Save Plan</span>
                 </button>
               </div>
-            </div>
-          </>,
+                </motion.div>
+              </div>
+            )}
+          </AnimatePresence>,
           document.body
         )}
     </>

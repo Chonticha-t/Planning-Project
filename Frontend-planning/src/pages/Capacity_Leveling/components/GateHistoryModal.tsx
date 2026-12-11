@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { AnimatePresence, motion } from "motion/react";
 import { Eye, History, RefreshCw, RotateCcw, X } from "lucide-react";
 import toast from "react-hot-toast";
 import { useAuth } from "@/context/AuthContext";
@@ -15,6 +16,7 @@ const MODE_BADGE: Record<GateSaveMode, { label: string; className: string } | nu
 };
 
 interface Props {
+  isOpen?: boolean;
   /** Every leveled gate, in board order. */
   gates: readonly string[];
   initialGate: string;
@@ -26,7 +28,7 @@ interface Props {
   onRestored: (gate: string, revision: number) => void;
 }
 
-export const GateHistoryModal: React.FC<Props> = ({ gates, initialGate, dirtyGates, onClose, onPreview, onRestored }) => {
+export const GateHistoryModal: React.FC<Props> = ({ isOpen = true, gates, initialGate, dirtyGates, onClose, onPreview, onRestored }) => {
   const { requirePlanner } = useAuth();
   const [gate, setGate] = useState(initialGate);
   const [revisions, setRevisions] = useState<GateHistoryRevision[]>([]);
@@ -61,15 +63,22 @@ export const GateHistoryModal: React.FC<Props> = ({ gates, initialGate, dirtyGat
   }, []);
 
   useEffect(() => {
+    if (!isOpen) return;
+    setGate(initialGate);
+  }, [isOpen, initialGate]);
+
+  useEffect(() => {
+    if (!isOpen) return;
     setRevisions([]);
     setNextBefore(null);
     setConfirm(null);
     void loadHistory(gate);
-  }, [gate, loadHistory]);
+  }, [isOpen, gate, loadHistory]);
 
   useEffect(() => () => { listRequest.current?.abort(); previewRequest.current?.abort(); }, []);
 
   useEffect(() => {
+    if (!isOpen) return;
     const trigger = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const previousOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
@@ -78,7 +87,7 @@ export const GateHistoryModal: React.FC<Props> = ({ gates, initialGate, dirtyGat
       document.body.style.overflow = previousOverflow;
       if (trigger?.isConnected) trigger.focus();
     };
-  }, []);
+  }, [isOpen]);
 
   useEffect(() => {
     if (confirm) cancelRef.current?.focus();
@@ -133,18 +142,39 @@ export const GateHistoryModal: React.FC<Props> = ({ gates, initialGate, dirtyGat
 
   const button = "btn btn-sm rounded-lg normal-case";
 
+  if (typeof document === "undefined") return null;
+
   return createPortal(
-    <div className="planning-summary-gate fixed inset-0 z-[110] flex items-center justify-center bg-slate-900/45 p-3 sm:p-6" onClick={close}>
-      <div role="dialog" aria-modal="true" aria-labelledby="gate-history-title"
-        onClick={(event) => event.stopPropagation()}
-        onKeyDown={(event) => {
-          if (event.key !== "Escape") return;
-          event.stopPropagation();
-          if (restoreLock.current) return;
-          if (confirm) setConfirm(null);
-          else onClose();
-        }}
-        className="flex max-h-[90vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-base-300 bg-base-100 text-base-content shadow-2xl">
+    <AnimatePresence>
+      {isOpen && (
+        <div className="planning-summary-gate fixed inset-0 z-[110] flex items-center justify-center p-3 sm:p-6">
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.18, ease: "easeOut" }}
+            onClick={close}
+            className="fixed inset-0 bg-slate-900/45"
+            aria-hidden="true"
+          />
+          <motion.div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="gate-history-title"
+            initial={{ opacity: 0, y: 14, scale: 0.96 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: 10, scale: 0.97 }}
+            transition={{ type: "spring", stiffness: 400, damping: 32, mass: 0.85 }}
+            onClick={(event) => event.stopPropagation()}
+            onKeyDown={(event) => {
+              if (event.key !== "Escape") return;
+              event.stopPropagation();
+              if (restoreLock.current) return;
+              if (confirm) setConfirm(null);
+              else onClose();
+            }}
+            className="relative z-10 flex max-h-[90vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-base-300 bg-base-100 text-base-content shadow-2xl"
+          >
         <div className="flex items-center justify-between gap-3 border-b border-base-300 bg-base-200/40 px-5 py-4">
           <div>
             <h2 id="gate-history-title" className="flex items-center gap-2 text-base font-bold"><History size={16} /> Gate History · {gate}</h2>
@@ -226,7 +256,10 @@ export const GateHistoryModal: React.FC<Props> = ({ gates, initialGate, dirtyGat
             </div>
           )}
         </div>
-      </div>
-    </div>, document.body
+          </motion.div>
+        </div>
+      )}
+    </AnimatePresence>,
+    document.body
   );
 };

@@ -92,7 +92,6 @@ interface ReleaseBoardProps {
   onUndo?: () => void;
   onRedo?: () => void;
   editingPresence?: React.ReactNode;
-  draftChangesPopover?: React.ReactNode;
   peerActivities?: readonly LivePeerActivity[];
   currentUsername?: string;
   onFocusedLotItemChange?: (lot: LotItem | null) => void;
@@ -144,7 +143,6 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
   onUndo,
   onRedo,
   editingPresence,
-  draftChangesPopover,
   peerActivities,
   currentUsername,
   onFocusedLotItemChange,
@@ -1155,8 +1153,6 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
               </button>
             ))}
           </div>
-
-          {!readOnly && draftChangesPopover}
 
           {/* Count Badge / Reset */}
           {isFiltered ? (

@@ -522,7 +522,10 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
       <button
         ref={triggerRef}
         type="button"
-        onClick={() => onOpenChange(!isOpen)}
+        onClick={() => {
+          if (!isOpen) updateAnchorPos();
+          onOpenChange(!isOpen);
+        }}
         disabled={busy && !isOpen}
         aria-label={totalCount > 0 ? `Plan updates (${totalCount})` : "Plan updates"}
         aria-expanded={isOpen}
@@ -570,16 +573,16 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
                   aria-modal="true"
                   aria-label="Plan Updates"
                   aria-busy={busy}
-                  initial={{ opacity: 0, y: 8, scale: 0.97 }}
+                  initial={{ opacity: 0, y: -6, scale: 0.96 }}
                   animate={{ opacity: 1, y: 0, scale: 1 }}
-                  exit={{ opacity: 0, y: 6, scale: 0.97 }}
-                  transition={{ duration: 0.16, ease: "easeOut" }}
+                  exit={{ opacity: 0, y: -4, scale: 0.97 }}
+                  transition={{ type: "spring", stiffness: 420, damping: 32, mass: 0.8 }}
                   style={
                     anchorPos
                       ? { top: anchorPos.top, right: anchorPos.right }
                       : { top: 68, right: 20 }
                   }
-                  className="fixed z-10 flex w-[560px] max-w-[calc(100vw-1.5rem)] max-h-[calc(100vh-5.5rem)] flex-col overflow-hidden rounded-2xl border border-slate-200/90 bg-white text-slate-900 shadow-2xl tabular-nums"
+                  className="fixed z-10 origin-top-right flex w-[560px] max-w-[calc(100vw-1.5rem)] max-h-[calc(100vh-5.5rem)] flex-col overflow-hidden rounded-2xl border border-slate-200/90 bg-white text-slate-900 shadow-2xl tabular-nums"
                 >
             {/* Header */}
             <div className="flex items-center justify-between gap-2 px-7 pt-5 pb-3">
