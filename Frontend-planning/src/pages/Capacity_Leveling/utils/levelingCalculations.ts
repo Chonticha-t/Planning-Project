@@ -912,7 +912,7 @@ export const classifyPendingSourceLots = (
 const formatShortPlanDate = (iso: string | null | undefined): string => {
   if (!iso) return "—";
   const parsed = dayjs(iso);
-  return parsed.isValid() ? parsed.format("DD/MM/YYYY") : iso;
+  return parsed.isValid() ? parsed.format("DD/MM/YY") : iso;
 };
 
 const formatWholeQty = (value: number | null | undefined): string =>
@@ -1084,7 +1084,7 @@ export const classifyPlanUpdates = (
           lotNo,
           syncTokens: [lotNo],
           addedLotKeys: [],
-          oldText: `Plan ${formatShortPlanDate(card.plannedDate)}${card.currentProc ? ` · ${card.currentProc}` : ""}`,
+          oldText: `In ${card.gate} ${formatShortPlanDate(card.plannedDate)}${card.currentProc ? ` · ${card.currentProc}` : ""}`,
           newText: "Not found in WIP",
           badge: "Removed",
           badgeTone: "red",
@@ -1114,7 +1114,7 @@ export const classifyPlanUpdates = (
           lotNo,
           syncTokens: [lotNo],
           addedLotKeys: [],
-          oldText: `Saved in ${card.gate} @ ${formatShortPlanDate(card.plannedDate)}`,
+          oldText: `In ${card.gate} ${formatShortPlanDate(card.plannedDate)}`,
           newText: `Routing: ${routeSummary}`,
           badge: "Unrouted",
           badgeTone: "slate",
@@ -1216,7 +1216,7 @@ export const classifyPlanUpdates = (
             syncTokens: [`NEED:${saved.prdName}`, ...candidates.map((l) => l.lotNo)],
             addedLotKeys: candidates.map((l) => `${l.gate}|${l.lotNo}|${l.arriveBy}`),
             oldText: "",
-            newText: `Arrive ${formatShortPlanDate(primary.arriveBy)}${saved.dueDate ? ` · Due ${formatShortPlanDate(saved.dueDate)}` : ""}`,
+            newText: `In ${saved.gate} ${formatShortPlanDate(primary.arriveBy)}${saved.dueDate ? ` · Due ${formatShortPlanDate(saved.dueDate)}` : ""}`,
             badge: "Input WIP",
             badgeTone: "emerald",
             actionLabel: "Replace",
@@ -1262,10 +1262,10 @@ export const classifyPlanUpdates = (
             syncTokens: [`NEED:${saved.prdName}`],
             addedLotKeys: [],
             oldText: arriveChanged
-              ? `Need WIP @ ${formatShortPlanDate(saved.arriveBy)} (${formatWholeQty(saved.qty)} pcs)`
+              ? `In ${saved.gate} ${formatShortPlanDate(saved.arriveBy)} (${formatWholeQty(saved.qty)} pcs)`
               : `Due ${formatShortPlanDate(saved.dueDate)} · ${formatWholeQty(saved.qty)} pcs`,
             newText: arriveChanged
-              ? `Arrive ${formatShortPlanDate(liveNeed.arriveBy)} (${formatWholeQty(liveNeed.qty)} pcs)`
+              ? `${formatShortPlanDate(liveNeed.arriveBy)} (${formatWholeQty(liveNeed.qty)} pcs)`
               : `New qty ${formatWholeQty(liveNeed.qty)} pcs (${delta > 0 ? `+${formatWholeQty(delta)}` : formatWholeQty(delta)})`,
             badge: "Need WIP",
             badgeTone: "slate",
@@ -1293,7 +1293,7 @@ export const classifyPlanUpdates = (
         syncTokens: [`NEED:${liveNeed.prdName}`],
         addedLotKeys: [],
         oldText: "",
-        newText: `Need WIP @ ${formatShortPlanDate(liveNeed.arriveBy)} · Due ${formatShortPlanDate(liveNeed.dueDate)} (${formatWholeQty(liveNeed.qty)} pcs)`,
+        newText: `In ${liveNeed.gate} ${formatShortPlanDate(liveNeed.arriveBy)} · Due ${formatShortPlanDate(liveNeed.dueDate)} (${formatWholeQty(liveNeed.qty)} pcs)`,
         badge: "New Need",
         badgeTone: "indigo",
         actionLabel: "Update",
@@ -1319,7 +1319,7 @@ export const classifyPlanUpdates = (
       syncTokens: [live.lotNo],
       addedLotKeys: [`${live.gate}|${live.lotNo}|${live.arriveBy}`],
       oldText: "",
-      newText: `Arrive ${formatShortPlanDate(live.arriveBy)}${live.dueDate ? ` · Due ${formatShortPlanDate(live.dueDate)}` : ""}`,
+      newText: `In ${live.gate} ${formatShortPlanDate(live.arriveBy)}${live.dueDate ? ` · Due ${formatShortPlanDate(live.dueDate)}` : ""}`,
       badge: "New lot",
       badgeTone: "indigo",
       actionLabel: "Add",
