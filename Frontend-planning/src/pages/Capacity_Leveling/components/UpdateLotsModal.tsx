@@ -9,6 +9,7 @@ import {
   Bell,
   Calendar,
   Check,
+  ChevronDown,
   Clock,
   FileText,
   MoreHorizontal,
@@ -51,12 +52,9 @@ interface PlanUpdatesPopoverProps {
 }
 
 type PopoverView = "overview" | "detail";
-type GateScope = "ALL" | "CURRENT";
-type OverviewTab = "all" | "remove" | "need" | "lots";
 
 interface CategoryMeta {
   id: PlanUpdateCategory;
-  tab: Exclude<OverviewTab, "all">;
   title: string;
   desc: string;
   actionLabel: PlanUpdateAction;
@@ -66,7 +64,6 @@ interface CategoryMeta {
 const CATEGORY_META: Record<PlanUpdateCategory, CategoryMeta> = {
   removed_wip: {
     id: "removed_wip",
-    tab: "remove",
     title: "Removed from WIP",
     desc: "No longer in WIP (scrapped / cancelled)",
     actionLabel: "Remove",
@@ -74,7 +71,6 @@ const CATEGORY_META: Record<PlanUpdateCategory, CategoryMeta> = {
   },
   not_in_routing: {
     id: "not_in_routing",
-    tab: "remove",
     title: "Not in Routing",
     desc: "Product routing no longer visits this gate",
     actionLabel: "Remove",
@@ -82,7 +78,6 @@ const CATEGORY_META: Record<PlanUpdateCategory, CategoryMeta> = {
   },
   need_to_lot: {
     id: "need_to_lot",
-    tab: "need",
     title: "Input WIP",
     desc: "Real lot created to replace saved Need WIP",
     actionLabel: "Replace",
@@ -90,7 +85,6 @@ const CATEGORY_META: Record<PlanUpdateCategory, CategoryMeta> = {
   },
   need_changed: {
     id: "need_changed",
-    tab: "need",
     title: "Need WIP changed",
     desc: "Need WIP added, removed, or qty adjusted",
     actionLabel: "Update",
@@ -98,7 +92,6 @@ const CATEGORY_META: Record<PlanUpdateCategory, CategoryMeta> = {
   },
   new_lot: {
     id: "new_lot",
-    tab: "lots",
     title: "New lots",
     desc: "New WIP lots waiting in Summary Gate",
     actionLabel: "Add",
@@ -106,28 +99,19 @@ const CATEGORY_META: Record<PlanUpdateCategory, CategoryMeta> = {
   },
   date_changed: {
     id: "date_changed",
-    tab: "lots",
-    title: "Arrival date changed",
-    desc: "Gate arrival shifted earlier or later",
+    title: "Plan date changed",
+    desc: "Gate plan date shifted earlier or later",
     actionLabel: "Update",
     Icon: Calendar,
   },
   due_changed: {
     id: "due_changed",
-    tab: "lots",
     title: "SO due changed",
     desc: "Customer due date or must-out changed",
     actionLabel: "Update",
     Icon: Clock,
   },
 };
-
-const TABS: { id: OverviewTab; label: string }[] = [
-  { id: "all", label: "All" },
-  { id: "remove", label: "Remove" },
-  { id: "need", label: "Need WIP" },
-  { id: "lots", label: "Lots & Dates" },
-];
 
 const BADGE_TEXT_CLASS: Record<PlanUpdateBadgeTone, string> = {
   red: "text-rose-600",
@@ -136,6 +120,13 @@ const BADGE_TEXT_CLASS: Record<PlanUpdateBadgeTone, string> = {
   indigo: "text-indigo-600",
   amber: "text-amber-700",
 };
+
+const GATE_GROUP_SECTIONS: { label: string; gates: readonly string[] }[] = [
+  { label: "FPC-GEN", gates: ["FVAC", "FADL", "FIN"] },
+  { label: "FPC-AUTO", gates: ["AT-FVAC", "AT-FADL", "AT-FIN"] },
+  { label: "FPC-NON", gates: ["NON-FADL", "NON-FBLK", "NON-FIN"] },
+  { label: "SMT", gates: ["MMOT", "MBLK", "MFIN"] },
+];
 
 const INITIAL_RENDER_LIMIT = 120;
 
@@ -214,13 +205,14 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
   onConfirm,
 }) => {
   const triggerRef = useRef<HTMLButtonElement>(null);
+  const gateMenuRef = useRef<HTMLDivElement>(null);
   const selectAllRef = useRef<HTMLInputElement>(null);
 
   const [anchorPos, setAnchorPos] = useState<{ top: number; right: number } | null>(null);
   const [view, setView] = useState<PopoverView>("overview");
-  const [activeTab, setActiveTab] = useState<OverviewTab>("all");
   const [activeCategory, setActiveCategory] = useState<PlanUpdateCategory | "ALL">("ALL");
-  const [gateScope, setGateScope] = useState<GateScope>("ALL");
+  const [selectedGate, setSelectedGate] = useState<string>(currentGate || "ALL");
+  const [gateMenuOpen, setGateMenuOpen] = useState(false);
   const [search, setSearch] = useState("");
   const [selectedIds, setSelectedIds] = useState<ReadonlySet<string>>(new Set());
   const [renderLimit, setRenderLimit] = useState(INITIAL_RENDER_LIMIT);
@@ -239,20 +231,33 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
     if (!isOpen) return;
     updateAnchorPos();
     setView("overview");
-    setActiveTab("all");
     setActiveCategory("ALL");
-    setGateScope("ALL");
+    setSelectedGate(currentGate || "ALL");
+    setGateMenuOpen(false);
     setSearch("");
     setSelectedIds(new Set());
     setRenderLimit(INITIAL_RENDER_LIMIT);
     setOpenRowMenu(null);
-  }, [isOpen, updateAnchorPos]);
+  }, [isOpen, currentGate, updateAnchorPos]);
+
+  useEffect(() => {
+    if (!gateMenuOpen) return;
+    const handleOutside = (event: MouseEvent) => {
+      if (gateMenuRef.current && !gateMenuRef.current.contains(event.target as Node)) {
+        setGateMenuOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", handleOutside);
+    return () => document.removeEventListener("mousedown", handleOutside);
+  }, [gateMenuOpen]);
 
   useEffect(() => {
     if (!isOpen) return;
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape" && !busy) {
-        if (openRowMenu) {
+        if (gateMenuOpen) {
+          setGateMenuOpen(false);
+        } else if (openRowMenu) {
           setOpenRowMenu(null);
         } else if (view === "detail") {
           setView("overview");
@@ -270,23 +275,36 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
       window.removeEventListener("resize", updateAnchorPos);
       window.removeEventListener("scroll", updateAnchorPos, true);
     };
-  }, [isOpen, busy, openRowMenu, view, onOpenChange, updateAnchorPos]);
+  }, [isOpen, busy, gateMenuOpen, openRowMenu, view, onOpenChange, updateAnchorPos]);
+
+  const countByGate = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const item of updates) {
+      map.set(item.gate, (map.get(item.gate) ?? 0) + 1);
+    }
+    return map;
+  }, [updates]);
+
+  const groupedGateOptions = useMemo(() => {
+    const available = new Set([...gates, ...countByGate.keys()]);
+    const used = new Set<string>();
+    const sections = GATE_GROUP_SECTIONS.map((section) => {
+      const items = section.gates.filter((gate) => available.has(gate));
+      for (const gate of items) used.add(gate);
+      return { label: section.label, gates: items };
+    }).filter((section) => section.gates.length > 0);
+    const others = [...available].filter((gate) => !used.has(gate)).sort();
+    if (others.length > 0) sections.push({ label: "Other", gates: others });
+    return sections;
+  }, [gates, countByGate]);
 
   const scopedItems = useMemo(
     () =>
-      gateScope === "ALL" || !currentGate
+      selectedGate === "ALL"
         ? updates
-        : updates.filter((item) => item.gate === currentGate),
-    [updates, gateScope, currentGate]
+        : updates.filter((item) => item.gate === selectedGate),
+    [updates, selectedGate]
   );
-
-  const tabCounts = useMemo(() => {
-    const counts: Record<OverviewTab, number> = { all: scopedItems.length, remove: 0, need: 0, lots: 0 };
-    for (const item of scopedItems) {
-      counts[CATEGORY_META[item.category].tab] += 1;
-    }
-    return counts;
-  }, [scopedItems]);
 
   const allCategoryGroups = useMemo(() => {
     const byCat = new Map<PlanUpdateCategory, PlanUpdateItem[]>();
@@ -301,18 +319,13 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
     })).filter((group) => group.items.length > 0);
   }, [scopedItems]);
 
-  const visibleCategoryGroups = useMemo(
-    () =>
-      activeTab === "all"
-        ? allCategoryGroups
-        : allCategoryGroups.filter((group) => group.meta.tab === activeTab),
-    [allCategoryGroups, activeTab]
-  );
+  const isOverviewSearching = view === "overview" && search.trim().length > 0;
+  const showingItemList = view === "detail" || isOverviewSearching;
 
   const visibleDetailItems = useMemo(() => {
     const q = search.trim().toLowerCase();
     return scopedItems.filter((item) => {
-      if (activeCategory !== "ALL" && item.category !== activeCategory) return false;
+      if (view === "detail" && activeCategory !== "ALL" && item.category !== activeCategory) return false;
       if (!q) return true;
       return (
         item.prdName.toLowerCase().includes(q) ||
@@ -323,7 +336,7 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
         item.newText.toLowerCase().includes(q)
       );
     });
-  }, [scopedItems, activeCategory, search]);
+  }, [scopedItems, view, activeCategory, search]);
 
   const selectedVisibleCount = useMemo(
     () => visibleDetailItems.filter((item) => selectedIds.has(item.id)).length,
@@ -369,17 +382,25 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
     setOpenRowMenu(null);
   };
 
-  const handleToggleScope = () => {
-    const nextScope: GateScope = gateScope === "ALL" ? "CURRENT" : "ALL";
-    setGateScope(nextScope);
+  const handleSelectGate = (nextGate: string) => {
+    setSelectedGate(nextGate);
+    setGateMenuOpen(false);
     setRenderLimit(INITIAL_RENDER_LIMIT);
     setOpenRowMenu(null);
     const nextScoped =
-      nextScope === "ALL" || !currentGate
+      nextGate === "ALL"
         ? updates
-        : updates.filter((item) => item.gate === currentGate);
-    const validIds = new Set(nextScoped.map((item) => item.id));
-    setSelectedIds((prev) => new Set([...prev].filter((id) => validIds.has(id))));
+        : updates.filter((item) => item.gate === nextGate);
+    if (view === "detail") {
+      const matching =
+        activeCategory === "ALL"
+          ? nextScoped
+          : nextScoped.filter((item) => item.category === activeCategory);
+      setSelectedIds(new Set(matching.map((item) => item.id)));
+    } else {
+      const validIds = new Set(nextScoped.map((item) => item.id));
+      setSelectedIds((prev) => new Set([...prev].filter((id) => validIds.has(id))));
+    }
   };
 
   const toggleItem = (id: string) => {
@@ -423,13 +444,14 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
   const handleApplyAll = () => {
     if (busy) return;
     if (scopedItems.length === 0) {
-      if (!currentGate) return;
+      const refreshGate = selectedGate !== "ALL" ? selectedGate : currentGate;
+      if (!refreshGate) return;
       onConfirm({
-        gates: [currentGate],
+        gates: [refreshGate],
         syncLotsByGate: {},
         selectedCount: 0,
         addedLotKeys: [],
-        summaryText: `Refresh ${currentGate}`,
+        summaryText: `Refresh ${refreshGate}`,
       });
       return;
     }
@@ -442,7 +464,9 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
   };
 
   const totalCount = updates.length;
+  const currentGateCount = currentGate ? (countByGate.get(currentGate) ?? 0) : totalCount;
   const badgeLabel = totalCount.toLocaleString("en-US");
+  const refreshTargetGate = selectedGate !== "ALL" ? selectedGate : currentGate;
   const activeCatMeta = activeCategory !== "ALL" ? CATEGORY_META[activeCategory] : null;
   const isDateChangedDetail = view === "detail" && activeCategory === "date_changed";
   const renderedItems = visibleDetailItems.slice(0, renderLimit);
@@ -505,7 +529,9 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
         aria-haspopup="dialog"
         title={
           totalCount > 0
-            ? `${totalCount} plan update(s) detected against live Summary Gate & WIP`
+            ? currentGate
+              ? `All gates: ${totalCount} update(s) · ${currentGate}: ${currentGateCount}`
+              : `${totalCount} plan update(s) detected against live Summary Gate & WIP`
             : "Plan updates (up to date)"
         }
         className={`relative inline-flex h-8 w-8 items-center justify-center rounded-lg border transition-colors cursor-pointer shadow-2xs ${
@@ -553,10 +579,10 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
                       ? { top: anchorPos.top, right: anchorPos.right }
                       : { top: 68, right: 20 }
                   }
-                  className={`fixed z-10 flex ${isDateChangedDetail ? "w-[620px]" : "w-[540px]"} max-w-[calc(100vw-1.5rem)] max-h-[calc(100vh-5.5rem)] flex-col overflow-hidden rounded-2xl border border-slate-200/90 bg-white text-slate-900 shadow-2xl tabular-nums transition-[width] duration-150`}
+                  className="fixed z-10 flex w-[560px] max-w-[calc(100vw-1.5rem)] max-h-[calc(100vh-5.5rem)] flex-col overflow-hidden rounded-2xl border border-slate-200/90 bg-white text-slate-900 shadow-2xl tabular-nums"
                 >
             {/* Header */}
-            <div className="flex items-center justify-between gap-2 px-6 pt-5 pb-3">
+            <div className="flex items-center justify-between gap-2 px-7 pt-5 pb-3">
               <div className="flex items-center gap-2 min-w-0">
                 {view === "detail" && (
                   <button
@@ -584,21 +610,122 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
               </div>
 
               <div className="flex items-center gap-1.5 shrink-0">
-                {currentGate && (
+                {/* Unmistakable Gate Filter Dropdown */}
+                <div className="relative" ref={gateMenuRef}>
                   <button
                     type="button"
                     disabled={busy}
-                    onClick={handleToggleScope}
-                    title={
-                      gateScope === "ALL"
-                        ? `Showing all gates · Click to filter ${currentGate} only`
-                        : `Showing ${currentGate} only · Click to show all gates`
-                    }
-                    className="h-7 rounded-md px-2.5 text-xs font-medium text-slate-600 hover:bg-indigo-50 hover:text-[#4f46e5] transition-colors cursor-pointer"
+                    aria-expanded={gateMenuOpen}
+                    aria-haspopup="listbox"
+                    onClick={() => setGateMenuOpen((prev) => !prev)}
+                    className={`inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-semibold transition-colors cursor-pointer ${
+                      gateMenuOpen
+                        ? "border-[#4f46e5] bg-indigo-50 text-[#4f46e5]"
+                        : "border-slate-200 bg-white text-slate-700 hover:border-[#4f46e5]/50 hover:bg-indigo-50/40 hover:text-[#4f46e5]"
+                    }`}
                   >
-                    {gateScope === "ALL" ? "All gates" : `${currentGate} only`}
+                    <span>
+                      {selectedGate === "ALL" ? "All gates" : selectedGate}
+                    </span>
+                    <span className="text-[11px] font-medium text-slate-400">
+                      ({scopedItems.length.toLocaleString("en-US")})
+                    </span>
+                    <ChevronDown
+                      size={13}
+                      className={`text-slate-400 transition-transform ${gateMenuOpen ? "rotate-180 text-[#4f46e5]" : ""}`}
+                    />
                   </button>
-                )}
+
+                  {gateMenuOpen && (
+                    <div
+                      role="listbox"
+                      aria-label="Filter updates by gate"
+                      className="absolute right-0 top-full z-30 mt-1.5 max-h-72 w-52 overflow-y-auto rounded-xl border border-slate-200 bg-white py-1 shadow-xl"
+                    >
+                      <button
+                        type="button"
+                        role="option"
+                        aria-selected={selectedGate === "ALL"}
+                        onClick={() => handleSelectGate("ALL")}
+                        className={`flex w-full items-center justify-between gap-2 px-3 py-1.5 text-left text-xs transition-colors cursor-pointer ${
+                          selectedGate === "ALL"
+                            ? "bg-indigo-50 font-semibold text-[#4f46e5]"
+                            : "font-medium text-slate-700 hover:bg-slate-50"
+                        }`}
+                      >
+                        <span className="flex items-center gap-1.5">
+                          <Check
+                            size={12}
+                            className={selectedGate === "ALL" ? "opacity-100" : "opacity-0"}
+                          />
+                          <span>All gates</span>
+                        </span>
+                        <span className="text-[11px] text-slate-400">
+                          {totalCount.toLocaleString("en-US")}
+                        </span>
+                      </button>
+
+                      <div className="my-1 border-t border-slate-100" />
+
+                      {groupedGateOptions.map((section, sectionIdx) => (
+                        <div key={section.label}>
+                          <div
+                            className={`px-3 pt-2 pb-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400 ${
+                              sectionIdx > 0 ? "mt-0.5 border-t border-slate-100" : ""
+                            }`}
+                          >
+                            {section.label}
+                          </div>
+                          {section.gates.map((gate) => {
+                            const count = countByGate.get(gate) ?? 0;
+                            const active = selectedGate === gate;
+                            return (
+                              <button
+                                key={gate}
+                                type="button"
+                                role="option"
+                                aria-selected={active}
+                                onClick={() => handleSelectGate(gate)}
+                                className={`flex w-full items-center justify-between gap-2 px-3 py-1.5 text-left text-xs transition-colors cursor-pointer ${
+                                  active
+                                    ? "bg-indigo-50 font-semibold text-[#4f46e5]"
+                                    : count > 0
+                                      ? "font-medium text-slate-800 hover:bg-slate-50"
+                                      : "font-normal text-slate-400 hover:bg-slate-50 hover:text-slate-600"
+                                }`}
+                              >
+                                <span className="flex items-center gap-1.5">
+                                  <Check
+                                    size={12}
+                                    className={active ? "opacity-100" : "opacity-0"}
+                                  />
+                                  <span>{gate}</span>
+                                  {gate === currentGate && (
+                                    <span className="rounded bg-slate-100 px-1 py-0.5 text-[9.5px] font-medium text-slate-500">
+                                      Current
+                                    </span>
+                                  )}
+                                </span>
+                                <span
+                                  className={`text-[11px] ${
+                                    active
+                                      ? "text-[#4f46e5]"
+                                      : count > 0
+                                        ? "font-semibold text-slate-600"
+                                        : "text-slate-300"
+                                  }`}
+                                >
+                                  {count.toLocaleString("en-US")}
+                                </span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
                 <button
                   type="button"
                   disabled={busy}
@@ -611,65 +738,45 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
               </div>
             </div>
 
-            {/* Overview: Clean Underline Tabs */}
-            {view === "overview" && (
-              <div className="flex items-center gap-6 border-b border-slate-100 px-6">
-                {TABS.map((tab) => {
-                  const active = activeTab === tab.id;
-                  const count = tabCounts[tab.id];
-                  return (
-                    <button
-                      key={tab.id}
-                      type="button"
-                      disabled={busy}
-                      onClick={() => {
-                        setActiveTab(tab.id);
-                        setOpenRowMenu(null);
-                      }}
-                      className={`relative pb-3 text-[13px] transition-colors cursor-pointer ${
-                        active
-                          ? "font-semibold text-[#4f46e5]"
-                          : "font-medium text-slate-500 hover:text-slate-900"
-                      }`}
-                    >
-                      <span>{tab.label}</span>
-                      {count > 0 && (
-                        <span
-                          className={`ml-1.5 text-xs ${
-                            active ? "text-[#4f46e5]/75" : "text-slate-400"
-                          }`}
-                        >
-                          {count}
-                        </span>
-                      )}
-                      {active && (
-                        <span className="absolute inset-x-0 -bottom-px h-[2px] rounded-full bg-[#4f46e5]" />
-                      )}
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-
-            {/* Detail: Clean Search + Select Strip */}
-            {view === "detail" && (
-              <div className="space-y-2.5 border-b border-slate-100 px-6 pt-1 pb-3">
-                <div className="relative flex items-center">
-                  <Search
-                    size={14}
-                    className="pointer-events-none absolute left-3 text-slate-400"
-                  />
-                  <input
-                    type="text"
-                    value={search}
-                    onChange={(e) => {
-                      setSearch(e.target.value);
+            {/* Unified Search Bar (+ Select strip when viewing items or searching) */}
+            <div className="space-y-2 border-b border-slate-100 px-7 pt-0.5 pb-2.5">
+              <div className="relative flex items-center">
+                <Search
+                  size={13}
+                  className="pointer-events-none absolute left-2.5 text-slate-400"
+                />
+                <input
+                  type="text"
+                  value={search}
+                  onChange={(e) => {
+                    setSearch(e.target.value);
+                    setRenderLimit(INITIAL_RENDER_LIMIT);
+                    setOpenRowMenu(null);
+                  }}
+                  placeholder={
+                    view === "overview"
+                      ? "Search product or lot..."
+                      : "Search product, lot, gate..."
+                  }
+                  className="h-8 w-full rounded-lg border border-slate-200 bg-slate-50/70 pl-8 pr-7 text-xs text-slate-900 placeholder:text-slate-400 focus:border-[#4f46e5] focus:bg-white focus:outline-none"
+                />
+                {search && (
+                  <button
+                    type="button"
+                    aria-label="Clear search"
+                    onClick={() => {
+                      setSearch("");
                       setRenderLimit(INITIAL_RENDER_LIMIT);
+                      if (view === "overview") setSelectedIds(new Set());
                     }}
-                    placeholder="Search product, lot, gate..."
-                    className="h-9 w-full rounded-lg border border-slate-200 bg-slate-50/70 pl-9 pr-3 text-[13px] text-slate-900 placeholder:text-slate-400 focus:border-[#4f46e5] focus:bg-white focus:outline-none"
-                  />
-                </div>
+                    className="absolute right-1.5 inline-flex h-5 w-5 items-center justify-center rounded text-slate-400 hover:bg-slate-200/70 hover:text-slate-700 cursor-pointer"
+                  >
+                    <X size={12} />
+                  </button>
+                )}
+              </div>
+
+              {showingItemList && (
                 <div className="flex items-center justify-between text-xs text-slate-500">
                   <label className="inline-flex items-center gap-2 font-medium text-slate-700 cursor-pointer">
                     <input
@@ -696,13 +803,13 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
                     )}
                   </div>
                 </div>
-              </div>
-            )}
+              )}
+            </div>
 
             {/* Scrollable Body */}
             <div className="min-h-0 flex-1 max-h-[520px] overflow-y-auto divide-y divide-slate-100">
-              {view === "overview" ? (
-                visibleCategoryGroups.length === 0 ? (
+              {!showingItemList ? (
+                allCategoryGroups.length === 0 ? (
                   <div className="px-6 py-14 text-center">
                     <div className="mx-auto mb-3 inline-flex h-10 w-10 items-center justify-center rounded-full bg-indigo-50 text-[#4f46e5]">
                       <Check size={18} />
@@ -711,13 +818,11 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
                       All caught up
                     </div>
                     <p className="mt-1 text-xs text-slate-500">
-                      {scopedItems.length === 0
-                        ? `No pending updates for ${gateScope === "ALL" ? "any gate" : currentGate}.`
-                        : "Nothing in this tab."}
+                      No pending updates for {selectedGate === "ALL" ? "any gate" : selectedGate}.
                     </p>
                   </div>
                 ) : (
-                  visibleCategoryGroups.map(({ meta, items }) => {
+                  allCategoryGroups.map(({ meta, items }) => {
                     const IconComponent = meta.Icon;
                     const affectedGates = [...new Set(items.map((i) => i.gate))];
                     const gateText =
@@ -732,7 +837,7 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
                         onClick={() => {
                           if (!busy) handleOpenCategory(meta.id);
                         }}
-                        className="group relative flex items-start gap-3.5 px-6 py-4 hover:bg-slate-50/90 transition-colors cursor-pointer"
+                        className="group relative flex items-start gap-3.5 px-7 py-4 hover:bg-slate-50/90 transition-colors cursor-pointer"
                       >
                         {/* Soft purple-tinted circular icon matching app theme */}
                         <div className="mt-0.5 inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-indigo-50 text-[#4f46e5]">
@@ -839,7 +944,7 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
               ) : isDateChangedDetail ? (
                 <div>
                   {/* Sticky Column Header: Current plan vs New plan */}
-                  <div className="sticky top-0 z-10 grid grid-cols-[18px_1fr_64px_96px_88px] items-center gap-2 border-b border-slate-200 bg-slate-50 px-5 py-1.5 text-[10.5px] font-semibold uppercase tracking-wide text-slate-500 whitespace-nowrap">
+                  <div className="sticky top-0 z-10 grid grid-cols-[18px_1fr_70px_96px_84px] items-center gap-2 border-b border-slate-200 bg-slate-50 px-7 py-1.5 text-[10.5px] font-semibold uppercase tracking-wide text-slate-500 whitespace-nowrap">
                     <span />
                     <span>Product / Lot</span>
                     <span>Gate</span>
@@ -854,7 +959,7 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
                     return (
                       <div key={band.key}>
                         {/* Band Header (Late first, then Earlier) */}
-                        <div className={`flex items-center justify-between border-y border-slate-100 px-5 py-1 text-[11px] font-semibold ${band.bandCls}`}>
+                        <div className={`flex items-center justify-between border-y border-slate-100 px-7 py-1 text-[11px] font-semibold ${band.bandCls}`}>
                           <label className="inline-flex items-center gap-2 cursor-pointer">
                             <input
                               type="checkbox"
@@ -884,7 +989,7 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
                                 onClick={() => {
                                   if (!busy) toggleItem(item.id);
                                 }}
-                                className={`grid grid-cols-[18px_1fr_64px_96px_88px] items-center gap-2 px-5 py-1.5 transition-colors cursor-pointer ${
+                                className={`grid grid-cols-[18px_1fr_70px_96px_84px] items-center gap-2 px-7 py-1.5 transition-colors cursor-pointer ${
                                   checked
                                     ? "bg-slate-50/90 hover:bg-slate-100/70"
                                     : "bg-white hover:bg-slate-50/70"
@@ -910,7 +1015,7 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
                                     ) : null}
                                   </div>
                                 </div>
-                                <span className="font-mono text-[11px] font-medium text-slate-600">
+                                <span className="text-[11px] font-medium text-slate-600">
                                   {item.gate}
                                 </span>
                                 <span className="font-mono text-[11.5px] text-slate-500">
@@ -949,7 +1054,7 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
                         onClick={() => {
                           if (!busy) toggleItem(item.id);
                         }}
-                        className={`flex items-start gap-3 px-6 py-3 transition-colors cursor-pointer ${
+                        className={`flex items-start gap-3 px-7 py-3 transition-colors cursor-pointer ${
                           checked
                             ? "bg-slate-50/90 hover:bg-slate-100/70"
                             : "bg-white hover:bg-slate-50/70"
@@ -994,7 +1099,7 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
                                 {item.newText}
                               </span>
                             </div>
-                            <span className="shrink-0 font-mono text-[10.5px] font-medium text-slate-400">
+                            <span className="shrink-0 text-[10.5px] font-medium text-slate-400">
                               {item.gate}
                             </span>
                           </div>
@@ -1018,8 +1123,8 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
             </div>
 
             {/* Clean Minimal Footer */}
-            <div className="flex items-center justify-between gap-2 border-t border-slate-100 bg-white px-6 py-3.5">
-              {view === "overview" ? (
+            <div className="flex items-center justify-between gap-2 border-t border-slate-100 bg-white px-7 py-3.5">
+              {!showingItemList ? (
                 <>
                   {scopedItems.length > 0 ? (
                     <button
@@ -1047,7 +1152,7 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
                     >
                       {busy ? "Updating..." : `Update all (${scopedItems.length})`}
                     </button>
-                  ) : currentGate ? (
+                  ) : refreshTargetGate ? (
                     <button
                       type="button"
                       disabled={busy}
@@ -1055,7 +1160,7 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
                       className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 text-xs font-medium text-slate-700 hover:border-[#4f46e5]/40 hover:bg-indigo-50 hover:text-[#4f46e5] transition-colors cursor-pointer"
                     >
                       <RefreshCw size={12} />
-                      <span>{busy ? "Refreshing..." : `Refresh ${currentGate}`}</span>
+                      <span>{busy ? "Refreshing..." : `Refresh ${refreshTargetGate}`}</span>
                     </button>
                   ) : null}
                 </>
