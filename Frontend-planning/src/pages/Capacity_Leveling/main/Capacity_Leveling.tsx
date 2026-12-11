@@ -25,6 +25,7 @@ import {
   calculateKpis,
   computeMovePreview,
   isMoved,
+  moveWarning,
   occupancyWindow,
   plannedDateIndex,
   toLotItem,
@@ -74,6 +75,7 @@ import { CapacityModal } from "../components/CapacityModal";
 import { SavePlanModal } from "../components/SavePlanModal";
 import { ResetRequiredModal } from "../components/ResetRequiredModal";
 import { PlanUpdatesPopover, type UpdateLotsSelection } from "../components/UpdateLotsModal";
+import { DraftChangesPopover, type GateDraftDetail, type DraftMovedItem, type DraftReorderedDay, type DraftSyncedItem } from "../components/DraftChangesPopover";
 import { GateHistoryModal } from "../components/GateHistoryModal";
 import { useAuth } from "@/context/AuthContext";
 import { useEditingPresence } from "../hooks/useEditingPresence";
@@ -165,7 +167,9 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
   const resetGatesRef = useRef<ReadonlySet<string>>(new Set());
   const [syncGates, setSyncGates] = useState<ReadonlySet<string>>(() => new Set());
   const syncGatesRef = useRef<ReadonlySet<string>>(new Set());
+  const [syncLotsByGate, setSyncLotsByGate] = useState<Readonly<Record<string, readonly string[]>>>({});
   const syncLotsByGateRef = useRef<Readonly<Record<string, readonly string[]>>>({});
+  const [draftMetaByGate, setDraftMetaByGate] = useState<Readonly<Record<string, { updatedByName: string; updatedAt: string }>>>({});
   const setLiveGates = useCallback((
     reset: ReadonlySet<string>,
     sync: ReadonlySet<string>,
@@ -182,12 +186,14 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
     syncLotsByGateRef.current = prunedSyncLots;
     setResetGates(reset);
     setSyncGates(sync);
+    setSyncLotsByGate(prunedSyncLots);
   }, []);
   const [planUpdatesList, setPlanUpdatesList] = useState<PlanUpdateItem[]>([]);
   const [lotNotes, setLotNotes] = useState<Readonly<Record<string, LotNoteEntry>>>({});
   const [shiftNotes, setShiftNotes] = useState<Readonly<Record<string, ShiftNoteEntry>>>({});
   const [justAddedLotKeys, setJustAddedLotKeys] = useState<ReadonlySet<string>>(() => new Set());
   const [updateLotsModalOpen, setUpdateLotsModalOpen] = useState(false);
+  const [draftChangesOpen, setDraftChangesOpen] = useState(false);
   const pendingNewLots = planUpdatesList.length;
   // Unsaved moves survive a reload (for example after capacity settings change).
   const draftRef = useRef(new Map<string, string>());
@@ -375,11 +381,20 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
         draftRef.current = new Map();
         draftHistoryRef.current = new Map();
         sharedDraftSeqRef.current.clear();
+        setDraftMetaByGate({});
         setBoardCardOrder(new Map());
         setPassedDraftNotices([]);
         setUndoStack([]);
         setRedoStack([]);
       } else if (sharedApplied) {
+        const nextMeta: Record<string, { updatedByName: string; updatedAt: string }> = {};
+        for (const [gate, draft] of Object.entries(activeSharedDrafts)) {
+          nextMeta[gate] = {
+            updatedByName: draft.updatedByName || draft.updatedBy,
+            updatedAt: draft.updatedAt,
+          };
+        }
+        setDraftMetaByGate(nextMeta);
         const sharedNewKeys = buildSharedNewLotKeys(mergedLots, activeSharedDrafts, revisionsByGate);
         setJustAddedLotKeys((prev) => {
           const nextKeys = new Set<string>();
@@ -407,6 +422,7 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
         });
         setPassedDraftNotices(sharedApplied.passedDraftLots);
       } else {
+        setDraftMetaByGate({});
         if (dropDraftGates.size > 0) {
           setJustAddedLotKeys((prev) => new Set([...prev].filter((key) => !dropDraftGates.has(key.split("|")[0]))));
         }
@@ -553,8 +569,19 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
   }, [readOnly, preview, data]);
 
   const handleTogglePlanUpdates = useCallback((open: boolean) => {
-    if (open) setSelectedLotId(null);
+    if (open) {
+      setSelectedLotId(null);
+      setDraftChangesOpen(false);
+    }
     setUpdateLotsModalOpen(open);
+  }, []);
+
+  const handleToggleDraftChanges = useCallback((open: boolean) => {
+    if (open) {
+      setSelectedLotId(null);
+      setUpdateLotsModalOpen(false);
+    }
+    setDraftChangesOpen(open);
   }, []);
 
   const pushSharedDraftOp = useCallback(
@@ -569,6 +596,18 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
           gate,
           Math.max(sharedDraftSeqRef.current.get(gate) ?? 0, res.draftSeq)
         );
+        setDraftMetaByGate((prev) => {
+          const next = { ...prev };
+          if (res.draft) {
+            next[gate] = {
+              updatedByName: res.draft.updatedByName || res.draft.updatedBy,
+              updatedAt: res.draft.updatedAt,
+            };
+          } else {
+            delete next[gate];
+          }
+          return next;
+        });
       } catch (error) {
         const failed = toApiFailure(error);
         const status = (error as { response?: { status?: number } })?.response?.status;
@@ -847,6 +886,155 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
       boardCardOrder.keys(), gateNames, resetGates, syncGates);
   }, [data, lots, boardCardOrder, savedBoardCardOrder, effectiveBoardCardOrder, gateNames, resetGates, syncGates]);
   const dirtyGates = useMemo(() => new Set(gateDrafts.map((item) => item.gate)), [gateDrafts]);
+  const gateDraftDetails = useMemo<GateDraftDetail[]>(() => {
+    if (!data || gateDrafts.length === 0) return [];
+    const boardForOrder = boardCardOrder.size > 0 ? buildBoardLots(data, lots) : [];
+    const groupKey = (gate: string, date: string) => JSON.stringify([gate, date]);
+
+    const reorderedByGate = new Map<string, DraftReorderedDay[]>();
+    if (boardCardOrder.size > 0) {
+      const localKeys = new Set(boardCardOrder.keys());
+      const sequence = (ordered: LotItem[]) => {
+        const groups = new Map<string, string[]>();
+        for (const lot of ordered) {
+          const key = groupKey(lot.gate, lot.plannedDate);
+          if (!localKeys.has(key)) continue;
+          const ids = groups.get(key) ?? [];
+          ids.push(lot.id);
+          groups.set(key, ids);
+        }
+        return groups;
+      };
+      const savedSeq = sequence(applyBoardCardOrder(boardForOrder, savedBoardCardOrder));
+      const effectiveSeq = sequence(applyBoardCardOrder(boardForOrder, effectiveBoardCardOrder));
+      for (const [key, ids] of effectiveSeq) {
+        if (ids.join("\u0000") === (savedSeq.get(key) ?? []).join("\u0000")) continue;
+        const [gate, date] = JSON.parse(key) as [string, string];
+        const list = reorderedByGate.get(gate) ?? [];
+        list.push({ gate, date, cardCount: ids.length });
+        reorderedByGate.set(gate, list);
+      }
+      for (const list of reorderedByGate.values()) {
+        list.sort((a, b) => a.date.localeCompare(b.date));
+      }
+    }
+
+    const lotsByGate = new Map<string, LotItem[]>();
+    for (const lot of lots) {
+      const list = lotsByGate.get(lot.gate) ?? [];
+      list.push(lot);
+      lotsByGate.set(lot.gate, list);
+    }
+
+    return gateDrafts.map((summary) => {
+      const gate = summary.gate;
+      const gateLotList = lotsByGate.get(gate) ?? [];
+      const isResetGate = resetGates.has(gate);
+
+      const movedItems: DraftMovedItem[] = [];
+      for (const lot of gateLotList) {
+        const fromDate = isResetGate ? lot.baseDate : lot.savedDate;
+        if (lot.plannedDate === fromDate) continue;
+        const warn = moveWarning(lot, lot.plannedDate, plannedIndex, data);
+        movedItems.push({
+          id: lot.id,
+          gate,
+          product: lot.product,
+          label: lot.label,
+          fromDate,
+          toDate: lot.plannedDate,
+          isLate: warn === "late",
+          isEarly: warn === "early",
+        });
+      }
+      movedItems.sort((a, b) => a.toDate.localeCompare(b.toDate) || a.product.localeCompare(b.product));
+
+      const tokens = summary.mode === "sync" ? (syncLotsByGate[gate] ?? []) : [];
+      const isFullSync = summary.mode === "sync" && tokens.length === 0;
+      const syncedItems: DraftSyncedItem[] = [];
+      if (summary.mode === "sync" && tokens.length > 0) {
+        const byLotNo = new Map<string, LotItem>();
+        const needLots: LotItem[] = [];
+        for (const lot of gateLotList) {
+          if (lot.kind === "need") {
+            needLots.push(lot);
+          } else {
+            const trimmed = lot.label.trim();
+            if (trimmed && !byLotNo.has(trimmed)) byLotNo.set(trimmed, lot);
+            for (const row of lot.allocations || []) {
+              const rowLot = row.lot_no?.trim();
+              if (rowLot && !byLotNo.has(rowLot)) byLotNo.set(rowLot, lot);
+            }
+          }
+        }
+        for (const token of tokens) {
+          if (token.startsWith("need|")) {
+            const [, prd = "", itemCode = "", due = ""] = token.split("|");
+            const match = needLots.find(
+              (lot) =>
+                lot.product.trim() === prd.trim() &&
+                (itemCode.trim() === "" || (lot.item ?? "").trim() === itemCode.trim()) &&
+                (due.trim() === "" || (lot.dueDate ?? "").trim() === due.trim())
+            );
+            const dueShort = due ? dayjs(due).format("DD/MM/YY") : "";
+            syncedItems.push({
+              token,
+              lotId: match?.id ?? null,
+              product: match?.product ?? (prd || null),
+              label: dueShort ? `Need WIP · Due ${dueShort}` : "Need WIP",
+              plannedDate: match?.plannedDate ?? null,
+              isNeedWip: true,
+              isNewOnBoard: false,
+            });
+          } else {
+            const match = byLotNo.get(token);
+            const isNewOnBoard = Boolean(
+              match &&
+                justAddedLotKeys.size > 0 &&
+                (justAddedLotKeys.has(`${gate}|${match.label.trim()}|${match.baseDate}`) ||
+                  match.allocations?.some(
+                    (row) =>
+                      row.lot_no?.trim() &&
+                      justAddedLotKeys.has(`${row.gate_name}|${row.lot_no.trim()}|${row.arrive_by}`)
+                  ))
+            );
+            syncedItems.push({
+              token,
+              lotId: match?.id ?? null,
+              product: match?.product ?? null,
+              label: token,
+              plannedDate: match?.plannedDate ?? null,
+              isNewOnBoard,
+            });
+          }
+        }
+      }
+
+      const meta = draftMetaByGate[gate];
+      return {
+        gate,
+        mode: summary.mode,
+        movedItems,
+        reorderedDays: reorderedByGate.get(gate) ?? [],
+        syncedItems,
+        isFullSync,
+        updatedByName: meta?.updatedByName ?? null,
+        updatedAt: meta?.updatedAt ?? null,
+      };
+    });
+  }, [
+    data,
+    gateDrafts,
+    lots,
+    boardCardOrder,
+    savedBoardCardOrder,
+    effectiveBoardCardOrder,
+    resetGates,
+    plannedIndex,
+    syncLotsByGate,
+    justAddedLotKeys,
+    draftMetaByGate,
+  ]);
   const isDraftModified = useMemo(() => {
     if (resetGates.size > 0 || syncGates.size > 0) return true;
     if (lots.some((lot) => lot.plannedDate !== lot.savedDate)) return true;
@@ -867,10 +1055,11 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
     return () => window.removeEventListener("beforeunload", handleBeforeUnload);
   }, [readOnly, isDraftModified]);
 
-  const handleDiscardDraft = useCallback(() => {
+  const handleDiscardDraft = useCallback((targetGate?: string) => {
     if (readOnly || !data || loading || saving) return;
+    if (!canEditPlanning) setDraftChangesOpen(false);
     void requirePlanner(() => {
-      const gate = boardGate;
+      const gate = targetGate ?? boardGate;
       const needReloadLocked = resetGatesRef.current.has(gate) || syncGatesRef.current.has(gate);
       const nextReset = new Set([...resetGatesRef.current].filter((item) => item !== gate));
       const nextSync = new Set([...syncGatesRef.current].filter((item) => item !== gate));
@@ -878,6 +1067,12 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
       delete nextSyncLots[gate];
       setLiveGates(nextReset, nextSync, nextSyncLots);
       setJustAddedLotKeys((prev) => new Set([...prev].filter((key) => key.split("|")[0] !== gate)));
+      setDraftMetaByGate((prev) => {
+        if (!(gate in prev)) return prev;
+        const next = { ...prev };
+        delete next[gate];
+        return next;
+      });
       for (const lot of lotsRef.current) {
         if (lot.gate !== gate) continue;
         draftRef.current.delete(lot.id);
@@ -908,7 +1103,25 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
       }
       toast.success(`Cleared unsaved changes for ${gate}`);
     });
-  }, [readOnly, data, loading, saving, boardGate, requirePlanner, setLiveGates, pushSharedDraftOp, load]);
+  }, [readOnly, data, loading, saving, canEditPlanning, boardGate, requirePlanner, setLiveGates, pushSharedDraftOp, load]);
+
+  const handleJumpToDraftGate = useCallback(
+    (gate: string, date?: string | null, lotId?: string | null) => {
+      if (data && !visibleGridGates.some((g) => g.gate === gate)) {
+        const info = data.gates.find((g) => g.gate === gate);
+        setCategory(info?.group === "SMT" ? "SMT" : fpcLineOf(gate));
+      }
+      setPlanMode("planned");
+      setBoardGate(gate);
+      setSelectedLotIds(new Set());
+      setSelectedGridGate(gate);
+      setSelectedGridDate(date ?? null);
+      setFocusedBoardDate(date ?? null);
+      setSelectedLotId(lotId ?? null);
+      setDraftChangesOpen(false);
+    },
+    [data, visibleGridGates]
+  );
 
   const applyPersonalStep = useCallback(
     (step: UndoEntry, direction: "undo" | "redo") => {
@@ -1145,6 +1358,18 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
       const lastSeq = sharedDraftSeqRef.current.get(event.gate) ?? 0;
       if (event.draftSeq <= lastSeq) return;
       sharedDraftSeqRef.current.set(event.gate, event.draftSeq);
+      setDraftMetaByGate((prev) => {
+        const next = { ...prev };
+        if (event.draft) {
+          next[event.gate] = {
+            updatedByName: event.draft.updatedByName || event.draft.updatedBy,
+            updatedAt: event.draft.updatedAt,
+          };
+        } else {
+          delete next[event.gate];
+        }
+        return next;
+      });
 
       const currentData = dataRef.current;
       if (!currentData) return;
@@ -1232,6 +1457,11 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
       const nextReset = new Set([...resetGatesRef.current].filter((gate) => !savedGates.has(gate)));
       const nextSync = new Set([...syncGatesRef.current].filter((gate) => !savedGates.has(gate)));
       setLiveGates(nextReset, nextSync);
+      setDraftMetaByGate((prev) => {
+        const next = { ...prev };
+        for (const gate of savedGates) delete next[gate];
+        return next;
+      });
       setJustAddedLotKeys((prev) => new Set([...prev].filter((key) => !savedGates.has(key.split("|")[0]))));
       setBoardCardOrder(
         (prev) => new Map([...prev].filter(([key]) => !savedGates.has((JSON.parse(key) as [string, string])[0])))
@@ -1611,6 +1841,11 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
           const remainingOrder = new Map([...boardCardOrder].filter(([key]) => !chosen.has((JSON.parse(key) as [string, string])[0])));
           const without = (set: ReadonlySet<string>) => new Set([...set].filter((gate) => !chosen.has(gate)));
           setLiveGates(without(resetGatesRef.current), without(syncGatesRef.current));
+          setDraftMetaByGate((prev) => {
+            const next = { ...prev };
+            for (const gate of chosen) delete next[gate];
+            return next;
+          });
           setJustAddedLotKeys((prev) => new Set([...prev].filter((key) => !chosen.has(key.split("|")[0]))));
           for (const gate of chosen) sharedDraftSeqRef.current.delete(gate);
           setPassedDraftNotices((prev) => prev.filter((item) => !chosen.has(item.gate)));
@@ -1789,7 +2024,7 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
             : null
         }
         draftChangesCount={draftChangesCount}
-        onDiscardDraft={handleDiscardDraft}
+        onDiscardDraft={() => handleDiscardDraft()}
         planUpdatesPopover={
           <PlanUpdatesPopover
             isOpen={updateLotsModalOpen}
@@ -1937,6 +2172,23 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
                 onUndo={handleUndo}
                 onRedo={handleRedo}
                 editingPresence={!readOnly && <EditingPresence {...presence} scopes={editingScopes} username={user?.username} />}
+                draftChangesPopover={
+                  !readOnly && (
+                    <DraftChangesPopover
+                      isOpen={draftChangesOpen}
+                      onOpenChange={handleToggleDraftChanges}
+                      busy={loading || saving}
+                      details={gateDraftDetails}
+                      currentGate={boardGate}
+                      onJumpToGate={handleJumpToDraftGate}
+                      onDiscardGate={(gate) => handleDiscardDraft(gate)}
+                      onOpenSave={() => {
+                        setSelectedLotId(null);
+                        setSaveModalOpen(true);
+                      }}
+                    />
+                  )
+                }
                 peerActivities={presence.activities}
                 currentUsername={user?.username}
                 onFocusedLotItemChange={setFocusedBoardLot}
