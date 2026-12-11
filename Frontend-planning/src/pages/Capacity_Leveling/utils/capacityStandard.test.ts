@@ -11,7 +11,7 @@ const shift = (patch: Partial<ShiftConfig> = {}): ShiftConfig => ({
   manpower: null,
   minPerShift: 540,
   otEnabled: false,
-  otMinutes: 180,
+  otMinutes: 150,
   break1: true,
   break1Min: 10,
   break2: true,
@@ -89,9 +89,13 @@ test("standardChanges lists only the fields that differ, Day before Night", () =
   assert.deepEqual(changes, [
     { shift: "day", label: "MC", from: "Not set (1)", to: "5" },
     { shift: "day", label: "Manpower", from: "-", to: "4" },
-    { shift: "day", label: "OT", from: "Open (180 min)", to: "Closed (180 min)" },
+    { shift: "day", label: "OT", from: "Open (150 min)", to: "Closed (150 min)" },
     { shift: "night", label: "Efficiency", from: "90%", to: "100%" },
   ]);
+  // A shift still at the old 180 OT minutes goes back to 150.
+  assert.deepEqual(standardChanges(gate("FVAC", { mcLines: 6, manpower: 1, otMinutes: 180 }))[0], {
+    shift: "day", label: "OT", from: "Closed (180 min)", to: "Closed (150 min)",
+  });
   // Type counts compare in type order, whatever the stored key order.
   assert.deepEqual(standardChanges(gate("AT-FVAC", { mcLines: 13, mcTypes: { P: 9, Q: 4 }, manpower: 1 })), []);
   assert.deepEqual(standardChanges(gate("AT-FVAC", { mcLines: 16, mcTypes: { Q: 8, P: 8 }, manpower: 1 }))[0], {

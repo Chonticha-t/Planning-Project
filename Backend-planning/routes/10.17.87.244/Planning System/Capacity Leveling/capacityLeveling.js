@@ -33,11 +33,13 @@ const MC_TYPE_GATES = Object.freeze({ "AT-FVAC": Object.freeze(["Q", "P"]) });
 const MANPOWER_GATES = new Set(["FADL"]);
 const SPECIAL_ACTIONS = ["ot", "work", "off"];
 
-// 720-minute shift = 540 regular + 180 OT. Default baseline: 1 MC, 1 manpower, OT closed
-// (Day and Night 465 min each after the fixed 10 minutes = 930 min/day).
+// 540 regular minutes + 150 OT (180 until 2026-12-11, the user's change). Default baseline: 1 MC,
+// 1 manpower, OT closed (Day and Night 465 min each after the fixed 10 minutes = 930 min/day; 615
+// with OT open). Frontend capacityStandard.ts and smartfactory capacity_leveling_v2.py hold the
+// same defaults.
 const DEFAULT_SHIFT = Object.freeze({
   enabled: true, mcLines: 1, mcTypes: null, manpower: 1, minPerShift: 540,
-  otEnabled: false, otMinutes: 180, break1: true, break1Min: 10, break2: true, break2Min: 10,
+  otEnabled: false, otMinutes: 150, break1: true, break1Min: 10, break2: true, break2Min: 10,
   lunch: true, lunchMin: 45, efficiency: 1,
 });
 

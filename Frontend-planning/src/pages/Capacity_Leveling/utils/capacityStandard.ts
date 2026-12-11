@@ -28,7 +28,8 @@ const DEFAULT_SHIFT_FIELDS = {
   enabled: true,
   minPerShift: 540,
   otEnabled: false,
-  otMinutes: 180,
+  // 180 until 2026-12-11: a reset turns a shift still at 180 into 150.
+  otMinutes: 150,
   break1: true,
   break1Min: 10,
   break2: true,

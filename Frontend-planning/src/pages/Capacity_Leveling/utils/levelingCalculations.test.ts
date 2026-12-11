@@ -693,7 +693,7 @@ test("zero capacity with arrivals is unavailable and counts as an overloaded gat
 
 test("shift capacity: 465 min per machine on both shifts after the fixed 10 minutes, OT on top, empty MC defaults to 1 MC", () => {
   const shift: ShiftConfig = {
-    enabled: true, mcLines: 2, manpower: null, minPerShift: 540, otEnabled: false, otMinutes: 180,
+    enabled: true, mcLines: 2, manpower: null, minPerShift: 540, otEnabled: false, otMinutes: 150,
     break1: true, break1Min: 10, break2: true, break2Min: 10, lunch: true, lunchMin: 45, efficiency: 1, specialDays: {},
   };
   assert.deepEqual(SHIFT_FIXED_MIN, { day: 10, night: 10 });
@@ -701,8 +701,9 @@ test("shift capacity: 465 min per machine on both shifts after the fixed 10 minu
   assert.equal(shiftMinutesPerMachine(shift, "day"), 465);
   assert.equal(shiftCapacityMin(shift, "night", "FVAC"), 930);
   assert.equal(shiftCapacityMin(shift, "day", "FVAC"), 930);
-  assert.equal(shiftCapacityMin(shift, "night", "FVAC", true), 1290);
-  assert.equal(shiftCapacityMin(shift, "day", "FVAC", true), 1290);
+  // 2 MC × (465 + 150 OT).
+  assert.equal(shiftCapacityMin(shift, "night", "FVAC", true), 1230);
+  assert.equal(shiftCapacityMin(shift, "day", "FVAC", true), 1230);
   assert.equal(shiftCapacityMin({ ...shift, mcLines: null }, "day", "FVAC"), 465);
   assert.equal(shiftCapacityMin(shift, "day", "FVAC", false, 5), 2325);
   assert.equal(shiftCapacityMin({ ...shift, enabled: false }, "day", "FVAC"), 0);
@@ -710,7 +711,7 @@ test("shift capacity: 465 min per machine on both shifts after the fixed 10 minu
 
 test("FPC-GEN FADL multiplies MC by manpower, as the backend does; other gates ignore manpower", () => {
   const shift: ShiftConfig = {
-    enabled: true, mcLines: 5, manpower: 4, minPerShift: 540, otEnabled: false, otMinutes: 180,
+    enabled: true, mcLines: 5, manpower: 4, minPerShift: 540, otEnabled: false, otMinutes: 150,
     break1: true, break1Min: 10, break2: true, break2Min: 10, lunch: true, lunchMin: 45, efficiency: 1, specialDays: {},
   };
   assert.deepEqual([...MANPOWER_GATES], ["FADL"]);
