@@ -557,7 +557,7 @@ export const exportGateBoardExcel = async (
           type: "pattern",
           pattern: "solid",
           fgColor: {
-            argb: isNew ? "FFE0F2FE" : hasNote ? "FFEFF6FF" : "FFFFFFFF",
+            argb: isNew ? "FFEEF2FF" : hasNote ? "FFEFF6FF" : "FFFFFFFF",
           },
         };
         cell.alignment = {

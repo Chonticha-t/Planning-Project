@@ -97,7 +97,7 @@ export const GateHistoryModal: React.FC<Props> = ({ gates, initialGate, dirtyGat
       const detail = await fetchGateRevision(gate, revision.revision, controller.signal);
       if (controller.signal.aborted) return;
       if (detail.snapshot) onPreview(detail.snapshot);
-      else toast.error(`${gate} r${revision.revision} has no saved board view.`);
+      else toast.error(`No saved plan view for ${gate} r${revision.revision}`);
     } catch (failure) {
       if (!controller.signal.aborted) toast.error(toApiFailure(failure).message);
     } finally {
@@ -114,7 +114,7 @@ export const GateHistoryModal: React.FC<Props> = ({ gates, initialGate, dirtyGat
     try {
       if (!await requirePlanner()) return;
       const result = await restoreGateRevision(gate, target.revision, current.revision);
-      toast.success(`${gate} restored from r${target.revision} as r${result.revision}.`);
+      toast.success(`Restored ${gate} plan to r${target.revision}`);
       setConfirm(null);
       onRestored(gate, result.revision);
       await loadHistory(gate);

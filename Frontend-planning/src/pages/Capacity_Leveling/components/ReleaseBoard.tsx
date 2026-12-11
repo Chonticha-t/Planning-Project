@@ -624,7 +624,7 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
         },
       });
     } catch {
-      toast.error("Unable to export Gate Arrival Board. Please try again.");
+      toast.error("Export failed — please try again");
     } finally {
       setExporting(false);
     }
@@ -1057,8 +1057,8 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
           }
           className={`group/new inline-flex h-7 shrink-0 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-bold transition-colors cursor-pointer tabular-nums shadow-2xs ${
             newOnlyFilter
-              ? "bg-sky-600 hover:bg-sky-700 border-sky-700 text-white"
-              : "bg-base-100 border-sky-600 text-sky-700 hover:bg-sky-600 hover:text-white"
+              ? "bg-[#4f46e5] hover:bg-[#4338ca] border-[#4338ca] text-white"
+              : "bg-base-100 border-[#4f46e5] text-[#4f46e5] hover:bg-[#4f46e5] hover:text-white"
           }`}
         >
           <PackagePlus size={13} className="shrink-0" />
@@ -1066,8 +1066,8 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
           <span
             className={`inline-flex items-center rounded px-1.5 py-0.5 text-[10px] font-extrabold leading-none ${
               newOnlyFilter
-                ? "bg-white text-sky-700"
-                : "bg-sky-600 text-white group-hover/new:bg-white group-hover/new:text-sky-700"
+                ? "bg-white text-[#4f46e5]"
+                : "bg-[#4f46e5] text-white group-hover/new:bg-white group-hover/new:text-[#4f46e5]"
             }`}
           >
             +{newLotsInGateCount}

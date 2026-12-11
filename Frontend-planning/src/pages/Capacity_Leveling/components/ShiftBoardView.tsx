@@ -280,7 +280,7 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
     );
 
     const shiftLeftBorder = isNew
-      ? "border-l-[3.5px] border-l-sky-600"
+      ? "border-l-[3.5px] border-l-[#4f46e5]"
       : variant === "day"
       ? "border-l-2 border-l-amber-400"
       : variant === "night"
@@ -302,7 +302,7 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
     // Each card is a row of the board's table: one line under it and the shift colour on its left edge.
     // The selected and highlighted states keep the same borders so the rows never change height.
     let cardStyle = isNew
-      ? `border-b border-slate-100 ${shiftLeftBorder} bg-sky-50 text-base-content hover:bg-sky-100/70`
+      ? `border-b border-slate-100 ${shiftLeftBorder} bg-[#eef2ff] text-base-content hover:bg-[#e0e7ff]/80`
       : `border-b border-slate-100 ${shiftLeftBorder} bg-base-100 text-base-content hover:bg-slate-50`;
     if (isExactSelected) {
       cardStyle =
@@ -551,7 +551,7 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
                 className={`inline-flex shrink-0 items-center rounded px-1.5 py-0.5 text-[9.5px] font-extrabold uppercase tracking-wide leading-none ${
                   isDarkCard
                     ? "bg-white text-[#4f46e5]"
-                    : "bg-sky-600 text-white"
+                    : "bg-[#4f46e5] text-white"
                 }`}
               >
                 NEW

@@ -333,27 +333,24 @@ export const LevelingHeader: React.FC<LevelingHeaderProps> = ({
             >
               <div>
                 <h2 id="header-confirm-title" className="text-base font-bold text-base-content leading-tight">
-                  {confirmDialog === "discard" ? `Discard ${boardGate} Draft?` : "Leave Without Publishing?"}
+                  {confirmDialog === "discard" ? `Discard changes on ${boardGate}?` : "Leave without saving?"}
                 </h2>
-                <p className="text-xs text-base-content/55 mt-0.5">
-                  {confirmDialog === "discard"
-                    ? `Shared draft for gate ${boardGate}`
-                    : draftChangesCount > 0
-                    ? `${draftChangesCount} unpublished change(s) in shared draft`
-                    : "Unpublished shared draft"}
-                </p>
+                {confirmDialog !== "discard" && draftChangesCount > 0 && (
+                  <p className="text-xs text-base-content/55 mt-0.5">
+                    {draftChangesCount} {draftChangesCount === 1 ? "unsaved change" : "unsaved changes"}
+                  </p>
+                )}
               </div>
 
-              <div id="header-confirm-description" className="mt-4 text-xs leading-relaxed text-base-content/75">
+              <div id="header-confirm-description" className="mt-3 text-xs leading-relaxed text-base-content/75">
                 {confirmDialog === "discard" ? (
                   <p>
-                    Unsaved date moves and card ordering on <strong>{boardGate}</strong> will be discarded for everyone
-                    currently planning this gate and restored to its saved plan. Other gates keep their drafts.
+                    Unsaved changes on <strong>{boardGate}</strong> will be reset to the last saved plan. Other gates
+                    are not affected.
                   </p>
                 ) : (
                   <p>
-                    Your shared draft is kept on the server so you can come back and continue later, or click Save to
-                    publish it to Planning In Gate now.
+                    Your unsaved changes will be kept so you can come back and continue later.
                   </p>
                 )}
               </div>
