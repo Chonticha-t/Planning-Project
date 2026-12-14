@@ -39,7 +39,7 @@ import {
 import { allocateBoardShifts, allocatePreviewMoveShifts } from "../utils/boardShiftAllocation";
 import { applyBoardCardOrder, readBoardCardOrder, reorderBoardCards, type BoardCardOrder } from "../utils/boardCardOrder";
 import { appendMoveHistory, mergeMoveHistory, reorderMoveHistory } from "../utils/moveHistory";
-import { buildGateSaveEntries, carryDraftToNewCards, gateMode, summarizeGateDrafts } from "../utils/gateDraft";
+import { buildGateSaveEntries, carryDraftToNewCards, draftCompareDate, gateMode, summarizeGateDrafts } from "../utils/gateDraft";
 import {
   applySharedDraftOp,
   fetchAllLotNotes,
@@ -327,7 +327,7 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
       const reset = resetGatesRef.current;
       const baselineLots = next.cards.map((card) => {
         const item = toCapacityLotItem(card);
-        return reset.has(item.gate) ? { ...item, plannedDate: item.baseDate } : item;
+        return reset.has(item.gate) && !item.passedGate ? { ...item, plannedDate: item.baseDate } : item;
       });
       baselineByIdRef.current = new Map(baselineLots.map((lot) => [lot.id, lot]));
 
@@ -760,7 +760,7 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
 
   useEffect(() => {
     draftRef.current = new Map(
-      lots.filter((lot) => lot.plannedDate !== (resetGates.has(lot.gate) ? lot.baseDate : lot.savedDate)).map((lot) => [lot.id, lot.plannedDate])
+      lots.filter((lot) => lot.plannedDate !== draftCompareDate(lot, resetGates)).map((lot) => [lot.id, lot.plannedDate])
     );
     draftHistoryRef.current = new Map(lots.flatMap((lot) => {
       const entries = lot.moveHistory?.filter((entry) => !entry.revision) ?? [];
@@ -919,7 +919,7 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
     );
   }, [saveModalOpen, category, data, lots, kpis]);
   const draftChangesCount = useMemo(() => {
-    const movedLots = lots.filter((lot) => lot.plannedDate !== (resetGates.has(lot.gate) ? lot.baseDate : lot.savedDate)).length;
+    const movedLots = lots.filter((lot) => lot.plannedDate !== draftCompareDate(lot, resetGates)).length;
     return movedLots + boardCardOrder.size;
   }, [lots, resetGates, boardCardOrder]);
   // Unsaved changes per gate: drives the gate dots on the board and the gate choice in Save.
@@ -973,11 +973,10 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
     return gateDrafts.map((summary) => {
       const gate = summary.gate;
       const gateLotList = lotsByGate.get(gate) ?? [];
-      const isResetGate = resetGates.has(gate);
 
       const movedItems: DraftMovedItem[] = [];
       for (const lot of gateLotList) {
-        const fromDate = isResetGate ? lot.baseDate : lot.savedDate;
+        const fromDate = draftCompareDate(lot, resetGates);
         if (lot.plannedDate === fromDate) continue;
         const warn = moveWarning(lot, lot.plannedDate, plannedIndex, data);
         movedItems.push({

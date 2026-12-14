@@ -46,7 +46,7 @@ export const ResetRequiredModal = ({ busy, error, gates, currentGate, onCancel, 
           <p>
             Arrival dates and card ordering of the chosen gates go back to the latest{" "}
             <strong className="text-base-content">Summary Gate</strong> schedule, including new lots.
-            Other gates keep their plan and draft.
+            Lots that already passed the gate stay on their planned date. Other gates keep their plan and draft.
           </p>
           <GatePicker label="Gates to reset" gates={gates} selected={selected} onChange={setSelected}
             currentGate={currentGate} disabled={busy} />

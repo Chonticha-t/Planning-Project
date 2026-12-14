@@ -25,6 +25,15 @@ export const gateMode = (gate: string, resetGates: ReadonlySet<string>, syncGate
  * A day counts as reordered when its board order differs from the saved order. Gates after
  * Update Lots or Reset to Required always count: their new lot list is not saved yet.
  */
+/**
+ * The date a card's draft is compared with: the Summary Gate date on a gate being reset, otherwise the
+ * saved date. A card that already passed its gate keeps its saved date even on a reset gate.
+ */
+export const draftCompareDate = (
+  lot: Pick<LotItem, "gate" | "baseDate" | "savedDate" | "passedGate">,
+  resetGates: ReadonlySet<string>,
+): string => (resetGates.has(lot.gate) && !lot.passedGate ? lot.baseDate : lot.savedDate);
+
 export const summarizeGateDrafts = (
   lots: readonly LotItem[],
   boardLots: LotItem[],
@@ -43,7 +52,7 @@ export const summarizeGateDrafts = (
   };
   for (const gate of [...resetGates, ...syncGates]) entry(gate);
   for (const lot of lots) {
-    if (lot.plannedDate !== (resetGates.has(lot.gate) ? lot.baseDate : lot.savedDate)) entry(lot.gate).movedCards++;
+    if (lot.plannedDate !== draftCompareDate(lot, resetGates)) entry(lot.gate).movedCards++;
   }
   const localKeys = new Set(localOrderKeys);
   if (localKeys.size > 0) {
@@ -160,7 +169,7 @@ export const buildGateSaveEntries = (
       baseRevision: baseRevision(gate),
       mode: gateSaveMode,
       ...(chosenSyncLots && chosenSyncLots.length > 0 ? { syncLots: [...chosenSyncLots] } : {}),
-      moves: lots.flatMap((lot) => lot.gate === gate && lot.plannedDate !== lot.baseDate && lot.plannedDate >= today
+      moves: lots.flatMap((lot) => lot.gate === gate && !lot.passedGate && lot.plannedDate !== lot.baseDate && lot.plannedDate >= today
         ? [{ workKey: lot.workKey, gate: lot.gate, plannedDate: lot.plannedDate }] : []),
       boardCardOrder: order.filter((group) => group.gate === gate),
     };
