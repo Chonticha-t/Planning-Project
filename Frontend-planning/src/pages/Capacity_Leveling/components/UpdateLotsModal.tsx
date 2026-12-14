@@ -5,6 +5,7 @@ import dayjs from "dayjs";
 import {
   ArrowLeft,
   ArrowLeftRight,
+  ArrowUpRight,
   Ban,
   Bell,
   Calendar,
@@ -61,6 +62,7 @@ interface PlanUpdatesPopoverProps {
   gates: readonly string[];
   currentGate: string;
   initialFocus?: PlanUpdatesInitialFocus | null;
+  onJumpToBoardLot?: (item: PlanUpdateItem) => void;
   onConfirm: (selection: UpdateLotsSelection) => void;
 }
 
@@ -265,6 +267,7 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
   gates,
   currentGate,
   initialFocus = null,
+  onJumpToBoardLot,
   onConfirm,
 }) => {
   const triggerRef = useRef<HTMLButtonElement>(null);
@@ -1839,9 +1842,27 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
                               <span className="truncate text-[13px] font-semibold text-slate-900">
                                 {item.prdName || "—"}
                               </span>
-                              <span className="shrink-0 font-mono text-xs text-slate-500">
-                                {item.lotNo}
-                              </span>
+                              {item.category === "removed_wip" && onJumpToBoardLot ? (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    onJumpToBoardLot(item);
+                                  }}
+                                  title="View this lot on Gate Arrival Board"
+                                  className="group/link inline-flex shrink-0 items-center gap-0.5 font-mono text-xs font-medium text-[#4f46e5] hover:text-[#3730a3] hover:underline cursor-pointer"
+                                >
+                                  <span>{item.lotNo}</span>
+                                  <ArrowUpRight
+                                    size={11}
+                                    className="shrink-0 opacity-75 transition-transform group-hover/link:translate-x-0.5 group-hover/link:-translate-y-0.5"
+                                  />
+                                </button>
+                              ) : (
+                                <span className="shrink-0 font-mono text-xs text-slate-500">
+                                  {item.lotNo}
+                                </span>
+                              )}
                             </div>
                             <span
                               className={`shrink-0 text-[11.5px] font-semibold ${BADGE_TEXT_CLASS[item.badgeTone]}`}

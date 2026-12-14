@@ -1,12 +1,10 @@
 import React, { useEffect, useState, useRef } from "react";
 import { createPortal } from "react-dom";
-import { useNavigate } from "react-router-dom";
 import {
   Calendar,
   Settings,
   RefreshCw,
   Save,
-  ArrowLeft,
   History,
   RotateCcw,
   Undo2,
@@ -77,19 +75,18 @@ export const LevelingHeader: React.FC<LevelingHeaderProps> = ({
   onOpenPlanHistory,
 }) => {
   const showDiscardDraft = canDiscardGateDraft ?? isDraftModified;
-  const navigate = useNavigate();
-  const [confirmDialog, setConfirmDialog] = useState<"discard" | "leave" | null>(null);
+  const [confirmDiscardOpen, setConfirmDiscardOpen] = useState(false);
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const moreMenuRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    if (!confirmDialog) return;
+    if (!confirmDiscardOpen) return;
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setConfirmDialog(null);
+      if (event.key === "Escape") setConfirmDiscardOpen(false);
     };
     document.addEventListener("keydown", handleKeyDown);
     return () => document.removeEventListener("keydown", handleKeyDown);
-  }, [confirmDialog]);
+  }, [confirmDiscardOpen]);
 
   useEffect(() => {
     if (!moreMenuOpen) return;
@@ -109,29 +106,10 @@ export const LevelingHeader: React.FC<LevelingHeaderProps> = ({
     };
   }, [moreMenuOpen]);
 
-  const handleBackClick = (e: React.MouseEvent) => {
-    e.preventDefault();
-    if (!readOnly && isDraftModified) {
-      setConfirmDialog("leave");
-      return;
-    }
-    navigate("/planning/planning_summary_gate");
-  };
-
   return (
     <div className="flex flex-wrap items-center justify-between gap-3 p-3 rounded-2xl bg-base-100 border border-base-content/9 shadow-xs">
-      {/* Left: Back link, Process Group Pill Switcher, Title & Interactive Plan History Button */}
+      {/* Left: Process Group Pill Switcher, Title & Interactive Plan History Button */}
       <div className="flex flex-wrap items-center gap-2.5">
-        <button
-          type="button"
-          onClick={handleBackClick}
-          className="btn btn-xs h-8 px-2.5 rounded-lg border border-base-content/9 bg-base-100 hover:bg-base-200 text-base-content/75 hover:text-base-content text-xs font-semibold flex items-center gap-1.5 cursor-pointer shadow-2xs transition-colors"
-          title="Back to Planning Summary Gate"
-        >
-          <ArrowLeft size={14} className="text-base-content/60" />
-          <span>Summary Gate</span>
-        </button>
-
         {/* Process Group Pill Switcher (identical to GateFilterBar) */}
         <div
           role="group"
@@ -255,7 +233,7 @@ export const LevelingHeader: React.FC<LevelingHeaderProps> = ({
           {showDiscardDraft && onDiscardDraft && !readOnly && (
             <button
               type="button"
-              onClick={() => setConfirmDialog("discard")}
+              onClick={() => setConfirmDiscardOpen(true)}
               disabled={isLoading}
               title={`Discard shared draft for ${boardGate} and restore its saved plan`}
               className="btn btn-xs h-8 px-2.5 rounded-lg bg-base-100 border border-base-content/9 hover:bg-base-200 text-xs font-semibold text-base-content/80 hover:text-base-content flex items-center gap-1.5 cursor-pointer shadow-2xs transition-colors"
@@ -331,7 +309,7 @@ export const LevelingHeader: React.FC<LevelingHeaderProps> = ({
         </div>
       </div>
 
-      {confirmDialog &&
+      {confirmDiscardOpen &&
         typeof document !== "undefined" &&
         createPortal(
           <div className="planning-summary-gate fixed inset-0 z-[120] flex items-center justify-center bg-slate-900/45 p-4">
@@ -344,33 +322,22 @@ export const LevelingHeader: React.FC<LevelingHeaderProps> = ({
             >
               <div>
                 <h2 id="header-confirm-title" className="text-base font-bold text-base-content leading-tight">
-                  {confirmDialog === "discard" ? `Discard changes on ${boardGate}?` : "Leave without saving?"}
+                  Discard changes on {boardGate}?
                 </h2>
-                {confirmDialog !== "discard" && draftChangesCount > 0 && (
-                  <p className="text-xs text-base-content/55 mt-0.5">
-                    {draftChangesCount} {draftChangesCount === 1 ? "unsaved change" : "unsaved changes"}
-                  </p>
-                )}
               </div>
 
               <div id="header-confirm-description" className="mt-3 text-xs leading-relaxed text-base-content/75">
-                {confirmDialog === "discard" ? (
-                  <p>
-                    Unsaved changes on <strong>{boardGate}</strong> will be reset to the last saved plan. Other gates
-                    are not affected.
-                  </p>
-                ) : (
-                  <p>
-                    Your unsaved changes will be kept so you can come back and continue later.
-                  </p>
-                )}
+                <p>
+                  Unsaved changes on <strong>{boardGate}</strong> will be reset to the last saved plan. Other gates
+                  are not affected.
+                </p>
               </div>
 
               <div className="mt-5 flex items-center justify-end gap-2">
                 <button
                   type="button"
                   autoFocus
-                  onClick={() => setConfirmDialog(null)}
+                  onClick={() => setConfirmDiscardOpen(false)}
                   className="btn btn-sm h-9 px-4 rounded-xl border border-base-300 bg-base-100 hover:bg-base-200 text-xs font-semibold text-base-content cursor-pointer"
                 >
                   Cancel
@@ -378,17 +345,12 @@ export const LevelingHeader: React.FC<LevelingHeaderProps> = ({
                 <button
                   type="button"
                   onClick={() => {
-                    const action = confirmDialog;
-                    setConfirmDialog(null);
-                    if (action === "discard") {
-                      onDiscardDraft?.();
-                    } else {
-                      navigate("/planning/planning_summary_gate");
-                    }
+                    setConfirmDiscardOpen(false);
+                    onDiscardDraft?.();
                   }}
                   className="btn btn-sm h-9 px-4 rounded-xl border-0 bg-rose-600 hover:bg-rose-700 text-xs font-bold text-white shadow-xs cursor-pointer"
                 >
-                  {confirmDialog === "discard" ? `Discard ${boardGate}` : "Leave Page"}
+                  Discard {boardGate}
                 </button>
               </div>
             </div>

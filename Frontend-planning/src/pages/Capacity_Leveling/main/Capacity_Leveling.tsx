@@ -71,7 +71,7 @@ import {
 
 import { LevelingHeader } from "../components/LevelingHeader";
 import { GateLoadGrid } from "../components/GateLoadGrid";
-import { ReleaseBoard } from "../components/ReleaseBoard";
+import { ReleaseBoard, type BoardJumpTarget } from "../components/ReleaseBoard";
 import { LotDetailSidePanel } from "../components/LotDetailSidePanel";
 import { ConfirmMoveModal } from "../components/ConfirmMoveModal";
 import { ConfirmExcludeNeedWipModal } from "../components/ConfirmExcludeNeedWipModal";
@@ -216,6 +216,7 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
   const [selectedGridGate, setSelectedGridGate] = useState<string | null>(null);
   const [selectedGridDate, setSelectedGridDate] = useState<string | null>(null);
   const [focusedBoardDate, setFocusedBoardDate] = useState<string | null>(null);
+  const [boardJumpTarget, setBoardJumpTarget] = useState<BoardJumpTarget | null>(null);
 
   const [capacityModalOpen, setCapacityModalOpen] = useState(false);
   const [capacityModalTarget, setCapacityModalTarget] = useState<{
@@ -1165,6 +1166,39 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
       setDraftChangesOpen(false);
     },
     [data, visibleGridGates]
+  );
+
+  const handleJumpToRemovedLot = useCallback(
+    (item: PlanUpdateItem) => {
+      if (data && !visibleGridGates.some((g) => g.gate === item.gate)) {
+        const info = data.gates.find((g) => g.gate === item.gate);
+        setCategory(info?.group === "SMT" ? "SMT" : fpcLineOf(item.gate));
+      }
+      const normalizedLot = item.lotNo.trim();
+      const targetLot =
+        lots.find((l) => l.gate === item.gate && l.label.trim() === normalizedLot) ?? null;
+      const targetDate = targetLot?.plannedDate || item.sortDate || null;
+      setPlanMode("planned");
+      setBoardGate(item.gate);
+      setSelectedLotIds(new Set());
+      setSelectedGridGate(item.gate);
+      setSelectedGridDate(targetDate);
+      setFocusedBoardDate(targetDate);
+      setSelectedLotId(null);
+      setUpdateLotsModalOpen(false);
+      if (targetLot) {
+        setBoardJumpTarget({
+          gate: item.gate,
+          lotId: targetLot.id,
+          lotNo: normalizedLot,
+          product: targetLot.product,
+          date: targetDate,
+          isPast: Boolean(targetDate && targetDate < today),
+          nonce: Date.now(),
+        });
+      }
+    },
+    [data, visibleGridGates, lots, today]
   );
 
   const applyPersonalStep = useCallback(
@@ -2172,6 +2206,7 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
             gates={gateNames}
             currentGate={boardGate}
             initialFocus={planUpdatesFocus}
+            onJumpToBoardLot={handleJumpToRemovedLot}
             onConfirm={handleConfirmUpdateLots}
           />
         }
@@ -2316,6 +2351,7 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
                 activeMovingLots={activeMovingLots}
                 activePreviewTargetDate={activePreviewTargetDate}
                 focusedDate={focusedBoardDate}
+                jumpTarget={boardJumpTarget}
                 newLotKeys={justAddedLotKeys}
                 lotNotes={lotNotes}
                 shiftNotes={shiftNotes}
