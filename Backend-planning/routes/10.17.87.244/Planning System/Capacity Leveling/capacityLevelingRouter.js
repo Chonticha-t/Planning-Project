@@ -1308,6 +1308,163 @@ const createCapacityLevelingRouter = ({ pool, verifyPlanner, loadCalendar, cache
     }
   });
 
+  // Lookup exact cause for Removed Need WIP items (Not in routing / Covered by WIP / Covered by FG / SO due moved / SO closed).
+  router.post("/removed-need-wip-details", async (req, res) => {
+    res.set("Cache-Control", "no-store");
+    try {
+      const rawItems = Array.isArray(req.body?.items) ? req.body.items : [];
+      const seen = new Set();
+      const items = [];
+      for (const raw of rawItems) {
+        const gate = typeof raw?.gate === "string" ? raw.gate.trim() : "";
+        const prdName = typeof raw?.prdName === "string" ? raw.prdName.trim() : "";
+        const dueDate = typeof raw?.dueDate === "string" ? raw.dueDate.trim() : "";
+        if (!gate || !prdName || !isDate(dueDate)) continue;
+        const key = `${gate}|${prdName}|${dueDate}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        items.push({ key, gate, prdName, dueDate });
+        if (items.length >= 300) break;
+      }
+      if (items.length === 0) {
+        return res.json({ status: "OK", data: { detailsByKey: {} } });
+      }
+
+      const uniquePrds = [...new Set(items.map((i) => i.prdName))];
+      const prdDueSeen = new Set();
+      const prdDuePrds = [];
+      const prdDueDates = [];
+      for (const item of items) {
+        const pdKey = `${item.prdName}|${item.dueDate}`;
+        if (prdDueSeen.has(pdKey)) continue;
+        prdDueSeen.add(pdKey);
+        prdDuePrds.push(item.prdName);
+        prdDueDates.push(item.dueDate);
+      }
+
+      const [routeRes, wipRes, soRes, movedRes] = await Promise.all([
+        pool
+          .query(
+            `SELECT prd_name,
+                    array_agg(DISTINCT CASE gate_name WHEN 'MMOT1' THEN 'MMOT' WHEN 'MBLK1' THEN 'MBLK' ELSE gate_name END) AS gates
+             FROM planning.prd_routing_master
+             WHERE prd_name = ANY($1::text[])
+             GROUP BY prd_name`,
+            [uniquePrds]
+          )
+          .catch(() => ({ rows: [] })),
+        pool
+          .query(
+            `SELECT g.gate_name,
+                    TRIM(g.prd_name) AS prd_name,
+                    to_char(g.due_date, 'YYYY-MM-DD') AS due_date,
+                    COUNT(DISTINCT TRIM(g.lot_no))::int AS lot_count
+             FROM planning.planning_summary_gate g
+             JOIN unnest($1::text[], $2::text[], $3::date[]) AS req(gate_name, prd_name, due_date)
+               ON g.gate_name = req.gate_name
+              AND TRIM(g.prd_name) = req.prd_name
+              AND g.due_date = req.due_date
+             WHERE g.gate_state <> 'need_wip'
+               AND g.lot_no IS NOT NULL
+               AND TRIM(g.lot_no) <> ''
+               AND UPPER(TRIM(g.lot_no)) <> 'NEED WIP'
+             GROUP BY g.gate_name, TRIM(g.prd_name), g.due_date`,
+            [items.map((i) => i.gate), items.map((i) => i.prdName), items.map((i) => i.dueDate)]
+          )
+          .catch(() => ({ rows: [] })),
+        pool
+          .query(
+            `SELECT TRIM(b.prd_name) AS prd_name,
+                    to_char(b.due_date, 'YYYY-MM-DD') AS due_date,
+                    SUM(COALESCE(b.so_bal, 0))::float8 AS so_bal,
+                    SUM(COALESCE(b.net_required_pcs, 0))::float8 AS net_required_pcs,
+                    BOOL_OR(LOWER(COALESCE(b.status, '')) = 'ready') AS is_ready
+             FROM planning.so_balance b
+             JOIN unnest($1::text[], $2::date[]) AS req(prd_name, due_date)
+               ON TRIM(b.prd_name) = req.prd_name
+              AND b.due_date = req.due_date
+             GROUP BY TRIM(b.prd_name), b.due_date`,
+            [prdDuePrds, prdDueDates]
+          )
+          .catch(() => ({ rows: [] })),
+        pool
+          .query(
+            `SELECT TRIM(h.prd_name) AS prd_name,
+                    to_char(h.due_date, 'YYYY-MM-DD') AS old_due_date,
+                    ARRAY_AGG(DISTINCT to_char(c2.due_date, 'YYYY-MM-DD') ORDER BY to_char(c2.due_date, 'YYYY-MM-DD')) AS moved_to_dates
+             FROM planning.so_balance_history_so_no h
+             JOIN unnest($1::text[], $2::date[]) AS req(prd_name, due_date)
+               ON TRIM(h.prd_name) = req.prd_name
+              AND h.due_date = req.due_date
+             JOIN smart.smart_pln_po_so_no c2
+               ON c2.prd_name = h.prd_name
+              AND c2.so_no = h.so_no
+              AND c2.po_no = h.po_no
+              AND c2.due_date <> h.due_date
+             WHERE NOT EXISTS (
+               SELECT 1
+               FROM smart.smart_pln_po_so_no c1
+               WHERE c1.prd_name = h.prd_name
+                 AND c1.due_date = h.due_date
+                 AND c1.so_no = h.so_no
+                 AND c1.po_no = h.po_no
+             )
+             GROUP BY TRIM(h.prd_name), h.due_date`,
+            [prdDuePrds, prdDueDates]
+          )
+          .catch(() => ({ rows: [] })),
+      ]);
+
+      const routedByPrd = new Map(routeRes.rows.map((r) => [r.prd_name, Array.isArray(r.gates) ? r.gates : []]));
+      const wipLotsByKey = new Map(
+        wipRes.rows.map((r) => [`${r.gate_name}|${r.prd_name}|${r.due_date}`, Number(r.lot_count) || 0])
+      );
+      const soByPrdDue = new Map(
+        soRes.rows.map((r) => [
+          `${r.prd_name}|${r.due_date}`,
+          {
+            soBal: Number(r.so_bal) || 0,
+            netRequired: Number(r.net_required_pcs) || 0,
+            isReady: Boolean(r.is_ready),
+          },
+        ])
+      );
+      const movedByPrdDue = new Map(
+        movedRes.rows.map((r) => [
+          `${r.prd_name}|${r.old_due_date}`,
+          Array.isArray(r.moved_to_dates) ? r.moved_to_dates.filter(Boolean) : [],
+        ])
+      );
+
+      const detailsByKey = Object.create(null);
+      for (const item of items) {
+        const pdKey = `${item.prdName}|${item.dueDate}`;
+        const routedGates = routedByPrd.get(item.prdName);
+        const lotCount = wipLotsByKey.get(item.key) ?? 0;
+        const so = soByPrdDue.get(pdKey);
+        const movedToDates = movedByPrdDue.get(pdKey) ?? [];
+
+        if (routedGates && routedGates.length > 0 && !routedGates.includes(item.gate)) {
+          detailsByKey[item.key] = { reasonCode: "not_in_routing", lotCount: 0, movedToDates: [] };
+        } else if (lotCount > 0) {
+          detailsByKey[item.key] = { reasonCode: "covered_wip", lotCount, movedToDates: [] };
+        } else if (so && so.soBal > 0 && (so.netRequired <= 0 || so.isReady)) {
+          detailsByKey[item.key] = { reasonCode: "covered_fg", lotCount: 0, movedToDates: [] };
+        } else if (movedToDates.length > 0) {
+          detailsByKey[item.key] = { reasonCode: "due_moved", lotCount: 0, movedToDates };
+        } else if (!so || so.soBal <= 0) {
+          detailsByKey[item.key] = { reasonCode: "so_closed", lotCount: 0, movedToDates: [] };
+        } else {
+          detailsByKey[item.key] = { reasonCode: "no_shortage", lotCount: 0, movedToDates: [] };
+        }
+      }
+
+      return res.json({ status: "OK", data: { detailsByKey } });
+    } catch (error) {
+      return fail(res, error, "Unable to load removed Need WIP details.");
+    }
+  });
+
   // Product full routing (prd_routing_master) with live WIP lot counts per process (wip_in_process) joined on (prd_name, seq).
   router.get("/product-wip-routing", async (req, res) => {
     res.set("Cache-Control", "no-store");

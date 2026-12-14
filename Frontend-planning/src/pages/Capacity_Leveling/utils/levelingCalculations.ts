@@ -848,6 +848,8 @@ export interface PlanUpdateItem {
   needChangeKind?: NeedWipChangeKind;
   oldQty?: number;
   newQty?: number;
+  /** Previous SO due date for due_changed display. */
+  oldDueDate?: string;
 }
 
 export const PLAN_UPDATE_CATEGORY_ORDER: readonly PlanUpdateCategory[] = [
@@ -1193,8 +1195,6 @@ export const classifyPlanUpdates = (
     } else if (live.dueDate && card.dueDate && live.dueDate !== card.dueDate) {
       if (!inSavedWindow) continue;
       const earlier = live.dueDate < card.dueDate;
-      const oldOut = card.mustOut ? ` (Out ${formatShortPlanDate(card.mustOut)})` : "";
-      const newOut = live.mustOut ? ` (Out ${formatShortPlanDate(live.mustOut)})` : "";
       updates.push({
         id: `due_changed|${lgKey}|${live.dueDate}`,
         category: "due_changed",
@@ -1203,13 +1203,14 @@ export const classifyPlanUpdates = (
         lotNo,
         syncTokens: [lotNo],
         addedLotKeys: [],
-        oldText: `Due ${formatShortPlanDate(card.dueDate)}${oldOut}`,
-        newText: `Due ${formatShortPlanDate(live.dueDate)}${newOut}`,
+        oldText: "",
+        newText: `Due changed from ${formatShortPlanDate(card.dueDate)} to ${formatShortPlanDate(live.dueDate)}`,
         badge: earlier ? "Earlier" : "Later",
         badgeTone: earlier ? "amber" : "slate",
         actionLabel: "Update",
         arriveBy: live.arriveBy || card.baseDate || "",
         dueDate: live.dueDate,
+        oldDueDate: card.dueDate,
         processGroup: live.processGroup ?? card.processGroup ?? null,
         prdCategory: live.prdCategory ?? card.prdCategory ?? null,
         sortDate: live.dueDate,
