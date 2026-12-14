@@ -1174,10 +1174,30 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
         const info = data.gates.find((g) => g.gate === item.gate);
         setCategory(info?.group === "SMT" ? "SMT" : fpcLineOf(item.gate));
       }
+      const isNeed = item.category === "need_changed";
       const normalizedLot = item.lotNo.trim();
-      const targetLot =
-        lots.find((l) => l.gate === item.gate && l.label.trim() === normalizedLot) ?? null;
-      const targetDate = targetLot?.plannedDate || item.sortDate || null;
+      const normPrd = item.prdName.trim();
+      const targetLot = isNeed
+        ? (() => {
+            const targetDue = item.dueDate?.trim() || "";
+            const targetPlan = item.currentPlanDate || item.arriveBy || "";
+            const matchesNeed = (l: LotItem) =>
+              l.gate === item.gate &&
+              (l.kind === "need" || l.gateState === "need_wip" || isNeedWipLabel(l.label)) &&
+              l.product.trim() === normPrd;
+            return (
+              lots.find((l) => matchesNeed(l) && (!targetDue || l.dueDate === targetDue)) ??
+              lots.find(
+                (l) =>
+                  matchesNeed(l) &&
+                  (!targetPlan || l.baseDate === targetPlan || l.plannedDate === targetPlan)
+              ) ??
+              lots.find(matchesNeed) ??
+              null
+            );
+          })()
+        : lots.find((l) => l.gate === item.gate && l.label.trim() === normalizedLot) ?? null;
+      const targetDate = targetLot?.plannedDate || item.currentPlanDate || item.sortDate || null;
       setPlanMode("planned");
       setBoardGate(item.gate);
       setSelectedLotIds(new Set());
@@ -1190,7 +1210,8 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
         setBoardJumpTarget({
           gate: item.gate,
           lotId: targetLot.id,
-          lotNo: normalizedLot,
+          searchText: isNeed ? normPrd : normalizedLot,
+          gateStateFilter: isNeed ? "need_wip" : "ALL",
           product: targetLot.product,
           date: targetDate,
           isPast: Boolean(targetDate && targetDate < today),

@@ -46,7 +46,8 @@ import type { ExcludedNeedWipItem } from "../types";
 export interface BoardJumpTarget {
   gate: string;
   lotId: string;
-  lotNo: string;
+  searchText: string;
+  gateStateFilter?: BoardGateStateFilter;
   product: string;
   date: string | null;
   isPast: boolean;
@@ -514,16 +515,16 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
     }
   }, [focusedDate]);
 
-  // Jump directly to a specific lot card (e.g., from Removed from WIP link)
+  // Jump directly to a specific lot card (e.g., from Removed from WIP or Removed Need WIP link)
   useEffect(() => {
     if (!jumpTarget || jumpTarget.gate !== boardGate) return;
-    setGateStateFilter("ALL");
+    setGateStateFilter(jumpTarget.gateStateFilter ?? "ALL");
     setShiftFilter("ALL");
     setNotesOnlyFilter(false);
     setTf2OnlyFilter(false);
     setRemovedOnlyFilter(false);
     setNewOnlyFilter(false);
-    setSearchQuery(jumpTarget.lotNo);
+    setSearchQuery(jumpTarget.searchText);
     setSearchDropdownOpen(false);
     if (jumpTarget.isPast) {
       setShowPastDays(true);
