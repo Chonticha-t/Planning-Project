@@ -5,6 +5,7 @@ import {
   applyAllSharedDrafts,
   applyGateSharedDraft,
   buildSharedNewLotKeys,
+  needWipEventMessage,
   type SharedGateDraft,
 } from "./sharedDraft.ts";
 import type { LotItem } from "../types.ts";
@@ -210,4 +211,13 @@ test("a shared reset draft returns active cards to their Summary Gate date but l
   const passed = makeLot({ id: "w2|FVAC", workKey: "w2", passedGate: true, baseDate: "2026-12-15", savedDate: "2026-12-16", plannedDate: "2026-12-16" });
   const result = applyGateSharedDraft([active, passed], new Map(), new Map(), "FVAC", makeDraft({ draftMode: "reset" }), "2026-12-14");
   assert.deepEqual(result.lots.map((lot) => [lot.id, lot.plannedDate]), [["w1|FVAC", "2026-12-15"], ["w2|FVAC", "2026-12-16"]]);
+});
+
+test("an Input WIP change by another planner names who, what and which gate", () => {
+  assert.equal(needWipEventMessage({ action: "exclude", gate: "FVAC", prdName: "PRD-A", dueDate: "2026-12-22", by: "tong", byName: "Tong" }),
+    "Tong removed PRD-A (Input WIP, due 2026-12-22) from FVAC");
+  assert.equal(needWipEventMessage({ action: "restore", gate: "FVAC", prdName: "PRD-A", dueDate: "2026-12-22", by: "tong", byName: "" }),
+    "tong restored PRD-A (Input WIP, due 2026-12-22) to FVAC");
+  assert.equal(needWipEventMessage({ action: "restore", gate: "FADL", restoreAll: true, by: "tong", byName: "Tong" }),
+    "Tong restored all Input WIP to FADL");
 });

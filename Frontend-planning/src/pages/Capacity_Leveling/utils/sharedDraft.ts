@@ -49,6 +49,18 @@ export type NoteUpdatedEvent =
   | { kind: "lot"; lotNo: string; entry: LotNoteEntry | null }
   | { kind: "shift"; gate: string; date: string; shift: Shift; entry: ShiftNoteEntry | null };
 
+/** Input WIP (Need WIP) excluded from or restored to a gate board, sent on the presence stream. */
+export type NeedWipEvent =
+  | { action: "exclude" | "restore"; gate: string; prdName: string; dueDate: string; by: string; byName: string }
+  | { action: "restore"; gate: string; restoreAll: true; by: string; byName: string };
+
+export const needWipEventMessage = (event: NeedWipEvent): string => {
+  const who = event.byName || event.by;
+  if ("restoreAll" in event) return `${who} restored all Input WIP to ${event.gate}`;
+  const what = `${event.prdName} (Input WIP, due ${event.dueDate})`;
+  return event.action === "exclude" ? `${who} removed ${what} from ${event.gate}` : `${who} restored ${what} to ${event.gate}`;
+};
+
 export interface PassedDraftLotNotice {
   gate: string;
   cardId: string;

@@ -1260,6 +1260,7 @@ const createCapacityLevelingRouter = ({ pool, verifyPlanner, loadCalendar, cache
         actorName: nameOf(req),
       });
       invalidatePlanCaches();
+      presenceRouter.broadcastNeedWip?.({ action: "exclude", gate, prdName, dueDate, by: actorOf(req), byName: nameOf(req) });
       return res.json({ status: "OK", data: { item } });
     } catch (error) {
       return fail(res, error, "Unable to remove Input WIP from the board.");
@@ -1275,6 +1276,7 @@ const createCapacityLevelingRouter = ({ pool, verifyPlanner, loadCalendar, cache
       if (restoreAll) {
         const count = await excludedNeedWipStore.restoreGate(pool, gate);
         invalidatePlanCaches();
+        presenceRouter.broadcastNeedWip?.({ action: "restore", gate, restoreAll: true, by: actorOf(req), byName: nameOf(req) });
         return res.json({ status: "OK", data: { gate, restoredCount: count } });
       }
       const prdName = typeof req.body?.prdName === "string" ? req.body.prdName.trim() : "";
@@ -1283,6 +1285,7 @@ const createCapacityLevelingRouter = ({ pool, verifyPlanner, loadCalendar, cache
       if (!isDate(dueDate)) throw new ValidationError("A valid due date (YYYY-MM-DD) is required.");
       const restored = await excludedNeedWipStore.restore(pool, { gate, prdName, dueDate });
       invalidatePlanCaches();
+      presenceRouter.broadcastNeedWip?.({ action: "restore", gate, prdName, dueDate, by: actorOf(req), byName: nameOf(req) });
       return res.json({ status: "OK", data: { gate, prdName, dueDate, restored } });
     } catch (error) {
       return fail(res, error, "Unable to restore Input WIP to the board.");

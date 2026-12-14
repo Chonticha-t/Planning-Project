@@ -62,6 +62,8 @@ import {
   applyAllSharedDrafts,
   applyGateSharedDraft,
   buildSharedNewLotKeys,
+  needWipEventMessage,
+  type NeedWipEvent,
   type NoteUpdatedEvent,
   type PassedDraftLotNotice,
   type PlanSavedEvent,
@@ -1536,6 +1538,17 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
     [handleLotNoteChange, handleShiftNoteChange]
   );
 
+  // Another planner (or tab) excluded or restored Input WIP: reload so the board, its load and a
+  // later Save match the server, which already leaves excluded Need WIP out.
+  const handleIncomingNeedWip = useCallback(
+    (event: NeedWipEvent) => {
+      if (readOnly || snapshot) return;
+      if (event.by !== user?.username) toast(needWipEventMessage(event), { id: "peer-need-wip", duration: 3500 });
+      void load(true, "keep");
+    },
+    [readOnly, snapshot, user?.username, load]
+  );
+
   const presence = useEditingPresence(
     editingScopes,
     !readOnly && !preview,
@@ -1544,6 +1557,7 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
       onDraft: handleIncomingDraft,
       onPlanSaved: handleIncomingPlanSaved,
       onNoteUpdated: handleIncomingNoteUpdated,
+      onNeedWip: handleIncomingNeedWip,
     }
   );
   presenceTabIdRef.current = presence.tabId ?? null;

@@ -2952,3 +2952,37 @@ test("/current (Planning In Gate) leaves out Need WIP the planner excluded, even
     assert.deepEqual((await (await api("/current")).json()).data.snapshot.cards.map((card) => card.lotNo).filter(Boolean), ["L_LIVE"]);
   });
 });
+
+test("excluding or restoring Input WIP tells every open board through the presence stream", { timeout: 5000 }, async () => {
+  const pool = fakePool([
+    [/INSERT INTO planning\.capacity_leveling_excluded_need_wip/, [{ gate_name: "FVAC", prd_name: "P_NEED", due_date: "2026-12-22",
+      arrive_by: null, qty: null, excluded_by: "planner", excluded_by_name: "planner", excluded_at: "2026-12-14 08:00" }]],
+  ]);
+  await withApi(pool, async (api) => {
+    const reader = (await api("/presence/events")).body.pipeThrough(new TextDecoderStream()).getReader();
+    let buffer = "";
+    const nextEvent = async () => {
+      while (!buffer.includes("\n\n")) buffer += (await reader.read()).value;
+      const end = buffer.indexOf("\n\n");
+      const [eventLine, dataLine] = buffer.slice(0, end).split("\n");
+      buffer = buffer.slice(end + 2);
+      return { event: eventLine.slice("event: ".length), data: JSON.parse(dataLine.slice("data: ".length)) };
+    };
+    const nextOf = async (name) => { for (;;) { const item = await nextEvent(); if (item.event === name) return item.data; } };
+    assert.equal((await nextEvent()).event, "presence");
+
+    assert.equal((await api("/excluded-need-wip", { method: "POST",
+      body: { gate: "FVAC", prdName: "P_NEED", dueDate: "2026-12-22" } })).status, 200);
+    assert.deepEqual(await nextOf("need_wip"), { action: "exclude", gate: "FVAC", prdName: "P_NEED", dueDate: "2026-12-22",
+      by: "planner", byName: "planner" });
+
+    assert.equal((await api("/excluded-need-wip", { method: "DELETE", body: { gate: "FVAC", restoreAll: true } })).status, 200);
+    assert.deepEqual(await nextOf("need_wip"), { action: "restore", gate: "FVAC", restoreAll: true, by: "planner", byName: "planner" });
+
+    assert.equal((await api("/excluded-need-wip", { method: "DELETE",
+      body: { gate: "FVAC", prdName: "P_NEED", dueDate: "2026-12-22" } })).status, 200);
+    assert.deepEqual(await nextOf("need_wip"), { action: "restore", gate: "FVAC", prdName: "P_NEED", dueDate: "2026-12-22",
+      by: "planner", byName: "planner" });
+    await reader.cancel();
+  });
+});
