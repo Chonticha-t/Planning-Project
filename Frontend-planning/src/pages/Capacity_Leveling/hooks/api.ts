@@ -1,7 +1,7 @@
 import axios from "axios";
 import { getApiBaseUrl } from "@/utils/apiConfig";
 import type {
-  BoardCardOrderGroup, CapacityResourceGroup, CurrentPlanDetail, GateHistoryPage, GateRevisionDetail, GateShiftConfig,
+  BoardCardOrderGroup, CapacityResourceGroup, CurrentPlanDetail, ExcludedNeedWipItem, GateHistoryPage, GateRevisionDetail, GateShiftConfig,
   LevelingData, LotNoteEntry, Shift, ShiftNoteEntry,
 } from "../types";
 import type { SharedGateDraft } from "../utils/sharedDraft";
@@ -68,6 +68,7 @@ export interface SourceCheckData {
   wipLots?: string[];
   routedGatesByPrd?: Record<string, string[]>;
   passedGateLotKeys?: string[];
+  excludedNeedWipKeys?: string[];
 }
 
 export const fetchSourceCheck = async (signal?: AbortSignal) => {
@@ -537,4 +538,45 @@ export const prefetchProductWipRouting = (prdName: string, lotNo?: string | null
   const key = prdName.trim();
   if (!key || getCachedProductWipRouting(key, lotNo) || wipRoutingInflight.has(key)) return;
   void fetchProductWipRouting(key, lotNo).catch(() => {});
+};
+
+export const excludeNeedWip = async (payload: {
+  gate: string;
+  prdName: string;
+  dueDate: string;
+  arriveBy?: string | null;
+  qty?: number | null;
+}): Promise<ExcludedNeedWipItem | null> => {
+  const { data } = await axios.post<{ data: { item: ExcludedNeedWipItem | null } }>(
+    `${BASE}/excluded-need-wip`,
+    payload
+  );
+  return data.data?.item ?? null;
+};
+
+export const restoreExcludedNeedWip = async (payload: {
+  gate: string;
+  prdName?: string;
+  dueDate?: string;
+  restoreAll?: boolean;
+}): Promise<void> => {
+  await axios.delete(`${BASE}/excluded-need-wip`, { data: payload });
+};
+
+export interface RemovedWipLotDetail {
+  lotStatus: string | null;
+  pendingReason: string | null;
+  lotProblem: string | null;
+  procDisp: string | null;
+}
+
+export const fetchRemovedWipDetails = async (
+  lots: readonly string[],
+  signal?: AbortSignal
+): Promise<Record<string, RemovedWipLotDetail>> => {
+  if (lots.length === 0) return {};
+  const { data } = await axios.post<{
+    data: { detailsByLot?: Record<string, RemovedWipLotDetail> };
+  }>(`${BASE}/removed-wip-details`, { lots }, { signal });
+  return data.data?.detailsByLot ?? {};
 };

@@ -11,6 +11,11 @@ const { createPresenceRouter } = require("./capacityLevelingPresence");
 const { createSharedDraftRouter, clearSharedDrafts } = require("./capacityLevelingSharedDraft");
 const { createLotNoteRouter } = require("./capacityLevelingLotNotes");
 const { createShiftNoteRouter } = require("./capacityLevelingShiftNotes");
+const {
+  createExcludedNeedWipStore,
+  excludedNeedKey,
+  filterExcludedNeedWipRows,
+} = require("./capacityLevelingExcludedNeedWip");
 const { buildLevelingView } = require("./capacityLevelingView");
 const { buildSavedMoveHistory } = require("./capacityLevelingHistory");
 const { createPlanStore } = require("./capacityLevelingStore");
@@ -521,6 +526,7 @@ const createCapacityLevelingRouter = ({ pool, verifyPlanner, loadCalendar, cache
   router.use(presenceRouter);
   // v2 plan tables; tests pass an in-memory store with the same row shapes.
   const store = planStore ?? createPlanStore();
+  const excludedNeedWipStore = createExcludedNeedWipStore(pool);
   const capacityRevision = (gates) => createHash("sha256").update(JSON.stringify(gates, (_key, value) =>
     value && typeof value === "object" && !Array.isArray(value)
       ? Object.fromEntries(Object.keys(value).sort().map((key) => [key, value[key]])) : value)).digest("hex");
@@ -789,13 +795,18 @@ const createCapacityLevelingRouter = ({ pool, verifyPlanner, loadCalendar, cache
   router.get("/source-check", async (_req, res) => {
     res.set("Cache-Control", "no-store");
     try {
-      const [lotsRes, needRes, wipRes, routedRes, passedRes] = await Promise.all([
+      const [lotsRes, needRes, wipRes, routedRes, passedRes, excludedNeedWips] = await Promise.all([
         pool.query(SOURCE_CHECK_SQL, [LEVELING_GATES]),
         pool.query(SOURCE_CHECK_NEED_WIP_SQL, [LEVELING_GATES]).catch(() => ({ rows: [] })),
         pool.query(SOURCE_CHECK_WIP_LOTS_SQL).catch(() => ({ rows: [] })),
         pool.query(SOURCE_CHECK_ROUTED_GATES_SQL).catch(() => ({ rows: [] })),
         pool.query(SOURCE_CHECK_PASSED_KEYS_SQL, [LEVELING_GATES]).catch(() => ({ rows: [] })),
+        excludedNeedWipStore.list(pool).catch(() => []),
       ]);
+      const excludedNeedWipKeys = excludedNeedWips.map((item) =>
+        excludedNeedKey(item.gate, item.prdName, item.dueDate)
+      );
+      const excludedSet = new Set(excludedNeedWipKeys);
       const lots = lotsRes.rows.map((row) => ({
         key: `${row.gate_name}|${row.lot_no}|${row.arrive_by ?? ""}`,
         gate: row.gate_name,
@@ -808,17 +819,19 @@ const createCapacityLevelingRouter = ({ pool, verifyPlanner, loadCalendar, cache
         arriveBy: row.arrive_by ?? "",
         gateState: row.gate_state ?? null,
       }));
-      const needWips = needRes.rows.map((row) => ({
-        gate: row.gate_name,
-        prdName: row.prd_name ?? "",
-        dueDate: row.due_date ?? "",
-        arriveBy: row.arrive_by ?? "",
-        mustOut: row.must_out ?? "",
-        qty: Number(row.qty) || 0,
-        rowCount: Number(row.row_count) || 1,
-        processGroup: row.process_group ?? null,
-        prdCategory: row.prd_category ?? null,
-      }));
+      const needWips = needRes.rows
+        .map((row) => ({
+          gate: row.gate_name,
+          prdName: row.prd_name ?? "",
+          dueDate: row.due_date ?? "",
+          arriveBy: row.arrive_by ?? "",
+          mustOut: row.must_out ?? "",
+          qty: Number(row.qty) || 0,
+          rowCount: Number(row.row_count) || 1,
+          processGroup: row.process_group ?? null,
+          prdCategory: row.prd_category ?? null,
+        }))
+        .filter((item) => !excludedSet.has(excludedNeedKey(item.gate, item.prdName, item.dueDate)));
       const wipLots = wipRes.rows
         .map((row) => String(row.lot_no ?? "").trim())
         .filter(Boolean);
@@ -842,6 +855,7 @@ const createCapacityLevelingRouter = ({ pool, verifyPlanner, loadCalendar, cache
           wipLots,
           routedGatesByPrd,
           passedGateLotKeys,
+          excludedNeedWipKeys,
         },
       });
     } catch (error) {
@@ -874,11 +888,16 @@ const createCapacityLevelingRouter = ({ pool, verifyPlanner, loadCalendar, cache
       for (const gate of resetGates) syncLotsByGate.delete(gate);
       const fullSyncGates = parseLiveGates(input.sync).filter((gate) => !syncLotsByGate.has(gate));
       const liveGates = new Set([...resetGates, ...fullSyncGates]);
-      const [todayResult, config, current] = await Promise.all([
+      const [todayResult, config, current, excludedNeedWips] = await Promise.all([
         db.query("SELECT CURRENT_DATE::text AS today"),
         readConfig(db),
         store.readCurrentRevisions(db),
+        excludedNeedWipStore.list(db).catch(() => []),
       ]);
+      const excludedNeedSet = new Set(
+        excludedNeedWips.map((item) => excludedNeedKey(item.gate, item.prdName, item.dueDate))
+      );
+      const excludedFingerprint = [...excludedNeedSet].sort().join(",");
       const today = todayResult.rows[0].today;
       const start = hasStart ? input.startdate : today;
       if (!isDate(start)) throw new ValidationError("The start date is invalid.");
@@ -893,7 +912,7 @@ const createCapacityLevelingRouter = ({ pool, verifyPlanner, loadCalendar, cache
       const compact = input.compact === true || input.compact === "true";
       const force = input.refresh === true || input.refresh === "true";
       const key = JSON.stringify([today, start, end, capacityRevision(config),
-        revisionFingerprint(current), [...liveGates].sort(), serializeSyncLotsKey(syncLotsByGate), compact]);
+        revisionFingerprint(current), excludedFingerprint, [...liveGates].sort(), serializeSyncLotsKey(syncLotsByGate), compact]);
       const reading = performance.now();
       const cached = await loadCache.read(key, async ({ background } = {}) => {
         // Background stale-while-revalidate refreshes use the pool directly so they never touch
@@ -909,8 +928,11 @@ const createCapacityLevelingRouter = ({ pool, verifyPlanner, loadCalendar, cache
           statePromise,
           statePromise.then((board) => readPassedRows(queryDb, board)),
         ]);
-        const sourceRows = consolidateLotArrivals(
-          await withRouteRuntimes(queryDb, composeSourceRows(state, works.rows, liveGates, syncLotsByGate, passedRows))
+        const sourceRows = filterExcludedNeedWipRows(
+          consolidateLotArrivals(
+            await withRouteRuntimes(queryDb, composeSourceRows(state, works.rows, liveGates, syncLotsByGate, passedRows))
+          ),
+          excludedNeedSet
         );
         const { moves: carriedMoves, history } = carrySyncedMoves(state, sourceRows, new Set([...fullSyncGates, ...syncLotsByGate.keys()]));
         const moves = consolidateLotMoves(carriedMoves, sourceRows);
@@ -918,6 +940,7 @@ const createCapacityLevelingRouter = ({ pool, verifyPlanner, loadCalendar, cache
           loadCalendar: force && !background ? (from, to) => loadCalendar(from, to, { force: true }) : loadCalendar,
           history, order: state?.boardCardOrder,
           revisions: current.map(revisionInfo), legacy: false, calculationMethod: PLAN_METHOD });
+        view.excludedNeedWips = excludedNeedWips;
         if (loadRowCounts.size > 32) loadRowCounts.clear();
         loadRowCounts.set(key, view.arrivalRows.length);
         // Strip duplicate card.allocations & capacityByGroup (when ?compact=true) and cache pre-gzipped JSON.
@@ -971,8 +994,15 @@ const createCapacityLevelingRouter = ({ pool, verifyPlanner, loadCalendar, cache
 
         const liveRows = (await client.query(WORKS_SQL, [LEVELING_GATES])).rows;
         const passedRows = await readPassedRows(client, state);
-        const sourceRows = consolidateLotArrivals(
-          await withRouteRuntimes(client, composeSourceRows(state, liveRows, liveGates, syncLotsByGate, passedRows))
+        const excludedNeedWips = await excludedNeedWipStore.list(client).catch(() => []);
+        const excludedNeedSet = new Set(
+          excludedNeedWips.map((item) => excludedNeedKey(item.gate, item.prdName, item.dueDate))
+        );
+        const sourceRows = filterExcludedNeedWipRows(
+          consolidateLotArrivals(
+            await withRouteRuntimes(client, composeSourceRows(state, liveRows, liveGates, syncLotsByGate, passedRows))
+          ),
+          excludedNeedSet
         );
         const config = await readConfig(client);
         const { cards } = buildArrivalCards(sourceRows, [], today, config);
@@ -1171,6 +1201,110 @@ const createCapacityLevelingRouter = ({ pool, verifyPlanner, loadCalendar, cache
         message: `${gate} restored from r${revisionNo} as r${outcome.revision}.` });
     } catch (error) {
       return fail(res, error, "Unable to restore. Nothing was changed.");
+    }
+  });
+
+  // Excluded Need WIP (Input WIP) items: planners can remove unwanted Need WIP cards from a gate board and restore them anytime.
+  router.get("/excluded-need-wip", async (_req, res) => {
+    res.set("Cache-Control", "no-store");
+    try {
+      const items = await excludedNeedWipStore.list(pool);
+      return res.json({ status: "OK", data: { items } });
+    } catch (error) {
+      return fail(res, error, "Unable to load excluded Input WIP list.");
+    }
+  });
+
+  router.post("/excluded-need-wip", verifyPlanner, async (req, res) => {
+    res.set("Cache-Control", "no-store");
+    try {
+      const gate = typeof req.body?.gate === "string" ? req.body.gate.trim() : "";
+      const prdName = typeof req.body?.prdName === "string" ? req.body.prdName.trim() : "";
+      const dueDate = typeof req.body?.dueDate === "string" ? req.body.dueDate.trim() : "";
+      const arriveBy = typeof req.body?.arriveBy === "string" ? req.body.arriveBy.trim() : null;
+      const qty = req.body?.qty !== undefined && req.body?.qty !== null ? Number(req.body.qty) : null;
+      if (!LEVELING_GATES.includes(gate)) throw new ValidationError("A valid gate is required.");
+      if (!prdName) throw new ValidationError("A product name is required.");
+      if (!isDate(dueDate)) throw new ValidationError("A valid due date (YYYY-MM-DD) is required.");
+      const item = await excludedNeedWipStore.exclude(pool, {
+        gate,
+        prdName,
+        dueDate,
+        arriveBy: arriveBy && isDate(arriveBy) ? arriveBy : null,
+        qty: Number.isFinite(qty) ? qty : null,
+        actor: actorOf(req),
+        actorName: nameOf(req),
+      });
+      invalidatePlanCaches();
+      return res.json({ status: "OK", data: { item } });
+    } catch (error) {
+      return fail(res, error, "Unable to remove Input WIP from the board.");
+    }
+  });
+
+  router.delete("/excluded-need-wip", verifyPlanner, async (req, res) => {
+    res.set("Cache-Control", "no-store");
+    try {
+      const gate = typeof req.body?.gate === "string" ? req.body.gate.trim() : "";
+      if (!LEVELING_GATES.includes(gate)) throw new ValidationError("A valid gate is required.");
+      const restoreAll = req.body?.restoreAll === true;
+      if (restoreAll) {
+        const count = await excludedNeedWipStore.restoreGate(pool, gate);
+        invalidatePlanCaches();
+        return res.json({ status: "OK", data: { gate, restoredCount: count } });
+      }
+      const prdName = typeof req.body?.prdName === "string" ? req.body.prdName.trim() : "";
+      const dueDate = typeof req.body?.dueDate === "string" ? req.body.dueDate.trim() : "";
+      if (!prdName) throw new ValidationError("A product name is required.");
+      if (!isDate(dueDate)) throw new ValidationError("A valid due date (YYYY-MM-DD) is required.");
+      const restored = await excludedNeedWipStore.restore(pool, { gate, prdName, dueDate });
+      invalidatePlanCaches();
+      return res.json({ status: "OK", data: { gate, prdName, dueDate, restored } });
+    } catch (error) {
+      return fail(res, error, "Unable to restore Input WIP to the board.");
+    }
+  });
+
+  // Lookup lot_status, pending_reason, lot_problem from smart.smart_pln_wip_process_product for Removed-from-WIP lots.
+  router.post("/removed-wip-details", async (req, res) => {
+    res.set("Cache-Control", "no-store");
+    try {
+      const rawLots = Array.isArray(req.body?.lots) ? req.body.lots : [];
+      const lots = [
+        ...new Set(
+          rawLots
+            .map((v) => (typeof v === "string" ? v.trim() : ""))
+            .filter(Boolean)
+        ),
+      ].slice(0, 500);
+      if (lots.length === 0) {
+        return res.json({ status: "OK", data: { detailsByLot: {} } });
+      }
+      const result = await pool.query(
+        `SELECT DISTINCT ON (TRIM(lot))
+           TRIM(lot) AS lot_no,
+           NULLIF(TRIM(lot_status), '') AS lot_status,
+           NULLIF(TRIM(pending_reason), '') AS pending_reason,
+           NULLIF(TRIM(lot_problem), '') AS lot_problem,
+           NULLIF(TRIM(proc_disp), '') AS proc_disp
+         FROM smart.smart_pln_wip_process_product
+         WHERE lot IS NOT NULL AND TRIM(lot) = ANY($1::text[])
+         ORDER BY TRIM(lot), in_date DESC NULLS LAST, "row_number" DESC NULLS LAST`,
+        [lots]
+      );
+      const detailsByLot = Object.create(null);
+      for (const row of result.rows) {
+        if (!row.lot_no) continue;
+        detailsByLot[row.lot_no] = {
+          lotStatus: row.lot_status ?? null,
+          pendingReason: row.pending_reason ?? null,
+          lotProblem: row.lot_problem ?? null,
+          procDisp: row.proc_disp ?? null,
+        };
+      }
+      return res.json({ status: "OK", data: { detailsByLot } });
+    } catch (error) {
+      return fail(res, error, "Unable to load removed WIP lot details.");
     }
   });
 

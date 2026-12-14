@@ -47,6 +47,8 @@ import {
   fetchSharedDrafts,
   fetchShiftNotes,
   fetchSourceCheck,
+  excludeNeedWip,
+  restoreExcludedNeedWip,
   saveGates,
   shiftNoteKey,
   toApiFailure,
@@ -72,11 +74,12 @@ import { GateLoadGrid } from "../components/GateLoadGrid";
 import { ReleaseBoard } from "../components/ReleaseBoard";
 import { LotDetailSidePanel } from "../components/LotDetailSidePanel";
 import { ConfirmMoveModal } from "../components/ConfirmMoveModal";
+import { ConfirmExcludeNeedWipModal } from "../components/ConfirmExcludeNeedWipModal";
 import { ConfirmReorderModal } from "../components/ConfirmReorderModal";
 import { CapacityModal } from "../components/CapacityModal";
 import { SavePlanModal } from "../components/SavePlanModal";
 import { ResetRequiredModal } from "../components/ResetRequiredModal";
-import { PlanUpdatesPopover, type UpdateLotsSelection } from "../components/UpdateLotsModal";
+import { PlanUpdatesPopover, type PlanUpdatesInitialFocus, type UpdateLotsSelection } from "../components/UpdateLotsModal";
 import { DraftChangesPopover, type GateDraftDetail, type DraftMovedItem, type DraftReorderedDay, type DraftSyncedItem } from "../components/DraftChangesPopover";
 import { GateHistoryModal } from "../components/GateHistoryModal";
 import { useAuth } from "@/context/AuthContext";
@@ -545,6 +548,7 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
             wipLots: res.wipLots,
             routedGatesByPrd: res.routedGatesByPrd,
             passedGateLotKeys: res.passedGateLotKeys,
+            excludedNeedWipKeys: res.excludedNeedWipKeys,
           },
           firstDay,
           lastDay,
@@ -570,12 +574,38 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
     };
   }, [readOnly, preview, data]);
 
+  const [planUpdatesFocus, setPlanUpdatesFocus] = useState<PlanUpdatesInitialFocus | null>(null);
+
+  const removedWipLotKeys = useMemo(() => {
+    const keys = new Set<string>();
+    for (const item of planUpdatesList) {
+      if (item.category === "removed_wip" && item.lotNo?.trim()) {
+        keys.add(`${item.gate}|${item.lotNo.trim()}`);
+      }
+    }
+    return keys;
+  }, [planUpdatesList]);
+
   const handleTogglePlanUpdates = useCallback((open: boolean) => {
     if (open) {
       setSelectedLotId(null);
       setDraftChangesOpen(false);
+    } else {
+      setPlanUpdatesFocus(null);
     }
     setUpdateLotsModalOpen(open);
+  }, []);
+
+  const handleOpenRemovedWipNotice = useCallback((lot: LotItem) => {
+    setSelectedLotId(null);
+    setDraftChangesOpen(false);
+    setPlanUpdatesFocus({
+      category: "removed_wip",
+      gate: lot.gate,
+      search: lot.label.trim(),
+      nonce: Date.now(),
+    });
+    setUpdateLotsModalOpen(true);
   }, []);
 
   const handleToggleDraftChanges = useCallback((open: boolean) => {
@@ -754,7 +784,19 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
         : null,
     [data, activeCapacity, category]
   );
-  const gates = useMemo(() => data?.gates ?? [], [data]);
+  const gates = useMemo(() => {
+    const raw = data?.gates ?? [];
+    const order = [
+      "FVAC", "FADL", "FIN",
+      "AT-FVAC", "AT-FADL", "AT-FIN",
+      "NON-FADL", "NON-FBLK", "NON-FIN",
+      "MMOT", "MBLK", "MFIN",
+    ];
+    const rank = new Map(order.map((g, idx) => [g, idx]));
+    return [...raw].sort(
+      (a, b) => (rank.get(a.gate) ?? order.length) - (rank.get(b.gate) ?? order.length)
+    );
+  }, [data]);
   const gateNames = useMemo(() => gates.map((item) => item.gate), [gates]);
   const visibleGridGates = useMemo(
     () => gates.filter((gate) => gateInCategory(gate.gate, gate.group, category)),
@@ -1708,6 +1750,98 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
     };
   }, [selectedGridGate, selectedGridDate, focusedBoardDate]);
 
+  const [pendingExcludeNeedWip, setPendingExcludeNeedWip] = useState<LotItem | null>(null);
+  const [excludingNeedWip, setExcludingNeedWip] = useState(false);
+
+  const handleRequestExcludeNeedWip = useCallback(
+    (lot: LotItem) => {
+      if (readOnly) return;
+      if (!canEditPlanning) {
+        void requirePlanner();
+        return;
+      }
+      setPendingExcludeNeedWip(lot);
+    },
+    [readOnly, canEditPlanning, requirePlanner]
+  );
+
+  const handleConfirmExcludeNeedWip = useCallback(
+    async (lot: LotItem) => {
+      if (readOnly || excludingNeedWip) return;
+      setExcludingNeedWip(true);
+      try {
+        await excludeNeedWip({
+          gate: lot.gate,
+          prdName: lot.product,
+          dueDate: lot.dueDate,
+          arriveBy: lot.plannedDate || lot.baseDate || null,
+          qty: lot.qty,
+        });
+        setPendingExcludeNeedWip(null);
+        setSelectedLotId((prev) => (prev === lot.id ? null : prev));
+        setSelectedLotIds((prev) => {
+          if (!prev.has(lot.id)) return prev;
+          const next = new Set(prev);
+          next.delete(lot.id);
+          return next;
+        });
+        await load(true, "keep");
+        toast.success(`Removed ${lot.product} (Input WIP) from ${lot.gate}`);
+      } catch (err) {
+        toast.error(toApiFailure(err).message);
+      } finally {
+        setExcludingNeedWip(false);
+      }
+    },
+    [readOnly, excludingNeedWip, load]
+  );
+
+  const handleRestoreExcludedNeedWip = useCallback(
+    async (item: { gate: string; prdName: string; dueDate: string }) => {
+      if (readOnly || excludingNeedWip) return;
+      if (!canEditPlanning) {
+        void requirePlanner();
+        return;
+      }
+      setExcludingNeedWip(true);
+      try {
+        await restoreExcludedNeedWip({
+          gate: item.gate,
+          prdName: item.prdName,
+          dueDate: item.dueDate,
+        });
+        await load(true, "keep");
+        toast.success(`Restored ${item.prdName} (Input WIP) to ${item.gate}`);
+      } catch (err) {
+        toast.error(toApiFailure(err).message);
+      } finally {
+        setExcludingNeedWip(false);
+      }
+    },
+    [readOnly, excludingNeedWip, canEditPlanning, requirePlanner, load]
+  );
+
+  const handleRestoreAllExcludedNeedWips = useCallback(
+    async (gate: string) => {
+      if (readOnly || excludingNeedWip) return;
+      if (!canEditPlanning) {
+        void requirePlanner();
+        return;
+      }
+      setExcludingNeedWip(true);
+      try {
+        await restoreExcludedNeedWip({ gate, restoreAll: true });
+        await load(true, "keep");
+        toast.success(`Restored all excluded Input WIP items to ${gate}`);
+      } catch (err) {
+        toast.error(toApiFailure(err).message);
+      } finally {
+        setExcludingNeedWip(false);
+      }
+    },
+    [readOnly, excludingNeedWip, canEditPlanning, requirePlanner, load]
+  );
+
   const handleMoveLots = useCallback(
     (lotsToMove: LotItem[], targetDate: string) => {
       if (readOnly) return;
@@ -2037,6 +2171,7 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
             draftChangesCount={draftChangesCount}
             gates={gateNames}
             currentGate={boardGate}
+            initialFocus={planUpdatesFocus}
             onConfirm={handleConfirmUpdateLots}
           />
         }
@@ -2197,6 +2332,13 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
                 currentUsername={user?.username}
                 onFocusedLotItemChange={setFocusedBoardLot}
                 onReorderHoverChange={setReorderHoverTarget}
+                excludedNeedWips={data?.excludedNeedWips}
+                excludedBusy={excludingNeedWip}
+                onRequestExcludeNeedWip={handleRequestExcludeNeedWip}
+                onRestoreExcludedNeedWip={handleRestoreExcludedNeedWip}
+                onRestoreAllExcludedNeedWips={handleRestoreAllExcludedNeedWips}
+                removedWipLotKeys={removedWipLotKeys}
+                onOpenRemovedWipNotice={handleOpenRemovedWipNotice}
               />
             </div>
           )}
@@ -2242,6 +2384,15 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
             plannedIndex={plannedIndex}
             onConfirm={handleMoveLots}
             onCancel={() => setPendingMove(null)}
+          />
+
+          <ConfirmExcludeNeedWipModal
+            isOpen={Boolean(pendingExcludeNeedWip)}
+            lot={pendingExcludeNeedWip}
+            gridData={grid}
+            busy={excludingNeedWip}
+            onConfirm={(lot) => void handleConfirmExcludeNeedWip(lot)}
+            onCancel={() => setPendingExcludeNeedWip(null)}
           />
 
           <SavePlanModal

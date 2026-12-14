@@ -285,7 +285,7 @@ test("buildGateBoardExportDataset orders cards by day and shift bucket with note
   const r4 = dataset.detailRows[3];
   assert.equal(r4.kindLabel, "Input WIP");
   assert.equal(r4.gateStateLabel, "Input WIP");
-  assert.equal(r4.shiftLabel, "Other / Input WIP");
+  assert.equal(r4.shiftLabel, "Input WIP");
   assert.equal(r4.shiftMin, "");
 });
 

@@ -802,6 +802,8 @@ export interface SourceCheckInput {
   routedGatesByPrd?: Readonly<Record<string, ReadonlyArray<string>>>;
   /** Live "gate|lotNo" pairs already marked gate_state='passed' in Summary Gate (never flag as removed). */
   passedGateLotKeys?: ReadonlyArray<string>;
+  /** "gate|prdName|dueDate" keys of Need WIP items explicitly excluded from the board by planners. */
+  excludedNeedWipKeys?: ReadonlyArray<string>;
 }
 
 export type PlanUpdateCategory =
@@ -815,6 +817,7 @@ export type PlanUpdateCategory =
 
 export type PlanUpdateAction = "Remove" | "Replace" | "Add" | "Update";
 export type PlanUpdateBadgeTone = "red" | "slate" | "emerald" | "indigo" | "amber";
+export type NeedWipChangeKind = "removed" | "date" | "qty" | "new";
 
 export interface PlanUpdateItem {
   id: string;
@@ -836,11 +839,15 @@ export interface PlanUpdateItem {
   processGroup: string | null;
   prdCategory: string | null;
   sortDate: string;
-  /** Structured dates & shift direction for date_changed table view. */
+  /** Structured dates & shift direction for date_changed / need_changed views. */
   currentPlanDate?: string;
   newPlanDate?: string;
   shiftDirection?: DateShiftDirection;
   shiftDays?: number;
+  /** Structured fields for need_changed banded view. */
+  needChangeKind?: NeedWipChangeKind;
+  oldQty?: number;
+  newQty?: number;
 }
 
 export const PLAN_UPDATE_CATEGORY_ORDER: readonly PlanUpdateCategory[] = [
@@ -977,6 +984,7 @@ export const classifyPlanUpdates = (
   const routedMap = source.routedGatesByPrd ?? null;
   const hasRoutedMap = Boolean(routedMap && Object.keys(routedMap).length > 0);
   const passedGateLotSet = new Set(source.passedGateLotKeys ?? []);
+  const excludedNeedSet = new Set(source.excludedNeedWipKeys ?? []);
   const checkNeedWips =
     Array.isArray(source.needWips) && (source.needWips.length > 0 || hasLiveLots);
 
@@ -1006,6 +1014,7 @@ export const classifyPlanUpdates = (
       const prd = item.prdName.trim();
       if (!item.gate || !prd || !item.dueDate) continue;
       const key = `${item.gate}|${prd}|${item.dueDate}`;
+      if (excludedNeedSet.has(key)) continue;
       const existing = liveNeedsByKey.get(key);
       if (!existing) {
         liveNeedsByKey.set(key, { ...item, prdName: prd });
@@ -1214,6 +1223,7 @@ export const classifyPlanUpdates = (
 
   if (checkNeedWips) {
     for (const [key, saved] of savedActiveNeeds) {
+      if (excludedNeedSet.has(key)) continue;
       if (!isSavedGate(saved.gate)) continue;
       if (saved.plannedDate > lastDay && saved.arriveBy > lastDay) continue;
       const liveNeed = liveNeedsByKey.get(key);
@@ -1265,6 +1275,10 @@ export const classifyPlanUpdates = (
             processGroup: saved.processGroup,
             prdCategory: saved.prdCategory,
             sortDate: saved.arriveBy || saved.dueDate,
+            currentPlanDate: saved.arriveBy,
+            needChangeKind: "removed",
+            oldQty: Math.round(saved.qty),
+            newQty: 0,
           });
         }
       } else {
@@ -1272,9 +1286,19 @@ export const classifyPlanUpdates = (
         const qtyChanged = Math.abs((Number(liveNeed.qty) || 0) - saved.qty) >= 1;
         if (arriveChanged || qtyChanged) {
           handledNeedKeys.add(key);
-          const delta = Math.round((Number(liveNeed.qty) || 0) - saved.qty);
+          const oldQty = Math.round(saved.qty);
+          const newQty = Math.round(Number(liveNeed.qty) || 0);
+          const delta = newQty - oldQty;
+          const dateDiff = arriveChanged ? dayjs(liveNeed.arriveBy).diff(dayjs(saved.arriveBy), "day") : 0;
+          const shiftDirection: DateShiftDirection | undefined = arriveChanged
+            ? dateDiff > 0
+              ? "later"
+              : dateDiff < 0
+                ? "earlier"
+                : "changed"
+            : undefined;
           updates.push({
-            id: `need_changed|mod|${key}|${liveNeed.arriveBy}|${Math.round(liveNeed.qty)}`,
+            id: `need_changed|mod|${key}|${liveNeed.arriveBy}|${newQty}`,
             category: "need_changed",
             gate: saved.gate,
             prdName: saved.prdName,
@@ -1283,10 +1307,10 @@ export const classifyPlanUpdates = (
             addedLotKeys: [],
             oldText: arriveChanged
               ? `Plan ${formatShortPlanDate(saved.arriveBy)}`
-              : `${formatWholeQty(saved.qty)} pcs`,
+              : `${formatWholeQty(oldQty)} pcs`,
             newText: arriveChanged
-              ? `${formatShortPlanDate(liveNeed.arriveBy)} · Due ${formatShortPlanDate(saved.dueDate)}`
-              : `${formatWholeQty(liveNeed.qty)} pcs · Due ${formatShortPlanDate(saved.dueDate)}`,
+              ? `${formatShortPlanDate(liveNeed.arriveBy)} · Due ${formatShortPlanDate(saved.dueDate)}${qtyChanged ? ` (${delta > 0 ? `+${formatWholeQty(delta)}` : formatWholeQty(delta)} pcs)` : ""}`
+              : `${formatWholeQty(newQty)} pcs · Plan ${formatShortPlanDate(saved.arriveBy)} · Due ${formatShortPlanDate(saved.dueDate)}`,
             badge: arriveChanged
               ? "Date changed"
               : `${delta > 0 ? `+${formatWholeQty(delta)}` : formatWholeQty(delta)} pcs`,
@@ -1297,6 +1321,13 @@ export const classifyPlanUpdates = (
             processGroup: liveNeed.processGroup ?? saved.processGroup,
             prdCategory: liveNeed.prdCategory ?? saved.prdCategory,
             sortDate: liveNeed.arriveBy || saved.arriveBy,
+            currentPlanDate: saved.arriveBy,
+            newPlanDate: liveNeed.arriveBy || saved.arriveBy,
+            shiftDirection,
+            shiftDays: arriveChanged ? Math.abs(dateDiff) : undefined,
+            needChangeKind: arriveChanged ? "date" : "qty",
+            oldQty,
+            newQty,
           });
         }
       }
@@ -1316,7 +1347,7 @@ export const classifyPlanUpdates = (
         addedLotKeys: [],
         oldText: "",
         newText: `Plan ${formatShortPlanDate(liveNeed.arriveBy)} · Due ${formatShortPlanDate(liveNeed.dueDate)} (${formatWholeQty(liveNeed.qty)} pcs)`,
-        badge: "New Input WIP",
+        badge: "New Need",
         badgeTone: "indigo",
         actionLabel: "Update",
         arriveBy: liveNeed.arriveBy,
@@ -1324,6 +1355,10 @@ export const classifyPlanUpdates = (
         processGroup: liveNeed.processGroup ?? null,
         prdCategory: liveNeed.prdCategory ?? null,
         sortDate: liveNeed.arriveBy,
+        newPlanDate: liveNeed.arriveBy,
+        needChangeKind: "new",
+        oldQty: 0,
+        newQty: Math.round(Number(liveNeed.qty) || 0),
       });
     }
   }

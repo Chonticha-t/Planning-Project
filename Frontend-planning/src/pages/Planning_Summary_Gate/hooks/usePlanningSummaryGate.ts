@@ -151,7 +151,7 @@ export const usePlanningSummaryGate = () => {
   const [statusFilter, setStatusFilterState] = useState<GateStatusFilter>("all");
   const [lotStatusFilter, setLotStatusFilterState] = useState<LotStatusFilter>("ALL");
   const [currentProcessFilter, setCurrentProcessFilterState] = useState("");
-  const [unitMode, setUnitMode] = useState<GateUnitMode>("all");
+  const [unitMode, setUnitMode] = useState<GateUnitMode>("lot");
   const summaryUnit: GateUnit = unitMode === "all" ? "piece" : unitMode;
   const [page, setPage] = useState(1);
   const [sortKey, setSortKey] = useState<string>("default");

@@ -222,6 +222,17 @@ export interface OrphanMove {
   plannedDate: string;
 }
 
+export interface ExcludedNeedWipItem {
+  gate: string;
+  prdName: string;
+  dueDate: string;
+  arriveBy: string | null;
+  qty: number | null;
+  excludedBy: string;
+  excludedByName: string;
+  excludedAt: string;
+}
+
 export interface LevelingData {
   today: string;
   /** `shifts` is tbl_date's own result per shift (absent in revisions saved before it was sent). */
@@ -247,6 +258,8 @@ export interface LevelingData {
   /** The newest revision of every saved gate; a gate without one follows Summary Gate live. */
   revisions: GateRevisionInfo[];
   boardCardOrder?: BoardCardOrderGroup[];
+  /** Need WIP (Input WIP) items explicitly excluded from gate boards by planners. */
+  excludedNeedWips?: ExcludedNeedWipItem[];
 }
 
 /** Card as returned by the API before it is adapted for the board. */

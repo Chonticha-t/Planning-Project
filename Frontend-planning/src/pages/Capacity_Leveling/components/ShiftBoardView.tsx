@@ -1,6 +1,8 @@
 import React, { useEffect, useMemo, useState } from "react";
+import { createPortal } from "react-dom";
+import { AnimatePresence, motion } from "motion/react";
 import dayjs from "dayjs";
-import { Info, Moon, Redo2, Sun, Undo2, X } from "lucide-react";
+import { Info, Moon, MoreVertical, Redo2, Sun, Trash2, Undo2, X } from "lucide-react";
 import type {
   BoardShiftAllocation,
   DayGateLoad,
@@ -76,6 +78,9 @@ interface ShiftBoardViewProps {
   onFocusedLotChange?: (hasFocused: boolean) => void;
   onFocusedLotItemChange?: (lot: LotItem | null) => void;
   peerIndex?: GatePeerActivityIndex;
+  onRequestExcludeNeedWip?: (lot: LotItem) => void;
+  removedWipLotKeys?: ReadonlySet<string>;
+  onOpenRemovedWipNotice?: (lot: LotItem) => void;
 }
 
 const EMPTY_LOTS: LotItem[] = [];
@@ -168,8 +173,35 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
   onFocusedLotChange,
   onFocusedLotItemChange,
   peerIndex,
+  onRequestExcludeNeedWip,
+  removedWipLotKeys,
+  onOpenRemovedWipNotice,
 }) => {
   const [focusedLot, setFocusedLot] = useState<{ id: string; product: string } | null>(null);
+  const [needMenu, setNeedMenu] = useState<{ lot: LotItem; top: number; left: number } | null>(null);
+
+  useEffect(() => {
+    if (!needMenu) return;
+    const close = () => setNeedMenu(null);
+    const onMouseDown = (e: MouseEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target?.closest("[data-need-wip-menu]")) return;
+      setNeedMenu(null);
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setNeedMenu(null);
+    };
+    document.addEventListener("mousedown", onMouseDown);
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("scroll", close, true);
+    window.addEventListener("resize", close);
+    return () => {
+      document.removeEventListener("mousedown", onMouseDown);
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("scroll", close, true);
+      window.removeEventListener("resize", close);
+    };
+  }, [needMenu]);
 
   // Keep product highlight synced whenever a lot is opened in the detail drawer so closing the drawer keeps it highlighted.
   useEffect(() => {
@@ -278,6 +310,10 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
           row.lot_no?.trim() && newLotKeys.has(`${row.gate_name}|${row.lot_no.trim()}|${row.arrive_by}`)
         ))
     );
+    const isRemovedWip =
+      !passed &&
+      lotKind(lot) === "lot" &&
+      Boolean(removedWipLotKeys?.has(`${lot.gate}|${lot.label.trim()}`));
 
     const shiftLeftBorder = isNew
       ? "border-l-[3.5px] border-l-[#4f46e5]"
@@ -410,7 +446,7 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
     return (
       <div
         key={lot.id}
-        className={`relative shrink-0 ${primaryPeer ? "mt-3.5" : lot.hasTf2 ? "mt-3" : ""}`}
+        className={`relative shrink-0 ${primaryPeer ? "mt-3.5" : lot.hasTf2 || isRemovedWip ? "mt-3" : ""}`}
         onDragOver={(e) => onCardDragOver(e, lot)}
         onDrop={(e) => onCardDrop(e, lot)}
       >
@@ -450,12 +486,31 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
             <span className="truncate">{peerTagText}</span>
           </div>
         )}
-        {lot.hasTf2 && (
-          <div
-            aria-label="Routing includes TF-2"
-            className="pointer-events-none absolute -top-[11px] right-0 z-10 inline-flex items-center rounded-t bg-[#0284c7] px-1 py-[1.5px] text-[8px] font-bold leading-none tracking-tight text-white"
-          >
-            TF-2
+        {(lot.hasTf2 || isRemovedWip) && (
+          <div className="absolute -top-[11px] right-0 z-10 inline-flex items-center gap-0.5">
+            {isRemovedWip && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onOpenRemovedWipNotice?.(lot);
+                }}
+                onDoubleClick={(e) => e.stopPropagation()}
+                title="Removed from WIP — click to open in Plan Updates"
+                aria-label={`${lot.label} removed from WIP — open Plan Updates`}
+                className="inline-flex items-center rounded-t bg-rose-600 hover:bg-rose-700 px-1 py-[1.5px] text-[8px] font-bold leading-none tracking-tight text-white transition-colors cursor-pointer"
+              >
+                REMOVED
+              </button>
+            )}
+            {lot.hasTf2 && (
+              <div
+                aria-label="Routing includes TF-2"
+                className="pointer-events-none inline-flex items-center rounded-t bg-[#0284c7] px-1 py-[1.5px] text-[8px] font-bold leading-none tracking-tight text-white"
+              >
+                TF-2
+              </div>
+            )}
           </div>
         )}
         <div
@@ -607,6 +662,41 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
             >
               {lot.label}
             </span>
+            {!readOnly && !passed && lotKind(lot) === "need" && onRequestExcludeNeedWip && (
+              <button
+                type="button"
+                data-need-wip-menu="trigger"
+                aria-label={`More actions for ${lot.product} Input WIP`}
+                aria-expanded={needMenu?.lot.id === lot.id}
+                aria-haspopup="menu"
+                title="Options"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  if (needMenu?.lot.id === lot.id) {
+                    setNeedMenu(null);
+                    return;
+                  }
+                  const rect = e.currentTarget.getBoundingClientRect();
+                  const menuWidth = 176;
+                  const left = Math.max(
+                    8,
+                    Math.min(rect.right - menuWidth, window.innerWidth - menuWidth - 8)
+                  );
+                  const top = Math.min(rect.bottom + 4, window.innerHeight - 56);
+                  setNeedMenu({ lot, top, left });
+                }}
+                onDoubleClick={(e) => e.stopPropagation()}
+                className={`-mr-1 inline-flex h-5 w-5 items-center justify-center rounded transition-colors cursor-pointer ${
+                  isDarkCard
+                    ? "text-white/80 hover:bg-white/20 hover:text-white"
+                    : needMenu?.lot.id === lot.id
+                    ? "bg-slate-200 text-slate-900"
+                    : "text-base-content/45 hover:bg-slate-200/80 hover:text-base-content"
+                }`}
+              >
+                <MoreVertical size={13} />
+              </button>
+            )}
           </div>
         </div>
       </div>
@@ -674,6 +764,15 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
             otherLots.push(lot);
           }
         }
+
+        const hasInputWip = otherLots.some((lot) => lotKind(lot) === "need");
+        const hasNoShift = otherLots.some((lot) => lotKind(lot) !== "need");
+        const otherSectionLabel =
+          hasInputWip && hasNoShift
+            ? "Input WIP / No Shift"
+            : hasInputWip
+              ? "Input WIP"
+              : "No Shift";
 
         const dayCapMin = colCap?.shifts?.day?.open
           ? colCap.shifts.day.capacityMin
@@ -981,7 +1080,7 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
                 </div>
               )}
 
-              {/* Other / Input WIP / Pending Section */}
+              {/* Input WIP / No Shift Section */}
               {otherLots.length > 0 && (
                 <div className="flex flex-col">
                   <div
@@ -995,7 +1094,7 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
                     }`}
                     title={
                       isEditMode
-                        ? `Select all Other / Input WIP lots (${otherLots.length})`
+                        ? `Select all ${otherSectionLabel} lots (${otherLots.length})`
                         : undefined
                     }
                   >
@@ -1005,10 +1104,10 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
                           lots={otherLots}
                           selectedLotIds={selectedLotIds}
                           onToggle={toggleGroupSelection}
-                          ariaLabel={`Select all Other / Input WIP lots on ${col.displayDate}`}
+                          ariaLabel={`Select all ${otherSectionLabel} lots on ${col.displayDate}`}
                         />
                       )}
-                      <span>Other / Input WIP</span>
+                      <span>{otherSectionLabel}</span>
                     </span>
                     <span className="font-semibold tabular-nums text-base-content/55">
                       {otherLots.length}
@@ -1152,6 +1251,39 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
           </button>
         </div>
       )}
+      {typeof document !== "undefined" &&
+        createPortal(
+          <AnimatePresence>
+            {needMenu && (
+              <motion.div
+                key={needMenu.lot.id}
+                role="menu"
+                data-need-wip-menu="popover"
+                initial={{ opacity: 0, scale: 0.94, y: -4 }}
+                animate={{ opacity: 1, scale: 1, y: 0 }}
+                exit={{ opacity: 0, scale: 0.96, y: -2 }}
+                transition={{ duration: 0.12, ease: "easeOut" }}
+                style={{ top: needMenu.top, left: needMenu.left, transformOrigin: "top right" }}
+                className="planning-summary-gate fixed z-[115] w-44 rounded-xl border border-slate-200 bg-white py-1 shadow-xl"
+              >
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    const target = needMenu.lot;
+                    setNeedMenu(null);
+                    onRequestExcludeNeedWip?.(target);
+                  }}
+                  className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs font-medium text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer"
+                >
+                  <Trash2 size={13} className="shrink-0" />
+                  <span>Remove from board</span>
+                </button>
+              </motion.div>
+            )}
+          </AnimatePresence>,
+          document.body
+        )}
     </div>
   );
 };

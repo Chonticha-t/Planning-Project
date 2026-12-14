@@ -120,7 +120,14 @@ const SHIFT_LABEL: Record<BoardShiftBucket, string> = {
   day: "Day Shift",
   night: "Night Shift",
   over: "Overflow",
-  other: "Other / Input WIP",
+  other: "Input WIP / No Shift",
+};
+
+const formatOtherSectionLabel = (lots: readonly LotItem[]): string => {
+  const hasInputWip = lots.some((lot) => lotKind(lot) === "need");
+  const hasNoShift = lots.some((lot) => lotKind(lot) !== "need");
+  if (hasInputWip && hasNoShift) return "Input WIP / No Shift";
+  return hasInputWip ? INPUT_WIP_LABEL : "No Shift";
 };
 
 const formatCategoryLabel = (category?: ProcessCategory): string => {
@@ -324,7 +331,12 @@ export const buildGateBoardExportDataset = (
           plannedDate: lot.plannedDate,
           dayLabel: col.dayLabel,
           shiftBucket: bucket,
-          shiftLabel: SHIFT_LABEL[bucket],
+          shiftLabel:
+            bucket === "other"
+              ? lotKind(lot) === "need"
+                ? INPUT_WIP_LABEL
+                : "No Shift"
+              : SHIFT_LABEL[bucket],
           product: lot.product,
           lotLabel: formatExportLotLabel(lot),
           kindLabel: formatKindLabel(lot),
@@ -632,10 +644,10 @@ export const exportGateBoardExcel = async (
         for (const lot of day.overLots) writeLotCard(lot, "FFF43F5E");
       }
 
-      // Other / Input WIP
+      // Input WIP / No Shift
       if (day.otherLots.length > 0) {
         writeSectionHeader(
-          `Other / Input WIP (${day.otherLots.length})`,
+          `${formatOtherSectionLabel(day.otherLots)} (${day.otherLots.length})`,
           "FF334155",
           "FFF1F5F9"
         );
@@ -789,7 +801,7 @@ export const exportGateBoardExcel = async (
     { header: "Night Used (min)", width: 16, align: "right" as const },
     { header: "Night Cap (min)", width: 15, align: "right" as const },
     { header: "Overflow Lots", width: 14, align: "right" as const },
-    { header: "Other / Input WIP Lots", width: 22, align: "right" as const },
+    { header: "Input WIP / No Shift Lots", width: 24, align: "right" as const },
     { header: "Day Shift Note", width: 30, align: "left" as const },
     { header: "Night Shift Note", width: 30, align: "left" as const },
   ];
