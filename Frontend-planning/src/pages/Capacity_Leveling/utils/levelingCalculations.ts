@@ -1167,7 +1167,7 @@ export const classifyPlanUpdates = (
       const shiftDirection: DateShiftDirection =
         diff > 0 ? "later" : diff < 0 ? "earlier" : "changed";
       const badge =
-        diff > 0 ? `${diff}d later` : diff < 0 ? `${Math.abs(diff)}d earlier` : "Changed";
+        diff > 0 ? `${diff}d later` : diff < 0 ? `${Math.abs(diff)}d earlier` : "Updated";
       const dueAlsoChanged = Boolean(live.dueDate && card.dueDate && live.dueDate !== card.dueDate);
       updates.push({
         id: `date_changed|${lgKey}|${live.arriveBy}`,
@@ -1204,7 +1204,7 @@ export const classifyPlanUpdates = (
         syncTokens: [lotNo],
         addedLotKeys: [],
         oldText: "",
-        newText: `Due changed from ${formatShortPlanDate(card.dueDate)} to ${formatShortPlanDate(live.dueDate)}`,
+        newText: `Due updated from ${formatShortPlanDate(card.dueDate)} to ${formatShortPlanDate(live.dueDate)}`,
         badge: earlier ? "Earlier" : "Later",
         badgeTone: earlier ? "amber" : "slate",
         actionLabel: "Update",
@@ -1313,7 +1313,7 @@ export const classifyPlanUpdates = (
               ? `${formatShortPlanDate(liveNeed.arriveBy)} · Due ${formatShortPlanDate(saved.dueDate)}${qtyChanged ? ` (${delta > 0 ? `+${formatWholeQty(delta)}` : formatWholeQty(delta)} pcs)` : ""}`
               : `${formatWholeQty(newQty)} pcs · Plan ${formatShortPlanDate(saved.arriveBy)} · Due ${formatShortPlanDate(saved.dueDate)}`,
             badge: arriveChanged
-              ? "Date changed"
+              ? "Date updated"
               : `${delta > 0 ? `+${formatWholeQty(delta)}` : formatWholeQty(delta)} pcs`,
             badgeTone: "amber",
             actionLabel: "Update",

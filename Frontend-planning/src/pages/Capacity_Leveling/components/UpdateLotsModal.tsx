@@ -98,7 +98,7 @@ const CATEGORY_META: Record<PlanUpdateCategory, CategoryMeta> = {
   },
   need_changed: {
     id: "need_changed",
-    title: "Need WIP changed",
+    title: "Need WIP Updated",
     desc: "Need WIP added, removed, or qty adjusted",
     actionLabel: "Update",
     Icon: FileText,
@@ -112,15 +112,15 @@ const CATEGORY_META: Record<PlanUpdateCategory, CategoryMeta> = {
   },
   date_changed: {
     id: "date_changed",
-    title: "Plan date changed",
+    title: "Plan Date Updated",
     desc: "Gate plan date shifted earlier or later",
     actionLabel: "Update",
     Icon: Calendar,
   },
   due_changed: {
     id: "due_changed",
-    title: "SO due changed",
-    desc: "Customer due date or must-out changed",
+    title: "SO Due Updated",
+    desc: "Customer due date or must-out updated",
     actionLabel: "Update",
     Icon: Clock,
   },
@@ -731,7 +731,7 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
             .filter((d): d is number => typeof d === "number" && d > 0);
           const minShift = shiftDaysList.length > 0 ? Math.min(...shiftDaysList) : 0;
           const maxShift = shiftDaysList.length > 0 ? Math.max(...shiftDaysList) : 0;
-          let shiftSummary = "Changed";
+          let shiftSummary = "Updated";
           if (bandKey === "later" && maxShift > 0) {
             shiftSummary =
               minShift === maxShift ? `+${minShift}d later` : `+${minShift}d to +${maxShift}d later`;
@@ -792,7 +792,7 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
       },
       {
         key: "changed" as const,
-        label: "Changed",
+        label: "Updated",
         allItems: otherAll,
         shownItems: otherShown,
         productGroups: buildProductGroups("changed", otherAll),
@@ -817,7 +817,7 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
       if (item.needChangeKind) return item.needChangeKind;
       if (item.badge === "Removed") return "removed";
       if (item.badge === "New Need" || item.badge === "New Input WIP") return "new";
-      if (item.badge === "Date changed") return "date";
+      if (item.badge === "Date updated" || item.badge === "Date changed") return "date";
       return "qty";
     };
 
@@ -837,7 +837,7 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
       },
       {
         key: "date",
-        label: "Date changed",
+        label: "Date Updated",
         bandCls: "bg-amber-50/80 text-amber-800",
         accentCls: "text-amber-700",
         colRightLabel: "New plan",
@@ -1853,7 +1853,7 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
                             <div className="truncate text-slate-500">
                               {item.category === "due_changed" ? (() => {
                                 const parsed = !item.oldDueDate
-                                  ? item.newText.match(/^Due changed from (.+?) to (.+)$/)
+                                  ? item.newText.match(/^Due (?:updated|changed) from (.+?) to (.+)$/)
                                   : null;
                                 const fromLabel = item.oldDueDate
                                   ? fmtPlanDate(item.oldDueDate)
@@ -1864,7 +1864,7 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
                                 if (fromLabel && toLabel) {
                                   return (
                                     <span className="font-normal text-slate-600">
-                                      Due changed from{" "}
+                                      Due updated from{" "}
                                       <span className="text-slate-500">{fromLabel}</span>{" "}
                                       to{" "}
                                       <strong className="font-bold text-[#2563eb]">

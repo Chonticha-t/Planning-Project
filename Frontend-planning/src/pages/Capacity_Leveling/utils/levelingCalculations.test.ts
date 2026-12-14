@@ -1275,7 +1275,7 @@ test("classifyPlanUpdates classifies all 7 categories with strict priority dedup
   const dueItem = updates.find((u) => u.category === "due_changed");
   assert.equal(dueItem?.oldText, "");
   assert.equal(dueItem?.oldDueDate, "2026-12-18");
-  assert.equal(dueItem?.newText, "Due changed from 18/12/26 to 16/12/26");
+  assert.equal(dueItem?.newText, "Due updated from 18/12/26 to 16/12/26");
 
   // Safety guard: when wipLots is empty, L-GHOST must NOT be flagged as removed_wip
   const withoutWip = classifyPlanUpdates(savedCards, { ...source, wipLots: [] }, "2026-12-10", "2027-01-06", savedGates);
