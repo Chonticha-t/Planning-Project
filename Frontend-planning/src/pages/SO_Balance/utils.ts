@@ -157,7 +157,21 @@ export const estimateSkipWaterfallImpact = <
 };
 
 // Matches smartfactory so_balance.py scheduler.every(2).minutes.do(self.run)
-export const DEFAULT_SO_BALANCE_RECALC_INTERVAL_SEC = 120;
+// smartfactory so_balance.py rebuilds planning.so_balance every 5 minutes; the backend sends the real value.
+export const DEFAULT_SO_BALANCE_RECALC_INTERVAL_SEC = 300;
+
+/**
+ * Lets only the newest request apply its response. A response that answers after a newer request
+ * started (an older filter, or a refresh overtaken by a new search) is dropped, so it cannot
+ * overwrite the rows of the filter on screen.
+ */
+export const createLatestRequestGate = () => {
+  let latest = 0;
+  return {
+    begin: () => ++latest,
+    isLatest: (token: number) => token === latest,
+  };
+};
 // Short grace period past the nominal interval while so_balance.py runs on primary/mirror and SSE polls
 export const RECALC_RUNNING_GRACE_SEC = 60;
 

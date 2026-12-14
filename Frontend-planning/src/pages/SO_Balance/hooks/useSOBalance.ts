@@ -19,6 +19,7 @@ import {
   DEFAULT_SO_BALANCE_RECALC_INTERVAL_SEC,
   parseLocalTimestampMs,
   type RecalcMeta,
+  createLatestRequestGate,
 } from "../utils";
 
 export const EMPTY_FILTER: PlanningFilter = {
@@ -105,6 +106,8 @@ const useSOBalance = () => {
 
   const activeFilterRef = useRef<PlanningFilter>(EMPTY_FILTER);
   const lastRowsJsonRef = useRef<string>("");
+  // Only the newest table request may set rows: an older filter's late answer is dropped
+  const tableRequestGateRef = useRef(createLatestRequestGate());
   const lastProductPrefixRef = useRef<string | null>(null);
   const isFetchingRef = useRef(false);
   const abortControllerRef = useRef<AbortController | null>(null);
@@ -148,6 +151,7 @@ const useSOBalance = () => {
       const controller = new AbortController();
       abortControllerRef.current = controller;
       isFetchingRef.current = true;
+      const requestToken = tableRequestGateRef.current.begin();
 
       if (!silent) {
         setLoading(true);
@@ -167,6 +171,9 @@ const useSOBalance = () => {
           timeout: AJAX_TIMEOUT_MS,
           signal: controller.signal,
         });
+
+        // A newer request (another filter or a later refresh) has started: its answer decides the rows
+        if (!tableRequestGateRef.current.isLatest(requestToken)) return;
 
         const receivedAtMs = Date.now();
         const rawData = table.data.data ?? [];
