@@ -10,6 +10,7 @@ import {
   Calendar,
   Check,
   ChevronDown,
+  ChevronRight,
   Clock,
   FileText,
   MoreHorizontal,
@@ -217,6 +218,8 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
   const [selectedIds, setSelectedIds] = useState<ReadonlySet<string>>(new Set());
   const [renderLimit, setRenderLimit] = useState(INITIAL_RENDER_LIMIT);
   const [openRowMenu, setOpenRowMenu] = useState<PlanUpdateCategory | null>(null);
+  const [dateGroupMode, setDateGroupMode] = useState<"product" | "flat">("flat");
+  const [expandedProducts, setExpandedProducts] = useState<ReadonlySet<string>>(new Set());
 
   const updateAnchorPos = useCallback(() => {
     const rect = triggerRef.current?.getBoundingClientRect();
@@ -238,6 +241,8 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
     setSelectedIds(new Set());
     setRenderLimit(INITIAL_RENDER_LIMIT);
     setOpenRowMenu(null);
+    setDateGroupMode("flat");
+    setExpandedProducts(new Set());
   }, [isOpen, currentGate, updateAnchorPos]);
 
   useEffect(() => {
@@ -371,6 +376,7 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
     setSearch("");
     setRenderLimit(INITIAL_RENDER_LIMIT);
     setOpenRowMenu(null);
+    setExpandedProducts(new Set());
     setSelectedIds(new Set(matching.map((item) => item.id)));
   };
 
@@ -387,6 +393,7 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
     setGateMenuOpen(false);
     setRenderLimit(INITIAL_RENDER_LIMIT);
     setOpenRowMenu(null);
+    setExpandedProducts(new Set());
     const nextScoped =
       nextGate === "ALL"
         ? updates
@@ -472,9 +479,76 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
   const renderedItems = visibleDetailItems.slice(0, renderLimit);
   const hiddenCount = Math.max(0, visibleDetailItems.length - renderedItems.length);
 
+  const toggleProductExpanded = (groupKey: string) => {
+    setExpandedProducts((prev) => {
+      const next = new Set(prev);
+      if (next.has(groupKey)) next.delete(groupKey);
+      else next.add(groupKey);
+      return next;
+    });
+  };
+
   // Split Arrival Date Changed items into Late (Delay) first, then Earlier, then Other.
   const dateChangedBands = useMemo(() => {
     if (!isDateChangedDetail) return [];
+    const gateRank = new Map(gates.map((g, idx) => [g, idx]));
+    const buildProductGroups = (
+      bandKey: "later" | "earlier" | "changed",
+      items: PlanUpdateItem[]
+    ) => {
+      const byPrd = new Map<string, PlanUpdateItem[]>();
+      for (const item of items) {
+        const prd = item.prdName?.trim() || "—";
+        const list = byPrd.get(prd);
+        if (list) list.push(item);
+        else byPrd.set(prd, [item]);
+      }
+      return [...byPrd.entries()]
+        .map(([prdName, groupItems]) => {
+          const sortedItems = [...groupItems].sort(
+            (a, b) =>
+              (a.currentPlanDate || a.sortDate).localeCompare(b.currentPlanDate || b.sortDate) ||
+              (gateRank.get(a.gate) ?? 999) - (gateRank.get(b.gate) ?? 999) ||
+              a.gate.localeCompare(b.gate) ||
+              a.lotNo.localeCompare(b.lotNo)
+          );
+          const distinctLots = new Set(sortedItems.map((i) => i.lotNo)).size;
+          const uniqueGates = [...new Set(sortedItems.map((i) => i.gate))].sort(
+            (a, b) => (gateRank.get(a) ?? 999) - (gateRank.get(b) ?? 999) || a.localeCompare(b)
+          );
+          const shiftDaysList = sortedItems
+            .map((i) => i.shiftDays)
+            .filter((d): d is number => typeof d === "number" && d > 0);
+          const minShift = shiftDaysList.length > 0 ? Math.min(...shiftDaysList) : 0;
+          const maxShift = shiftDaysList.length > 0 ? Math.max(...shiftDaysList) : 0;
+          let shiftSummary = "Changed";
+          if (bandKey === "later" && maxShift > 0) {
+            shiftSummary =
+              minShift === maxShift ? `+${minShift}d later` : `+${minShift}d to +${maxShift}d later`;
+          } else if (bandKey === "earlier" && maxShift > 0) {
+            shiftSummary =
+              minShift === maxShift
+                ? `-${minShift}d earlier`
+                : `-${minShift}d to -${maxShift}d earlier`;
+          }
+          return {
+            key: `${bandKey}|${prdName}`,
+            prdName,
+            items: sortedItems,
+            distinctLotCount: distinctLots,
+            gates: uniqueGates,
+            shiftSummary,
+            maxShiftDays: maxShift,
+          };
+        })
+        .sort(
+          (a, b) =>
+            b.items.length - a.items.length ||
+            b.maxShiftDays - a.maxShiftDays ||
+            a.prdName.localeCompare(b.prdName)
+        );
+    };
+
     const lateAll = visibleDetailItems.filter((item) => item.shiftDirection === "later");
     const earlierAll = visibleDetailItems.filter((item) => item.shiftDirection === "earlier");
     const otherAll = visibleDetailItems.filter(
@@ -491,6 +565,7 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
         label: "Late (Delay)",
         allItems: lateAll,
         shownItems: lateShown,
+        productGroups: buildProductGroups("later", lateAll),
         bandCls: "bg-amber-50/80 text-amber-800",
         newDateCls: "text-amber-700",
         deltaPrefix: "+",
@@ -500,6 +575,7 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
         label: "Earlier",
         allItems: earlierAll,
         shownItems: earlierShown,
+        productGroups: buildProductGroups("earlier", earlierAll),
         bandCls: "bg-indigo-50/60 text-[#4f46e5]",
         newDateCls: "text-[#4f46e5]",
         deltaPrefix: "-",
@@ -509,12 +585,20 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
         label: "Changed",
         allItems: otherAll,
         shownItems: otherShown,
+        productGroups: buildProductGroups("changed", otherAll),
         bandCls: "bg-slate-50 text-slate-700",
         newDateCls: "text-slate-800",
         deltaPrefix: "",
       },
-    ].filter((band) => band.shownItems.length > 0);
-  }, [isDateChangedDetail, visibleDetailItems, renderedItems]);
+    ].filter((band) =>
+      dateGroupMode === "product" ? band.allItems.length > 0 : band.shownItems.length > 0
+    );
+  }, [isDateChangedDetail, visibleDetailItems, renderedItems, gates, dateGroupMode]);
+
+  const totalDateProductGroups = useMemo(
+    () => dateChangedBands.reduce((sum, band) => sum + band.productGroups.length, 0),
+    [dateChangedBands]
+  );
 
   return (
     <div className="relative">
@@ -792,7 +876,41 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
                     />
                     <span>Select all ({visibleDetailItems.length})</span>
                   </label>
-                  <div className="flex items-center gap-3">
+                  <div className="flex items-center gap-2.5">
+                    {isDateChangedDetail && visibleDetailItems.length > 0 && (
+                      <div
+                        role="tablist"
+                        aria-label="Group plan date changes"
+                        className="inline-flex items-center rounded-md border border-slate-200 bg-slate-100/80 p-0.5 text-[11px]"
+                      >
+                        <button
+                          type="button"
+                          role="tab"
+                          aria-selected={dateGroupMode === "flat"}
+                          onClick={() => setDateGroupMode("flat")}
+                          className={`rounded px-2 py-0.5 font-semibold transition-colors cursor-pointer ${
+                            dateGroupMode === "flat"
+                              ? "bg-white text-slate-900 shadow-2xs"
+                              : "text-slate-500 hover:text-slate-700"
+                          }`}
+                        >
+                          All lots
+                        </button>
+                        <button
+                          type="button"
+                          role="tab"
+                          aria-selected={dateGroupMode === "product"}
+                          onClick={() => setDateGroupMode("product")}
+                          className={`rounded px-2 py-0.5 font-semibold transition-colors cursor-pointer ${
+                            dateGroupMode === "product"
+                              ? "bg-white text-slate-900 shadow-2xs"
+                              : "text-slate-500 hover:text-slate-700"
+                          }`}
+                        >
+                          By Product
+                        </button>
+                      </div>
+                    )}
                     <span>{selectedScopedItems.length} selected</span>
                     {selectedScopedItems.length > 0 && (
                       <button
@@ -943,6 +1061,194 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
                   <p className="mt-0.5 text-xs text-slate-500">
                     Try clearing your search or switching gate scope.
                   </p>
+                </div>
+              ) : isDateChangedDetail && dateGroupMode === "product" ? (
+                <div>
+                  {dateChangedBands.map((band) => {
+                    const selectedInBand = band.allItems.filter((item) => selectedIds.has(item.id)).length;
+                    const allInBand = band.allItems.length > 0 && selectedInBand === band.allItems.length;
+                    const someInBand = selectedInBand > 0 && selectedInBand < band.allItems.length;
+                    const showGateCol = selectedGate === "ALL";
+                    const autoExpandSearch = search.trim().length > 0 && totalDateProductGroups <= 5;
+                    return (
+                      <div key={band.key}>
+                        {/* Band Header (Late first, then Earlier) */}
+                        <div className={`sticky top-0 z-10 flex items-center justify-between border-y border-slate-100 px-7 py-1.5 text-[11px] font-semibold backdrop-blur-xs ${band.bandCls}`}>
+                          <label className="inline-flex items-center gap-2 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              disabled={busy}
+                              checked={allInBand}
+                              ref={(el) => {
+                                if (el) el.indeterminate = someInBand;
+                              }}
+                              onChange={() => toggleGroupItems(band.allItems, !allInBand)}
+                              className="h-3.5 w-3.5 rounded accent-[#4f46e5] cursor-pointer"
+                            />
+                            <span>
+                              {band.label} · {band.productGroups.length}{" "}
+                              {band.productGroups.length === 1 ? "product" : "products"}
+                              <span className="font-normal opacity-75">
+                                {" "}({band.allItems.length})
+                              </span>
+                            </span>
+                          </label>
+                          <span className="text-[10.5px] font-medium opacity-75">
+                            {selectedInBand}/{band.allItems.length} selected
+                          </span>
+                        </div>
+
+                        <div className="divide-y divide-slate-100">
+                          {band.productGroups.map((group) => {
+                            const selectedInGroup = group.items.filter((item) =>
+                              selectedIds.has(item.id)
+                            ).length;
+                            const allInGroup =
+                              group.items.length > 0 && selectedInGroup === group.items.length;
+                            const someInGroup =
+                              selectedInGroup > 0 && selectedInGroup < group.items.length;
+                            const isExpanded = autoExpandSearch || expandedProducts.has(group.key);
+                            const gateSummary =
+                              group.gates.length <= 4
+                                ? group.gates.join(", ")
+                                : `${group.gates.slice(0, 4).join(", ")} +${group.gates.length - 4}`;
+                            const countText =
+                              group.distinctLotCount < group.items.length
+                                ? `${group.distinctLotCount} ${group.distinctLotCount === 1 ? "lot" : "lots"} (${group.items.length})`
+                                : `${group.items.length} ${group.items.length === 1 ? "lot" : "lots"}`;
+
+                            return (
+                              <div key={group.key}>
+                                {/* Product Accordion Summary Row */}
+                                <div
+                                  onClick={() => toggleProductExpanded(group.key)}
+                                  className={`flex items-center justify-between gap-2.5 px-7 py-2.5 transition-colors cursor-pointer ${
+                                    isExpanded
+                                      ? "bg-slate-50/90 hover:bg-slate-100/70"
+                                      : allInGroup
+                                        ? "bg-slate-50/50 hover:bg-slate-100/60"
+                                        : "bg-white hover:bg-slate-50/80"
+                                  }`}
+                                >
+                                  <div className="flex items-center gap-2 min-w-0 flex-1">
+                                    <input
+                                      type="checkbox"
+                                      disabled={busy}
+                                      checked={allInGroup}
+                                      ref={(el) => {
+                                        if (el) el.indeterminate = someInGroup;
+                                      }}
+                                      onChange={() => toggleGroupItems(group.items, !allInGroup)}
+                                      onClick={(e) => e.stopPropagation()}
+                                      aria-label={`Select all ${group.prdName} (${group.items.length})`}
+                                      className="h-3.5 w-3.5 shrink-0 rounded accent-[#4f46e5] cursor-pointer"
+                                    />
+                                    <ChevronRight
+                                      size={14}
+                                      className={`shrink-0 text-slate-400 transition-transform duration-150 ${
+                                        isExpanded ? "rotate-90 text-slate-600" : ""
+                                      }`}
+                                    />
+                                    <div className="min-w-0 flex-1">
+                                      <div className="truncate text-[12.5px] font-semibold text-slate-900">
+                                        {group.prdName}
+                                      </div>
+                                      <div className="truncate text-[11px] text-slate-500">
+                                        <span>{countText}</span>
+                                        {showGateCol && gateSummary && (
+                                          <span> · {gateSummary}</span>
+                                        )}
+                                        {someInGroup && (
+                                          <span className="text-[#4f46e5] font-medium">
+                                            {" "}· {selectedInGroup}/{group.items.length} selected
+                                          </span>
+                                        )}
+                                      </div>
+                                    </div>
+                                  </div>
+                                  <span
+                                    className={`shrink-0 text-[11.5px] font-semibold whitespace-nowrap ${band.newDateCls}`}
+                                  >
+                                    {group.shiftSummary}
+                                  </span>
+                                </div>
+
+                                {/* Expanded Lots Inside This Product */}
+                                {isExpanded && (
+                                  <div className="border-t border-slate-100 bg-slate-50/50">
+                                    <div
+                                      className={`grid ${
+                                        showGateCol
+                                          ? "grid-cols-[18px_1fr_64px_76px_76px]"
+                                          : "grid-cols-[18px_1fr_84px_84px]"
+                                      } items-center gap-2 border-b border-slate-100 pl-12 pr-7 py-1 text-[10px] font-semibold uppercase tracking-wide text-slate-400`}
+                                    >
+                                      <span />
+                                      <span>Lot / Due</span>
+                                      {showGateCol && <span>Gate</span>}
+                                      <span>Current</span>
+                                      <span>New plan</span>
+                                    </div>
+                                    <div className="divide-y divide-slate-100/80">
+                                      {group.items.map((item) => {
+                                        const checked = selectedIds.has(item.id);
+                                        return (
+                                          <div
+                                            key={item.id}
+                                            onClick={() => {
+                                              if (!busy) toggleItem(item.id);
+                                            }}
+                                            className={`grid ${
+                                              showGateCol
+                                                ? "grid-cols-[18px_1fr_64px_76px_76px]"
+                                                : "grid-cols-[18px_1fr_84px_84px]"
+                                            } items-center gap-2 pl-12 pr-7 py-1.5 transition-colors cursor-pointer ${
+                                              checked
+                                                ? "bg-indigo-50/35 hover:bg-indigo-50/60"
+                                                : "bg-slate-50/30 hover:bg-slate-100/60"
+                                            }`}
+                                          >
+                                            <input
+                                              type="checkbox"
+                                              disabled={busy}
+                                              checked={checked}
+                                              onChange={() => toggleItem(item.id)}
+                                              onClick={(e) => e.stopPropagation()}
+                                              aria-label={`Select ${item.prdName} ${item.lotNo} on ${item.gate}`}
+                                              className="h-3.5 w-3.5 rounded accent-[#4f46e5] cursor-pointer"
+                                            />
+                                            <div className="min-w-0 truncate font-mono text-[11px] text-slate-700">
+                                              {item.lotNo}
+                                              {item.dueDate ? (
+                                                <span className="font-sans text-[10.5px] text-slate-400">
+                                                  {" "}· Due {fmtPlanDate(item.dueDate)}
+                                                </span>
+                                              ) : null}
+                                            </div>
+                                            {showGateCol && (
+                                              <span className="text-[11px] font-medium text-slate-600">
+                                                {item.gate}
+                                              </span>
+                                            )}
+                                            <span className="font-mono text-[11px] text-slate-500">
+                                              {fmtPlanDate(item.currentPlanDate)}
+                                            </span>
+                                            <span className={`font-mono text-[11px] font-semibold ${band.newDateCls}`}>
+                                              {fmtPlanDate(item.newPlanDate ?? item.arriveBy)}
+                                            </span>
+                                          </div>
+                                        );
+                                      })}
+                                    </div>
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    );
+                  })}
                 </div>
               ) : isDateChangedDetail ? (
                 <div>
