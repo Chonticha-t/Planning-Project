@@ -4,7 +4,7 @@ const express = require("express");
 const {
   LEVELING_GATES, FPC_NON_GATES, GATE_GROUP, CAPACITY_RESOURCE_GROUPS, DEFAULT_SHIFT, SHIFT_FIXED_MIN, MANPOWER_GATES, ValidationError, shiftMinutesPerMachine, effectiveShift, dayCapacity,
   loadStatus, buildCapacityConfig, capacityGridsByGroup, parseSettingsPayload, occupancyCalendarRange, parsePlanPayload, isDate, arrivalWorkKey, buildArrivalCards, arrivalEndDate,
-  attachRouteRuntimes, routeRuntimeBasis, carryMovesToNewCards, renameMoveHistory,
+  attachRouteRuntimes, routeRuntimeBasis, carryMovesToNewCards, renameMoveHistory, firstDayOfPreviousMonth, keepPassedLockedRows,
 } = require("../routes/10.17.87.244/Planning System/Capacity Leveling/capacityLeveling");
 const { createCapacityLevelingRouter, PLAN_METHOD } = require("../routes/10.17.87.244/Planning System/Capacity Leveling/capacityLevelingRouter");
 const { buildSavedMoveHistory, findReorderedBoardIds, HISTORY_LIMIT } = require("../routes/10.17.87.244/Planning System/Capacity Leveling/capacityLevelingHistory");
@@ -2806,4 +2806,35 @@ test("live qty/sheets auto-sync on saved cards and selective syncLots handles gh
       "ghost lot and old Need WIP are removed while replacing real lot is pulled in"
     );
   }, { cacheOptions: { ttlMs: 0 }, inGateCacheOptions: { ttlMs: 0 } });
+});
+
+test("firstDayOfPreviousMonth crosses years and month lengths", () => {
+  assert.equal(firstDayOfPreviousMonth("2026-12-14"), "2026-11-01");
+  assert.equal(firstDayOfPreviousMonth("2026-01-05"), "2025-12-01");
+  assert.equal(firstDayOfPreviousMonth("2026-03-31"), "2026-02-01");
+});
+
+test("keepPassedLockedRows keeps every allocation of a passed lot planned on or after the window start", () => {
+  const at = (lot, extra = {}) => work({ gate_name: "FVAC", lot_no: lot, arrive_by: "2026-12-15",
+    card_key: `LOT:${lot}@${extra.arrive_by ?? "2026-12-15"}`, ...extra });
+  const dropped = [
+    at("L-DONE"), at("L-DONE", { due_date: "2026-12-30" }), // two SO allocations of one lot
+    at("L-BACK"),                                            // back at FVAC for rework
+    at("L-GONE"),                                            // left without evidence
+    at("L-EDGE", { arrive_by: "2026-10-31" }),               // its card is planned on the window start
+    at("L-OLD", { arrive_by: "2026-10-30" }),                // no card date: arrive_by is before the window
+    work({ gate_name: "FVAC", lot_no: null, gate_state: "need_wip", status: "need wip", arrive_by: "2026-12-15" }),
+  ];
+  const passedRow = (lot) => ({ gate_name: "FVAC", lot_no: lot, prd_name: "PRD-A", gate_state: "passed",
+    current_gate: "FADL", proc_disp: "X", is_hold: false });
+  const evidence = [passedRow("L-DONE"), passedRow("L-EDGE"), passedRow("L-OLD"), passedRow("L-BACK"),
+    work({ gate_name: "FVAC", lot_no: "L-BACK", gate_state: "in_gate" })];
+  const planned = new Map([["LOT:L-DONE@2026-12-15|FVAC", "2026-12-16"], ["LOT:L-EDGE@2026-10-31|FVAC", "2026-11-01"]]);
+  const kept = keepPassedLockedRows(dropped, evidence, planned, "2026-11-01");
+  assert.deepEqual(kept.map((row) => [row.lot_no, row.due_date, row.passed_gate, row.card_key]), [
+    ["L-DONE", "2026-11-25", true, "LOT:L-DONE@2026-12-15"],
+    ["L-DONE", "2026-12-30", true, "LOT:L-DONE@2026-12-15"],
+    ["L-EDGE", "2026-11-25", true, "LOT:L-EDGE@2026-10-31"],
+  ]);
+  assert.deepEqual(keepPassedLockedRows(dropped, evidence, planned, "2026-11-02").map((row) => row.lot_no), ["L-DONE", "L-DONE"]);
 });

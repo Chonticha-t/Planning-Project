@@ -519,6 +519,18 @@ const mergeLiveStatusIntoLockedRows = (lockedRows, liveRows) => {
   });
 };
 
+// The 1st of the month before `today` (YYYY-MM-DD): the earliest planned date a sync or reset keeps a passed lot for.
+const firstDayOfPreviousMonth = (today) => {
+  const [year, month] = today.split("-").map(Number);
+  return new Date(Date.UTC(year, month - 2, 1)).toISOString().slice(0, 10);
+};
+
+// Locked rows a sync or reset replaces with live rows, kept when their lot already passed the gate
+// (no live row there, and passed evidence) and their card is planned on or after `since`.
+const keepPassedLockedRows = (droppedRows, evidenceRows, plannedDateByCard, since) =>
+  mergeLiveStatusIntoLockedRows(droppedRows, evidenceRows).filter((row) => row.passed_gate === true
+    && (plannedDateByCard.get(`${row.card_key}|${row.gate_name}`) ?? row.arrive_by) >= since);
+
 const buildArrivalCards = (rows, moves, today, config = buildCapacityConfig([])) => {
   const groups = new Map();
   let undated = 0;
@@ -1053,6 +1065,6 @@ module.exports = {
   loadStatus, buildCapacityConfig, parseSettingsPayload, sameShift,
   workKey, occupancyCalendarRange, parsePlanPayload, parseGateSavePayload, arrivalWorkKey, buildArrivalCards, arrivalEndDate, resolveBoardCardOrder,
   carryMovesToNewCards, renameMoveHistory, consolidateLotArrivals, consolidateLotMoves,
-  mergeLiveStatusIntoLockedRows, enrichSnapshotWithLiveStatus, applyCapacityConfigToSnapshot,
+  mergeLiveStatusIntoLockedRows, firstDayOfPreviousMonth, keepPassedLockedRows, enrichSnapshotWithLiveStatus, applyCapacityConfigToSnapshot,
   ROUTE_GATE_ALIASES, attachRouteRuntimes, routeRuntimeBasis, dropUnroutedFromSnapshot,
 };
