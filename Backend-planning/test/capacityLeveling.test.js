@@ -443,7 +443,7 @@ test("same-day order saves as the gate's first revision and reloads in another s
   await withApi(pool, async api => {
     const response = await api("/save", { method: "POST", body: saveBody({ boardCardOrder: [group] }) });
     assert.equal(response.status, 200);
-    assert.deepEqual((await response.json()).data, { saved: [{ gate: "FADL", revision: 1 }], unchanged: [] });
+    assert.deepEqual((await response.json()).data, { saved: [{ gate: "FADL", revision: 1 }], unchanged: [], passedKept: [] });
   });
   await withApi(pool, async api => {
     const { data } = await (await api("/load?startdate=2026-11-12&stopdate=2026-11-20")).json();
@@ -460,7 +460,7 @@ test("same-day order saves as the gate's first revision and reloads in another s
     assert.deepEqual((await stale.json()).gates, ["FADL"]);
     // Saving FADL again without changes keeps it on r1.
     const same = await api("/save", { method: "POST", body: saveBody({ base: { FADL: 1 }, boardCardOrder: [group] }) });
-    assert.deepEqual((await same.json()).data, { saved: [], unchanged: ["FADL"] });
+    assert.deepEqual((await same.json()).data, { saved: [], unchanged: ["FADL"], passedKept: [] });
   });
   // Only the saved gate has a revision; the other gates still follow Summary Gate live.
   assert.deepEqual(pool.planTables.revisions.map((r) => [r.gate, r.revisionNo]), [["FADL", 1]]);
@@ -2984,5 +2984,33 @@ test("excluding or restoring Input WIP tells every open board through the presen
     assert.deepEqual(await nextOf("need_wip"), { action: "restore", gate: "FVAC", prdName: "P_NEED", dueDate: "2026-12-22",
       by: "planner", byName: "planner" });
     await reader.cancel();
+  });
+});
+
+test("/save reports a move it ignored because the lot passed the gate meanwhile, with the date it kept", async () => {
+  const rowBase = { gate_name: "FVAC", prev_gate: null, prev_must_out: null, next_gate: null, next_must_out: null };
+  const done = work({ ...rowBase, lot_no: "L-DONE", arrive_by: "2026-11-16", pri: 1 });
+  const wait = work({ ...rowBase, lot_no: "L-WAIT", arrive_by: "2026-11-16", pri: 2 });
+  let live = [done, wait];
+  let passed = [];
+  const pool = fakePool([
+    [/CURRENT_DATE::text/, [{ today: "2026-11-12" }]],
+    [/gate_state = 'passed'/, () => passed],
+    [/planning_summary_gate/, () => live],
+  ]);
+  await withApi(pool, async (api) => {
+    const moveDone = { workKey: arrivalWorkKey(done), gate: "FVAC", plannedDate: "2026-11-18" };
+    assert.deepEqual((await (await api("/save", { method: "POST", body: saveBody({ moves: [moveDone] }) })).json()).data.passedKept, []);
+    live = [wait];
+    passed = [{ gate_name: "FVAC", lot_no: "L-DONE", prd_name: "PRD-A", item: "94-1", po_no: null, due_date: "2026-11-25",
+      gate_state: "passed", current_gate: "FADL", proc_disp: "A", is_hold: false }];
+    // The board still showed L-DONE as waiting: the planner moved it to the 19th.
+    const moved = await (await api("/save", { method: "POST",
+      body: saveBody({ base: { FVAC: 1 }, moves: [{ ...moveDone, plannedDate: "2026-11-19" }] }) })).json();
+    assert.deepEqual(moved.data.passedKept, [{ gate: "FVAC", lotNo: "L-DONE", plannedDate: "2026-11-18" }]);
+    assert.deepEqual(moved.data.unchanged, ["FVAC"]);
+    // Resending the date it already has is not reported.
+    const same = await (await api("/save", { method: "POST", body: saveBody({ base: { FVAC: 1 }, moves: [moveDone] }) })).json();
+    assert.deepEqual(same.data.passedKept, []);
   });
 });

@@ -161,7 +161,7 @@ test("v2 tables: gates saved on their own, history, restore, In Gate order and o
   // 5. Saving FADL without changes keeps it on r2.
   saved = await api("/save", { method: "POST", body: { gates: [gateSave("FADL", 2, { moves: [moveL001], boardCardOrder: [order16] })] } });
   assert.equal(saved.status, 200);
-  assert.deepEqual(saved.json.data, { saved: [], unchanged: ["FADL"] });
+  assert.deepEqual(saved.json.data, { saved: [], unchanged: ["FADL"], passedKept: [] });
   assert.equal((await q("SELECT COUNT(*)::int AS n FROM planning.capacity_leveling_revision"))[0].n, before);
 
   // 6. Gate history, an older revision's saved view, the floor's current plan and restore.

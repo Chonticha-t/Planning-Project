@@ -175,3 +175,20 @@ export const buildGateSaveEntries = (
     };
   });
 };
+
+/** A move the server ignored because the lot passed its gate before the save; plannedDate is the date it kept. */
+export interface PassedKeptMove {
+  gate: string;
+  lotNo: string | null;
+  plannedDate: string;
+}
+
+/** Warning after a save whose moves of lots that passed the gate meanwhile were not applied; null when none. */
+export const passedKeptMessage = (items: readonly PassedKeptMove[]): string | null => {
+  if (!items.length) return null;
+  const label = (item: PassedKeptMove) => (item.lotNo ? `${item.lotNo} (${item.gate})` : `${item.gate} card`);
+  if (items.length === 1) return `${label(items[0])} passed the gate before saving; its date stayed ${items[0].plannedDate}.`;
+  const shown = items.slice(0, 3).map(label).join(", ");
+  const more = items.length > 3 ? ` and ${items.length - 3} more` : "";
+  return `${items.length} lots passed the gate before saving and kept their planned date: ${shown}${more}.`;
+};

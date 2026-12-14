@@ -39,7 +39,7 @@ import {
 import { allocateBoardShifts, allocatePreviewMoveShifts } from "../utils/boardShiftAllocation";
 import { applyBoardCardOrder, readBoardCardOrder, reorderBoardCards, type BoardCardOrder } from "../utils/boardCardOrder";
 import { appendMoveHistory, mergeMoveHistory, reorderMoveHistory } from "../utils/moveHistory";
-import { buildGateSaveEntries, carryDraftToNewCards, draftCompareDate, gateMode, summarizeGateDrafts } from "../utils/gateDraft";
+import { buildGateSaveEntries, carryDraftToNewCards, draftCompareDate, gateMode, passedKeptMessage, summarizeGateDrafts } from "../utils/gateDraft";
 import {
   applySharedDraftOp,
   fetchAllLotNotes,
@@ -2004,6 +2004,8 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
               : `No changes to save (${formatGateList(result.unchanged)})`,
             { duration: 3500 }
           );
+          const passedWarning = passedKeptMessage(result.passedKept ?? []);
+          if (passedWarning) toast(passedWarning, { id: "save-passed-kept", duration: 6000 });
           setBoardCardOrder(remainingOrder);
           await load(true, "keep", chosen);
           setUndoStack((prev) => prev.filter((step) => !chosen.has(step.gate)));

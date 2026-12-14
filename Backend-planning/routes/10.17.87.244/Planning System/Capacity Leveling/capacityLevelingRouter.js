@@ -1046,6 +1046,15 @@ const createCapacityLevelingRouter = ({ pool, verifyPlanner, loadCalendar, cache
           return mode !== "reset" && move.planned_date < today && source.has(key) && !submittedKeys.has(key);
         }).map((move) => ({ workKey: move.work_key, gate: move.gate_name, plannedDate: move.planned_date }));
         const storedMoves = [...moves, ...keptMoves];
+        // Client moves of passed cards that would have changed their date: reported, so the planner knows
+        // the lot passed the gate before the save and kept its date.
+        const keptDates = new Map(keptMoves.map((move) => [`${move.workKey}|${move.gate}`, move.plannedDate]));
+        const passedKept = entries.flatMap((entry) => entry.moves).flatMap((move) => {
+          const key = `${move.workKey}|${move.gate}`;
+          if (!passedKeys.has(key)) return [];
+          const plannedDate = keptDates.get(key) ?? source.get(key).baseDate;
+          return move.plannedDate === plannedDate ? [] : [{ gate: move.gate, lotNo: source.get(key).lotNo ?? null, plannedDate }];
+        });
         const gateConfig = new Map(config.map((gate) => [gate.gate, gate]));
         if (moves.length) {
           const moving = moves.map((move) => source.get(`${move.workKey}|${move.gate}`));
@@ -1117,7 +1126,7 @@ const createCapacityLevelingRouter = ({ pool, verifyPlanner, loadCalendar, cache
             releasedThroughDate: nextReleasedThroughDate,
           });
         }
-        if (!planned.length) return { saved: [], unchanged };
+        if (!planned.length) return { saved: [], unchanged, passedKept };
 
         // Saved view for History (derived cache): each saved gate's board exactly as it is saved now.
         const end = addDays(today, 27);
@@ -1150,7 +1159,7 @@ const createCapacityLevelingRouter = ({ pool, verifyPlanner, loadCalendar, cache
           releasedThroughDate,
         })));
         await clearSharedDrafts(client, planned.map(({ entry }) => entry.gate));
-        return { saved: planned.map(({ entry, revisionNo }) => ({ gate: entry.gate, revision: revisionNo })), unchanged };
+        return { saved: planned.map(({ entry, revisionNo }) => ({ gate: entry.gate, revision: revisionNo })), unchanged, passedKept };
       });
       if (outcome.conflict === "GATE_REVISION_CONFLICT") {
         return res.status(409).json({ status: "ERROR", code: outcome.conflict, gates: outcome.gates,
@@ -1169,7 +1178,7 @@ const createCapacityLevelingRouter = ({ pool, verifyPlanner, loadCalendar, cache
           kind: "save",
         });
       }
-      return res.json({ status: "OK", data: { saved: outcome.saved, unchanged: outcome.unchanged },
+      return res.json({ status: "OK", data: { saved: outcome.saved, unchanged: outcome.unchanged, passedKept: outcome.passedKept },
         message: outcome.saved.length ? "Saved." : "No changes to save." });
     } catch (error) {
       return fail(res, error, "Unable to save. Nothing was changed.");
