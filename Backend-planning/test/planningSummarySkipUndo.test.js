@@ -1075,3 +1075,38 @@ test("the conflict poll skips its turn while planning_summary.py holds the lock"
   assert.equal(db.state.queries.some((q) => q.startsWith("DELETE FROM planning.planning_summary")), false);
   assert.equal(db.state.queries.includes("ROLLBACK"), true);
 });
+
+test("skip_due removes the lot's Assign Due, so the skip moves it to the next due date", async () => {
+  const db = createMockDb({
+    summaryRows: [
+      summaryRow({ lot_no: "LOT-100", scan_in: "2026-11-18 12:00:00" }),
+      summaryRow({ due_date: "2026-11-25", due_datetime: "2026-11-25 00:00:00", lot_no: null, status: "need wip", net_wip_qty: null }),
+    ],
+    assignRows: [{ prd_name: "PROD-F", lot_no: "LOT-100", target_due_date: "2026-11-20", original_due_date: "2026-11-25" }],
+  });
+  await withPlanningSummaryApp(db, async (api) => {
+    const res = await api.post("/skip_due", { prd_name: "PROD-F", lot_no: "LOT-100", due_date: "2026-11-20", seq: 10 });
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    assert.equal(res.body.data.new_due_date, "2026-11-25");
+    assert.equal(res.body.data.unassigned_due_date, "2026-11-20");
+    assert.match(res.body.message, /Assign Due .* removed/);
+  });
+  assert.equal(db.state.assignRows.has("LOT-100"), false);
+  assert.equal(db.state.skipRows.get("LOT-100")?.skipped_due_date, "2026-11-20");
+  assert.deepEqual(lotsByDue(db), { "LOT-100": "2026-11-25" });
+});
+
+test("skip_due on a lot without Assign Due reports no removed assignment", async () => {
+  const db = createMockDb({
+    summaryRows: [
+      summaryRow({ lot_no: "LOT-100" }),
+      summaryRow({ due_date: "2026-11-25", due_datetime: "2026-11-25 00:00:00", lot_no: null, status: "need wip", net_wip_qty: null }),
+    ],
+  });
+  await withPlanningSummaryApp(db, async (api) => {
+    const res = await api.post("/skip_due", { prd_name: "PROD-F", lot_no: "LOT-100", due_date: "2026-11-20", seq: 10 });
+    assert.equal(res.status, 200);
+    assert.equal(res.body.data.unassigned_due_date, null);
+    assert.doesNotMatch(res.body.message, /Assign Due/);
+  });
+});

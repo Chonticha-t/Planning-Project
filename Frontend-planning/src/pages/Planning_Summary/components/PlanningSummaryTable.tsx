@@ -20,6 +20,7 @@ import { useAuth } from "@/context/AuthContext";
 import { type PlanningSummaryRow } from "../types";
 import { WipAssignModal } from "./WipAssignModal";
 import { toDMY } from "../../SO_Balance/utils";
+import { assignRemovalNotice } from "../skipNotice";
 
 interface PlanningSummaryTableProps {
   rows: PlanningSummaryRow[];
@@ -588,6 +589,7 @@ const PlanningSummaryTable = memo(
           if (!isAuthorized) return;
 
           await new Promise((r) => setTimeout(r, 160));
+          const assignNotice = assignRemovalNotice(row.assigned_due_date);
           const isConfirmed = await confirm({
             variant: "save",
             size: "sm",
@@ -613,6 +615,9 @@ const PlanningSummaryTable = memo(
                     </span>
                   </div>
                 </div>
+                {assignNotice && (
+                  <p className="text-warning text-[13px] font-medium">{assignNotice}</p>
+                )}
               </div>
             ),
             cancelText: "Cancel",

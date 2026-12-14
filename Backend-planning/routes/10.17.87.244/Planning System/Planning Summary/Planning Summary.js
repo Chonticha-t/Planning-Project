@@ -1445,6 +1445,16 @@ router.post("/skip_due", verifyPlanner, async (req, res) => {
     await client.query("BEGIN");
     await lockSummaryWrites(client);
 
+    // An Assign Due outranks a skip, so a skip of an assigned lot would change nothing. Skip wins
+    // instead, as Assign already removes a lot's skip: whichever the planner did last applies.
+    await ensureAssignTable(client);
+    const { rows: unassignedRows } = await client.query(
+      `DELETE FROM planning.planning_lot_assign WHERE lot_no = $1
+       RETURNING to_char(target_due_date, 'YYYY-MM-DD') AS target_due_date`,
+      [lot_no]
+    );
+    const unassignedDue = unassignedRows[0]?.target_due_date || null;
+
     // 1. ค้นหา Due Date ถัดไปที่ใกล้ที่สุดของสินค้านี้ (> due_date ที่กด Skip)
     const nextDueRes = await client.query(
       `
@@ -1514,10 +1524,13 @@ router.post("/skip_due", verifyPlanner, async (req, res) => {
         new_due_date: finalTargetDue,
         seq,
         process: process || null,
+        unassigned_due_date: unassignedDue,
       },
-      message: finalTargetDue
-        ? `Skipped Lot ${lot_no} from ${due_date} to ${finalTargetDue}`
-        : `Skipped Lot ${lot_no} from ${due_date} (waiting for next Due Date)`,
+      message:
+        (finalTargetDue
+          ? `Skipped Lot ${lot_no} from ${due_date} to ${finalTargetDue}`
+          : `Skipped Lot ${lot_no} from ${due_date} (waiting for next Due Date)`) +
+        (unassignedDue ? `. Assign Due to ${unassignedDue} removed.` : ""),
     });
   } catch (err) {
     if (client) await client.query("ROLLBACK").catch(() => {});
