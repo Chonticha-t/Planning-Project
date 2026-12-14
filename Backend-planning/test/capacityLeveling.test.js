@@ -4,7 +4,7 @@ const express = require("express");
 const {
   LEVELING_GATES, FPC_NON_GATES, GATE_GROUP, CAPACITY_RESOURCE_GROUPS, DEFAULT_SHIFT, SHIFT_FIXED_MIN, MANPOWER_GATES, ValidationError, shiftMinutesPerMachine, effectiveShift, dayCapacity,
   loadStatus, buildCapacityConfig, capacityGridsByGroup, parseSettingsPayload, occupancyCalendarRange, parsePlanPayload, isDate, arrivalWorkKey, buildArrivalCards, arrivalEndDate,
-  attachRouteRuntimes, routeRuntimeBasis, carryMovesToNewCards, renameMoveHistory, firstDayOfPreviousMonth, keepPassedLockedRows,
+  attachRouteRuntimes, routeRuntimeBasis, applyCapacityConfigToSnapshot, carryMovesToNewCards, renameMoveHistory, firstDayOfPreviousMonth, keepPassedLockedRows,
 } = require("../routes/10.17.87.244/Planning System/Capacity Leveling/capacityLeveling");
 const { createCapacityLevelingRouter, PLAN_METHOD } = require("../routes/10.17.87.244/Planning System/Capacity Leveling/capacityLevelingRouter");
 const { buildSavedMoveHistory, findReorderedBoardIds, HISTORY_LIMIT } = require("../routes/10.17.87.244/Planning System/Capacity Leveling/capacityLevelingHistory");
@@ -200,21 +200,44 @@ test("gate process runtime (pcs_lot / uph * 60) drives load; missing UPH and gat
     ["PRD-A", "FADL", 240, "runtime"],
     ["PRD-A", "AT-FIN", 369, "runtime"],
     ["PRD-S", "MMOT", null, "missing_uph"],
-    ["PRD-A", "FADL", 120, "runtime"],
+    ["PRD-A", "FADL", null, null],
     ["PRD-X", "FVAC", null, "not_in_routing"],
   ]);
   const { cards } = buildArrivalCards(rows, [], "2026-11-12");
   // Summary Gate lead_days is still 2 (the arrow out of FADL) and only sets the occupancy window.
-  // Need WIP scales runtime by (qty / pcs_lot): (1000 / 2000) * 240 = 120 min.
+  // Input WIP (Need WIP) does not contribute to gate load (loadMin stays 0 so it can still be moved).
   assert.deepEqual(cards.map((card) => [card.gate, card.leadDays, card.loadMin, card.loadReason]), [
     ["FADL", 2, 240, "runtime"],
     ["AT-FIN", 2, 369, "runtime"],
     ["MMOT", 2, 0, "missing_uph"],
-    ["FADL", 2, 120, "runtime"],
+    ["FADL", 2, 0, null],
     ["FVAC", 2, 0, "not_in_routing"],
   ]);
   assert.equal(cards[0].routeRuntimeMin, 240);
+  assert.equal(cards[3].routeRuntimeMin, null);
   assert.deepEqual(routeRuntimeBasis([work()]), { runtimeMin: 0, reason: "not_in_routing" });
+});
+
+test("applyCapacityConfigToSnapshot forces Input WIP (Need WIP) cards to zero load even on older snapshots", () => {
+  const config = buildCapacityConfig([]);
+  const snapshot = {
+    days: [{ date: "2026-11-16", isWorking: true }],
+    calendarDays: [{ date: "2026-11-16", isWorking: true }],
+    gates: [{ gate: "FADL", group: "FPC", standardShiftMin: { day: 465, night: 465 } }],
+    capacity: { FADL: {} },
+    cards: [
+      { id: "lot-1", gate: "FADL", kind: "lot", plannedDate: "2026-11-16", loadMin: 240, loadReason: "runtime", routeRuntimeMin: 240 },
+      { id: "need-1", gate: "FADL", kind: "need", plannedDate: "2026-11-16", loadMin: 120, loadReason: "runtime", routeRuntimeMin: 120 },
+    ],
+  };
+  const updated = applyCapacityConfigToSnapshot(snapshot, config);
+  assert.deepEqual(
+    updated.cards.map((card) => [card.id, card.loadMin, card.loadReason, card.routeRuntimeMin]),
+    [
+      ["lot-1", 240, "runtime", 240],
+      ["need-1", 0, null, null],
+    ]
+  );
 });
 
 test("arrival cards flag orphan moves, changed sources, undated rows and duplicate allocations", () => {

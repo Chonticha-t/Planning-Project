@@ -265,12 +265,10 @@ const LotDetailSidePanelView: React.FC<LotDetailSidePanelProps> = ({
   }
 
   const warning = moveWarning(activeLot, activeLot.plannedDate, plannedIndex, data);
-  const isNeed = activeLot.gateState === "need_wip" || isNeedWipLabel(activeLot.label);
+  const isNeed = lotKind(activeLot) === "need" || activeLot.gateState === "need_wip" || isNeedWipLabel(activeLot.label);
   const standard = data.gates.find((gate) => gate.gate === activeLot.gate)?.standardShiftMin;
   const normalMinutes = standard ? standard.day + standard.night : null;
-  const lotMinutes = activeLot.loadMin ?? normalMinutes;
-  const needPcsLot = isNeed ? (activeLot.allocations?.find((row) => typeof row.route_pcs_lot === "number" && row.route_pcs_lot > 0)?.route_pcs_lot ?? null) : null;
-  const needLotCount = isNeed && needPcsLot && activeLot.qty && activeLot.qty > 0 ? activeLot.qty / needPcsLot : null;
+  const lotMinutes = isNeed ? 0 : (activeLot.loadMin ?? normalMinutes);
   const noLoad = zeroLoadReason(activeLot);
   const isLate = warning === "late" || warning === "order";
   const canMove = !readOnly && !activeLot.passedGate;
@@ -282,12 +280,15 @@ const LotDetailSidePanelView: React.FC<LotDetailSidePanelProps> = ({
   const dayCapacity = arrivalDate ? capacity[activeLot.gate]?.[arrivalDate] : undefined;
   const pct = cellPct(cell);
   // Removing one allocation must not subtract a lot still represented by another allocation.
-  const memberKeys = new Set(expandBoardLots(allLots, [activeLot]).map((lot) => lot.workKey));
-  const withoutRows = data.arrivalRows.filter((row) => !memberKeys.has(row.workKey) || row.gate_name !== activeLot.gate);
-  const withoutCell = arrivalDate ? buildGrid({ ...data, arrivalRows: withoutRows }, allLots, false, category)
-    .find((day) => day.date === arrivalDate)?.gates[activeLot.gate] : undefined;
-  const pctWithout = cellPct(withoutCell);
-  const lotPct = pctWithout !== null ? Math.max(0, pct - pctWithout) : null;
+  let lotPct: number | null = null;
+  if (!isNeed && !activeLot.passedGate && arrivalDate && pct !== null) {
+    const memberKeys = new Set(expandBoardLots(allLots, [activeLot]).map((lot) => lot.workKey));
+    const withoutRows = data.arrivalRows.filter((row) => !memberKeys.has(row.workKey) || row.gate_name !== activeLot.gate);
+    const withoutCell = buildGrid({ ...data, arrivalRows: withoutRows }, allLots, false, category)
+      .find((day) => day.date === arrivalDate)?.gates[activeLot.gate];
+    const pctWithout = cellPct(withoutCell);
+    lotPct = pctWithout !== null ? Math.max(0, pct - pctWithout) : null;
+  }
   const { next: nextPlanned } = adjacentGateDates(activeLot, plannedIndex);
 
   const noteLotNo = lotKind(activeLot) === "lot" ? activeLot.label.trim() || null : null;
@@ -688,14 +689,16 @@ const LotDetailSidePanelView: React.FC<LotDetailSidePanelProps> = ({
                   <span className="text-slate-600 font-normal">This lot</span>
                   <div className="flex items-center gap-1.5">
                     <span className="font-bold text-slate-900">
-                      {noLoad
-                        ? `0 min (${ZERO_LOAD_TEXT[noLoad].short})`
-                        : lotMinutes
-                          ? `${lotMinutes < 1 ? lotMinutes.toFixed(2) : Math.round(lotMinutes).toLocaleString()} min`
-                          : isNeed ? "0 min" : "-"}
-                      {!noLoad && lotMinutes && lotMinutes >= 6 ? (
+                      {isNeed
+                        ? "0 min (not counted)"
+                        : noLoad
+                          ? `0 min (${ZERO_LOAD_TEXT[noLoad].short})`
+                          : lotMinutes
+                            ? `${lotMinutes < 1 ? lotMinutes.toFixed(2) : Math.round(lotMinutes).toLocaleString()} min`
+                            : "-"}
+                      {!isNeed && !noLoad && lotMinutes && lotMinutes >= 6 ? (
                         <span className="ml-1.5 font-normal text-slate-500 text-[12px]">
-                          ({(lotMinutes / 60).toFixed(1)} hr{needLotCount !== null ? ` · ${needLotCount.toFixed(2)} lots` : ""})
+                          ({(lotMinutes / 60).toFixed(1)} hr)
                         </span>
                       ) : null}
                     </span>

@@ -109,24 +109,19 @@ const isUnroutedGate = (index, prdName, gate) =>
 
 // Attach the gate process runtime (minutes/lot) = pcs_lot / uph * 60 of the gate's own routing step
 // (ROUTE_RUNTIME_SQL); the other steps of the gate add no load.
-// For Need WIP rows, scale by (qty / pcs_lot) when pcs_lot is available.
+// Input WIP (Need WIP) rows do not count toward gate load, so their runtime and load reason stay null.
 // Products without any routing keep every row with route_runtime_min = null.
 const attachRouteRuntimes = (rows, routeRows) => {
   const index = buildRouteIndex(routeRows);
   return rows.filter((row) => !isUnroutedGate(index, row.prd_name, row.gate_name)).map((row) => {
     const route = index.gates.get(JSON.stringify([row.prd_name, row.gate_name]));
     const lotStr = typeof row.lot_no === "string" ? row.lot_no.trim() : "";
-    const isNeed = row.gate_state === "need_wip" || lotStr.toUpperCase() === "NEED WIP";
-    let runtimeMin = route ? route.runtimeMin : null;
-    if (isNeed && runtimeMin !== null && route?.pcsLot) {
-      const qty = Number(row.qty);
-      runtimeMin = Number.isFinite(qty) && qty > 0 ? round2((qty / route.pcsLot) * runtimeMin) : 0;
-    }
+    const isNeed = row.gate_state === "need_wip" || lotStr.toUpperCase() === "NEED WIP" || lotStr.toUpperCase() === "INPUT WIP";
     return {
       ...row,
-      route_runtime_min: runtimeMin,
+      route_runtime_min: isNeed ? null : (route ? route.runtimeMin : null),
       route_pcs_lot: route ? route.pcsLot : null,
-      route_load_reason: !route ? "not_in_routing" : route.runtimeMin !== null ? "runtime" : "missing_uph",
+      route_load_reason: isNeed ? null : (!route ? "not_in_routing" : route.runtimeMin !== null ? "runtime" : "missing_uph"),
       route_has_tf2: index.tf2Products.has(row.prd_name),
     };
   });
@@ -569,8 +564,8 @@ const buildArrivalCards = (rows, moves, today, config = buildCapacityConfig([]))
     const leadDays = durations.every((value) => Number.isInteger(value) && value > 0 && value <= 366) ? Math.max(...durations) : null;
     const procCounts = allocations.map((item) => positiveInt(item.total_proc_in_gate)).filter((v) => v !== null);
     const totalProcInGate = procCounts.length > 0 ? Math.max(...procCounts) : null;
-    const route = kind === "lot" || kind === "need" ? routeRuntimeBasis(allocations) : null;
-    const loadMin = kind === "lot" || kind === "need" ? route.runtimeMin : 0;
+    const route = kind === "lot" ? routeRuntimeBasis(allocations) : null;
+    const loadMin = kind === "lot" ? route.runtimeMin : 0;
     const deadlines = allocations.map((item) => item.must_out).filter(isDate).sort();
     const dueDates = allocations.map((item) => item.due_date).filter(isDate).sort();
     const activeRow = allocations.find((item) => item.gate_state === "in_gate") || row;
@@ -843,7 +838,7 @@ const applyCapacityConfigToSnapshot = (snapshotData, config, extraCalendarDays =
       SHIFTS.map((code) => [code, shiftMinutesPerMachine(gateCfg.shifts[code], code, false)])
     );
     let loadMin;
-    if (card.kind !== "lot" && card.kind !== "need") {
+    if (card.kind !== "lot") {
       loadMin = 0;
     } else if (card.loadReason === "missing_uph" || card.loadReason === "not_in_routing") {
       loadMin = 0;
@@ -852,7 +847,9 @@ const applyCapacityConfigToSnapshot = (snapshotData, config, extraCalendarDays =
     } else {
       loadMin = typeof card.loadMin === "number" && Number.isFinite(card.loadMin) ? round2(card.loadMin) : 0;
     }
-    return { ...card, standardShiftMin, loadMin };
+    return card.kind === "need"
+      ? { ...card, standardShiftMin, loadMin: 0, loadReason: null, routeRuntimeMin: null }
+      : { ...card, standardShiftMin, loadMin };
   });
 
   let calendarDays = snapshotData.calendarDays;
