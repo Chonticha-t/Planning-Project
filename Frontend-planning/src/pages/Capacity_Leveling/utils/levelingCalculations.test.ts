@@ -1264,6 +1264,9 @@ test("classifyPlanUpdates classifies all 7 categories with strict priority dedup
     ]
   );
 
+  const removedItem = updates.find((u) => u.category === "removed_wip");
+  assert.equal(removedItem?.newText, "Plan 12/12/26 · Process: PRE_FFPC");
+
   // Safety guard: when wipLots is empty, L-GHOST must NOT be flagged as removed_wip
   const withoutWip = classifyPlanUpdates(savedCards, { ...source, wipLots: [] }, "2026-12-10", "2027-01-06", savedGates);
   assert.equal(withoutWip.filter((u) => u.category === "removed_wip").length, 0);

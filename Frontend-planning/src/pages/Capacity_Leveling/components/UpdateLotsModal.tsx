@@ -1102,9 +1102,11 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
                                 {item.newText}
                               </span>
                             </div>
-                            <span className="shrink-0 text-[10.5px] font-medium text-slate-400">
-                              {item.gate}
-                            </span>
+                            {selectedGate === "ALL" && (
+                              <span className="shrink-0 text-[10.5px] font-medium text-slate-400">
+                                {item.gate}
+                              </span>
+                            )}
                           </div>
                         </div>
                       </div>
