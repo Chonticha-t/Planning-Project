@@ -446,7 +446,7 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
     setIsDirty(true);
     setResetOpen(false);
     toast.success(
-      `${targets.size === 1 ? [...targets][0] : `${targets.size} gates`} reset to Standard Machines. Press Save to keep it.`
+      `${targets.size === 1 ? [...targets][0] : `${targets.size} gates`} reset to Standard — remember to Save`
     );
   };
 
@@ -575,7 +575,7 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
       try {
         const gates = RESOURCE_GROUP_OPTIONS.flatMap((opt) => Object.values(configsByGroup[opt.id]));
         await saveCapacity(gates, revision, "ALL");
-        toast.success("Capacity settings saved.");
+        toast.success("Capacity saved");
         onSaved();
         onClose();
       } catch (error) {

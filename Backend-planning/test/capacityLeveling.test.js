@@ -2686,3 +2686,124 @@ test("readBoardState batches multiple missing gate revisions into 3 batch querie
   assert.equal(calls.length, 3);
   assert.equal(state2.lockedRows.length, 2);
 });
+
+test("a physical lot split across multiple SO arrival dates consolidates into one card at MIN(arrive_by) while preserving all dues", async () => {
+  const due1 = work({
+    gate_name: "FIN", lot_no: "L_SPLIT", due_date: "2026-12-18",
+    arrive_by: "2026-12-15", must_out: "2026-12-16", pri: 10,
+  });
+  const due2 = work({
+    gate_name: "FIN", lot_no: "L_SPLIT", due_date: "2027-01-08",
+    arrive_by: "2027-01-05", must_out: "2027-01-06", pri: 20,
+  });
+  const pool = fakePool([
+    [/CURRENT_DATE::text/, [{ today: "2026-12-10" }]],
+    [/planning_summary_gate/, [due1, due2]],
+  ]);
+  await withApi(pool, async (api) => {
+    const load1 = await (await api("/load?startdate=2026-12-10&stopdate=2027-01-06")).json();
+    assert.equal(load1.data.cards.length, 1, "split lot must collapse into one card per gate");
+    const card = load1.data.cards[0];
+    assert.equal(card.baseDate, "2026-12-15");
+    assert.equal(card.plannedDate, "2026-12-15");
+    assert.equal(card.dueDate, "2026-12-18");
+    assert.equal(card.mustOut, "2026-12-16");
+    assert.equal(card.allocations.length, 2, "both SO allocations must stay attached for Lot Detail");
+    assert.deepEqual(
+      card.allocations.map((a) => [a.due_date, a.original_arrive_by, a.arrive_by]),
+      [
+        ["2026-12-18", "2026-12-15", "2026-12-15"],
+        ["2027-01-08", "2027-01-05", "2026-12-15"],
+      ]
+    );
+
+    // Move the consolidated card earlier, save, and verify reload + /current preserve both dues and the move.
+    const saveRes = await api("/save", {
+      method: "POST",
+      body: saveBody({
+        moves: [{ workKey: card.workKey, gate: "FIN", plannedDate: "2026-12-14" }],
+      }),
+    });
+    assert.equal(saveRes.status, 200);
+
+    const load2 = await (await api("/load?startdate=2026-12-10&stopdate=2027-01-06")).json();
+    assert.equal(load2.data.cards.length, 1);
+    assert.equal(load2.data.cards[0].plannedDate, "2026-12-14");
+    assert.equal(load2.data.cards[0].moved, true);
+    assert.deepEqual(
+      load2.data.cards[0].allocations.map((a) => [a.due_date, a.original_arrive_by]),
+      [["2026-12-18", "2026-12-15"], ["2027-01-08", "2027-01-05"]]
+    );
+
+    const cur = await (await api("/current")).json();
+    assert.equal(cur.data.snapshot.cards.length, 1);
+    assert.equal(cur.data.snapshot.cards[0].plannedDate, "2026-12-14");
+    assert.equal(cur.data.snapshot.cards[0].allocations.length, 2);
+  }, { cacheOptions: { ttlMs: 0 }, inGateCacheOptions: { ttlMs: 0 } });
+});
+
+test("live qty/sheets auto-sync on saved cards and selective syncLots handles ghost removal + NEED:<prd> replacement", async () => {
+  let liveWorks = [
+    work({
+      gate_name: "FVAC", lot_no: "L_LIVE", prd_name: "P1", due_date: "2026-12-20",
+      arrive_by: "2026-12-14", must_out: "2026-12-16", qty: 1000, sheets: 10, pri: 1,
+    }),
+    work({
+      gate_name: "FVAC", lot_no: "L_GHOST", prd_name: "P2", due_date: "2026-12-20",
+      arrive_by: "2026-12-14", must_out: "2026-12-16", qty: 500, sheets: 5, pri: 2,
+    }),
+    work({
+      gate_name: "FVAC", lot_no: "NEED WIP", gate_state: "need_wip", prd_name: "P_NEED",
+      due_date: "2026-12-22", arrive_by: "2026-12-15", must_out: "2026-12-18", qty: 3000, sheets: 30, pri: 3,
+    }),
+  ];
+  const pool = fakePool([
+    [/CURRENT_DATE::text/, [{ today: "2026-12-10" }]],
+    [/planning_summary_gate/, () => liveWorks],
+  ]);
+  await withApi(pool, async (api) => {
+    // Save initial plan containing L_LIVE, L_GHOST, and Need WIP for P_NEED.
+    const save1 = await api("/save", {
+      method: "POST",
+      body: saveBody({ gates: ["FVAC"] }),
+    });
+    assert.equal(save1.status, 200);
+
+    // Live data changes:
+    // 1. L_LIVE qty drops 1000 -> 800 (sheets 10 -> 8) -> must auto-sync on plain /load!
+    // 2. L_GHOST disappears from Summary Gate -> remains locked until selected for removal.
+    // 3. P_NEED Need WIP is replaced by real lot L_FROM_NEED -> replaced via ["NEED:P_NEED", "L_FROM_NEED"].
+    liveWorks = [
+      work({
+        gate_name: "FVAC", lot_no: "L_LIVE", prd_name: "P1", due_date: "2026-12-20",
+        arrive_by: "2026-12-14", must_out: "2026-12-16", qty: 800, sheets: 8, pri: 1,
+      }),
+      work({
+        gate_name: "FVAC", lot_no: "L_FROM_NEED", prd_name: "P_NEED", due_date: "2026-12-22",
+        arrive_by: "2026-12-15", must_out: "2026-12-18", qty: 3000, sheets: 30, pri: 4,
+      }),
+    ];
+
+    const plainLoad = await (await api("/load?startdate=2026-12-10&stopdate=2027-01-06")).json();
+    const liveCard = plainLoad.data.cards.find((c) => c.lotNo === "L_LIVE");
+    assert.equal(liveCard.qty, 800, "live qty must auto-sync into saved card");
+    assert.equal(liveCard.sheets, 8, "live sheets must auto-sync into saved card");
+    assert.ok(plainLoad.data.cards.some((c) => c.lotNo === "L_GHOST"), "ghost stays until explicitly synced");
+    assert.ok(plainLoad.data.cards.some((c) => c.kind === "need" && c.prdName === "P_NEED"), "Need WIP stays until synced");
+
+    // Apply selective sync: remove L_GHOST + replace NEED:P_NEED with L_FROM_NEED in one call.
+    const syncLoad = await (await api("/load", {
+      method: "POST",
+      body: {
+        startdate: "2026-12-10",
+        stopdate: "2027-01-06",
+        syncLots: { FVAC: ["L_GHOST", "NEED:P_NEED", "L_FROM_NEED"] },
+      },
+    })).json();
+    assert.deepEqual(
+      syncLoad.data.cards.map((c) => c.lotNo).sort(),
+      ["L_FROM_NEED", "L_LIVE"],
+      "ghost lot and old Need WIP are removed while replacing real lot is pulled in"
+    );
+  }, { cacheOptions: { ttlMs: 0 }, inGateCacheOptions: { ttlMs: 0 } });
+});

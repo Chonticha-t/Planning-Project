@@ -150,7 +150,7 @@ const parseDraftOp = (body) => {
     const syncLots = [
       ...new Set(
         rawLots
-          .map((item) => trimBounded(item, 100))
+          .map((item) => trimBounded(item, 200))
           .filter(Boolean)
       ),
     ].sort();

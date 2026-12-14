@@ -12,7 +12,6 @@ import {
   Undo2,
   ChevronRight,
   MoreHorizontal,
-  PackagePlus,
 } from "lucide-react";
 import type { GateRevisionInfo, ProcessCategory } from "../types";
 import { formatPlanLabel } from "../utils/levelingCalculations";
@@ -41,9 +40,10 @@ interface LevelingHeaderProps {
   onDiscardDraft?: () => void;
   onResetRequired: () => void;
   canReset: boolean;
-  /** Number of new lots detected in Summary Gate while editing */
-  pendingNewLots?: number;
-  onUpdateLots?: () => void;
+  /** Notification bell + popover for live Summary Gate / WIP updates */
+  planUpdatesPopover?: React.ReactNode;
+  /** Right segment of the version pill showing unsaved draft changes */
+  draftChangesPopover?: React.ReactNode;
   /** The gate shown on the board and its current revision (null = never saved). */
   boardGate: string;
   gateRevision: GateRevisionInfo | null;
@@ -68,8 +68,8 @@ export const LevelingHeader: React.FC<LevelingHeaderProps> = ({
   onDiscardDraft,
   onResetRequired,
   canReset,
-  pendingNewLots = 0,
-  onUpdateLots,
+  planUpdatesPopover,
+  draftChangesPopover,
   boardGate,
   gateRevision,
   isDraftModified,
@@ -162,43 +162,51 @@ export const LevelingHeader: React.FC<LevelingHeaderProps> = ({
             Capacity Leveling
           </h1>
 
-          {/* Modern Version History + Solid Status Badge button (Figma / Linear style) */}
-          <button
-            type="button"
-            onClick={onOpenPlanHistory}
-            aria-label={`Open ${boardGate} history`}
-            title={
-              gateRevision
-                ? `${boardGate} r${gateRevision.revision} saved by ${gateRevision.savedByName} · ${formatPlanLabel(gateRevision.savedAt)} · Click to view ${boardGate} history`
-                : `${boardGate} has not been saved yet · Click to view gate history`
-            }
-            className="group inline-flex h-8 items-center gap-1.5 pl-2.5 pr-2 rounded-lg text-xs font-semibold border border-base-content/15 bg-base-100 text-base-content hover:bg-base-200/70 hover:border-base-content/30 transition-all cursor-pointer shadow-2xs focus-visible:outline-2 focus-visible:outline-primary"
-          >
-            <History
-              size={13}
-              className="text-base-content/60 group-hover:text-base-content shrink-0 transition-colors"
-            />
-            <span className="tabular-nums whitespace-nowrap">
-              {gateRevision
-                ? isDraftModified
-                  ? `${boardGate} r${gateRevision.revision}`
-                  : `${boardGate} r${gateRevision.revision} · ${formatPlanLabel(gateRevision.savedAt)}`
-                : boardGate}
-            </span>
-            {isDraftModified ? (
-              <span className="inline-flex items-center rounded-md bg-amber-500 px-1.5 py-0.5 text-[10px] font-bold leading-none text-white tabular-nums">
-                {draftChangesCount > 0 ? `${draftChangesCount} edited` : "Edited"}
+          {/* Split Version History + Unsaved Changes pill */}
+          <div className="inline-flex h-8 items-stretch rounded-lg border border-slate-200/90 bg-white shadow-2xs overflow-hidden">
+            <button
+              type="button"
+              onClick={onOpenPlanHistory}
+              aria-label={`Open ${boardGate} history`}
+              title={
+                gateRevision
+                  ? `${boardGate} r${gateRevision.revision} saved by ${gateRevision.savedByName} · ${formatPlanLabel(gateRevision.savedAt)} · Click to view ${boardGate} history`
+                  : `${boardGate} has not been saved yet · Click to view gate history`
+              }
+              className="group inline-flex items-center gap-1.5 px-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 hover:text-slate-900 transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-[#4f46e5]"
+            >
+              <History
+                size={13}
+                className="text-slate-400 group-hover:text-[#4f46e5] shrink-0 transition-colors"
+              />
+              <span className="tabular-nums whitespace-nowrap">
+                {gateRevision ? `${boardGate} r${gateRevision.revision}` : boardGate}
               </span>
-            ) : !gateRevision ? (
-              <span className="inline-flex items-center rounded-md bg-slate-600 px-1.5 py-0.5 text-[10px] font-bold leading-none text-white">
-                Unpublished
-              </span>
-            ) : null}
-            <ChevronRight
-              size={12}
-              className="opacity-45 group-hover:translate-x-0.5 group-hover:opacity-85 transition-transform shrink-0"
-            />
-          </button>
+              {!isDraftModified && gateRevision && (
+                <span className="text-[11px] font-medium text-slate-400 tabular-nums whitespace-nowrap">
+                  · {formatPlanLabel(gateRevision.savedAt)}
+                </span>
+              )}
+              {!isDraftModified && !gateRevision && (
+                <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold leading-none text-slate-500">
+                  Unpublished
+                </span>
+              )}
+              {!draftChangesPopover && (
+                <ChevronRight
+                  size={12}
+                  className="text-slate-400 group-hover:translate-x-0.5 group-hover:text-slate-600 transition-transform shrink-0"
+                />
+              )}
+            </button>
+
+            {!readOnly && draftChangesPopover && (
+              <>
+                <span className="w-px bg-slate-200/90 my-1.5 shrink-0" aria-hidden="true" />
+                {draftChangesPopover}
+              </>
+            )}
+          </div>
         </div>
       </div>
 
@@ -239,20 +247,9 @@ export const LevelingHeader: React.FC<LevelingHeaderProps> = ({
 
         <div className="h-5 w-[1px] bg-base-300 hidden sm:block mx-0.5" />
 
-        {/* Action Group: Update Lots (when new lots arrive) + Discard Draft + Save Plan + More Options */}
+        {/* Action Group: Notification Bell + Discard Draft + Save Plan + More Options */}
         <div className="inline-flex items-center gap-1.5">
-          {!readOnly && pendingNewLots > 0 && onUpdateLots && (
-            <button
-              type="button"
-              onClick={onUpdateLots}
-              disabled={isLoading}
-              title={`Pull ${pendingNewLots} new lot(s) from Summary Gate without losing your unsaved draft moves`}
-              className="btn btn-xs h-8 px-3 rounded-lg bg-sky-600 hover:bg-sky-700 border-0 text-xs font-bold text-white flex items-center gap-1.5 cursor-pointer shadow-xs transition-colors tabular-nums"
-            >
-              <PackagePlus size={14} className="text-white" />
-              <span>Update Lots (+{pendingNewLots})</span>
-            </button>
-          )}
+          {!readOnly && planUpdatesPopover}
 
           {/* Discard Draft button (scoped to the currently viewed gate) */}
           {showDiscardDraft && onDiscardDraft && !readOnly && (
@@ -347,27 +344,24 @@ export const LevelingHeader: React.FC<LevelingHeaderProps> = ({
             >
               <div>
                 <h2 id="header-confirm-title" className="text-base font-bold text-base-content leading-tight">
-                  {confirmDialog === "discard" ? `Discard ${boardGate} Draft?` : "Leave Without Publishing?"}
+                  {confirmDialog === "discard" ? `Discard changes on ${boardGate}?` : "Leave without saving?"}
                 </h2>
-                <p className="text-xs text-base-content/55 mt-0.5">
-                  {confirmDialog === "discard"
-                    ? `Shared draft for gate ${boardGate}`
-                    : draftChangesCount > 0
-                    ? `${draftChangesCount} unpublished change(s) in shared draft`
-                    : "Unpublished shared draft"}
-                </p>
+                {confirmDialog !== "discard" && draftChangesCount > 0 && (
+                  <p className="text-xs text-base-content/55 mt-0.5">
+                    {draftChangesCount} {draftChangesCount === 1 ? "unsaved change" : "unsaved changes"}
+                  </p>
+                )}
               </div>
 
-              <div id="header-confirm-description" className="mt-4 text-xs leading-relaxed text-base-content/75">
+              <div id="header-confirm-description" className="mt-3 text-xs leading-relaxed text-base-content/75">
                 {confirmDialog === "discard" ? (
                   <p>
-                    Unsaved date moves and card ordering on <strong>{boardGate}</strong> will be discarded for everyone
-                    currently planning this gate and restored to its saved plan. Other gates keep their drafts.
+                    Unsaved changes on <strong>{boardGate}</strong> will be reset to the last saved plan. Other gates
+                    are not affected.
                   </p>
                 ) : (
                   <p>
-                    Your shared draft is kept on the server so you can come back and continue later, or click Save to
-                    publish it to Planning In Gate now.
+                    Your unsaved changes will be kept so you can come back and continue later.
                   </p>
                 )}
               </div>

@@ -422,10 +422,10 @@ export const SavePlanModal: React.FC<SavePlanModalProps> = ({
             </div>
             {pendingNewLots > 0 && (
               <span
-                title="New lots waiting in Summary Gate (use Update Lots to pull them)"
+                title="Pending updates against live Summary Gate & WIP (use Plan Updates to review)"
                 className="text-[11px] font-semibold text-slate-700 shrink-0"
               >
-                +{pendingNewLots} in Summary Gate
+                {pendingNewLots} plan update{pendingNewLots === 1 ? "" : "s"}
               </span>
             )}
           </div>

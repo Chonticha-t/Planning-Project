@@ -139,7 +139,15 @@ function gateView(view, gate, revisions = []) {
 
 /** A new baseline: the Summary Gate rows of one gate as used by this save, with their card keys. */
 const baselineRowsFor = (gate, sourceRows) => sourceRows
-  .flatMap((row, index) => (row.gate_name === gate ? [{ ...row, card_key: arrivalWorkKey(row, index) }] : []))
+  .flatMap((row, index) => (row.gate_name === gate
+    ? [{
+        ...row,
+        // Keep each SO allocation's own Summary Gate arrival date in the baseline table so
+        // Lot Detail can still display original per-due arrival dates after future saves.
+        arrive_by: isDate(row.original_arrive_by) ? row.original_arrive_by : row.arrive_by,
+        card_key: arrivalWorkKey(row, index),
+      }]
+    : []))
   .map((row, index) => ({ ...row, row_no: index + 1 }));
 
 module.exports = {
