@@ -41,12 +41,14 @@ function createMockDb(initial = {}) {
       return { rows: [] };
     }
 
-    if (/FROM planning\.wip_in_process\s+WHERE prd_name = \$1/i.test(normalized)) {
+    if (/FROM planning\.wip_in_process\b.*WHERE (w\.)?prd_name = \$1/i.test(normalized)) {
       const [prd_name] = params;
+      // Mirrors the SQL: the gate comes from the routing join, or (old query) from proc_disp
+      const gateFromRouting = /planning\.prd_routing_master/i.test(normalized);
       return {
         rows: wipRows
           .filter((r) => r.prd_name === prd_name)
-          .map((r) => ({ ...r })),
+          .map((r) => ({ ...r, gate_name: gateFromRouting ? r.routing_gate ?? null : r.proc_disp ?? null })),
       };
     }
 
@@ -860,4 +862,84 @@ test("GET /table uses deduplicated LEFT JOIN CTEs instead of per-row correlated 
     assert.doesNotMatch(tableSql, /WHERE ls\.lot_no = planning\.planning_summary\.lot_no/);
     assert.doesNotMatch(tableSql, /WHERE la\.lot_no = planning\.planning_summary\.lot_no/);
   });
+});
+
+const summaryRow = (overrides) => ({
+  prd_name: "PROD-F",
+  item: "94-001",
+  due_date: "2026-11-20",
+  due_datetime: "2026-11-20 00:00:00",
+  ship_to_p1: null,
+  ship_to_p1_datetime: null,
+  scan_in: null,
+  priority: "Normal",
+  day_left: 2,
+  po_bal: 100,
+  inventory: 0,
+  net_required_pcs: -100,
+  cal_net_required: -100,
+  status: "production plan",
+  lot_no: null,
+  proc_disp: "PROC-A",
+  seq: 10,
+  net_wip_qty: 100,
+  rem_wip_qty: 0,
+  factory_desc: "FAC-1",
+  prd_type: "FPC",
+  gate_name: "FADL",
+  yield: 99,
+  lot_status: "WIP",
+  lot_problem: null,
+  pending_reason: null,
+  updated_at: "2026-11-18 10:00:00",
+  ...overrides,
+});
+
+const lotsByDue = (db) =>
+  Object.fromEntries(
+    db.state.summaryRows
+      .filter((r) => r.lot_no)
+      .map((r) => [r.lot_no, r.due_date])
+  );
+
+test("reallocation orders lots like planning_summary.py: seq, then scan_in past PRE_FFPC, then lot", async () => {
+  // Same seq at FADL: LOT-200 scanned in first, so it takes the earlier due date even though LOT-100 sorts first.
+  const db = createMockDb({
+    summaryRows: [
+      summaryRow({ lot_no: "LOT-100", scan_in: "2026-11-18 12:00:00" }),
+      summaryRow({ due_date: "2026-11-25", due_datetime: "2026-11-25 00:00:00", lot_no: "LOT-200", scan_in: "2026-11-17 08:00:00" }),
+    ],
+  });
+  await withPlanningSummaryApp(db, async (api) => {
+    const res = await api.post("/unskip_due", { prd_name: "PROD-F", lot_no: "LOT-999" });
+    assert.equal(res.status, 200);
+  });
+  assert.deepEqual(lotsByDue(db), { "LOT-200": "2026-11-20", "LOT-100": "2026-11-25" });
+});
+
+test("reallocation ignores scan_in at PRE_FFPC and orders those lots by lot number", async () => {
+  const db = createMockDb({
+    summaryRows: [
+      summaryRow({ lot_no: "LOT-200", gate_name: "PRE_FFPC", scan_in: "2026-11-17 08:00:00" }),
+      summaryRow({ due_date: "2026-11-25", due_datetime: "2026-11-25 00:00:00", lot_no: "LOT-100", gate_name: "PRE_FFPC", scan_in: "2026-11-18 12:00:00" }),
+    ],
+  });
+  await withPlanningSummaryApp(db, async (api) => {
+    const res = await api.post("/unskip_due", { prd_name: "PROD-F", lot_no: "LOT-999" });
+    assert.equal(res.status, 200);
+  });
+  assert.deepEqual(lotsByDue(db), { "LOT-100": "2026-11-20", "LOT-200": "2026-11-25" });
+});
+
+test("a lot restored from wip_in_process keeps its routing gate, not its process name", async () => {
+  const db = createMockDb({
+    summaryRows: [summaryRow({ lot_no: null, status: "need wip", net_wip_qty: null, gate_name: null })],
+    wipRows: [{ prd_name: "PROD-F", lot_no: "LOT-300", proc_disp: "FADL1", routing_gate: "FADL", seq: 10, net_wip_qty: 100, lot_status: "WIP" }],
+  });
+  await withPlanningSummaryApp(db, async (api) => {
+    const res = await api.post("/unskip_due", { prd_name: "PROD-F", lot_no: "LOT-300" });
+    assert.equal(res.status, 200);
+  });
+  const row = db.state.summaryRows.find((r) => r.lot_no === "LOT-300");
+  assert.equal(row?.gate_name, "FADL");
 });

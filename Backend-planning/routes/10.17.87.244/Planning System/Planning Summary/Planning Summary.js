@@ -143,20 +143,24 @@ const loadWipLotsFromSource = async (prdName, clientOrQuery = query) => {
     const res = await runner(
       `
         SELECT
-          lot AS lot_no,
-          proc_disp,
-          seq::int4 AS seq,
-          net_wip_qty::float8 AS net_wip_qty,
-          factory_desc,
-          proc_type AS prd_type,
-          to_char(scan_in, 'YYYY-MM-DD HH24:MI:SS') AS scan_in,
-          proc_disp AS gate_name,
-          yield::float8 AS yield,
-          lot_status,
-          lot_problem,
-          pending_reason
-        FROM planning.wip_in_process
-        WHERE prd_name = $1
+          w.lot AS lot_no,
+          w.proc_disp,
+          w.seq::int4 AS seq,
+          w.net_wip_qty::float8 AS net_wip_qty,
+          w.factory_desc,
+          w.proc_type AS prd_type,
+          to_char(w.scan_in, 'YYYY-MM-DD HH24:MI:SS') AS scan_in,
+          -- The gate of the lot's routing step, as planning_summary.py takes it (not the process name)
+          r.gate_name,
+          w.yield::float8 AS yield,
+          w.lot_status,
+          w.lot_problem,
+          w.pending_reason
+        FROM planning.wip_in_process w
+        LEFT JOIN planning.prd_routing_master r
+               ON r.prd_name = w.prd_name
+              AND r.seq = w.seq
+        WHERE w.prd_name = $1
       `,
       [prdName]
     );
@@ -176,6 +180,28 @@ const findCachedLotSnapshot = async (prdName, lotNo, clientOrQuery = query) => {
   if (dbMatch) return dbMatch;
   const wipSnaps = await loadWipLotsFromSource(prdName, clientOrQuery);
   return wipSnaps.find((s) => s.lot_no === lotNo) || null;
+};
+
+// FIFO order of planning_summary.py (wip_lots.lot_idx); keep both the same, or lots jump between due
+// dates when the next 5-minute run overwrites this one: seq DESC, then scan_in ASC NULLS LAST only past
+// PRE_FFPC (a lot at PRE_FFPC or without a gate has no scan_in order), then lot ASC. Lot numbers are
+// digits of one length, so a plain string compare matches the database's order.
+const fifoScanIn = (lot) =>
+  lot.gate_name && lot.gate_name !== "PRE_FFPC" && lot.scan_in ? String(lot.scan_in) : null;
+const compareLotsFifo = (a, b) => {
+  const seqA = a.seq ?? -999999;
+  const seqB = b.seq ?? -999999;
+  if (seqB !== seqA) return seqB - seqA;
+  const scanA = fifoScanIn(a);
+  const scanB = fifoScanIn(b);
+  if (scanA !== scanB) {
+    if (scanA === null) return 1;
+    if (scanB === null) return -1;
+    return scanA < scanB ? -1 : 1;
+  }
+  const lotA = String(a.lot_no);
+  const lotB = String(b.lot_no);
+  return lotA < lotB ? -1 : lotA > lotB ? 1 : 0;
 };
 
 const reallocateProductWithSkips = async (client, prdName, options = {}) => {
@@ -429,12 +455,7 @@ const reallocateProductWithSkips = async (client, prdName, options = {}) => {
     lastDueByLot.set(lotNo, s.skipped_due_date || null);
   }
 
-  const lotList = Array.from(lotMap.values()).sort((a, b) => {
-    const seqA = a.seq ?? -999999;
-    const seqB = b.seq ?? -999999;
-    if (seqB !== seqA) return seqB - seqA; // seq DESC NULLS LAST
-    return String(a.lot_no).localeCompare(String(b.lot_no)); // lot_no ASC (FIFO)
-  });
+  const lotList = Array.from(lotMap.values()).sort(compareLotsFifo);
 
   // 3. จับคู่ WIP Lots เข้ากับแต่ละ SO ตามลำดับ Due Date และ FIFO
   const newSummaryRows = [];
