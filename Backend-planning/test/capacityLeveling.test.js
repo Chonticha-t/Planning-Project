@@ -2873,3 +2873,57 @@ test("a passed card keeps its saved planned date on every save; a client move fo
     assert.deepEqual(revisionsOf(pool, "FVAC"), [1, 2]);
   });
 });
+
+test("full sync, reset and selective sync keep the gate's passed lots planned since the 1st of last month on their saved date", async () => {
+  const at = (lot, extra = {}) => work({ gate_name: "FVAC", lot_no: lot, arrive_by: "2026-12-15", prev_gate: null,
+    prev_must_out: null, next_gate: null, next_must_out: null, ...extra });
+  const first = [at("L-DONE"), at("L-WAIT"), at("L-BACK"), at("L-GONE"), at("L-OLD", { arrive_by: "2026-10-30" })];
+  const passedRow = (lot) => ({ gate_name: "FVAC", lot_no: lot, prd_name: "PRD-A", item: "94-1", po_no: null,
+    due_date: "2026-11-25", gate_state: "passed", current_gate: "FADL", proc_disp: "A", is_hold: false });
+  let live = first;
+  let passed = [];
+  let outputLog = [];
+  const pool = fakePool([
+    [/CURRENT_DATE::text/, [{ today: "2026-12-14" }]],
+    [/FROM planning\.gate_output_log/, () => outputLog],
+    [/gate_state = 'passed'/, () => passed],
+    [/planning_summary_gate/, () => live],
+  ]);
+  const lotsOf = (cards) => cards.map((card) => card.lotNo ?? card.lot_no).sort();
+  const revisionCards = (revisionNo) => pool.planTables.cards.filter((card) => card.gate_name === "FVAC" && card.revisionNo === revisionNo);
+  const url = "/load?startdate=2026-12-14&stopdate=2026-12-27&refresh=true";
+  await withApi(pool, async (api) => {
+    const moveDone = { workKey: arrivalWorkKey(first[0]), gate: "FVAC", plannedDate: "2026-12-16" };
+    assert.equal((await api("/save", { method: "POST", body: saveBody({ moves: [moveDone] }) })).status, 200);
+    // L-DONE and L-OLD passed FVAC; L-BACK is back for rework; L-GONE left without passing; L-NEW is new.
+    live = [at("L-WAIT"), at("L-BACK"), at("L-NEW", { arrive_by: "2026-12-17" })];
+    passed = [passedRow("L-DONE"), passedRow("L-OLD")];
+    outputLog = [{ gate_name: "FVAC", lot_no: "L-BACK", prd_name: "PRD-A", next_gate: "FADL" }];
+
+    const preview = (await (await api(`${url}&sync=FVAC`)).json()).data;
+    assert.deepEqual(lotsOf(preview.cards), ["L-BACK", "L-DONE", "L-NEW", "L-WAIT"]);
+    const doneCard = preview.cards.find((card) => card.lotNo === "L-DONE");
+    assert.deepEqual([doneCard.passedGate, doneCard.plannedDate], [true, "2026-12-16"]);
+    assert.equal(preview.cards.find((card) => card.lotNo === "L-BACK").passedGate, false);
+
+    assert.equal((await api("/save", { method: "POST", body: saveBody({ base: { FVAC: 1 }, mode: "sync", gates: ["FVAC"] }) })).status, 200);
+    assert.deepEqual(lotsOf(revisionCards(2)), lotsOf(preview.cards));
+    assert.equal(revisionCards(2).find((card) => card.lot_no === "L-DONE").planned_date, "2026-12-16");
+    const current = (await (await api("/current")).json()).data;
+    assert.equal(current.snapshot.cards.find((card) => card.lotNo === "L-DONE").passedGate, true);
+
+    // Reset: the passed lot keeps its date.
+    const reset = (await (await api(`${url}&reset=FVAC`)).json()).data;
+    assert.equal(reset.cards.find((card) => card.lotNo === "L-DONE").plannedDate, "2026-12-16");
+    assert.equal((await api("/save", { method: "POST", body: saveBody({ base: { FVAC: 2 }, mode: "reset", gates: ["FVAC"] }) })).status, 200);
+    assert.equal(revisionCards(3).find((card) => card.lot_no === "L-DONE").planned_date, "2026-12-16");
+
+    // Selective Update Lots naming a lot that just passed keeps it; one with no evidence still goes.
+    live = [at("L-BACK")];
+    passed = [passedRow("L-DONE"), passedRow("L-WAIT")];
+    const selective = (await (await api("/load", { method: "POST", body: { startdate: "2026-12-14", stopdate: "2026-12-27",
+      refresh: true, syncLots: { FVAC: ["L-WAIT", "L-NEW"] } } })).json()).data;
+    assert.deepEqual(lotsOf(selective.cards), ["L-BACK", "L-DONE", "L-WAIT"]);
+    assert.equal(selective.cards.find((card) => card.lotNo === "L-WAIT").passedGate, true);
+  }, { cacheOptions: { ttlMs: 0 }, inGateCacheOptions: { ttlMs: 0 } });
+});

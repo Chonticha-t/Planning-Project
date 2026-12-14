@@ -26,7 +26,7 @@ const {
   LEVELING_GATES, SHIFTS, ValidationError,
   isDate, dayCapacity, buildCapacityConfig, parseSettingsPayload, sameShift,
   arrivalWorkKey, buildArrivalCards, arrivalEndDate, parseGateSavePayload, resolveBoardCardOrder,
-  mergeLiveStatusIntoLockedRows, attachRouteRuntimes, dropUnroutedFromSnapshot,
+  mergeLiveStatusIntoLockedRows, keepPassedLockedRows, firstDayOfPreviousMonth, attachRouteRuntimes, dropUnroutedFromSnapshot,
   consolidateLotArrivals, consolidateLotMoves, carryMovesToNewCards, renameMoveHistory,
 } = require("./capacityLeveling");
 const { ROUTED_SUMMARY_GATE_SQL } = require("../Planning Summary Gate/routedGates");
@@ -334,7 +334,10 @@ const publicMoves = (moves) => moves.map((move) => ({ workKey: move.work_key, ga
 // A gate listed in syncLotsByGate keeps its locked baseline rows except for the chosen lot numbers,
 // which are replaced/added from live Summary Gate rows (selective per-lot Update Lots).
 // passedRows (readPassedRows) only mark locked rows as passed; they never become source rows.
-const composeSourceRows = (state, liveRows, liveGates = new Set(), syncLotsByGate = new Map(), passedRows = []) => {
+// With keepPassedSince (a date), the replaced locked rows whose lot already passed the gate and whose card is
+// planned on or after that date stay in the source (keepPassedLockedRows); /current passes none.
+const composeSourceRows = (state, liveRows, liveGates = new Set(), syncLotsByGate = new Map(), passedRows = [],
+  keepPassedSince = null) => {
   if (!state || state.gates.size === 0) return liveRows;
   const trimmedLotOf = (row) => String(row?.lot_no ?? "").trim();
   const isNeedRow = (row) => {
@@ -350,13 +353,19 @@ const composeSourceRows = (state, liveRows, liveGates = new Set(), syncLotsByGat
     const lotNo = trimmedLotOf(row);
     return Boolean(lotNo && selected.has(lotNo));
   };
-  const lockedRows = state.lockedRows.filter((row) => {
-    if (liveGates.has(row.gate_name)) return false;
-    const selected = syncLotsByGate.get(row.gate_name);
-    if (matchesSelected(row, selected)) return false;
-    return true;
-  });
-  const locked = mergeLiveStatusIntoLockedRows(lockedRows, passedRows.length ? [...liveRows, ...passedRows] : liveRows);
+  const lockedRows = [];
+  const droppedRows = [];
+  for (const row of state.lockedRows) {
+    const replaced = liveGates.has(row.gate_name) || matchesSelected(row, syncLotsByGate.get(row.gate_name));
+    (replaced ? droppedRows : lockedRows).push(row);
+  }
+  const evidenceRows = passedRows.length ? [...liveRows, ...passedRows] : liveRows;
+  const locked = mergeLiveStatusIntoLockedRows(lockedRows, evidenceRows);
+  if (keepPassedSince && droppedRows.length) {
+    const plannedDateByCard = new Map([...(state.gateCards?.values() ?? [])].flat()
+      .map((card) => [`${card.card_key}|${card.gate_name}`, card.planned_date]));
+    locked.push(...keepPassedLockedRows(droppedRows, evidenceRows, plannedDateByCard, keepPassedSince));
+  }
   const unlocked = liveRows.filter((row) => {
     if (!state.gates.has(row.gate_name) || liveGates.has(row.gate_name)) return true;
     const selected = syncLotsByGate.get(row.gate_name);
@@ -930,7 +939,8 @@ const createCapacityLevelingRouter = ({ pool, verifyPlanner, loadCalendar, cache
         ]);
         const sourceRows = filterExcludedNeedWipRows(
           consolidateLotArrivals(
-            await withRouteRuntimes(queryDb, composeSourceRows(state, works.rows, liveGates, syncLotsByGate, passedRows))
+            await withRouteRuntimes(queryDb, composeSourceRows(state, works.rows, liveGates, syncLotsByGate, passedRows,
+              firstDayOfPreviousMonth(today)))
           ),
           excludedNeedSet
         );
@@ -1000,7 +1010,8 @@ const createCapacityLevelingRouter = ({ pool, verifyPlanner, loadCalendar, cache
         );
         const sourceRows = filterExcludedNeedWipRows(
           consolidateLotArrivals(
-            await withRouteRuntimes(client, composeSourceRows(state, liveRows, liveGates, syncLotsByGate, passedRows))
+            await withRouteRuntimes(client, composeSourceRows(state, liveRows, liveGates, syncLotsByGate, passedRows,
+              firstDayOfPreviousMonth(today)))
           ),
           excludedNeedSet
         );
