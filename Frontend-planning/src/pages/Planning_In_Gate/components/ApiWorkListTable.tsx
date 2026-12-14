@@ -4,7 +4,17 @@ import type { BoardShiftAllocation, CapacityDay, LotItem } from "../../Capacity_
 import { loadStatus } from "../../Capacity_Leveling/utils/levelingCalculations";
 import { formatGateQuantity } from "../../Planning_Summary_Gate/gateUnits";
 import { planStatus, summarizeActivePlan } from "../savedPlan";
-import { useLotRouting, type LotRouting } from "../hooks/useLotRouting";
+import { ROUTING_MESSAGES, useLotRouting, type LotRouting } from "../hooks/useLotRouting";
+import { routeBadge, type RouteBadgeTone } from "../routeBadge";
+
+// Every pill keeps the same border, size and text weight so the column reads evenly; only the dot differs.
+// at: blue dot; before (e.g. still in K1): hollow ring plus a muted factory prefix; check: amber, data disagree; none: grey.
+const ROUTE_BADGE_STYLE: Record<RouteBadgeTone, { pill: string; dot: string }> = {
+  at: { pill: "border-base-300/80 bg-base-100", dot: "bg-[#316be8]" },
+  before: { pill: "border-base-300/80 bg-base-100", dot: "box-border border-2 border-base-content/40" },
+  check: { pill: "border-amber-300 bg-amber-50 text-amber-800", dot: "bg-amber-500" },
+  none: { pill: "border-base-300/80 bg-base-100 text-base-content/50", dot: "bg-base-300" },
+};
 import { LiveRouteDetails } from "./LiveRouteDetails";
 import type { FinishedEvidence, FinishedState } from "../hooks/useFinishedToday";
 import { buildWorkRows } from "../finishedPlan";
@@ -403,7 +413,12 @@ function QueueRow({
       <td className="px-2.5 text-center border-r border-base-200"><span title={evidence ? `Next gate SCAN IN: ${evidence.scannedAt}` : "Status captured when this plan was saved"} className={`inline-flex rounded-md px-2.5 py-0.5 text-xs font-bold ${evidence || lot.passedGate ? "bg-base-200 text-base-content/70" : lot.isHold ? "bg-[#fdecb3] text-[#8a5a00]" : lot.gateState === "in_gate" ? "bg-[#316be8] text-white" : "bg-base-200 text-base-content/70"}`}>{evidence ? "Finished" : lot.passedGate ? "Passed gate" : planStatus(lot)}</span>{evidence && <div className="mt-1 text-[11px] tabular-nums">{evidence.scannedAt.slice(11, 19)}</div>}</td>
     {!compactFinished && <><td className="px-2.5 text-right font-bold text-xs border-r border-base-200">{formatGateQuantity(lot.sheets, "sheet")}</td>
       <td className="px-2.5 text-right font-bold text-xs border-r border-base-200">{formatGateQuantity(lot.qty, "piece")}</td></>}
-      <td className="px-3 text-center border-r border-base-200"><button type="button" draggable={false} onDragStart={(e) => e.stopPropagation()} onClick={onRoute} title="Inspect routing and current WIP" className="inline-flex max-w-full items-center gap-2 rounded-full border border-base-300/80 bg-base-100 px-3 py-1 hover:border-[#316be8]/50 text-xs"><span className={`h-2.5 w-2.5 shrink-0 rounded-full ${route?.status === "matched" ? "bg-[#316be8]" : "bg-base-300"}`} /><span className="truncate">{routeLoading ? "Loading…" : routeUnavailable ? "Routing unavailable" : route?.status === "matched" ? route.current?.process || route.current?.gate || "Details" : "Position unconfirmed"}</span></button></td>
+      <td className="px-3 text-center border-r border-base-200">{(() => {
+        const badge = routeBadge(route, routeLoading, routeUnavailable);
+        const style = ROUTE_BADGE_STYLE[badge.tone];
+        const hint = badge.tone === "before" ? ROUTING_MESSAGES.outside_displayed_routing : "Inspect routing and current WIP";
+        return <button type="button" draggable={false} onDragStart={(e) => e.stopPropagation()} onClick={onRoute} title={hint} className={`inline-flex max-w-full items-center gap-2 rounded-full border px-3 py-1 hover:border-[#316be8]/50 text-xs ${style.pill}`}><span className={`h-2.5 w-2.5 shrink-0 rounded-full ${style.dot}`} /><span className="truncate">{badge.prefix && <span className="font-semibold text-base-content/45">{badge.prefix} · </span>}{badge.label}</span></button>;
+      })()}</td>
       <td className="px-2.5 text-center font-extrabold text-xs border-r border-base-200">{lot.kind === "lot" ? 1 : unavailable}</td>
       {!compactFinished && <><td className="px-2.5 text-right text-xs font-bold border-r border-base-200" title="Saved daily planning load; not runtime or ETA">{lot.kind === "lot" && lot.loadMin !== null ? lot.loadMin.toLocaleString() : unavailable}</td>
       <td className="px-3 border-r border-base-200" title={allocation?.reason ?? "Planned allocation from saved capacity; not actual utilization"}>
