@@ -802,6 +802,8 @@ export interface SourceCheckInput {
   routedGatesByPrd?: Readonly<Record<string, ReadonlyArray<string>>>;
   /** Live "gate|lotNo" pairs already marked gate_state='passed' in Summary Gate (never flag as removed). */
   passedGateLotKeys?: ReadonlyArray<string>;
+  /** "gate|prdName|dueDate" keys of Need WIP items explicitly excluded from the board by planners. */
+  excludedNeedWipKeys?: ReadonlyArray<string>;
 }
 
 export type PlanUpdateCategory =
@@ -977,6 +979,7 @@ export const classifyPlanUpdates = (
   const routedMap = source.routedGatesByPrd ?? null;
   const hasRoutedMap = Boolean(routedMap && Object.keys(routedMap).length > 0);
   const passedGateLotSet = new Set(source.passedGateLotKeys ?? []);
+  const excludedNeedSet = new Set(source.excludedNeedWipKeys ?? []);
   const checkNeedWips =
     Array.isArray(source.needWips) && (source.needWips.length > 0 || hasLiveLots);
 
@@ -1006,6 +1009,7 @@ export const classifyPlanUpdates = (
       const prd = item.prdName.trim();
       if (!item.gate || !prd || !item.dueDate) continue;
       const key = `${item.gate}|${prd}|${item.dueDate}`;
+      if (excludedNeedSet.has(key)) continue;
       const existing = liveNeedsByKey.get(key);
       if (!existing) {
         liveNeedsByKey.set(key, { ...item, prdName: prd });
@@ -1214,6 +1218,7 @@ export const classifyPlanUpdates = (
 
   if (checkNeedWips) {
     for (const [key, saved] of savedActiveNeeds) {
+      if (excludedNeedSet.has(key)) continue;
       if (!isSavedGate(saved.gate)) continue;
       if (saved.plannedDate > lastDay && saved.arriveBy > lastDay) continue;
       const liveNeed = liveNeedsByKey.get(key);
@@ -1316,7 +1321,7 @@ export const classifyPlanUpdates = (
         addedLotKeys: [],
         oldText: "",
         newText: `Plan ${formatShortPlanDate(liveNeed.arriveBy)} · Due ${formatShortPlanDate(liveNeed.dueDate)} (${formatWholeQty(liveNeed.qty)} pcs)`,
-        badge: "New Input WIP",
+        badge: "New Need",
         badgeTone: "indigo",
         actionLabel: "Update",
         arriveBy: liveNeed.arriveBy,

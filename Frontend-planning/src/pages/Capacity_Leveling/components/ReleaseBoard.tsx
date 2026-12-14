@@ -40,6 +40,8 @@ import {
   type LivePeerActivity,
 } from "../utils/editingPresence";
 import { ShiftBoardView } from "./ShiftBoardView";
+import { ExcludedNeedWipPopover } from "./ExcludedNeedWipPopover";
+import type { ExcludedNeedWipItem } from "../types";
 
 interface ReleaseBoardProps {
   readOnly?: boolean;
@@ -96,6 +98,11 @@ interface ReleaseBoardProps {
   currentUsername?: string;
   onFocusedLotItemChange?: (lot: LotItem | null) => void;
   onReorderHoverChange?: (target: { lot: LotItem; position: "before" | "after" } | null) => void;
+  excludedNeedWips?: readonly ExcludedNeedWipItem[];
+  excludedBusy?: boolean;
+  onRequestExcludeNeedWip?: (lot: LotItem) => void;
+  onRestoreExcludedNeedWip?: (item: ExcludedNeedWipItem) => void;
+  onRestoreAllExcludedNeedWips?: (gate: string) => void;
 }
 
 const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
@@ -147,7 +154,16 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
   currentUsername,
   onFocusedLotItemChange,
   onReorderHoverChange,
+  excludedNeedWips,
+  excludedBusy = false,
+  onRequestExcludeNeedWip,
+  onRestoreExcludedNeedWip,
+  onRestoreAllExcludedNeedWips,
 }) => {
+  const excludedForGate = useMemo(
+    () => (excludedNeedWips ?? []).filter((item) => item.gate === boardGate),
+    [excludedNeedWips, boardGate]
+  );
   // Cards whose lot already passed this gate (saved gates only) stay on the board, marked as passed;
   // they take no capacity and cannot be moved, reordered or selected.
   const activeLots = useMemo(() => lots.filter((lot) => !lot.passedGate), [lots]);
@@ -1014,6 +1030,18 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
         )}
       </button>
 
+      {/* Excluded Input WIP Restore Popover (only shown when this gate has excluded items) */}
+      {excludedForGate.length > 0 && onRestoreExcludedNeedWip && onRestoreAllExcludedNeedWips && (
+        <ExcludedNeedWipPopover
+          gate={boardGate}
+          items={excludedForGate}
+          readOnly={readOnly}
+          busy={excludedBusy}
+          onRestore={onRestoreExcludedNeedWip}
+          onRestoreAll={onRestoreAllExcludedNeedWips}
+        />
+      )}
+
       {/* TF-2 Filter Toggle */}
       <button
         type="button"
@@ -1560,6 +1588,7 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
           onFocusedLotChange={setHasFocusedLot}
           onFocusedLotItemChange={onFocusedLotItemChange}
           peerIndex={peerIndex}
+          onRequestExcludeNeedWip={onRequestExcludeNeedWip}
         />
       )}
     </div>

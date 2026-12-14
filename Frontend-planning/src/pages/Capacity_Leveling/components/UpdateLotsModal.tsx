@@ -79,14 +79,14 @@ const CATEGORY_META: Record<PlanUpdateCategory, CategoryMeta> = {
   need_to_lot: {
     id: "need_to_lot",
     title: "Input WIP",
-    desc: "Real lot created to replace saved Input WIP",
+    desc: "Real lot created to replace saved Need WIP",
     actionLabel: "Replace",
     Icon: ArrowLeftRight,
   },
   need_changed: {
     id: "need_changed",
-    title: "Input WIP changed",
-    desc: "Input WIP added, removed, or qty adjusted",
+    title: "Need WIP changed",
+    desc: "Need WIP added, removed, or qty adjusted",
     actionLabel: "Update",
     Icon: FileText,
   },

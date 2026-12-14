@@ -1262,7 +1262,7 @@ test("classifyPlanUpdates classifies all 7 categories with strict priority dedup
       ["not_in_routing", "FVAC", "L-UNROUTED", "Unrouted", "Remove", ["L-UNROUTED"]],
       ["need_to_lot", "FVAC", "L-FROM-NEED", "Input WIP", "Replace", ["NEED:P-REP", "L-FROM-NEED"]],
       ["need_changed", "FIN", "Input WIP", "+2,000 pcs", "Update", ["NEED:P-QTY"]],
-      ["need_changed", "FADL", "Input WIP", "New Input WIP", "Update", ["NEED:P-NEW-NEED"]],
+      ["need_changed", "FADL", "Input WIP", "New Need", "Update", ["NEED:P-NEW-NEED"]],
       ["new_lot", "FVAC", "L-NEW", "New lot", "Add", ["L-NEW"]],
       ["date_changed", "FVAC", "L-LATE", "5d later", "Update", ["L-LATE"]],
       ["date_changed", "FVAC", "L-DATE", "4d earlier", "Update", ["L-DATE"]],
@@ -1276,6 +1276,16 @@ test("classifyPlanUpdates classifies all 7 categories with strict priority dedup
   // Safety guard: when wipLots is empty, L-GHOST must NOT be flagged as removed_wip
   const withoutWip = classifyPlanUpdates(savedCards, { ...source, wipLots: [] }, "2026-12-10", "2027-01-06", savedGates);
   assert.equal(withoutWip.filter((u) => u.category === "removed_wip").length, 0);
+
+  // Excluded Need WIP keys must not trigger need_changed alerts
+  const withExcludedNeed = classifyPlanUpdates(
+    savedCards,
+    { ...source, excludedNeedWipKeys: ["FADL|P-NEW-NEED|2026-12-25", "FIN|P-QTY|2026-12-24"] },
+    "2026-12-10",
+    "2027-01-06",
+    savedGates
+  );
+  assert.equal(withExcludedNeed.filter((u) => u.category === "need_changed").length, 0);
 
   // A lot that just passed its gate in live Summary Gate must NEVER be flagged as removed_wip
   const withPassed = classifyPlanUpdates(

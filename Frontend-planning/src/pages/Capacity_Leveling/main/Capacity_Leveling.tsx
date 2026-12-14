@@ -47,6 +47,8 @@ import {
   fetchSharedDrafts,
   fetchShiftNotes,
   fetchSourceCheck,
+  excludeNeedWip,
+  restoreExcludedNeedWip,
   saveGates,
   shiftNoteKey,
   toApiFailure,
@@ -72,6 +74,7 @@ import { GateLoadGrid } from "../components/GateLoadGrid";
 import { ReleaseBoard } from "../components/ReleaseBoard";
 import { LotDetailSidePanel } from "../components/LotDetailSidePanel";
 import { ConfirmMoveModal } from "../components/ConfirmMoveModal";
+import { ConfirmExcludeNeedWipModal } from "../components/ConfirmExcludeNeedWipModal";
 import { ConfirmReorderModal } from "../components/ConfirmReorderModal";
 import { CapacityModal } from "../components/CapacityModal";
 import { SavePlanModal } from "../components/SavePlanModal";
@@ -545,6 +548,7 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
             wipLots: res.wipLots,
             routedGatesByPrd: res.routedGatesByPrd,
             passedGateLotKeys: res.passedGateLotKeys,
+            excludedNeedWipKeys: res.excludedNeedWipKeys,
           },
           firstDay,
           lastDay,
@@ -1708,6 +1712,98 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
     };
   }, [selectedGridGate, selectedGridDate, focusedBoardDate]);
 
+  const [pendingExcludeNeedWip, setPendingExcludeNeedWip] = useState<LotItem | null>(null);
+  const [excludingNeedWip, setExcludingNeedWip] = useState(false);
+
+  const handleRequestExcludeNeedWip = useCallback(
+    (lot: LotItem) => {
+      if (readOnly) return;
+      if (!canEditPlanning) {
+        void requirePlanner();
+        return;
+      }
+      setPendingExcludeNeedWip(lot);
+    },
+    [readOnly, canEditPlanning, requirePlanner]
+  );
+
+  const handleConfirmExcludeNeedWip = useCallback(
+    async (lot: LotItem) => {
+      if (readOnly || excludingNeedWip) return;
+      setExcludingNeedWip(true);
+      try {
+        await excludeNeedWip({
+          gate: lot.gate,
+          prdName: lot.product,
+          dueDate: lot.dueDate,
+          arriveBy: lot.plannedDate || lot.baseDate || null,
+          qty: lot.qty,
+        });
+        setPendingExcludeNeedWip(null);
+        setSelectedLotId((prev) => (prev === lot.id ? null : prev));
+        setSelectedLotIds((prev) => {
+          if (!prev.has(lot.id)) return prev;
+          const next = new Set(prev);
+          next.delete(lot.id);
+          return next;
+        });
+        await load(true, "keep");
+        toast.success(`Removed ${lot.product} (Input WIP) from ${lot.gate}`);
+      } catch (err) {
+        toast.error(toApiFailure(err).message);
+      } finally {
+        setExcludingNeedWip(false);
+      }
+    },
+    [readOnly, excludingNeedWip, load]
+  );
+
+  const handleRestoreExcludedNeedWip = useCallback(
+    async (item: { gate: string; prdName: string; dueDate: string }) => {
+      if (readOnly || excludingNeedWip) return;
+      if (!canEditPlanning) {
+        void requirePlanner();
+        return;
+      }
+      setExcludingNeedWip(true);
+      try {
+        await restoreExcludedNeedWip({
+          gate: item.gate,
+          prdName: item.prdName,
+          dueDate: item.dueDate,
+        });
+        await load(true, "keep");
+        toast.success(`Restored ${item.prdName} (Input WIP) to ${item.gate}`);
+      } catch (err) {
+        toast.error(toApiFailure(err).message);
+      } finally {
+        setExcludingNeedWip(false);
+      }
+    },
+    [readOnly, excludingNeedWip, canEditPlanning, requirePlanner, load]
+  );
+
+  const handleRestoreAllExcludedNeedWips = useCallback(
+    async (gate: string) => {
+      if (readOnly || excludingNeedWip) return;
+      if (!canEditPlanning) {
+        void requirePlanner();
+        return;
+      }
+      setExcludingNeedWip(true);
+      try {
+        await restoreExcludedNeedWip({ gate, restoreAll: true });
+        await load(true, "keep");
+        toast.success(`Restored all excluded Input WIP items to ${gate}`);
+      } catch (err) {
+        toast.error(toApiFailure(err).message);
+      } finally {
+        setExcludingNeedWip(false);
+      }
+    },
+    [readOnly, excludingNeedWip, canEditPlanning, requirePlanner, load]
+  );
+
   const handleMoveLots = useCallback(
     (lotsToMove: LotItem[], targetDate: string) => {
       if (readOnly) return;
@@ -2197,6 +2293,11 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
                 currentUsername={user?.username}
                 onFocusedLotItemChange={setFocusedBoardLot}
                 onReorderHoverChange={setReorderHoverTarget}
+                excludedNeedWips={data?.excludedNeedWips}
+                excludedBusy={excludingNeedWip}
+                onRequestExcludeNeedWip={handleRequestExcludeNeedWip}
+                onRestoreExcludedNeedWip={handleRestoreExcludedNeedWip}
+                onRestoreAllExcludedNeedWips={handleRestoreAllExcludedNeedWips}
               />
             </div>
           )}
@@ -2242,6 +2343,15 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
             plannedIndex={plannedIndex}
             onConfirm={handleMoveLots}
             onCancel={() => setPendingMove(null)}
+          />
+
+          <ConfirmExcludeNeedWipModal
+            isOpen={Boolean(pendingExcludeNeedWip)}
+            lot={pendingExcludeNeedWip}
+            gridData={grid}
+            busy={excludingNeedWip}
+            onConfirm={(lot) => void handleConfirmExcludeNeedWip(lot)}
+            onCancel={() => setPendingExcludeNeedWip(null)}
           />
 
           <SavePlanModal
