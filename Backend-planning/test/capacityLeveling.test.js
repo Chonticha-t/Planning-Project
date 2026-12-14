@@ -1298,8 +1298,8 @@ test("load cache reuses a complete view, reports metadata, and expires against t
     assert.equal(pool.log.filter(entry => /planning_summary_gate/.test(entry.sql)).length, 1);
     await new Promise(resolve => setImmediate(resolve));
     const record = records.find(record => record.cacheStatus === "HIT");
-    // Current DB date, capacity settings, special days and each gate's current revision.
-    assert.equal(record.queryCount, 4);
+    // Current DB date, capacity settings, special days, each gate's current revision and the excluded Input WIP list.
+    assert.equal(record.queryCount, 5);
     assert.equal(record.rowCount, 1);
     assert.ok(record.responseBytes > 0);
     assert.ok(record.totalMs >= 0);

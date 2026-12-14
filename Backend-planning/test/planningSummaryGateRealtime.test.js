@@ -803,9 +803,11 @@ test("unit switching uses cached quantities, keeps drilldown, and survives perio
     const rows = [base, { ...base, due_date: "2026-02-01" }, { ...base, lot_no: "NEED WIP", gate_state: "need_wip", qty: 60 }];
     await h.succeed(h.requests.slice(), rows);
     let value = h.render();
-    assert.equal(value.unitMode, "all");
-    assert.equal(value.summaryUnit, "piece");
-    assert.equal(value.chartData[0].total, 960);
+    // Gate Arrival Schedule opens in lots (5076a2c).
+    assert.equal(value.unitMode, "lot");
+    assert.equal(value.summaryUnit, "lot");
+    assert.equal(value.chartData[0].total, 1);
+    assert.equal(value.chartDataByUnit.piece[0].total, 960);
     assert.equal(value.chartDataByUnit.sheet[0].total, 32);
     assert.equal(value.chartDataByUnit.lot[0].total, 1);
     assert.equal(value.chartDataByUnit.lot[0].need_wip, 0);
