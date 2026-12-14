@@ -20,12 +20,6 @@ export const gateMode = (gate: string, resetGates: ReadonlySet<string>, syncGate
   resetGates.has(gate) ? "reset" : syncGates.has(gate) ? "sync" : "normal";
 
 /**
- * Unsaved changes per gate, in the order of `gateOrder`. A date change compares the planned date
- * with the gate's saved revision (or with the source date after Reset to Required on that gate).
- * A day counts as reordered when its board order differs from the saved order. Gates after
- * Update Lots or Reset to Required always count: their new lot list is not saved yet.
- */
-/**
  * The date a card's draft is compared with: the Summary Gate date on a gate being reset, otherwise the
  * saved date. A card that already passed its gate keeps its saved date even on a reset gate.
  */
@@ -34,6 +28,12 @@ export const draftCompareDate = (
   resetGates: ReadonlySet<string>,
 ): string => (resetGates.has(lot.gate) && !lot.passedGate ? lot.baseDate : lot.savedDate);
 
+/**
+ * Unsaved changes per gate, in the order of `gateOrder`. A date change compares the planned date
+ * with the gate's saved revision (or with the source date after Reset to Required on that gate).
+ * A day counts as reordered when its board order differs from the saved order. Gates after
+ * Update Lots or Reset to Required always count: their new lot list is not saved yet.
+ */
 export const summarizeGateDrafts = (
   lots: readonly LotItem[],
   boardLots: LotItem[],

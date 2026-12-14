@@ -36,33 +36,11 @@ const toPublicItem = (row) => ({
   excludedAt: row.excluded_at,
 });
 
+// The table comes from smartfactory capacity_leveling_v2 (not created here). If it is missing, a
+// write fails with 42P01, which the router answers with 503 SCHEMA_NOT_READY.
 const createExcludedNeedWipStore = (pool) => {
-  let initialization;
-  const ready = () => {
-    if (!initialization) {
-      initialization = pool
-        .query(`CREATE TABLE IF NOT EXISTS planning.capacity_leveling_excluded_need_wip (
-          gate_name VARCHAR(${MAX_GATE_LEN}) NOT NULL,
-          prd_name VARCHAR(${MAX_PRD_LEN}) NOT NULL,
-          due_date DATE NOT NULL,
-          arrive_by DATE,
-          qty NUMERIC,
-          excluded_by VARCHAR(${MAX_NAME_LEN}) NOT NULL,
-          excluded_by_name VARCHAR(${MAX_NAME_LEN}) NOT NULL,
-          excluded_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
-          PRIMARY KEY (gate_name, prd_name, due_date)
-        )`)
-        .catch((error) => {
-          initialization = null;
-          throw error;
-        });
-    }
-    return initialization;
-  };
-
   return {
     async list(db = pool) {
-      await ready();
       const { rows } = await db.query(
         `SELECT gate_name, prd_name,
                 to_char(due_date, 'YYYY-MM-DD') AS due_date,
@@ -77,7 +55,6 @@ const createExcludedNeedWipStore = (pool) => {
     },
 
     async exclude(db = pool, { gate, prdName, dueDate, arriveBy, qty, actor, actorName }) {
-      await ready();
       const cleanGate = String(gate ?? "").trim().slice(0, MAX_GATE_LEN);
       const cleanPrd = String(prdName ?? "").trim().slice(0, MAX_PRD_LEN);
       const cleanDue = String(dueDate ?? "").trim();
@@ -108,7 +85,6 @@ const createExcludedNeedWipStore = (pool) => {
     },
 
     async restore(db = pool, { gate, prdName, dueDate }) {
-      await ready();
       const cleanGate = String(gate ?? "").trim();
       const cleanPrd = String(prdName ?? "").trim();
       const cleanDue = String(dueDate ?? "").trim();
@@ -121,7 +97,6 @@ const createExcludedNeedWipStore = (pool) => {
     },
 
     async restoreGate(db = pool, gate) {
-      await ready();
       const cleanGate = String(gate ?? "").trim();
       const res = await db.query(
         `DELETE FROM planning.capacity_leveling_excluded_need_wip

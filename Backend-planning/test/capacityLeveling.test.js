@@ -3014,3 +3014,15 @@ test("/save reports a move it ignored because the lot passed the gate meanwhile,
     assert.deepEqual(same.data.passedKept, []);
   });
 });
+
+test("the excluded Input WIP table comes from smartfactory: Node never creates it and a missing table is SCHEMA_NOT_READY", async () => {
+  const missing = Object.assign(new Error("relation does not exist"), { code: "42P01" });
+  const pool = fakePool([[/planning\.capacity_leveling_excluded_need_wip/, missing]]);
+  await withApi(pool, async (api) => {
+    const res = await api("/excluded-need-wip", { method: "POST", body: { gate: "FVAC", prdName: "P_NEED", dueDate: "2026-12-22" } });
+    assert.equal(res.status, 503);
+    assert.equal((await res.json()).code, "SCHEMA_NOT_READY");
+    assert.equal((await api("/excluded-need-wip")).status, 503);
+  });
+  assert.equal(pool.log.some((entry) => /CREATE TABLE/i.test(entry.sql)), false);
+});
