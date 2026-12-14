@@ -227,12 +227,6 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
     [lots, pastLots, isRemovedWipLot]
   );
 
-  useEffect(() => {
-    if (removedOnlyFilter && removedInGateCount === 0) {
-      setRemovedOnlyFilter(false);
-    }
-  }, [removedOnlyFilter, removedInGateCount]);
-
   const hasLotNote = useCallback(
     (lot: LotItem) => lotKind(lot) === "lot" && Boolean(lotNotes?.[lot.label.trim()]),
     [lotNotes]
@@ -403,7 +397,8 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
 
   useEffect(() => {
     if (filteredPastLots.length === 0) setShowPastDays(false);
-  }, [filteredPastLots.length]);
+    else if (removedOnlyFilter) setShowPastDays(true);
+  }, [filteredPastLots.length, removedOnlyFilter]);
 
   const isFiltered = searchQuery.trim() !== "" || gateStateFilter !== "ALL" || shiftFilter !== "ALL" || notesOnlyFilter || tf2OnlyFilter || removedOnlyFilter || newOnlyFilter;
   const clearAllFilters = useCallback(() => {
@@ -535,9 +530,12 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
       if (notesOnlyFilter) {
         return plannedDates.has(col.date) || hasNoteOnDay;
       }
+      if (removedOnlyFilter) {
+        return plannedDates.has(col.date);
+      }
       return !col.gates[boardGate]?.off || plannedDates.has(col.date) || hasNoteOnDay;
     });
-  }, [visibleDays, boardGate, filteredLots, notesOnlyFilter, dayHasShiftNote]);
+  }, [visibleDays, boardGate, filteredLots, notesOnlyFilter, removedOnlyFilter, dayHasShiftNote]);
 
   // Past-day columns (only dates before today that still have unfinished lots), synthesized if outside gridData.
   const pastBoardDays = useMemo<DayGateLoad[]>(() => {
@@ -1618,7 +1616,7 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
       )}
 
       {/* Board View (Day / Night / Overflow per day) */}
-      {notesOnlyFilter && boardDays.length === 0 ? (
+      {notesOnlyFilter && displayedBoardDays.length === 0 ? (
         <div className="flex flex-col items-center justify-center gap-2 rounded-xl border border-slate-200 bg-slate-50/60 py-14 text-center">
           <FileText size={20} className="text-slate-400" />
           <div className="text-xs font-semibold text-slate-700">
@@ -1627,6 +1625,19 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
           <button
             type="button"
             onClick={() => setNotesOnlyFilter(false)}
+            className="mt-0.5 rounded-lg border border-slate-300 bg-base-100 px-3 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100 transition-colors cursor-pointer"
+          >
+            Show all days
+          </button>
+        </div>
+      ) : removedOnlyFilter && displayedBoardDays.length === 0 ? (
+        <div className="flex flex-col items-center justify-center gap-2 rounded-xl border border-slate-200 bg-slate-50/60 py-14 text-center">
+          <div className="text-xs font-semibold text-slate-700">
+            No Removed from WIP lots at {boardGate}
+          </div>
+          <button
+            type="button"
+            onClick={() => setRemovedOnlyFilter(false)}
             className="mt-0.5 rounded-lg border border-slate-300 bg-base-100 px-3 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100 transition-colors cursor-pointer"
           >
             Show all days
