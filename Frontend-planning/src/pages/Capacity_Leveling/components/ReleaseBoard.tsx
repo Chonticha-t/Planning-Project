@@ -43,6 +43,17 @@ import { ShiftBoardView } from "./ShiftBoardView";
 import { ExcludedNeedWipPopover } from "./ExcludedNeedWipPopover";
 import type { ExcludedNeedWipItem } from "../types";
 
+export interface BoardJumpTarget {
+  gate: string;
+  lotId: string;
+  searchText: string;
+  gateStateFilter?: BoardGateStateFilter;
+  product: string;
+  date: string | null;
+  isPast: boolean;
+  nonce: number;
+}
+
 interface ReleaseBoardProps {
   readOnly?: boolean;
   category?: ProcessCategory;
@@ -105,6 +116,7 @@ interface ReleaseBoardProps {
   onRestoreAllExcludedNeedWips?: (gate: string) => void;
   removedWipLotKeys?: ReadonlySet<string>;
   onOpenRemovedWipNotice?: (lot: LotItem) => void;
+  jumpTarget?: BoardJumpTarget | null;
 }
 
 const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
@@ -163,6 +175,7 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
   onRestoreAllExcludedNeedWips,
   removedWipLotKeys,
   onOpenRemovedWipNotice,
+  jumpTarget = null,
 }) => {
   const excludedForGate = useMemo(
     () => (excludedNeedWips ?? []).filter((item) => item.gate === boardGate),
@@ -410,6 +423,7 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
     setRemovedOnlyFilter(false);
     setNewOnlyFilter(false);
   }, []);
+  const boardRootRef = useRef<HTMLDivElement>(null);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   useDragAutoScroll(scrollContainerRef, Boolean(draggedLot) && !readOnly);
   const [isEditMode, setIsEditMode] = useState(false);
@@ -500,6 +514,56 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
       });
     }
   }, [focusedDate]);
+
+  // Jump directly to a specific lot card (e.g., from Removed from WIP or Removed Need WIP link)
+  useEffect(() => {
+    if (!jumpTarget || jumpTarget.gate !== boardGate) return;
+    setGateStateFilter(jumpTarget.gateStateFilter ?? "ALL");
+    setShiftFilter("ALL");
+    setNotesOnlyFilter(false);
+    setTf2OnlyFilter(false);
+    setRemovedOnlyFilter(false);
+    setNewOnlyFilter(false);
+    setSearchQuery(jumpTarget.searchText);
+    setSearchDropdownOpen(false);
+    if (jumpTarget.isPast) {
+      setShowPastDays(true);
+    }
+    boardRootRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+    const timer = window.setTimeout(() => {
+      const scroller = scrollContainerRef.current;
+      const container = boardRootRef.current;
+      if (!container) return;
+      const escapedId =
+        typeof CSS !== "undefined" && typeof CSS.escape === "function"
+          ? CSS.escape(jumpTarget.lotId)
+          : jumpTarget.lotId.replace(/"/g, '\\"');
+      const cardEl = container.querySelector<HTMLElement>(`[data-lot-id="${escapedId}"]`);
+      const colEl =
+        (cardEl?.closest<HTMLElement>("[data-day-col]") ?? null) ||
+        (jumpTarget.date && scroller
+          ? scroller.querySelector<HTMLElement>(`[data-day-col="${jumpTarget.date}"]`)
+          : null);
+      if (colEl && scroller) {
+        const scrollerRect = scroller.getBoundingClientRect();
+        const colRect = colEl.getBoundingClientRect();
+        const targetLeft =
+          scroller.scrollLeft + (colRect.left - scrollerRect.left) - (scrollerRect.width - colRect.width) / 2;
+        scroller.scrollTo({ left: Math.max(0, targetLeft), behavior: "smooth" });
+      }
+      if (cardEl) {
+        const dayBody = cardEl.closest<HTMLElement>("[data-day-scroll-body]");
+        if (dayBody) {
+          const bodyRect = dayBody.getBoundingClientRect();
+          const cardRect = cardEl.getBoundingClientRect();
+          const targetTop =
+            dayBody.scrollTop + (cardRect.top - bodyRect.top) - (bodyRect.height - cardRect.height) / 2;
+          dayBody.scrollTo({ top: Math.max(0, targetTop), behavior: "smooth" });
+        }
+      }
+    }, 120);
+    return () => window.clearTimeout(timer);
+  }, [jumpTarget, boardGate]);
 
   const visibleDays = useMemo(() => gridData.filter((day) => day.date >= today), [gridData, today]);
 
@@ -1241,6 +1305,7 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
 
   return (
     <div
+      ref={boardRootRef}
       className={
         isFullscreen
           ? "fixed inset-0 z-[100] flex flex-col gap-2.5 p-3.5 bg-base-100 overflow-hidden shadow-2xl animate-in fade-in duration-150"
@@ -1721,6 +1786,7 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
           onRequestExcludeNeedWip={onRequestExcludeNeedWip}
           removedWipLotKeys={removedWipLotKeys}
           onOpenRemovedWipNotice={onOpenRemovedWipNotice}
+          focusedJumpLot={jumpTarget}
         />
       )}
     </div>

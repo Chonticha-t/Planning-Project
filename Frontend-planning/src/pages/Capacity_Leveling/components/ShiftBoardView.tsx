@@ -81,6 +81,7 @@ interface ShiftBoardViewProps {
   onRequestExcludeNeedWip?: (lot: LotItem) => void;
   removedWipLotKeys?: ReadonlySet<string>;
   onOpenRemovedWipNotice?: (lot: LotItem) => void;
+  focusedJumpLot?: { gate: string; lotId: string; product: string; nonce: number } | null;
 }
 
 const EMPTY_LOTS: LotItem[] = [];
@@ -176,6 +177,7 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
   onRequestExcludeNeedWip,
   removedWipLotKeys,
   onOpenRemovedWipNotice,
+  focusedJumpLot = null,
 }) => {
   const [focusedLot, setFocusedLot] = useState<{ id: string; product: string } | null>(null);
   const [needMenu, setNeedMenu] = useState<{ lot: LotItem; top: number; left: number } | null>(null);
@@ -214,6 +216,12 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
   useEffect(() => {
     setFocusedLot(null);
   }, [boardGate, isEditMode]);
+
+  // Focus the exact card when jumping to a lot from Plan Updates (runs after boardGate reset).
+  useEffect(() => {
+    if (!focusedJumpLot || focusedJumpLot.gate !== boardGate) return;
+    setFocusedLot({ id: focusedJumpLot.lotId, product: focusedJumpLot.product });
+  }, [focusedJumpLot, boardGate]);
 
   // Clear highlight on Escape or clicking blank space (when detail panel is closed).
   useEffect(() => {

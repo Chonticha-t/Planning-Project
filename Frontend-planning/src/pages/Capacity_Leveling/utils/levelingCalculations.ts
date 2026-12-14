@@ -848,6 +848,8 @@ export interface PlanUpdateItem {
   needChangeKind?: NeedWipChangeKind;
   oldQty?: number;
   newQty?: number;
+  /** Previous SO due date for due_changed display. */
+  oldDueDate?: string;
 }
 
 export const PLAN_UPDATE_CATEGORY_ORDER: readonly PlanUpdateCategory[] = [
@@ -1165,7 +1167,7 @@ export const classifyPlanUpdates = (
       const shiftDirection: DateShiftDirection =
         diff > 0 ? "later" : diff < 0 ? "earlier" : "changed";
       const badge =
-        diff > 0 ? `${diff}d later` : diff < 0 ? `${Math.abs(diff)}d earlier` : "Changed";
+        diff > 0 ? `${diff}d later` : diff < 0 ? `${Math.abs(diff)}d earlier` : "Updated";
       const dueAlsoChanged = Boolean(live.dueDate && card.dueDate && live.dueDate !== card.dueDate);
       updates.push({
         id: `date_changed|${lgKey}|${live.arriveBy}`,
@@ -1193,8 +1195,6 @@ export const classifyPlanUpdates = (
     } else if (live.dueDate && card.dueDate && live.dueDate !== card.dueDate) {
       if (!inSavedWindow) continue;
       const earlier = live.dueDate < card.dueDate;
-      const oldOut = card.mustOut ? ` (Out ${formatShortPlanDate(card.mustOut)})` : "";
-      const newOut = live.mustOut ? ` (Out ${formatShortPlanDate(live.mustOut)})` : "";
       updates.push({
         id: `due_changed|${lgKey}|${live.dueDate}`,
         category: "due_changed",
@@ -1203,13 +1203,14 @@ export const classifyPlanUpdates = (
         lotNo,
         syncTokens: [lotNo],
         addedLotKeys: [],
-        oldText: `Due ${formatShortPlanDate(card.dueDate)}${oldOut}`,
-        newText: `Due ${formatShortPlanDate(live.dueDate)}${newOut}`,
+        oldText: "",
+        newText: `Due updated from ${formatShortPlanDate(card.dueDate)} to ${formatShortPlanDate(live.dueDate)}`,
         badge: earlier ? "Earlier" : "Later",
         badgeTone: earlier ? "amber" : "slate",
         actionLabel: "Update",
         arriveBy: live.arriveBy || card.baseDate || "",
         dueDate: live.dueDate,
+        oldDueDate: card.dueDate,
         processGroup: live.processGroup ?? card.processGroup ?? null,
         prdCategory: live.prdCategory ?? card.prdCategory ?? null,
         sortDate: live.dueDate,
@@ -1312,7 +1313,7 @@ export const classifyPlanUpdates = (
               ? `${formatShortPlanDate(liveNeed.arriveBy)} · Due ${formatShortPlanDate(saved.dueDate)}${qtyChanged ? ` (${delta > 0 ? `+${formatWholeQty(delta)}` : formatWholeQty(delta)} pcs)` : ""}`
               : `${formatWholeQty(newQty)} pcs · Plan ${formatShortPlanDate(saved.arriveBy)} · Due ${formatShortPlanDate(saved.dueDate)}`,
             badge: arriveChanged
-              ? "Date changed"
+              ? "Date updated"
               : `${delta > 0 ? `+${formatWholeQty(delta)}` : formatWholeQty(delta)} pcs`,
             badgeTone: "amber",
             actionLabel: "Update",

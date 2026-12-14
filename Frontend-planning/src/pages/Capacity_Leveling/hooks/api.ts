@@ -582,3 +582,28 @@ export const fetchRemovedWipDetails = async (
   }>(`${BASE}/removed-wip-details`, { lots }, { signal });
   return data.data?.detailsByLot ?? {};
 };
+
+export type RemovedNeedWipReasonCode =
+  | "not_in_routing"
+  | "covered_wip"
+  | "covered_fg"
+  | "due_moved"
+  | "so_closed"
+  | "no_shortage";
+
+export interface RemovedNeedWipDetail {
+  reasonCode: RemovedNeedWipReasonCode;
+  lotCount: number;
+  movedToDates: string[];
+}
+
+export const fetchRemovedNeedWipDetails = async (
+  items: readonly { gate: string; prdName: string; dueDate: string }[],
+  signal?: AbortSignal
+): Promise<Record<string, RemovedNeedWipDetail>> => {
+  if (items.length === 0) return {};
+  const { data } = await axios.post<{
+    data: { detailsByKey?: Record<string, RemovedNeedWipDetail> };
+  }>(`${BASE}/removed-need-wip-details`, { items }, { signal });
+  return data.data?.detailsByKey ?? {};
+};
