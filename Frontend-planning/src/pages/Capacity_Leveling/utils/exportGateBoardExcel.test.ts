@@ -92,7 +92,7 @@ test("buildGateBoardExportDataset orders cards by day and shift bucket with note
   });
   const needLot = makeLot({
     id: "N1",
-    label: "Need WIP",
+    label: "Input WIP",
     kind: "need",
     gateState: "need_wip",
     plannedDate: "2026-12-04",
@@ -261,7 +261,7 @@ test("buildGateBoardExportDataset orders cards by day and shift bucket with note
       ["LOT-001", "day"],
       ["LOT-002", "night"],
       ["LOT-003", "over"],
-      ["Need WIP", "other"],
+      ["Input WIP", "other"],
     ]
   );
 
@@ -283,7 +283,9 @@ test("buildGateBoardExportDataset orders cards by day and shift bucket with note
   assert.equal(r3.shiftMin, 700);
 
   const r4 = dataset.detailRows[3];
-  assert.equal(r4.kindLabel, "Need WIP");
+  assert.equal(r4.kindLabel, "Input WIP");
+  assert.equal(r4.gateStateLabel, "Input WIP");
+  assert.equal(r4.shiftLabel, "Other / Input WIP");
   assert.equal(r4.shiftMin, "");
 });
 
@@ -313,6 +315,10 @@ test("buildGateBoardExportFileName and formatFilterSummary reflect gate, revisio
       newOnlyFilter: false,
     }),
     'Search: "ABC" · Status: In Gate · Shift: D/S · Notes only'
+  );
+  assert.equal(
+    formatFilterSummary({ gateStateFilter: "need_wip" }),
+    "Status: Input WIP"
   );
   assert.equal(formatFilterSummary({ gateStateFilter: "ALL", shiftFilter: "ALL" }), "");
 });

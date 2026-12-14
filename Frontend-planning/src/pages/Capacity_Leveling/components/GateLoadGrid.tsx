@@ -74,7 +74,7 @@ const GateLoadGridView: React.FC<GateLoadGridProps> = ({
     info: Omit<HoverBreakdownTooltip, "top" | "left" | "placeAbove">
   ) => {
     const rect = el.getBoundingClientRect();
-    const tooltipWidth = 200;
+    const tooltipWidth = 240;
     const tooltipHeight = 115;
     const placeAbove = rect.bottom + tooltipHeight + 12 > window.innerHeight && rect.top > tooltipHeight + 12;
     const top = placeAbove ? rect.top - 6 : rect.bottom + 6;
@@ -262,7 +262,7 @@ const GateLoadGridView: React.FC<GateLoadGridProps> = ({
                             {gInfo && gInfo.lotCount > 0 && (
                               <span className="text-[9px] font-semibold">{gInfo.lotCount} lots</span>
                             )}
-                            {Boolean(gInfo?.needCount) && <span className="text-[9px]">{gInfo.needCount} need</span>}
+                            {Boolean(gInfo?.needCount) && <span className="text-[9px]">{gInfo.needCount} Input WIP</span>}
                           </button>
                         </td>
                       );
@@ -295,7 +295,7 @@ const GateLoadGridView: React.FC<GateLoadGridProps> = ({
                           >
                             <span className="text-[11px] font-extrabold leading-none whitespace-nowrap">{gInfo.missingPlanning > 0 ? "Check plan" : "Set MC"}</span>
                             <span className="text-[9px] opacity-75 leading-none whitespace-nowrap">{lots} lots</span>
-                            {gInfo.needCount > 0 && <span className="text-[9px] leading-none">{gInfo.needCount} need</span>}
+                            {gInfo.needCount > 0 && <span className="text-[9px] leading-none">{gInfo.needCount} Input WIP</span>}
                           </button>
                         </td>
                       );
@@ -394,7 +394,7 @@ const GateLoadGridView: React.FC<GateLoadGridProps> = ({
                           )}
                           {(gInfo.needCount > 0 || gInfo.unidentifiedCount > 0) && (
                             <span className="text-[9px] opacity-80 leading-none whitespace-nowrap">
-                              {gInfo.needCount > 0 ? `${gInfo.needCount} need` : ""}
+                              {gInfo.needCount > 0 ? `${gInfo.needCount} Input WIP` : ""}
                               {gInfo.unidentifiedCount > 0 ? ` ${gInfo.unidentifiedCount} no lot ID` : ""}
                             </span>
                           )}
@@ -490,7 +490,7 @@ const GateLoadGridView: React.FC<GateLoadGridProps> = ({
                         )}
                         {Boolean(total.needCount || total.unidentifiedCount) && (
                           <span className="max-w-full shrink-0 truncate text-[9px] leading-none opacity-80">
-                            {total.needCount ? `${total.needCount} need` : ""}{total.unidentifiedCount ? ` ${total.unidentifiedCount} no ID` : ""}
+                            {total.needCount ? `${total.needCount} Input WIP` : ""}{total.unidentifiedCount ? ` ${total.unidentifiedCount} no ID` : ""}
                           </span>
                         )}
                       </div>
@@ -668,7 +668,7 @@ const GateLoadGridView: React.FC<GateLoadGridProps> = ({
               transform: hoverTooltip.placeAbove ? "translateY(-100%)" : undefined,
               backgroundColor: "var(--color-base-100, #fff)",
             }}
-            className="pointer-events-none fixed z-[150] min-w-[200px] max-w-[240px] rounded-lg border border-base-300 bg-base-100 px-2.5 py-1.5 text-[11px] leading-snug shadow-lg flex flex-col gap-0.5"
+            className="pointer-events-none fixed z-[150] min-w-[210px] max-w-[280px] rounded-lg border border-base-300 bg-base-100 px-2.5 py-1.5 text-[11px] leading-snug shadow-lg flex flex-col gap-0.5"
           >
             <div className="flex items-center justify-between gap-2 font-bold text-base-content pb-0.5 border-b border-base-200">
               <span>{hoverTooltip.title}</span>
@@ -686,12 +686,12 @@ const GateLoadGridView: React.FC<GateLoadGridProps> = ({
                 isNeed = false
               ) => {
                 if (unitMode === "sheet") {
-                  return `${formatGateQuantity(sheets, "sheet")} sheets (${lots ?? 0} ${isNeed ? "need" : "lots"})`;
+                  return `${formatGateQuantity(sheets, "sheet")} sheets (${lots ?? 0} ${isNeed ? "Input WIP" : "lots"})`;
                 }
                 if (unitMode === "lot") {
-                  return `${lots ?? 0} ${isNeed ? "need" : "lots"}`;
+                  return `${lots ?? 0} ${isNeed ? "Input WIP" : "lots"}`;
                 }
-                return `${formatGateQuantity(pcs, "piece")} pcs (${lots ?? 0} ${isNeed ? "need" : "lots"})`;
+                return `${formatGateQuantity(pcs, "piece")} pcs (${lots ?? 0} ${isNeed ? "Input WIP" : "lots"})`;
               };
               const formatTotalVal = (
                 pcs: number | null,
@@ -721,7 +721,7 @@ const GateLoadGridView: React.FC<GateLoadGridProps> = ({
                     </span>
                   </div>
                   <div className="flex items-center justify-between gap-2 whitespace-nowrap text-orange-600">
-                    <span>Need WIP:</span>
+                    <span>Input WIP:</span>
                     <span className="font-semibold tabular-nums">
                       {formatRowVal(hoverTooltip.needWipPcs, hoverTooltip.needWipSheets, hoverTooltip.needCount, true)}
                     </span>

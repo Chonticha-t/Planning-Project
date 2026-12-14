@@ -11,7 +11,7 @@ import {
   ArrowRight,
 } from "lucide-react";
 import type { CapacityDay, LotItem, LotNoteEntry, DayGateLoad, MoveHistoryEntry, LevelingData, ProcessCategory } from "../types";
-import { adjacentGateDates, expandBoardLots, occupancyWindow, buildGrid, cellPct, formatMinutes, lotKind, moveWarning, plannedArrivalDate, WARNING_TEXT, ZERO_LOAD_TEXT, zeroLoadReason } from "../utils/levelingCalculations";
+import { adjacentGateDates, expandBoardLots, occupancyWindow, buildGrid, cellPct, formatMinutes, isNeedWipLabel, lotKind, moveWarning, plannedArrivalDate, WARNING_TEXT, ZERO_LOAD_TEXT, zeroLoadReason } from "../utils/levelingCalculations";
 import { DatePickerPopover } from "./DatePickerPopover";
 import { LotNoteBox } from "./LotNoteBox";
 import { ProductWipRoutingModal } from "./ProductWipRoutingModal";
@@ -221,7 +221,7 @@ const LotDetailSidePanelView: React.FC<LotDetailSidePanelProps> = ({
         groups.set(row.due_date, group);
       }
       const trimmedLot = row.lot_no?.trim() ?? "";
-      const isNeedRow = row.gate_state === "need_wip" || !trimmedLot || trimmedLot.toUpperCase() === "NEED WIP";
+      const isNeedRow = row.gate_state === "need_wip" || !trimmedLot || isNeedWipLabel(trimmedLot);
       if (isNeedRow) {
         group.needCount += 1;
       } else {
@@ -265,7 +265,7 @@ const LotDetailSidePanelView: React.FC<LotDetailSidePanelProps> = ({
   }
 
   const warning = moveWarning(activeLot, activeLot.plannedDate, plannedIndex, data);
-  const isNeed = activeLot.gateState === "need_wip" || activeLot.label.trim().toUpperCase() === "NEED WIP";
+  const isNeed = activeLot.gateState === "need_wip" || isNeedWipLabel(activeLot.label);
   const standard = data.gates.find((gate) => gate.gate === activeLot.gate)?.standardShiftMin;
   const normalMinutes = standard ? standard.day + standard.night : null;
   const lotMinutes = activeLot.loadMin ?? normalMinutes;
@@ -349,7 +349,7 @@ const LotDetailSidePanelView: React.FC<LotDetailSidePanelProps> = ({
                 </span>
               ) : (
                 <span className="px-2 py-0.5 rounded text-[10.5px] font-semibold bg-slate-700 text-white">
-                  {activeLot.gateState === "in_gate" ? "In gate" : activeLot.gateState === "need_wip" ? "Need WIP" : "Coming"}
+                  {activeLot.gateState === "in_gate" ? "In gate" : activeLot.gateState === "need_wip" ? "Input WIP" : "Coming"}
                   {activeLot.currentProc ? ` · ${activeLot.currentProc}` : ""}
                 </span>
               )}

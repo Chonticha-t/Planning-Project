@@ -15,7 +15,9 @@ import type {
 import {
   cellPct,
   formatPlanLabel,
+  INPUT_WIP_LABEL,
   isMoved,
+  isNeedWipLabel,
   loadStatus,
   lotKind,
   WARNING_TEXT,
@@ -118,7 +120,7 @@ const SHIFT_LABEL: Record<BoardShiftBucket, string> = {
   day: "Day Shift",
   night: "Night Shift",
   over: "Overflow",
-  other: "Other / Need WIP",
+  other: "Other / Input WIP",
 };
 
 const formatCategoryLabel = (category?: ProcessCategory): string => {
@@ -132,16 +134,21 @@ const formatCategoryLabel = (category?: ProcessCategory): string => {
 const formatGateStateLabel = (gateState: string): string => {
   if (gateState === "in_gate") return "In Gate";
   if (gateState === "coming") return "Coming";
-  if (gateState === "need_wip") return "Need WIP";
+  if (gateState === "need_wip") return INPUT_WIP_LABEL;
   if (gateState === "passed") return "Passed Gate";
   return gateState || "";
 };
 
 const formatKindLabel = (lot: LotItem): string => {
   const kind = lotKind(lot);
-  if (kind === "need") return "Need WIP";
+  if (kind === "need") return INPUT_WIP_LABEL;
   if (kind === "unidentified") return "No ID";
   return "Lot";
+};
+
+const formatExportLotLabel = (lot: LotItem): string => {
+  if (lotKind(lot) === "need" || isNeedWipLabel(lot.label)) return INPUT_WIP_LABEL;
+  return lot.label?.trim() || INPUT_WIP_LABEL;
 };
 
 export const formatFilterSummary = (filters?: ExportGateBoardFilters): string => {
@@ -319,7 +326,7 @@ export const buildGateBoardExportDataset = (
           shiftBucket: bucket,
           shiftLabel: SHIFT_LABEL[bucket],
           product: lot.product,
-          lotLabel: lot.label,
+          lotLabel: formatExportLotLabel(lot),
           kindLabel: formatKindLabel(lot),
           gateStateLabel: formatGateStateLabel(lot.gateState),
           holdLabel: lot.isHold ? "Hold" : "",
@@ -407,7 +414,7 @@ const formatCardCellText = (
   if (hasNote) tags.push("NOTE");
   const tagText = tags.length > 0 ? ` [${tags.join(", ")}]` : "";
   const qtyText = lot.qty !== null && lot.qty !== undefined ? ` · ${lot.qty.toLocaleString()} pcs` : "";
-  return `${prefix}${lot.product}${tagText}\n${lot.label}${qtyText}`;
+  return `${prefix}${lot.product}${tagText}\n${formatExportLotLabel(lot)}${qtyText}`;
 };
 
 export const exportGateBoardExcel = async (
@@ -506,9 +513,9 @@ export const exportGateBoardExcel = async (
       pctCell.alignment = { vertical: "middle", horizontal: "center" };
       pctCell.border = THIN_BORDER;
 
-      // Row 6: Lot / Need counts
+      // Row 6: Lot / Input WIP counts
       const countCell = boardSheet.getCell(6, colIdx);
-      countCell.value = `${day.actualLotCount} lot${day.needCount ? ` · ${day.needCount} need` : ""}`;
+      countCell.value = `${day.actualLotCount} lot${day.needCount ? ` · ${day.needCount} Input WIP` : ""}`;
       countCell.font = { size: 9.5, color: { argb: "FF475569" } };
       countCell.fill = {
         type: "pattern",
@@ -625,10 +632,10 @@ export const exportGateBoardExcel = async (
         for (const lot of day.overLots) writeLotCard(lot, "FFF43F5E");
       }
 
-      // Other / Need WIP
+      // Other / Input WIP
       if (day.otherLots.length > 0) {
         writeSectionHeader(
-          `Other / Need WIP (${day.otherLots.length})`,
+          `Other / Input WIP (${day.otherLots.length})`,
           "FF334155",
           "FFF1F5F9"
         );
@@ -774,7 +781,7 @@ export const exportGateBoardExcel = async (
     { header: "Load (min)", width: 13, align: "right" as const },
     { header: "Capacity (min)", width: 15, align: "right" as const },
     { header: "Actual Lots", width: 12, align: "right" as const },
-    { header: "Need WIP", width: 10, align: "right" as const },
+    { header: "Input WIP", width: 11, align: "right" as const },
     { header: "Day Shift Lots", width: 14, align: "right" as const },
     { header: "Day Used (min)", width: 15, align: "right" as const },
     { header: "Day Cap (min)", width: 14, align: "right" as const },
@@ -782,7 +789,7 @@ export const exportGateBoardExcel = async (
     { header: "Night Used (min)", width: 16, align: "right" as const },
     { header: "Night Cap (min)", width: 15, align: "right" as const },
     { header: "Overflow Lots", width: 14, align: "right" as const },
-    { header: "Other / Need Lots", width: 16, align: "right" as const },
+    { header: "Other / Input WIP Lots", width: 22, align: "right" as const },
     { header: "Day Shift Note", width: 30, align: "left" as const },
     { header: "Night Shift Note", width: 30, align: "left" as const },
   ];

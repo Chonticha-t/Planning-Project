@@ -91,11 +91,13 @@ export const cardPresenceKey = (lot: {
   kind?: "lot" | "need" | "unidentified";
 }): string => {
   const trimmedLabel = (lot.label || "").trim();
+  const upperLabel = trimmedLabel.toUpperCase();
   const isNeed =
     lot.kind === "need" ||
     lot.kind === "unidentified" ||
     !trimmedLabel ||
-    trimmedLabel.toUpperCase() === "NEED WIP";
+    upperLabel === "NEED WIP" ||
+    upperLabel === "INPUT WIP";
   return isNeed ? `${lot.gate}|work|${lot.workKey}` : `${lot.gate}|lot|${trimmedLabel}`;
 };
 

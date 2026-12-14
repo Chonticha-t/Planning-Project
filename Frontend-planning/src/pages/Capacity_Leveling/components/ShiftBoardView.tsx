@@ -981,7 +981,7 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
                 </div>
               )}
 
-              {/* Other / Need WIP / Pending Section */}
+              {/* Other / Input WIP / Pending Section */}
               {otherLots.length > 0 && (
                 <div className="flex flex-col">
                   <div
@@ -995,7 +995,7 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
                     }`}
                     title={
                       isEditMode
-                        ? `Select all Other / Need WIP lots (${otherLots.length})`
+                        ? `Select all Other / Input WIP lots (${otherLots.length})`
                         : undefined
                     }
                   >
@@ -1005,10 +1005,10 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
                           lots={otherLots}
                           selectedLotIds={selectedLotIds}
                           onToggle={toggleGroupSelection}
-                          ariaLabel={`Select all Other / Need WIP lots on ${col.displayDate}`}
+                          ariaLabel={`Select all Other / Input WIP lots on ${col.displayDate}`}
                         />
                       )}
-                      <span>Other / Need WIP</span>
+                      <span>Other / Input WIP</span>
                     </span>
                     <span className="font-semibold tabular-nums text-base-content/55">
                       {otherLots.length}

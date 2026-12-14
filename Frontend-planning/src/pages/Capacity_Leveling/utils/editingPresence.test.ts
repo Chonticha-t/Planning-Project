@@ -49,6 +49,10 @@ test("cardPresenceKey stays stable across dates for physical lots and uses workK
     cardPresenceKey({ gate: "FVAC", label: "Need WIP", workKey: "need-42", kind: "need" }),
     "FVAC|work|need-42"
   );
+  assert.equal(
+    cardPresenceKey({ gate: "FVAC", label: "Input WIP", workKey: "need-43" }),
+    "FVAC|work|need-43"
+  );
   assert.equal(peerColorForUser("tong").solid, peerColorForUser("tong").solid);
   assert.equal(shortPeerName("Tong Jinda", "tong"), "Tong");
 });

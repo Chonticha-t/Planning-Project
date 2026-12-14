@@ -31,7 +31,7 @@ import type {
   LevelingData,
   BoardGateStateFilter,
 } from "../types";
-import { boardCountLabel, lotKind, moveWarning } from "../utils/levelingCalculations";
+import { boardCountLabel, isNeedWipLabel, lotKind, moveWarning } from "../utils/levelingCalculations";
 import { exportGateBoardExcel } from "../utils/exportGateBoardExcel";
 import { shiftNoteKey } from "../hooks/api";
 import { useDragAutoScroll } from "../hooks/useDragAutoScroll";
@@ -248,7 +248,7 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
       ? lots.filter((lot) => {
           const isNeedWip =
             lotKind(lot) === "need" ||
-            lot.label.trim().toUpperCase() === "NEED WIP";
+            isNeedWipLabel(lot.label);
           return !isNeedWip && (lot.label || "").toLowerCase().includes(q);
         })
       : [];
@@ -281,7 +281,7 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
       if (gateStateFilter === "need_wip") {
         const isNeed =
           lot.gateState === "need_wip" ||
-          lot.label.trim().toUpperCase() === "NEED WIP" ||
+          isNeedWipLabel(lot.label) ||
           lotKind(lot) === "need";
         if (!isNeed) return false;
       }
@@ -323,7 +323,7 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
       if (gateStateFilter === "need_wip") {
         const isNeed =
           lot.gateState === "need_wip" ||
-          lot.label.trim().toUpperCase() === "NEED WIP" ||
+          isNeedWipLabel(lot.label) ||
           lotKind(lot) === "need";
         if (!isNeed) return false;
       }
@@ -908,7 +908,7 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
                   {searchOptions.matchingLots.slice(0, 200).map((lot) => {
                     const isNeedWip =
                       lotKind(lot) === "need" ||
-                      lot.label.trim().toUpperCase() === "NEED WIP";
+                      isNeedWipLabel(lot.label);
                     if (isNeedWip) return null;
                     const isActive =
                       searchQuery.trim().toLowerCase() === lot.label.toLowerCase();
@@ -962,7 +962,7 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
         <option value="ALL">All Status</option>
         <option value="in_gate">In Gate</option>
         <option value="coming">Coming</option>
-        <option value="need_wip">Need WIP</option>
+        <option value="need_wip">Input WIP</option>
         <option value="passed">Passed Gate</option>
       </select>
 

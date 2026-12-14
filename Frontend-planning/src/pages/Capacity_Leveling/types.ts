@@ -64,7 +64,7 @@ export interface LotItem {
   id: string;
   workKey: string;
   gate: string;
-  /** Lot number, or "Need WIP" for work that has no lot yet */
+  /** Lot number, or "Input WIP" (in Capacity Leveling) for work that has no lot yet */
   label: string;
   product: string;
   item: string | null;

@@ -21,11 +21,15 @@ import {
   buildGrid,
   buildBoardLots,
   boardCounts,
+  boardCountLabel,
   expandBoardLots,
   calculateKpis,
   cellPct,
   computeMovePreview,
+  INPUT_WIP_LABEL,
+  isNeedWipLabel,
   loadStatus,
+  lotKind,
   moveWarning,
   occupancyWindow,
   plannedDateIndex,
@@ -34,6 +38,7 @@ import {
   MANPOWER_GATES,
   shiftCapacityMin,
   shiftMinutesPerMachine,
+  toCapacityLotItem,
   toLotItem,
   requiredLots,
   zeroLoadReason,
@@ -1256,8 +1261,8 @@ test("classifyPlanUpdates classifies all 7 categories with strict priority dedup
       ["removed_wip", "FVAC", "L-GHOST", "Removed", "Remove", ["L-GHOST"]],
       ["not_in_routing", "FVAC", "L-UNROUTED", "Unrouted", "Remove", ["L-UNROUTED"]],
       ["need_to_lot", "FVAC", "L-FROM-NEED", "Input WIP", "Replace", ["NEED:P-REP", "L-FROM-NEED"]],
-      ["need_changed", "FIN", "NEED WIP", "+2,000 pcs", "Update", ["NEED:P-QTY"]],
-      ["need_changed", "FADL", "NEED WIP", "New Need", "Update", ["NEED:P-NEW-NEED"]],
+      ["need_changed", "FIN", "Input WIP", "+2,000 pcs", "Update", ["NEED:P-QTY"]],
+      ["need_changed", "FADL", "Input WIP", "New Input WIP", "Update", ["NEED:P-NEW-NEED"]],
       ["new_lot", "FVAC", "L-NEW", "New lot", "Add", ["L-NEW"]],
       ["date_changed", "FVAC", "L-LATE", "5d later", "Update", ["L-LATE"]],
       ["date_changed", "FVAC", "L-DATE", "4d earlier", "Update", ["L-DATE"]],
@@ -1281,4 +1286,24 @@ test("classifyPlanUpdates classifies all 7 categories with strict priority dedup
     savedGates
   );
   assert.equal(withPassed.some((u) => u.lotNo === "L-GHOST"), false);
+});
+
+test("Capacity Leveling displays Need WIP variants as Input WIP without breaking lot kind detection", () => {
+  const fromEmpty = toCapacityLotItem(card({ id: "n1", lotNo: "", kind: "need", gateState: "need_wip" }));
+  const fromRaw = toCapacityLotItem(card({ id: "n2", lotNo: "NEED WIP", kind: "need", gateState: "need_wip" }));
+  const fromMixed = toCapacityLotItem(card({ id: "n3", lotNo: "Need WIP", kind: undefined, gateState: "coming" }));
+  const realLot = toCapacityLotItem(card({ id: "l1", lotNo: "LOT-001", kind: "lot", gateState: "in_gate" }));
+
+  assert.equal(fromEmpty.label, INPUT_WIP_LABEL);
+  assert.equal(fromRaw.label, INPUT_WIP_LABEL);
+  assert.equal(fromMixed.label, INPUT_WIP_LABEL);
+  assert.equal(realLot.label, "LOT-001");
+
+  assert.equal(isNeedWipLabel("Need WIP"), true);
+  assert.equal(isNeedWipLabel(" NEED WIP "), true);
+  assert.equal(isNeedWipLabel("Input WIP"), true);
+  assert.equal(isNeedWipLabel("LOT-001"), false);
+
+  assert.equal(lotKind({ ...fromRaw, kind: undefined, gateState: "coming" }), "need");
+  assert.equal(boardCountLabel([realLot, fromEmpty, fromRaw]), "1 lots / 2 Input WIP");
 });

@@ -28,6 +28,12 @@ export const pctPillClass = (pct: number) => {
 };
 
 export const NEED_WIP_LABEL = "Need WIP";
+export const INPUT_WIP_LABEL = "Input WIP";
+
+export const isNeedWipLabel = (value: string | null | undefined): boolean => {
+  const normalized = value?.trim().toUpperCase() ?? "";
+  return normalized === "NEED WIP" || normalized === "INPUT WIP";
+};
 
 export const toLotItem = (card: ApiCard): LotItem => {
   const { prdName, lotNo, moved: _moved, ...rest } = card;
@@ -38,6 +44,20 @@ export const toLotItem = (card: ApiCard): LotItem => {
     product: prdName,
     savedDate: card.plannedDate,
     passedGate: Boolean(card.passedGate),
+  };
+};
+
+/** Convert an ApiCard for the Capacity Leveling UI, displaying Need WIP cards as "Input WIP". */
+export const toCapacityLotItem = (card: ApiCard): LotItem => {
+  const item = toLotItem(card);
+  const trimmedLot = card.lotNo?.trim() ?? "";
+  const isNeed =
+    card.kind === "need" ||
+    card.gateState === "need_wip" ||
+    isNeedWipLabel(trimmedLot);
+  return {
+    ...item,
+    label: isNeed ? INPUT_WIP_LABEL : trimmedLot || INPUT_WIP_LABEL,
   };
 };
 
@@ -63,7 +83,7 @@ const siblingKey = (workKey: string, gate: string) => `${workKey}|${gate}`;
  */
 const routeKey = (row: GateArrivalRow, gate: string) => {
   const lot = row.lot_no?.trim() ?? "";
-  const isRealLot = Boolean(lot) && row.gate_state !== "need_wip" && lot.toUpperCase() !== "NEED WIP";
+  const isRealLot = Boolean(lot) && row.gate_state !== "need_wip" && !isNeedWipLabel(lot);
   return JSON.stringify([row.prd_name, lot, row.due_date, row.status, isRealLot ? null : row.pri, gate]);
 };
 
@@ -266,7 +286,7 @@ export const formatPlanLabel = (savedAt?: string | null, fallbackVersion?: numbe
   return fallbackVersion ? `Plan #${fallbackVersion}` : "Not saved";
 };
 
-export const lotKind = (lot: LotItem) => lot.kind ?? (lot.gateState === "need_wip" || lot.label.trim().toUpperCase() === "NEED WIP" ? "need" : "lot");
+export const lotKind = (lot: LotItem) => lot.kind ?? (lot.gateState === "need_wip" || isNeedWipLabel(lot.label) ? "need" : "lot");
 export const boardCounts = (lots: LotItem[]) => ({
   lots: lots.filter((lot) => lotKind(lot) === "lot").length,
   need: lots.filter((lot) => lotKind(lot) === "need").length,
@@ -274,7 +294,7 @@ export const boardCounts = (lots: LotItem[]) => ({
 });
 export const boardCountLabel = (lots: LotItem[]) => {
   const counts = boardCounts(lots);
-  return `${counts.lots} lots / ${counts.need} need${counts.unidentified ? ` / ${counts.unidentified} no ID` : ""}`;
+  return `${counts.lots} lots / ${counts.need} Input WIP${counts.unidentified ? ` / ${counts.unidentified} no ID` : ""}`;
 };
 export const expandBoardLots = (allLots: LotItem[], selected: LotItem[]) => {
   const ids = new Set(selected.flatMap((lot) => lot.sourceIds || [lot.id]));
@@ -1018,7 +1038,7 @@ export const classifyPlanUpdates = (
     const isNeed =
       card.kind === "need" ||
       card.gateState === "need_wip" ||
-      (card.lotNo?.trim().toUpperCase() === "NEED WIP");
+      isNeedWipLabel(card.lotNo);
     if (isNeed) {
       if (card.passedGate) continue;
       const prd = card.prdName?.trim();
@@ -1232,7 +1252,7 @@ export const classifyPlanUpdates = (
             category: "need_changed",
             gate: saved.gate,
             prdName: saved.prdName,
-            lotNo: "NEED WIP",
+            lotNo: INPUT_WIP_LABEL,
             syncTokens: [`NEED:${saved.prdName}`],
             addedLotKeys: [],
             oldText: "",
@@ -1258,7 +1278,7 @@ export const classifyPlanUpdates = (
             category: "need_changed",
             gate: saved.gate,
             prdName: saved.prdName,
-            lotNo: "NEED WIP",
+            lotNo: INPUT_WIP_LABEL,
             syncTokens: [`NEED:${saved.prdName}`],
             addedLotKeys: [],
             oldText: arriveChanged
@@ -1291,12 +1311,12 @@ export const classifyPlanUpdates = (
         category: "need_changed",
         gate: liveNeed.gate,
         prdName: liveNeed.prdName,
-        lotNo: "NEED WIP",
+        lotNo: INPUT_WIP_LABEL,
         syncTokens: [`NEED:${liveNeed.prdName}`],
         addedLotKeys: [],
         oldText: "",
         newText: `Plan ${formatShortPlanDate(liveNeed.arriveBy)} · Due ${formatShortPlanDate(liveNeed.dueDate)} (${formatWholeQty(liveNeed.qty)} pcs)`,
-        badge: "New Need",
+        badge: "New Input WIP",
         badgeTone: "indigo",
         actionLabel: "Update",
         arriveBy: liveNeed.arriveBy,

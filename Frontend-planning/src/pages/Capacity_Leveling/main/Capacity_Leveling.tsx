@@ -25,10 +25,12 @@ import {
   calculateKpis,
   computeMovePreview,
   isMoved,
+  isNeedWipLabel,
+  INPUT_WIP_LABEL,
   moveWarning,
   occupancyWindow,
   plannedDateIndex,
-  toLotItem,
+  toCapacityLotItem,
   requiredGridSignature,
   resolveCapacityForCategory,
   formatPlanLabel,
@@ -139,13 +141,13 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
   dataRef.current = data;
   const [loading, setLoading] = useState(!snapshot);
   const [failure, setFailure] = useState<ApiFailure | null>(null);
-  const [lots, setLots] = useState<LotItem[]>(() => snapshot?.cards.map(toLotItem) ?? []);
+  const [lots, setLots] = useState<LotItem[]>(() => snapshot?.cards.map(toCapacityLotItem) ?? []);
   // The board before a reload, so an unsaved draft can follow a lot whose card id changed.
   const lotsRef = useRef<LotItem[]>(lots);
   lotsRef.current = lots;
   // Saved/loaded baseline per card id (before shared draft overlays), used to re-apply live SSE drafts cleanly.
   const baselineByIdRef = useRef<Map<string, LotItem>>(
-    new Map((snapshot?.cards.map(toLotItem) ?? []).map((lot) => [lot.id, lot]))
+    new Map((snapshot?.cards.map(toCapacityLotItem) ?? []).map((lot) => [lot.id, lot]))
   );
   const sharedDraftSeqRef = useRef<Map<string, number>>(new Map());
   const presenceTabIdRef = useRef<string | null>(null);
@@ -321,7 +323,7 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
 
       const reset = resetGatesRef.current;
       const baselineLots = next.cards.map((card) => {
-        const item = toLotItem(card);
+        const item = toCapacityLotItem(card);
         return reset.has(item.gate) ? { ...item, plannedDate: item.baseDate } : item;
       });
       baselineByIdRef.current = new Map(baselineLots.map((lot) => [lot.id, lot]));
@@ -981,7 +983,7 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
               token,
               lotId: match?.id ?? null,
               product: match?.product ?? (prd || null),
-              label: dueShort ? `Need WIP · Due ${dueShort}` : "Need WIP",
+              label: dueShort ? `${INPUT_WIP_LABEL} · Due ${dueShort}` : INPUT_WIP_LABEL,
               plannedDate: match?.plannedDate ?? null,
               isNeedWip: true,
               isNewOnBoard: false,
@@ -2070,7 +2072,8 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
         const byGate = new Map<string, string[]>();
         for (const item of passedDraftNotices) {
           const list = byGate.get(item.gate) ?? [];
-          if (!list.includes(item.lotLabel)) list.push(item.lotLabel);
+          const displayLabel = isNeedWipLabel(item.lotLabel) ? INPUT_WIP_LABEL : item.lotLabel;
+          if (!list.includes(displayLabel)) list.push(displayLabel);
           byGate.set(item.gate, list);
         }
         return (
