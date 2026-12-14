@@ -79,6 +79,8 @@ interface ShiftBoardViewProps {
   onFocusedLotItemChange?: (lot: LotItem | null) => void;
   peerIndex?: GatePeerActivityIndex;
   onRequestExcludeNeedWip?: (lot: LotItem) => void;
+  removedWipLotKeys?: ReadonlySet<string>;
+  onOpenRemovedWipNotice?: (lot: LotItem) => void;
 }
 
 const EMPTY_LOTS: LotItem[] = [];
@@ -172,6 +174,8 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
   onFocusedLotItemChange,
   peerIndex,
   onRequestExcludeNeedWip,
+  removedWipLotKeys,
+  onOpenRemovedWipNotice,
 }) => {
   const [focusedLot, setFocusedLot] = useState<{ id: string; product: string } | null>(null);
   const [needMenu, setNeedMenu] = useState<{ lot: LotItem; top: number; left: number } | null>(null);
@@ -306,6 +310,10 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
           row.lot_no?.trim() && newLotKeys.has(`${row.gate_name}|${row.lot_no.trim()}|${row.arrive_by}`)
         ))
     );
+    const isRemovedWip =
+      !passed &&
+      lotKind(lot) === "lot" &&
+      Boolean(removedWipLotKeys?.has(`${lot.gate}|${lot.label.trim()}`));
 
     const shiftLeftBorder = isNew
       ? "border-l-[3.5px] border-l-[#4f46e5]"
@@ -438,7 +446,7 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
     return (
       <div
         key={lot.id}
-        className={`relative shrink-0 ${primaryPeer ? "mt-3.5" : lot.hasTf2 ? "mt-3" : ""}`}
+        className={`relative shrink-0 ${primaryPeer ? "mt-3.5" : lot.hasTf2 || isRemovedWip ? "mt-3" : ""}`}
         onDragOver={(e) => onCardDragOver(e, lot)}
         onDrop={(e) => onCardDrop(e, lot)}
       >
@@ -478,12 +486,31 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
             <span className="truncate">{peerTagText}</span>
           </div>
         )}
-        {lot.hasTf2 && (
-          <div
-            aria-label="Routing includes TF-2"
-            className="pointer-events-none absolute -top-[11px] right-0 z-10 inline-flex items-center rounded-t bg-[#0284c7] px-1 py-[1.5px] text-[8px] font-bold leading-none tracking-tight text-white"
-          >
-            TF-2
+        {(lot.hasTf2 || isRemovedWip) && (
+          <div className="absolute -top-[11px] right-0 z-10 inline-flex items-center gap-0.5">
+            {isRemovedWip && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onOpenRemovedWipNotice?.(lot);
+                }}
+                onDoubleClick={(e) => e.stopPropagation()}
+                title="Removed from WIP — click to open in Plan Updates"
+                aria-label={`${lot.label} removed from WIP — open Plan Updates`}
+                className="inline-flex items-center rounded-t bg-rose-600 hover:bg-rose-700 px-1 py-[1.5px] text-[8px] font-bold leading-none tracking-tight text-white transition-colors cursor-pointer"
+              >
+                REMOVED
+              </button>
+            )}
+            {lot.hasTf2 && (
+              <div
+                aria-label="Routing includes TF-2"
+                className="pointer-events-none inline-flex items-center rounded-t bg-[#0284c7] px-1 py-[1.5px] text-[8px] font-bold leading-none tracking-tight text-white"
+              >
+                TF-2
+              </div>
+            )}
           </div>
         )}
         <div

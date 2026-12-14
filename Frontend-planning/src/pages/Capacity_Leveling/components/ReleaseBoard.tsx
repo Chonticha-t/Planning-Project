@@ -103,6 +103,8 @@ interface ReleaseBoardProps {
   onRequestExcludeNeedWip?: (lot: LotItem) => void;
   onRestoreExcludedNeedWip?: (item: ExcludedNeedWipItem) => void;
   onRestoreAllExcludedNeedWips?: (gate: string) => void;
+  removedWipLotKeys?: ReadonlySet<string>;
+  onOpenRemovedWipNotice?: (lot: LotItem) => void;
 }
 
 const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
@@ -159,11 +161,35 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
   onRequestExcludeNeedWip,
   onRestoreExcludedNeedWip,
   onRestoreAllExcludedNeedWips,
+  removedWipLotKeys,
+  onOpenRemovedWipNotice,
 }) => {
   const excludedForGate = useMemo(
     () => (excludedNeedWips ?? []).filter((item) => item.gate === boardGate),
     [excludedNeedWips, boardGate]
   );
+
+  const orderedGates = useMemo(() => {
+    const order = [
+      "FVAC", "FADL", "FIN",
+      "AT-FVAC", "AT-FADL", "AT-FIN",
+      "NON-FADL", "NON-FBLK", "NON-FIN",
+      "MMOT", "MBLK", "MFIN",
+    ];
+    const rank = new Map(order.map((g, idx) => [g, idx]));
+    return [...gates].sort(
+      (a, b) => (rank.get(a.gate) ?? order.length) - (rank.get(b.gate) ?? order.length)
+    );
+  }, [gates]);
+
+  const gateGroupKey = (name: string) =>
+    name.startsWith("AT-")
+      ? "AUTO"
+      : name.startsWith("NON-")
+      ? "NON"
+      : name.startsWith("M")
+      ? "SMT"
+      : "GEN";
   // Cards whose lot already passed this gate (saved gates only) stay on the board, marked as passed;
   // they take no capacity and cannot be moved, reordered or selected.
   const activeLots = useMemo(() => lots.filter((lot) => !lot.passedGate), [lots]);
@@ -175,6 +201,7 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
   const [shiftFilter, setShiftFilter] = useState<"ALL" | BoardShiftAllocation["status"]>("ALL");
   const [notesOnlyFilter, setNotesOnlyFilter] = useState(false);
   const [tf2OnlyFilter, setTf2OnlyFilter] = useState(false);
+  const [removedOnlyFilter, setRemovedOnlyFilter] = useState(false);
   const [newOnlyFilter, setNewOnlyFilter] = useState(false);
   const [showPastDays, setShowPastDays] = useState(false);
 
@@ -186,6 +213,25 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
     () => lots.filter((lot) => lot.hasTf2 === true).length,
     [lots]
   );
+
+  const isRemovedWipLot = useCallback(
+    (lot: LotItem) =>
+      !lot.passedGate &&
+      lotKind(lot) === "lot" &&
+      Boolean(removedWipLotKeys?.has(`${lot.gate}|${lot.label.trim()}`)),
+    [removedWipLotKeys]
+  );
+
+  const removedInGateCount = useMemo(
+    () => lots.filter(isRemovedWipLot).length + pastLots.filter(isRemovedWipLot).length,
+    [lots, pastLots, isRemovedWipLot]
+  );
+
+  useEffect(() => {
+    if (removedOnlyFilter && removedInGateCount === 0) {
+      setRemovedOnlyFilter(false);
+    }
+  }, [removedOnlyFilter, removedInGateCount]);
 
   const hasLotNote = useCallback(
     (lot: LotItem) => lotKind(lot) === "lot" && Boolean(lotNotes?.[lot.label.trim()]),
@@ -315,13 +361,17 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
         return false;
       }
 
+      if (removedOnlyFilter && !isRemovedWipLot(lot)) {
+        return false;
+      }
+
       if (newOnlyFilter && !isNewLot(lot)) {
         return false;
       }
 
       return true;
     });
-  }, [lots, searchQuery, gateStateFilter, shiftFilter, shiftAllocations, notesOnlyFilter, hasLotNote, tf2OnlyFilter, newOnlyFilter, isNewLot]);
+  }, [lots, searchQuery, gateStateFilter, shiftFilter, shiftAllocations, notesOnlyFilter, hasLotNote, tf2OnlyFilter, removedOnlyFilter, isRemovedWipLot, newOnlyFilter, isNewLot]);
 
   const filteredPastLots = useMemo(() => {
     if (pastLots.length === 0) return [];
@@ -345,16 +395,26 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
       }
       if (notesOnlyFilter && !hasLotNote(lot)) return false;
       if (tf2OnlyFilter && !lot.hasTf2) return false;
+      if (removedOnlyFilter && !isRemovedWipLot(lot)) return false;
       if (newOnlyFilter && !isNewLot(lot)) return false;
       return true;
     });
-  }, [pastLots, searchQuery, gateStateFilter, notesOnlyFilter, hasLotNote, tf2OnlyFilter, newOnlyFilter, isNewLot]);
+  }, [pastLots, searchQuery, gateStateFilter, notesOnlyFilter, hasLotNote, tf2OnlyFilter, removedOnlyFilter, isRemovedWipLot, newOnlyFilter, isNewLot]);
 
   useEffect(() => {
     if (filteredPastLots.length === 0) setShowPastDays(false);
   }, [filteredPastLots.length]);
 
-  const isFiltered = searchQuery.trim() !== "" || gateStateFilter !== "ALL" || shiftFilter !== "ALL" || notesOnlyFilter || tf2OnlyFilter || newOnlyFilter;
+  const isFiltered = searchQuery.trim() !== "" || gateStateFilter !== "ALL" || shiftFilter !== "ALL" || notesOnlyFilter || tf2OnlyFilter || removedOnlyFilter || newOnlyFilter;
+  const clearAllFilters = useCallback(() => {
+    setSearchQuery("");
+    setGateStateFilter("ALL");
+    setShiftFilter("ALL");
+    setNotesOnlyFilter(false);
+    setTf2OnlyFilter(false);
+    setRemovedOnlyFilter(false);
+    setNewOnlyFilter(false);
+  }, []);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   useDragAutoScroll(scrollContainerRef, Boolean(draggedLot) && !readOnly);
   const [isEditMode, setIsEditMode] = useState(false);
@@ -1072,6 +1132,36 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
         )}
       </button>
 
+      {/* Removed from WIP Filter Toggle */}
+      <button
+        type="button"
+        aria-pressed={removedOnlyFilter}
+        onClick={() => setRemovedOnlyFilter((prev) => !prev)}
+        title={
+          removedOnlyFilter
+            ? "Showing only Removed from WIP lots (click to show all)"
+            : `Filter board to Removed from WIP lots at ${boardGate} (${removedInGateCount})`
+        }
+        className={`inline-flex h-7 shrink-0 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-semibold transition-colors cursor-pointer tabular-nums ${
+          removedOnlyFilter
+            ? "bg-rose-600 border-rose-600 text-white"
+            : "bg-base-200/40 border-base-content/9 text-base-content/75 hover:bg-base-200"
+        }`}
+      >
+        <span>Removed</span>
+        {removedInGateCount > 0 && (
+          <span
+            className={`inline-flex items-center rounded px-1.5 py-0.5 text-[10px] font-bold leading-none ${
+              removedOnlyFilter
+                ? "bg-white/20 text-white"
+                : "bg-rose-100 text-rose-700"
+            }`}
+          >
+            {removedInGateCount}
+          </span>
+        )}
+      </button>
+
       {/* Solid New Only Filter Toggle (only visible right after Update Lots until Save/Discard) */}
       {hasNewLots && (
         <button
@@ -1100,6 +1190,18 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
           >
             +{newLotsInGateCount}
           </span>
+        </button>
+      )}
+
+      {isFiltered && (
+        <button
+          type="button"
+          onClick={clearAllFilters}
+          title="Clear all filters"
+          className="inline-flex h-7 shrink-0 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-semibold text-slate-600 hover:border-slate-300 hover:bg-slate-100 hover:text-slate-900 transition-colors cursor-pointer"
+        >
+          <X size={12} className="shrink-0" />
+          <span>Clear</span>
         </button>
       )}
 
@@ -1137,6 +1239,8 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
     </div>
   );
 
+  const mergeFullscreenToolbar = isFullscreen && orderedGates.length <= 4;
+
   return (
     <div
       className={
@@ -1145,10 +1249,10 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
           : "flex flex-col gap-3 p-4 rounded-2xl bg-base-100 border border-base-content/9 shadow-xs"
       }
     >
-      {/* ── ROW 1: Title, Gate Switcher, Total Badge (& Filters in Fullscreen) & Primary Actions ── */}
-      <div className={`flex items-center justify-between gap-2.5 pb-2.5 border-b border-base-content/9 ${isFullscreen ? "flex-wrap xl:flex-nowrap" : ""}`}>
-        {/* Left: Title + Gate Switcher + Count Badge (+ Filters when Fullscreen) */}
-        <div className="flex items-center gap-2.5 min-w-0 flex-wrap xl:flex-nowrap">
+      {/* ── ROW 1: Title, Gate Switcher, Total Badge (& Filters in Fullscreen when <=4 gates) & Primary Actions ── */}
+      <div className={`flex items-center justify-between gap-2.5 pb-2.5 border-b border-base-content/9 ${mergeFullscreenToolbar ? "flex-wrap xl:flex-nowrap" : "flex-wrap"}`}>
+        {/* Left: Title + Gate Switcher + Count Badge (+ Filters when single-row Fullscreen) */}
+        <div className={`flex items-center gap-2.5 min-w-0 flex-wrap ${mergeFullscreenToolbar ? "xl:flex-nowrap" : ""}`}>
           {!isFullscreen && (
             <h3 className="font-bold text-sm tracking-wide text-base-content uppercase shrink-0">
               Gate Arrival Board
@@ -1159,41 +1263,44 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
           <div
             role="group"
             aria-label="Gate shown on the board"
-            className="inline-flex shrink-0 items-center gap-0.5 rounded-lg border border-base-content/9 bg-base-200/70 p-0.5"
+            className="inline-flex max-w-full overflow-x-auto shrink-0 items-center gap-0.5 rounded-lg border border-base-content/9 bg-base-200/70 p-0.5"
           >
-            {gates.map(({ gate }) => (
-              <button
-                key={gate}
-                type="button"
-                aria-pressed={boardGate === gate}
-                onClick={() => onBoardGateChange(gate)}
-                title={dirtyGates?.has(gate) ? `${gate} has unsaved changes` : undefined}
-                className={`relative rounded-md px-2.5 py-1 text-xs font-bold transition-colors cursor-pointer shrink-0 ${
-                  boardGate === gate
-                    ? "bg-[#4f46e5] text-white shadow-xs"
-                    : "text-base-content/70 hover:text-base-content hover:bg-base-100"
-                }`}
-              >
-                {gate}
-                {dirtyGates?.has(gate) && (
-                  <span aria-label="unsaved changes" className="absolute -top-0.5 -right-0.5 h-2 w-2 rounded-full bg-amber-500 ring-2 ring-base-100" />
-                )}
-              </button>
-            ))}
+            {orderedGates.map(({ gate }, idx) => {
+              const showGroupSep =
+                orderedGates.length > 4 &&
+                idx > 0 &&
+                gateGroupKey(orderedGates[idx - 1].gate) !== gateGroupKey(gate);
+              return (
+                <React.Fragment key={gate}>
+                  {showGroupSep && (
+                    <span aria-hidden="true" className="mx-1 h-3.5 w-px bg-slate-300/90 shrink-0" />
+                  )}
+                  <button
+                    type="button"
+                    aria-pressed={boardGate === gate}
+                    onClick={() => onBoardGateChange(gate)}
+                    title={dirtyGates?.has(gate) ? `${gate} has unsaved changes` : undefined}
+                    className={`relative rounded-md px-2.5 py-1 text-xs font-bold transition-colors cursor-pointer shrink-0 ${
+                      boardGate === gate
+                        ? "bg-[#4f46e5] text-white shadow-xs"
+                        : "text-base-content/70 hover:text-base-content hover:bg-base-100"
+                    }`}
+                  >
+                    {gate}
+                    {dirtyGates?.has(gate) && (
+                      <span aria-label="unsaved changes" className="absolute -top-0.5 -right-0.5 h-2 w-2 rounded-full bg-amber-500 ring-2 ring-base-100" />
+                    )}
+                  </button>
+                </React.Fragment>
+              );
+            })}
           </div>
 
           {/* Count Badge / Reset */}
           {isFiltered ? (
             <button
               type="button"
-              onClick={() => {
-                setSearchQuery("");
-                setGateStateFilter("ALL");
-                setShiftFilter("ALL");
-                setNotesOnlyFilter(false);
-                setTf2OnlyFilter(false);
-                setNewOnlyFilter(false);
-              }}
+              onClick={clearAllFilters}
               className="badge badge-sm bg-primary/10 text-primary border-primary/20 hover:bg-primary/20 text-[11px] font-semibold gap-1 cursor-pointer shrink-0"
               title="Click to reset filters"
             >
@@ -1210,7 +1317,7 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
             </span>
           )}
 
-          {isFullscreen && (
+          {mergeFullscreenToolbar && (
             <>
               <div className="hidden xl:block h-5 w-px bg-base-300/80 shrink-0" />
               {filterControls}
@@ -1218,9 +1325,9 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
           )}
         </div>
 
-        {/* Right: (Scroll Controls when Fullscreen) + Live Presence Avatars + Excel + Edit Mode + Maximize */}
+        {/* Right: (Scroll Controls when single-row Fullscreen) + Live Presence Avatars + Excel + Edit Mode + Maximize */}
         <div className="flex items-center gap-2 shrink-0 flex-wrap xl:flex-nowrap">
-          {isFullscreen && (
+          {mergeFullscreenToolbar && (
             <>
               {displayControls}
               <div className="hidden xl:block h-5 w-px bg-base-300/80 shrink-0" />
@@ -1284,8 +1391,8 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
         </div>
       </div>
 
-      {/* ── ROW 2: Search, Filters & Scroll Controls (merged into Row 1 when Fullscreen) ── */}
-      {!isFullscreen && (
+      {/* ── ROW 2: Search, Filters & Scroll Controls (shown in normal mode and Fullscreen when >4 gates) ── */}
+      {!mergeFullscreenToolbar && (
         <div className="flex items-center justify-between gap-3 flex-wrap sm:flex-nowrap">
           {filterControls}
           {displayControls}
@@ -1293,6 +1400,18 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
       )}
 
       {/* Floating Bottom Bar for Edit Mode (always visible while editing, with clear exit button) */}
+      {isFiltered && (
+        <button
+          type="button"
+          onClick={clearAllFilters}
+          title="Clear all filters"
+          className="inline-flex h-7 shrink-0 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-semibold text-slate-600 hover:border-slate-300 hover:bg-slate-100 hover:text-slate-900 transition-colors cursor-pointer"
+        >
+          <X size={12} className="shrink-0" />
+          <span>Clear</span>
+        </button>
+      )}
+
       {isEditMode && (
         <div
           role="region"
@@ -1589,6 +1708,8 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
           onFocusedLotItemChange={onFocusedLotItemChange}
           peerIndex={peerIndex}
           onRequestExcludeNeedWip={onRequestExcludeNeedWip}
+          removedWipLotKeys={removedWipLotKeys}
+          onOpenRemovedWipNotice={onOpenRemovedWipNotice}
         />
       )}
     </div>

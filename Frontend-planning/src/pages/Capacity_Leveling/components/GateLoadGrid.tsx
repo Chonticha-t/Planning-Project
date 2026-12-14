@@ -192,13 +192,25 @@ const GateLoadGridView: React.FC<GateLoadGridProps> = ({
             </tr>
           </thead>
           <tbody>
-            {gates.map((gateInfo) => {
+            {gates.map((gateInfo, gateIdx) => {
               const gate = { id: gateInfo.gate, name: gateInfo.gate };
+              const groupKeyOf = (name: string) =>
+                name.startsWith("AT-")
+                  ? "AUTO"
+                  : name.startsWith("NON-")
+                  ? "NON"
+                  : name.startsWith("M")
+                  ? "SMT"
+                  : "GEN";
+              const isNewGroup =
+                category === "ALL" &&
+                gateIdx > 0 &&
+                groupKeyOf(gates[gateIdx - 1].gate) !== groupKeyOf(gateInfo.gate);
               const isGateSelected =
                 selectedGate === gate.id && !selectedDate;
               const isGateDefaultMc = data.some((col) => Boolean(col.gates[gate.id]?.isDefaultMc));
               return (
-                <tr key={gate.id}>
+                <tr key={gate.id} className={isNewGroup ? "border-t border-slate-200/90" : undefined}>
                   <td className="text-left text-xs px-2.5 py-1.5 sticky left-0 bg-base-100 z-10">
                     <button
                       type="button"

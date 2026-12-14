@@ -1265,6 +1265,49 @@ const createCapacityLevelingRouter = ({ pool, verifyPlanner, loadCalendar, cache
     }
   });
 
+  // Lookup lot_status, pending_reason, lot_problem from smart.smart_pln_wip_process_product for Removed-from-WIP lots.
+  router.post("/removed-wip-details", async (req, res) => {
+    res.set("Cache-Control", "no-store");
+    try {
+      const rawLots = Array.isArray(req.body?.lots) ? req.body.lots : [];
+      const lots = [
+        ...new Set(
+          rawLots
+            .map((v) => (typeof v === "string" ? v.trim() : ""))
+            .filter(Boolean)
+        ),
+      ].slice(0, 500);
+      if (lots.length === 0) {
+        return res.json({ status: "OK", data: { detailsByLot: {} } });
+      }
+      const result = await pool.query(
+        `SELECT DISTINCT ON (TRIM(lot))
+           TRIM(lot) AS lot_no,
+           NULLIF(TRIM(lot_status), '') AS lot_status,
+           NULLIF(TRIM(pending_reason), '') AS pending_reason,
+           NULLIF(TRIM(lot_problem), '') AS lot_problem,
+           NULLIF(TRIM(proc_disp), '') AS proc_disp
+         FROM smart.smart_pln_wip_process_product
+         WHERE lot IS NOT NULL AND TRIM(lot) = ANY($1::text[])
+         ORDER BY TRIM(lot), in_date DESC NULLS LAST, "row_number" DESC NULLS LAST`,
+        [lots]
+      );
+      const detailsByLot = Object.create(null);
+      for (const row of result.rows) {
+        if (!row.lot_no) continue;
+        detailsByLot[row.lot_no] = {
+          lotStatus: row.lot_status ?? null,
+          pendingReason: row.pending_reason ?? null,
+          lotProblem: row.lot_problem ?? null,
+          procDisp: row.proc_disp ?? null,
+        };
+      }
+      return res.json({ status: "OK", data: { detailsByLot } });
+    } catch (error) {
+      return fail(res, error, "Unable to load removed WIP lot details.");
+    }
+  });
+
   // Product full routing (prd_routing_master) with live WIP lot counts per process (wip_in_process) joined on (prd_name, seq).
   router.get("/product-wip-routing", async (req, res) => {
     res.set("Cache-Control", "no-store");

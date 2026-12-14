@@ -562,3 +562,21 @@ export const restoreExcludedNeedWip = async (payload: {
 }): Promise<void> => {
   await axios.delete(`${BASE}/excluded-need-wip`, { data: payload });
 };
+
+export interface RemovedWipLotDetail {
+  lotStatus: string | null;
+  pendingReason: string | null;
+  lotProblem: string | null;
+  procDisp: string | null;
+}
+
+export const fetchRemovedWipDetails = async (
+  lots: readonly string[],
+  signal?: AbortSignal
+): Promise<Record<string, RemovedWipLotDetail>> => {
+  if (lots.length === 0) return {};
+  const { data } = await axios.post<{
+    data: { detailsByLot?: Record<string, RemovedWipLotDetail> };
+  }>(`${BASE}/removed-wip-details`, { lots }, { signal });
+  return data.data?.detailsByLot ?? {};
+};
