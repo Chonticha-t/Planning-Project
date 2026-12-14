@@ -21,6 +21,26 @@ const setNoCache = (res) => {
   });
 };
 
+// Serializes writers of planning.planning_summary: these routes and smartfactory planning_summary.py,
+// which rebuilds the whole table every 5 minutes (its SUMMARY_WRITE_LOCK_KEY). Keep both the same.
+// 0x504C4E53554D4D59 is past Number.MAX_SAFE_INTEGER, so it is sent as a bigint string.
+const SUMMARY_WRITE_LOCK_KEY = "5786085741084626265";
+const SUMMARY_LOCK_TIMEOUT = "30s";
+
+// Call right after BEGIN, before any read: waits while planning_summary.py rebuilds the table.
+const lockSummaryWrites = async (client) => {
+  await client.query(`SET LOCAL lock_timeout = '${SUMMARY_LOCK_TIMEOUT}'`);
+  await client.query("SELECT pg_advisory_xact_lock($1::bigint)", [SUMMARY_WRITE_LOCK_KEY]);
+};
+const isSummaryBusy = (err) => err?.code === "55P03";
+const summaryBusy = (res) =>
+  res.status(503).json({
+    status: "ERROR",
+    code: "SUMMARY_BUSY",
+    data: null,
+    message: "Planning Summary is being recalculated. Try again in a moment.",
+  });
+
 // ── SSE (Server-Sent Events) Real-time Sync ────────────────────────
 const sseClients = new Set();
 
@@ -783,6 +803,15 @@ setInterval(async () => {
       const client = await pool_smart.connect();
       try {
         await client.query("BEGIN");
+        // Never wait here: while planning_summary.py rebuilds, try again on the next poll
+        const { rows: lockRows } = await client.query(
+          "SELECT pg_try_advisory_xact_lock($1::bigint) AS locked",
+          [SUMMARY_WRITE_LOCK_KEY]
+        );
+        if (lockRows[0]?.locked !== true) {
+          await client.query("ROLLBACK");
+          return;
+        }
         for (const r of conflictCheck.rows) {
           await reallocateProductWithSkips(client, r.prd_name);
         }
@@ -1414,6 +1443,7 @@ router.post("/skip_due", verifyPlanner, async (req, res) => {
   try {
     client = await pool_smart.connect();
     await client.query("BEGIN");
+    await lockSummaryWrites(client);
 
     // 1. ค้นหา Due Date ถัดไปที่ใกล้ที่สุดของสินค้านี้ (> due_date ที่กด Skip)
     const nextDueRes = await client.query(
@@ -1491,6 +1521,7 @@ router.post("/skip_due", verifyPlanner, async (req, res) => {
     });
   } catch (err) {
     if (client) await client.query("ROLLBACK").catch(() => {});
+    if (isSummaryBusy(err)) return summaryBusy(res);
     console.error("Error in POST /planning_summary/skip_due:", err);
     return res.status(500).json({
       status: "ERROR",
@@ -1522,6 +1553,7 @@ router.post("/unskip_due", verifyPlanner, async (req, res) => {
   try {
     client = await pool_smart.connect();
     await client.query("BEGIN");
+    await lockSummaryWrites(client);
 
     const restoredSnapshot = await findCachedLotSnapshot(prd_name, lot_no, client);
 
@@ -1554,6 +1586,7 @@ router.post("/unskip_due", verifyPlanner, async (req, res) => {
     });
   } catch (err) {
     if (client) await client.query("ROLLBACK").catch(() => {});
+    if (isSummaryBusy(err)) return summaryBusy(res);
     console.error("Error in POST /planning_summary/unskip_due:", err);
     return res.status(500).json({
       status: "ERROR",
@@ -1591,6 +1624,7 @@ router.post("/assign_wip_due", verifyPlanner, async (req, res) => {
   try {
     client = await pool_smart.connect();
     await client.query("BEGIN");
+    await lockSummaryWrites(client);
     await ensureAssignTable(client);
 
     const assignedBy = req.user?.username || "admin";
@@ -1648,6 +1682,7 @@ router.post("/assign_wip_due", verifyPlanner, async (req, res) => {
     });
   } catch (err) {
     if (client) await client.query("ROLLBACK").catch(() => {});
+    if (isSummaryBusy(err)) return summaryBusy(res);
     console.error("Error in POST /planning_summary/assign_wip_due:", err);
     return res.status(500).json({
       status: "ERROR",
@@ -1679,6 +1714,7 @@ router.post("/unassign_wip_due", verifyPlanner, async (req, res) => {
   try {
     client = await pool_smart.connect();
     await client.query("BEGIN");
+    await lockSummaryWrites(client);
     await ensureAssignTable(client);
 
     const restoredSnapshot = await findCachedLotSnapshot(prd_name, lot_no, client);
@@ -1712,6 +1748,7 @@ router.post("/unassign_wip_due", verifyPlanner, async (req, res) => {
     });
   } catch (err) {
     if (client) await client.query("ROLLBACK").catch(() => {});
+    if (isSummaryBusy(err)) return summaryBusy(res);
     console.error("Error in POST /planning_summary/unassign_wip_due:", err);
     return res.status(500).json({
       status: "ERROR",
