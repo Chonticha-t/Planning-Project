@@ -659,14 +659,21 @@ const createCapacityLevelingRouter = ({ pool, verifyPlanner, loadCalendar, cache
     res.set("Cache-Control", "no-store");
     try {
       const compact = req.query.compact === "true";
-      const [todayResult, current, config] = await Promise.all([
+      const [todayResult, current, config, excludedNeedWips] = await Promise.all([
         pool.query("SELECT CURRENT_DATE::text AS today"),
         store.readCurrentRevisions(pool),
         readConfig(pool),
+        excludedNeedWipStore.list(pool).catch(() => []),
       ]);
       if (!current.length) return res.json({ status: "OK", data: null });
       const today = todayResult.rows[0].today;
-      const key = JSON.stringify(["current", today, capacityRevision(config), revisionFingerprint(current), compact]);
+      // Need WIP the planner excluded on the board is left out here too, as in /load and /save.
+      const excludedNeedSet = new Set(
+        excludedNeedWips.map((item) => excludedNeedKey(item.gate, item.prdName, item.dueDate))
+      );
+      const excludedFingerprint = [...excludedNeedSet].sort().join(",");
+      const key = JSON.stringify(["current", today, capacityRevision(config), revisionFingerprint(current), compact,
+        excludedFingerprint]);
       const cached = await livePlanCache.read(key, async () => {
         const useLightLiveStatus = allLeveledGatesSaved(current);
         const worksPromise = pool.query(useLightLiveStatus ? LIVE_STATUS_SQL : WORKS_SQL, [LEVELING_GATES]);
@@ -677,7 +684,8 @@ const createCapacityLevelingRouter = ({ pool, verifyPlanner, loadCalendar, cache
           statePromise.then((board) => readPassedRows(pool, board)),
         ]);
         // Saved rows at gates the product's routing no longer visits are left out of the floor view.
-        const composed = composeSourceRows(state, works.rows, undefined, undefined, passedRows);
+        const composed = filterExcludedNeedWipRows(
+          composeSourceRows(state, works.rows, undefined, undefined, passedRows), excludedNeedSet);
         const routes = await readRouteRows(pool, composed.map((row) => row.prd_name));
         const sourceRows = consolidateLotArrivals(
           attachRouteRuntimes(dropUnroutedFromSnapshot({ arrivalRows: composed, cards: [] }, routes).arrivalRows, routes)

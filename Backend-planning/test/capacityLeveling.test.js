@@ -2927,3 +2927,28 @@ test("full sync, reset and selective sync keep the gate's passed lots planned si
     assert.equal(selective.cards.find((card) => card.lotNo === "L-WAIT").passedGate, true);
   }, { cacheOptions: { ttlMs: 0 }, inGateCacheOptions: { ttlMs: 0 } });
 });
+
+test("/current (Planning In Gate) leaves out Need WIP the planner excluded, even on a saved gate and without a cache refresh", async () => {
+  const rows = [
+    work({ gate_name: "FVAC", lot_no: "L_LIVE", prd_name: "P1", due_date: "2026-12-20", arrive_by: "2026-12-14", pri: 1 }),
+    work({ gate_name: "FVAC", lot_no: "NEED WIP", gate_state: "need_wip", prd_name: "P_NEED", due_date: "2026-12-22",
+      arrive_by: "2026-12-15", qty: 3000, sheets: 30, pri: 2 }),
+  ];
+  let excluded = [];
+  const pool = fakePool([
+    [/CURRENT_DATE::text/, [{ today: "2026-12-10" }]],
+    [/FROM planning\.capacity_leveling_excluded_need_wip/, () => excluded],
+    [/planning_summary_gate/, () => rows],
+  ]);
+  await withApi(pool, async (api) => {
+    assert.equal((await api("/save", { method: "POST", body: saveBody({ gates: ["FVAC"] }) })).status, 200);
+    const needCards = async () => (await (await api("/current")).json()).data.snapshot.cards
+      .filter((card) => card.kind === "need").map((card) => card.prdName);
+    assert.deepEqual(await needCards(), ["P_NEED"]);
+    // Excluded by another backend process: this process's cache was not invalidated.
+    excluded = [{ gate_name: "FVAC", prd_name: "P_NEED", due_date: "2026-12-22", arrive_by: "2026-12-15", qty: 3000,
+      excluded_by: "planner", excluded_by_name: "Planner", excluded_at: "2026-12-10 08:00" }];
+    assert.deepEqual(await needCards(), []);
+    assert.deepEqual((await (await api("/current")).json()).data.snapshot.cards.map((card) => card.lotNo).filter(Boolean), ["L_LIVE"]);
+  });
+});
