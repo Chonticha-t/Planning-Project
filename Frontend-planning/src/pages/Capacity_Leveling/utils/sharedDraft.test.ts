@@ -204,3 +204,10 @@ test("buildSharedNewLotKeys rebuilds NEW badge keys for synced lots across clien
   assert.equal(keys.has("FVAC|2605-002|2026-12-06"), false);
   assert.equal(keys.has("FVAC|2605-003|2026-12-06"), false);
 });
+
+test("a shared reset draft returns active cards to their Summary Gate date but leaves passed cards on their saved date", () => {
+  const active = makeLot({ id: "w1|FVAC", baseDate: "2026-12-15", savedDate: "2026-12-16", plannedDate: "2026-12-16" });
+  const passed = makeLot({ id: "w2|FVAC", workKey: "w2", passedGate: true, baseDate: "2026-12-15", savedDate: "2026-12-16", plannedDate: "2026-12-16" });
+  const result = applyGateSharedDraft([active, passed], new Map(), new Map(), "FVAC", makeDraft({ draftMode: "reset" }), "2026-12-14");
+  assert.deepEqual(result.lots.map((lot) => [lot.id, lot.plannedDate]), [["w1|FVAC", "2026-12-15"], ["w2|FVAC", "2026-12-16"]]);
+});

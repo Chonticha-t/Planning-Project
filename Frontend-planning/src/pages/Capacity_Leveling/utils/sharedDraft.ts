@@ -103,7 +103,7 @@ export function applyGateSharedDraft(
     if (lot.gate !== gate) return lot;
     seenCardIds.add(lot.id);
     const base = baselineById.get(lot.id) ?? lot;
-    const resetBase = isReset ? { ...base, plannedDate: base.baseDate } : base;
+    const resetBase = isReset && !base.passedGate ? { ...base, plannedDate: base.baseDate } : base;
     const move = moves[lot.id];
     if (!move) return resetBase;
 
