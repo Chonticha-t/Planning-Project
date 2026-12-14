@@ -2838,3 +2838,38 @@ test("keepPassedLockedRows keeps every allocation of a passed lot planned on or 
   ]);
   assert.deepEqual(keepPassedLockedRows(dropped, evidence, planned, "2026-11-02").map((row) => row.lot_no), ["L-DONE", "L-DONE"]);
 });
+
+test("a passed card keeps its saved planned date on every save; a client move for it is ignored, even onto a closed day", async () => {
+  const rowBase = { gate_name: "FVAC", prev_gate: null, prev_must_out: null, next_gate: null, next_must_out: null };
+  const done = work({ ...rowBase, lot_no: "L-DONE", arrive_by: "2026-11-16", pri: 1 });
+  const wait = work({ ...rowBase, lot_no: "L-WAIT", arrive_by: "2026-11-16", pri: 2 });
+  let live = [done, wait];
+  let passed = [];
+  let specials = [];
+  const pool = fakePool([
+    [/CURRENT_DATE::text/, [{ today: "2026-11-12" }]],
+    [/FROM planning\.capacity_special_day/, () => specials],
+    [/gate_state = 'passed'/, () => passed],
+    [/planning_summary_gate/, () => live],
+  ]);
+  const plannedOf = (revisionNo, lot) => pool.planTables.cards
+    .find((card) => card.gate_name === "FVAC" && card.revisionNo === revisionNo && card.lot_no === lot)?.planned_date;
+  await withApi(pool, async (api) => {
+    const moveDone = { workKey: arrivalWorkKey(done), gate: "FVAC", plannedDate: "2026-11-18" };
+    const moveWait = { workKey: arrivalWorkKey(wait), gate: "FVAC", plannedDate: "2026-11-17" };
+    assert.equal((await api("/save", { method: "POST", body: saveBody({ moves: [moveDone] }) })).status, 200);
+    live = [wait];
+    passed = [{ gate_name: "FVAC", lot_no: "L-DONE", prd_name: "PRD-A", item: "94-1", po_no: null, due_date: "2026-11-25",
+      gate_state: "passed", current_gate: "FADL", proc_disp: "A", is_hold: false }];
+    // The client no longer sends the passed card's move: its date stays.
+    assert.equal((await api("/save", { method: "POST", body: saveBody({ base: { FVAC: 1 }, moves: [moveWait] }) })).status, 200);
+    assert.equal(plannedOf(2, "L-DONE"), "2026-11-18");
+    // A stale client still sending the passed card's move, whose day is now closed, is ignored, not refused.
+    specials = ["day", "night"].map((shift_code) => ({ gate_name: "FVAC", shift_code, special_date: "2026-11-18", day_type: "off", mc: null }));
+    const stale = await api("/save", { method: "POST",
+      body: saveBody({ base: { FVAC: 2 }, moves: [moveWait, moveDone] }) });
+    assert.equal(stale.status, 200);
+    assert.deepEqual((await stale.json()).data.unchanged, ["FVAC"]);
+    assert.deepEqual(revisionsOf(pool, "FVAC"), [1, 2]);
+  });
+});

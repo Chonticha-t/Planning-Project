@@ -1007,18 +1007,23 @@ const createCapacityLevelingRouter = ({ pool, verifyPlanner, loadCalendar, cache
         const config = await readConfig(client);
         const { cards } = buildArrivalCards(sourceRows, [], today, config);
         const source = new Map(cards.map((card) => [`${card.workKey}|${card.gate}`, card]));
-        const moves = entries.flatMap((entry) => entry.moves);
+        // A card that already passed its gate keeps its saved planned date on every save: client moves are ignored.
+        const passedKeys = new Set(cards.filter((card) => card.passedGate && modes.has(card.gate))
+          .map((card) => `${card.workKey}|${card.gate}`));
+        const moves = entries.flatMap((entry) => entry.moves)
+          .filter((move) => !passedKeys.has(`${move.workKey}|${move.gate}`));
         const missing = moves.filter((move) => !source.has(`${move.workKey}|${move.gate}`));
         if (missing.length) return { conflict: "WORK_NOT_FOUND", missing: missing.length };
         const { moves: carriedPreviousMoves, history: previousHistory } = carrySyncedMoves(state, sourceRows,
           new Set(entries.filter((entry) => entry.mode === "sync").map((entry) => entry.gate)));
         const previousMoves = consolidateLotMoves(carriedPreviousMoves, sourceRows);
         const submittedKeys = new Set(moves.map((move) => `${move.workKey}|${move.gate}`));
-        // Gates not saved now keep every saved move; saved gates keep past moves unless reset.
+        // Gates not saved now keep every saved move; saved gates keep passed cards' moves, and past moves unless reset.
         const keptMoves = previousMoves.filter((move) => {
           const mode = modes.get(move.gate_name);
           if (mode === undefined) return true;
           const key = `${move.work_key}|${move.gate_name}`;
+          if (passedKeys.has(key)) return true;
           return mode !== "reset" && move.planned_date < today && source.has(key) && !submittedKeys.has(key);
         }).map((move) => ({ workKey: move.work_key, gate: move.gate_name, plannedDate: move.planned_date }));
         const storedMoves = [...moves, ...keptMoves];
