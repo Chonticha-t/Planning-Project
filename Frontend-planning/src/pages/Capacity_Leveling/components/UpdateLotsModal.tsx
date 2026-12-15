@@ -166,6 +166,19 @@ const isUrgentDue = (iso: string | undefined): boolean => {
   return due.isValid() && due.diff(dayjs().startOf("day"), "day") <= URGENT_DUE_DAYS;
 };
 
+// "6.1 Scrap" -> "Scrap (6.1)", so the words come first.
+const fmtPendingReason = (raw: string): string => {
+  const text = raw.trim();
+  const m = text.match(/^(\d+(?:\.\d+)*)\s*[-.:]?\s+(.+)$/);
+  return m ? `${m[2]} (${m[1]})` : text;
+};
+
+// "PENDING" -> "Pending"
+const fmtLotStatus = (raw: string): string => {
+  const text = raw.trim();
+  return text ? text.charAt(0).toUpperCase() + text.slice(1).toLowerCase() : text;
+};
+
 const INITIAL_RENDER_LIMIT = 120;
 
 const fmtPlanDate = (iso: string | undefined): string => {
@@ -762,6 +775,74 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
   const isDateChangedDetail = view === "detail" && activeCategory === "plan_date";
   const isNeedChangedDetail = view === "detail" && activeCategory === "input_wip";
   const isNewLotsDetail = view === "detail" && activeCategory === "new_lots";
+  const isRemovedLotsDetail = view === "detail" && activeCategory === "removed_lots";
+
+  // One line for a removed lot: why it left (most important), its status, then the plan.
+  const renderRemovedWipSummary = (item: PlanUpdateItem) => {
+    const planLabel = item.newText.match(/^Plan (\S+)/)?.[1];
+    const hasLoaded = item.lotNo in removedDetailsByLot;
+    const detail = removedDetailsByLot[item.lotNo];
+    const sep = <span className="text-slate-300">·</span>;
+    let lead: React.ReactNode;
+    if (!hasLoaded && loadingRemovedDetails) {
+      lead = <span className="text-slate-400">Checking WIP status...</span>;
+    } else if (!hasLoaded) {
+      lead = null;
+    } else if (!detail) {
+      lead = (
+        <span className="font-semibold text-slate-700">
+          Left WIP <span className="font-normal text-slate-500">(Finished / Scrapped / Cancelled)</span>
+        </span>
+      );
+    } else {
+      const parts: React.ReactNode[] = [];
+      if (detail.pendingReason) {
+        parts.push(
+          <span key="reason" className="font-bold text-rose-700">
+            {fmtPendingReason(detail.pendingReason)}
+          </span>
+        );
+      }
+      if (detail.lotStatus) {
+        parts.push(
+          <span key="status" className="text-slate-500">
+            Status:{" "}
+            <span
+              className={`font-semibold ${
+                detail.lotStatus.trim().toUpperCase() === "PENDING" ? "text-amber-600" : "text-slate-700"
+              }`}
+            >
+              {fmtLotStatus(detail.lotStatus)}
+            </span>
+          </span>
+        );
+      }
+      if (parts.length === 0) {
+        parts.push(
+          <span key="none" className="text-slate-400">
+            {detail.procDisp ? `Now at ${detail.procDisp} · No reason recorded` : "No reason recorded"}
+          </span>
+        );
+      }
+      lead = parts.map((part, idx) => (
+        <React.Fragment key={idx}>
+          {idx > 0 && sep}
+          {part}
+        </React.Fragment>
+      ));
+    }
+    return (
+      <span className="inline-flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5">
+        {lead}
+        {lead && planLabel && sep}
+        {planLabel && (
+          <span className="text-slate-500">
+            Plan <span className="font-mono font-medium text-slate-700">{planLabel}</span>
+          </span>
+        )}
+      </span>
+    );
+  };
   const renderedItems = visibleDetailItems.slice(0, renderLimit);
   const hiddenCount = Math.max(0, visibleDetailItems.length - renderedItems.length);
 
@@ -2194,11 +2275,19 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
                                       )
                                     )}
                                   </div>
-                                  <span
-                                    className={`shrink-0 text-[11.5px] font-semibold ${BADGE_TEXT_CLASS[item.badgeTone]}`}
-                                  >
-                                    {item.badge}
-                                  </span>
+                                  {isRemovedLotsDetail ? (
+                                    selectedGate === "ALL" && (
+                                      <span className={`shrink-0 text-[11px] font-semibold ${gateTextClass(item.gate)}`}>
+                                        {item.gate}
+                                      </span>
+                                    )
+                                  ) : (
+                                    <span
+                                      className={`shrink-0 text-[11.5px] font-semibold ${BADGE_TEXT_CLASS[item.badgeTone]}`}
+                                    >
+                                      {item.badge}
+                                    </span>
+                                  )}
                                 </div>
                                 {multiLotNos && visibleLotNos && (
                                   <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 font-mono text-[11.5px] text-slate-600 leading-snug">
@@ -2223,8 +2312,10 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
                             );
                           })()}
                           <div className="mt-0.5 flex items-center justify-between gap-2 text-[11px]">
-                            <div className="truncate text-slate-500">
-                              {item.category === "due_changed" ? (() => {
+                            <div className={item.category === "removed_wip" ? "min-w-0 text-[11.5px]" : "truncate text-slate-500"}>
+                              {item.category === "removed_wip" ? (
+                                renderRemovedWipSummary(item)
+                              ) : item.category === "due_changed" ? (() => {
                                 const parsed = !item.oldDueDate
                                   ? item.newText.match(/^Due (?:updated|changed) from (.+?) to (.+)$/)
                                   : null;
@@ -2272,59 +2363,18 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
                                 </>
                               )}
                             </div>
-                            {selectedGate === "ALL" && (
+                            {selectedGate === "ALL" && !isRemovedLotsDetail && (
                               <span className="shrink-0 text-[10.5px] font-medium text-slate-400">
                                 {item.gate}
                               </span>
                             )}
                           </div>
                           {item.category === "removed_wip" && (() => {
-                            const hasLoaded = item.lotNo in removedDetailsByLot;
-                            const detail = removedDetailsByLot[item.lotNo];
-                            if (!hasLoaded && loadingRemovedDetails) {
-                              return (
-                                <div className="mt-1 text-[10.5px] text-slate-400">
-                                  Loading WIP status...
-                                </div>
-                              );
-                            }
-                            if (!hasLoaded) return null;
-                            if (!detail) {
-                              return (
-                                <div className="mt-1 text-[10.5px] text-slate-400">
-                                  Not found in WIP (Finished / Scrapped / Cancelled)
-                                </div>
-                              );
-                            }
-                            const hasReasonFields = Boolean(
-                              detail.lotStatus || detail.pendingReason || detail.lotProblem
-                            );
-                            if (!hasReasonFields) {
-                              return (
-                                <div className="mt-1 text-[10.5px] text-slate-400">
-                                  {detail.procDisp
-                                    ? `Now at ${detail.procDisp} · No reason recorded`
-                                    : "No status / reason recorded"}
-                                </div>
-                              );
-                            }
+                            const problem = removedDetailsByLot[item.lotNo]?.lotProblem?.trim();
+                            if (!problem) return null;
                             return (
-                              <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[10.5px] leading-snug">
-                                {detail.lotStatus && (
-                                  <span className="inline-flex items-center rounded bg-rose-50 px-1.5 py-0.5 font-semibold text-rose-700 ring-1 ring-inset ring-rose-200/80">
-                                    Status: {detail.lotStatus}
-                                  </span>
-                                )}
-                                {detail.pendingReason && (
-                                  <span className="inline-flex items-center rounded bg-amber-50 px-1.5 py-0.5 font-medium text-amber-800 ring-1 ring-inset ring-amber-200/80">
-                                    Reason: {detail.pendingReason}
-                                  </span>
-                                )}
-                                {detail.lotProblem && (
-                                  <span className="inline-flex items-center rounded bg-slate-100 px-1.5 py-0.5 font-medium text-slate-700 ring-1 ring-inset ring-slate-200/80">
-                                    Problem: {detail.lotProblem}
-                                  </span>
-                                )}
+                              <div className="mt-1.5 border-l-2 border-slate-200 pl-2 text-[11px] leading-snug text-slate-500">
+                                <p>{problem}</p>
                               </div>
                             );
                           })()}
