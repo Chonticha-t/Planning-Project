@@ -46,12 +46,12 @@ import {
   classifyPlanUpdates,
 } from "./levelingCalculations.ts";
 
-test("gate load uses the gate process runtime (pcs_lot / uph * 60); missing UPH and gates outside routing add 0", () => {
+test("gate load uses the gate process runtime (pcs_lot / uph * 60); missing UPH, gates outside routing and Input WIP add 0", () => {
   const source = data([
     card({ id: "routed", workKey: "routed", lotNo: "L1", loadMin: 1200, loadReason: "runtime" }),
     card({ id: "missing", workKey: "missing", lotNo: "L2", loadMin: 0, loadReason: "missing_uph" }),
     card({ id: "absent", workKey: "absent", lotNo: "L3", loadMin: 0, loadReason: "not_in_routing" }),
-    card({ id: "need", workKey: "need", lotNo: "NEED WIP", gateState: "need_wip", loadMin: 0 }),
+    card({ id: "need", workKey: "need", lotNo: "NEED WIP", kind: "need", gateState: "need_wip", loadMin: 600, loadReason: "missing_uph" }),
   ]);
   const routes: Record<string, Partial<GateArrivalRow>> = {
     routed: { route_runtime_min: 1200, route_load_reason: "runtime" },
@@ -62,7 +62,8 @@ test("gate load uses the gate process runtime (pcs_lot / uph * 60); missing UPH 
   source.arrivalRows = source.arrivalRows.map((row) => ({ ...row, ...routes[row.workKey] }));
   const cell = cellOf(buildGrid(source, source.cards.map(toLotItem)), "2026-11-16", "FADL");
   assert.equal(cell.lotCount, 3);
-  assert.equal(cell.loadMin, 1800);
+  assert.equal(cell.needCount, 1);
+  assert.equal(cell.loadMin, 1200);
 
   const lots = source.cards.map(toLotItem);
   assert.deepEqual(lots.map(zeroLoadReason), [null, "missing_uph", "not_in_routing", null]);
@@ -489,7 +490,7 @@ test("trimmed lot identity ignores due dates, quantity is max and Need WIP varia
     { ...first, lot_no: null, pri: 6 },
   );
   const cell = cellOf(buildGrid(source, source.cards.map(toLotItem)), "2026-11-16", "FADL");
-  assert.deepEqual([cell.lotCount, cell.needCount, cell.unidentifiedCount, cell.loadMin], [1, 2, 1, 1900]);
+  assert.deepEqual([cell.lotCount, cell.needCount, cell.unidentifiedCount, cell.loadMin], [1, 2, 1, 950]);
   assert.equal(cell.totalPcs, 5000);
 });
 
@@ -567,12 +568,12 @@ test("calculateKpis scopes overload, late and moved counts to the selected categ
   assert.equal(smtKpis.lateCards, 1);
 });
 
-test("Need WIP quantities match Summary Gate and include Need WIP runtime in load", () => {
-  const source = data([card({ lotNo: "NEED WIP", gateState: "need_wip", loadMin: 600 })]);
+test("Need WIP quantities match Summary Gate and exclude Need WIP from load", () => {
+  const source = data([card({ lotNo: "NEED WIP", kind: "need", gateState: "need_wip", loadMin: 600 })]);
   source.arrivalRows[0].route_runtime_min = 600;
   source.arrivalRows.push({ ...source.arrivalRows[0] });
   const cell = cellOf(buildGrid(source, source.cards.map(toLotItem)), "2026-11-16", "FADL");
-  assert.deepEqual([cell.lotCount, cell.needCount, cell.loadMin, cell.pct, cell.totalPcs], [0, 1, 600, 32, 1000]);
+  assert.deepEqual([cell.lotCount, cell.needCount, cell.loadMin, cell.pct, cell.totalPcs], [0, 1, 0, 0, 1000]);
 });
 
 test("missing or conflicting conversion factors stay unknown without losing the physical lot", () => {
@@ -1320,4 +1321,38 @@ test("Capacity Leveling displays Need WIP variants as Input WIP without breaking
 
   assert.equal(lotKind({ ...fromRaw, kind: undefined, gateState: "coming" }), "need");
   assert.equal(boardCountLabel([realLot, fromEmpty, fromRaw]), "1 lots / 2 Input WIP");
+});
+
+test("Input WIP cards normalize to zero load across toCapacityLotItem, buildBoardLots and move preview", () => {
+  const realCard = card({ id: "l1", workKey: "l1", lotNo: "LOT-001", kind: "lot", gateState: "in_gate", loadMin: 950, loadReason: "runtime", routeRuntimeMin: 950 });
+  const legacyNeedCard = card({ id: "n1", workKey: "n1", lotNo: "NEED WIP", kind: "need", gateState: "need_wip", loadMin: 480, loadReason: "runtime", routeRuntimeMin: 480 });
+  const capLot = toCapacityLotItem(realCard);
+  const capNeed = toCapacityLotItem(legacyNeedCard);
+  assert.equal(capLot.loadMin, 950);
+  assert.equal(capNeed.loadMin, 0);
+  assert.equal(capNeed.loadReason, null);
+  assert.equal(capNeed.routeRuntimeMin, null);
+
+  const source = data([realCard, legacyNeedCard]);
+  source.arrivalRows[0].route_runtime_min = 950;
+  source.arrivalRows[1].route_runtime_min = 480;
+
+  const board = buildBoardLots(source, source.cards.map(toLotItem));
+  const boardNeed = board.find((lot) => lotKind(lot) === "need")!;
+  assert.equal(boardNeed.loadMin, 0);
+  assert.equal(boardNeed.loadReason, null);
+  assert.equal(boardNeed.routeRuntimeMin, null);
+
+  const lots = source.cards.map(toCapacityLotItem);
+  const grid = buildGrid(source, lots);
+  assert.equal(cellOf(grid, "2026-11-16", "FADL").loadMin, 950);
+  assert.equal(cellOf(grid, "2026-11-16", "FADL").pct, 50);
+
+  const { previewGrid, impactRows } = computeMovePreview(source, grid, lots, [lots[1]], "2026-11-17");
+  assert.equal(cellOf(previewGrid, "2026-11-16", "FADL").previewPct, undefined);
+  assert.equal(cellOf(previewGrid, "2026-11-17", "FADL").previewPct, undefined);
+  assert.deepEqual(
+    impactRows.map((row) => [row.date, row.beforePct, row.afterPct]),
+    [["2026-11-16", 50, 50], ["2026-11-17", 0, 0]]
+  );
 });

@@ -3,6 +3,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   DEFAULT_SO_BALANCE_RECALC_INTERVAL_SEC,
+  createLatestRequestGate,
   estimateSkipWaterfallImpact,
   formatIntervalLabel,
   formatWaitDuration,
@@ -105,10 +106,11 @@ test("getRecalcCountdown counts down from DB elapsed time, transitions to recalc
   // Past interval + grace window (> 180s elapsed) -> delayed
   assert.equal(getRecalcCountdown(meta, baseMs + 145_000).phase, "delayed");
 
-  // Missing metadata -> unknown with default 120s interval
+  // Missing metadata -> unknown with the default interval: so_balance.py runs every 5 minutes
   const unknown = getRecalcCountdown(null, baseMs);
   assert.equal(unknown.phase, "unknown");
   assert.equal(unknown.intervalSec, DEFAULT_SO_BALANCE_RECALC_INTERVAL_SEC);
+  assert.equal(DEFAULT_SO_BALANCE_RECALC_INTERVAL_SEC, 300);
 });
 
 test("formatWaitDuration, formatIntervalLabel, and parseLocalTimestampMs format English waiting times", () => {
@@ -127,4 +129,18 @@ test("formatWaitDuration, formatIntervalLabel, and parseLocalTimestampMs format 
   assert.ok(parseLocalTimestampMs("2026-12-08 13:10:00") !== null);
   assert.equal(parseLocalTimestampMs("invalid"), null);
   assert.equal(parseLocalTimestampMs(null), null);
+});
+
+test("createLatestRequestGate lets only the newest request apply its response", () => {
+  const gate = createLatestRequestGate();
+  const first = gate.begin(); // user filter A, still loading
+  const second = gate.begin(); // silent SSE refresh
+  const third = gate.begin(); // user filter B
+  // filter A answers last: it must not overwrite filter B's rows
+  assert.equal(gate.isLatest(first), false);
+  assert.equal(gate.isLatest(second), false);
+  assert.equal(gate.isLatest(third), true);
+  const fourth = gate.begin();
+  assert.equal(gate.isLatest(third), false);
+  assert.equal(gate.isLatest(fourth), true);
 });

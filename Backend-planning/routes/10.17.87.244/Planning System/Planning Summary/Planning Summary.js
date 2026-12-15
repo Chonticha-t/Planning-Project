@@ -21,6 +21,26 @@ const setNoCache = (res) => {
   });
 };
 
+// Serializes writers of planning.planning_summary: these routes and smartfactory planning_summary.py,
+// which rebuilds the whole table every 5 minutes (its SUMMARY_WRITE_LOCK_KEY). Keep both the same.
+// 0x504C4E53554D4D59 is past Number.MAX_SAFE_INTEGER, so it is sent as a bigint string.
+const SUMMARY_WRITE_LOCK_KEY = "5786085741084626265";
+const SUMMARY_LOCK_TIMEOUT = "30s";
+
+// Call right after BEGIN, before any read: waits while planning_summary.py rebuilds the table.
+const lockSummaryWrites = async (client) => {
+  await client.query(`SET LOCAL lock_timeout = '${SUMMARY_LOCK_TIMEOUT}'`);
+  await client.query("SELECT pg_advisory_xact_lock($1::bigint)", [SUMMARY_WRITE_LOCK_KEY]);
+};
+const isSummaryBusy = (err) => err?.code === "55P03";
+const summaryBusy = (res) =>
+  res.status(503).json({
+    status: "ERROR",
+    code: "SUMMARY_BUSY",
+    data: null,
+    message: "Planning Summary is being recalculated. Try again in a moment.",
+  });
+
 // ── SSE (Server-Sent Events) Real-time Sync ────────────────────────
 const sseClients = new Set();
 
@@ -143,20 +163,24 @@ const loadWipLotsFromSource = async (prdName, clientOrQuery = query) => {
     const res = await runner(
       `
         SELECT
-          lot AS lot_no,
-          proc_disp,
-          seq::int4 AS seq,
-          net_wip_qty::float8 AS net_wip_qty,
-          factory_desc,
-          proc_type AS prd_type,
-          to_char(scan_in, 'YYYY-MM-DD HH24:MI:SS') AS scan_in,
-          proc_disp AS gate_name,
-          yield::float8 AS yield,
-          lot_status,
-          lot_problem,
-          pending_reason
-        FROM planning.wip_in_process
-        WHERE prd_name = $1
+          w.lot AS lot_no,
+          w.proc_disp,
+          w.seq::int4 AS seq,
+          w.net_wip_qty::float8 AS net_wip_qty,
+          w.factory_desc,
+          w.proc_type AS prd_type,
+          to_char(w.scan_in, 'YYYY-MM-DD HH24:MI:SS') AS scan_in,
+          -- The gate of the lot's routing step, as planning_summary.py takes it (not the process name)
+          r.gate_name,
+          w.yield::float8 AS yield,
+          w.lot_status,
+          w.lot_problem,
+          w.pending_reason
+        FROM planning.wip_in_process w
+        LEFT JOIN planning.prd_routing_master r
+               ON r.prd_name = w.prd_name
+              AND r.seq = w.seq
+        WHERE w.prd_name = $1
       `,
       [prdName]
     );
@@ -176,6 +200,28 @@ const findCachedLotSnapshot = async (prdName, lotNo, clientOrQuery = query) => {
   if (dbMatch) return dbMatch;
   const wipSnaps = await loadWipLotsFromSource(prdName, clientOrQuery);
   return wipSnaps.find((s) => s.lot_no === lotNo) || null;
+};
+
+// FIFO order of planning_summary.py (wip_lots.lot_idx); keep both the same, or lots jump between due
+// dates when the next 5-minute run overwrites this one: seq DESC, then scan_in ASC NULLS LAST only past
+// PRE_FFPC (a lot at PRE_FFPC or without a gate has no scan_in order), then lot ASC. Lot numbers are
+// digits of one length, so a plain string compare matches the database's order.
+const fifoScanIn = (lot) =>
+  lot.gate_name && lot.gate_name !== "PRE_FFPC" && lot.scan_in ? String(lot.scan_in) : null;
+const compareLotsFifo = (a, b) => {
+  const seqA = a.seq ?? -999999;
+  const seqB = b.seq ?? -999999;
+  if (seqB !== seqA) return seqB - seqA;
+  const scanA = fifoScanIn(a);
+  const scanB = fifoScanIn(b);
+  if (scanA !== scanB) {
+    if (scanA === null) return 1;
+    if (scanB === null) return -1;
+    return scanA < scanB ? -1 : 1;
+  }
+  const lotA = String(a.lot_no);
+  const lotB = String(b.lot_no);
+  return lotA < lotB ? -1 : lotA > lotB ? 1 : 0;
 };
 
 const reallocateProductWithSkips = async (client, prdName, options = {}) => {
@@ -429,12 +475,7 @@ const reallocateProductWithSkips = async (client, prdName, options = {}) => {
     lastDueByLot.set(lotNo, s.skipped_due_date || null);
   }
 
-  const lotList = Array.from(lotMap.values()).sort((a, b) => {
-    const seqA = a.seq ?? -999999;
-    const seqB = b.seq ?? -999999;
-    if (seqB !== seqA) return seqB - seqA; // seq DESC NULLS LAST
-    return String(a.lot_no).localeCompare(String(b.lot_no)); // lot_no ASC (FIFO)
-  });
+  const lotList = Array.from(lotMap.values()).sort(compareLotsFifo);
 
   // 3. จับคู่ WIP Lots เข้ากับแต่ละ SO ตามลำดับ Due Date และ FIFO
   const newSummaryRows = [];
@@ -762,6 +803,15 @@ setInterval(async () => {
       const client = await pool_smart.connect();
       try {
         await client.query("BEGIN");
+        // Never wait here: while planning_summary.py rebuilds, try again on the next poll
+        const { rows: lockRows } = await client.query(
+          "SELECT pg_try_advisory_xact_lock($1::bigint) AS locked",
+          [SUMMARY_WRITE_LOCK_KEY]
+        );
+        if (lockRows[0]?.locked !== true) {
+          await client.query("ROLLBACK");
+          return;
+        }
         for (const r of conflictCheck.rows) {
           await reallocateProductWithSkips(client, r.prd_name);
         }
@@ -1393,6 +1443,17 @@ router.post("/skip_due", verifyPlanner, async (req, res) => {
   try {
     client = await pool_smart.connect();
     await client.query("BEGIN");
+    await lockSummaryWrites(client);
+
+    // An Assign Due outranks a skip, so a skip of an assigned lot would change nothing. Skip wins
+    // instead, as Assign already removes a lot's skip: whichever the planner did last applies.
+    await ensureAssignTable(client);
+    const { rows: unassignedRows } = await client.query(
+      `DELETE FROM planning.planning_lot_assign WHERE lot_no = $1
+       RETURNING to_char(target_due_date, 'YYYY-MM-DD') AS target_due_date`,
+      [lot_no]
+    );
+    const unassignedDue = unassignedRows[0]?.target_due_date || null;
 
     // 1. ค้นหา Due Date ถัดไปที่ใกล้ที่สุดของสินค้านี้ (> due_date ที่กด Skip)
     const nextDueRes = await client.query(
@@ -1463,13 +1524,17 @@ router.post("/skip_due", verifyPlanner, async (req, res) => {
         new_due_date: finalTargetDue,
         seq,
         process: process || null,
+        unassigned_due_date: unassignedDue,
       },
-      message: finalTargetDue
-        ? `Skipped Lot ${lot_no} from ${due_date} to ${finalTargetDue}`
-        : `Skipped Lot ${lot_no} from ${due_date} (waiting for next Due Date)`,
+      message:
+        (finalTargetDue
+          ? `Skipped Lot ${lot_no} from ${due_date} to ${finalTargetDue}`
+          : `Skipped Lot ${lot_no} from ${due_date} (waiting for next Due Date)`) +
+        (unassignedDue ? `. Assign Due to ${unassignedDue} removed.` : ""),
     });
   } catch (err) {
     if (client) await client.query("ROLLBACK").catch(() => {});
+    if (isSummaryBusy(err)) return summaryBusy(res);
     console.error("Error in POST /planning_summary/skip_due:", err);
     return res.status(500).json({
       status: "ERROR",
@@ -1501,6 +1566,7 @@ router.post("/unskip_due", verifyPlanner, async (req, res) => {
   try {
     client = await pool_smart.connect();
     await client.query("BEGIN");
+    await lockSummaryWrites(client);
 
     const restoredSnapshot = await findCachedLotSnapshot(prd_name, lot_no, client);
 
@@ -1533,6 +1599,7 @@ router.post("/unskip_due", verifyPlanner, async (req, res) => {
     });
   } catch (err) {
     if (client) await client.query("ROLLBACK").catch(() => {});
+    if (isSummaryBusy(err)) return summaryBusy(res);
     console.error("Error in POST /planning_summary/unskip_due:", err);
     return res.status(500).json({
       status: "ERROR",
@@ -1570,6 +1637,7 @@ router.post("/assign_wip_due", verifyPlanner, async (req, res) => {
   try {
     client = await pool_smart.connect();
     await client.query("BEGIN");
+    await lockSummaryWrites(client);
     await ensureAssignTable(client);
 
     const assignedBy = req.user?.username || "admin";
@@ -1627,6 +1695,7 @@ router.post("/assign_wip_due", verifyPlanner, async (req, res) => {
     });
   } catch (err) {
     if (client) await client.query("ROLLBACK").catch(() => {});
+    if (isSummaryBusy(err)) return summaryBusy(res);
     console.error("Error in POST /planning_summary/assign_wip_due:", err);
     return res.status(500).json({
       status: "ERROR",
@@ -1658,6 +1727,7 @@ router.post("/unassign_wip_due", verifyPlanner, async (req, res) => {
   try {
     client = await pool_smart.connect();
     await client.query("BEGIN");
+    await lockSummaryWrites(client);
     await ensureAssignTable(client);
 
     const restoredSnapshot = await findCachedLotSnapshot(prd_name, lot_no, client);
@@ -1691,6 +1761,7 @@ router.post("/unassign_wip_due", verifyPlanner, async (req, res) => {
     });
   } catch (err) {
     if (client) await client.query("ROLLBACK").catch(() => {});
+    if (isSummaryBusy(err)) return summaryBusy(res);
     console.error("Error in POST /planning_summary/unassign_wip_due:", err);
     return res.status(500).json({
       status: "ERROR",

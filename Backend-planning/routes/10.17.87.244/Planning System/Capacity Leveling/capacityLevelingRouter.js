@@ -26,7 +26,7 @@ const {
   LEVELING_GATES, SHIFTS, ValidationError,
   isDate, dayCapacity, buildCapacityConfig, parseSettingsPayload, sameShift,
   arrivalWorkKey, buildArrivalCards, arrivalEndDate, parseGateSavePayload, resolveBoardCardOrder,
-  mergeLiveStatusIntoLockedRows, attachRouteRuntimes, dropUnroutedFromSnapshot,
+  mergeLiveStatusIntoLockedRows, keepPassedLockedRows, firstDayOfPreviousMonth, attachRouteRuntimes, dropUnroutedFromSnapshot,
   consolidateLotArrivals, consolidateLotMoves, carryMovesToNewCards, renameMoveHistory,
 } = require("./capacityLeveling");
 const { ROUTED_SUMMARY_GATE_SQL } = require("../Planning Summary Gate/routedGates");
@@ -341,7 +341,10 @@ const publicMoves = (moves) => moves.map((move) => ({ workKey: move.work_key, ga
 // A gate listed in syncLotsByGate keeps its locked baseline rows except for the chosen lot numbers,
 // which are replaced/added from live Summary Gate rows (selective per-lot Update Lots).
 // passedRows (readPassedRows) only mark locked rows as passed; they never become source rows.
-const composeSourceRows = (state, liveRows, liveGates = new Set(), syncLotsByGate = new Map(), passedRows = []) => {
+// With keepPassedSince (a date), the replaced locked rows whose lot already passed the gate and whose card is
+// planned on or after that date stay in the source (keepPassedLockedRows); /current passes none.
+const composeSourceRows = (state, liveRows, liveGates = new Set(), syncLotsByGate = new Map(), passedRows = [],
+  keepPassedSince = null) => {
   if (!state || state.gates.size === 0) return liveRows;
   const trimmedLotOf = (row) => String(row?.lot_no ?? "").trim();
   const isNeedRow = (row) => {
@@ -357,13 +360,19 @@ const composeSourceRows = (state, liveRows, liveGates = new Set(), syncLotsByGat
     const lotNo = trimmedLotOf(row);
     return Boolean(lotNo && selected.has(lotNo));
   };
-  const lockedRows = state.lockedRows.filter((row) => {
-    if (liveGates.has(row.gate_name)) return false;
-    const selected = syncLotsByGate.get(row.gate_name);
-    if (matchesSelected(row, selected)) return false;
-    return true;
-  });
-  const locked = mergeLiveStatusIntoLockedRows(lockedRows, passedRows.length ? [...liveRows, ...passedRows] : liveRows);
+  const lockedRows = [];
+  const droppedRows = [];
+  for (const row of state.lockedRows) {
+    const replaced = liveGates.has(row.gate_name) || matchesSelected(row, syncLotsByGate.get(row.gate_name));
+    (replaced ? droppedRows : lockedRows).push(row);
+  }
+  const evidenceRows = passedRows.length ? [...liveRows, ...passedRows] : liveRows;
+  const locked = mergeLiveStatusIntoLockedRows(lockedRows, evidenceRows);
+  if (keepPassedSince && droppedRows.length) {
+    const plannedDateByCard = new Map([...(state.gateCards?.values() ?? [])].flat()
+      .map((card) => [`${card.card_key}|${card.gate_name}`, card.planned_date]));
+    locked.push(...keepPassedLockedRows(droppedRows, evidenceRows, plannedDateByCard, keepPassedSince));
+  }
   const unlocked = liveRows.filter((row) => {
     if (!state.gates.has(row.gate_name) || liveGates.has(row.gate_name)) return true;
     const selected = syncLotsByGate.get(row.gate_name);
@@ -657,14 +666,21 @@ const createCapacityLevelingRouter = ({ pool, verifyPlanner, loadCalendar, cache
     res.set("Cache-Control", "no-store");
     try {
       const compact = req.query.compact === "true";
-      const [todayResult, current, config] = await Promise.all([
+      const [todayResult, current, config, excludedNeedWips] = await Promise.all([
         pool.query("SELECT CURRENT_DATE::text AS today"),
         store.readCurrentRevisions(pool),
         readConfig(pool),
+        excludedNeedWipStore.list(pool).catch(() => []),
       ]);
       if (!current.length) return res.json({ status: "OK", data: null });
       const today = todayResult.rows[0].today;
-      const key = JSON.stringify(["current", today, capacityRevision(config), revisionFingerprint(current), compact]);
+      // Need WIP the planner excluded on the board is left out here too, as in /load and /save.
+      const excludedNeedSet = new Set(
+        excludedNeedWips.map((item) => excludedNeedKey(item.gate, item.prdName, item.dueDate))
+      );
+      const excludedFingerprint = [...excludedNeedSet].sort().join(",");
+      const key = JSON.stringify(["current", today, capacityRevision(config), revisionFingerprint(current), compact,
+        excludedFingerprint]);
       const cached = await livePlanCache.read(key, async () => {
         const useLightLiveStatus = allLeveledGatesSaved(current);
         const worksPromise = pool.query(useLightLiveStatus ? LIVE_STATUS_SQL : WORKS_SQL, [LEVELING_GATES]);
@@ -675,7 +691,8 @@ const createCapacityLevelingRouter = ({ pool, verifyPlanner, loadCalendar, cache
           statePromise.then((board) => readPassedRows(pool, board)),
         ]);
         // Saved rows at gates the product's routing no longer visits are left out of the floor view.
-        const composed = composeSourceRows(state, works.rows, undefined, undefined, passedRows);
+        const composed = filterExcludedNeedWipRows(
+          composeSourceRows(state, works.rows, undefined, undefined, passedRows), excludedNeedSet);
         const routes = await readRouteRows(pool, composed.map((row) => row.prd_name));
         const sourceRows = consolidateLotArrivals(
           attachRouteRuntimes(dropUnroutedFromSnapshot({ arrivalRows: composed, cards: [] }, routes).arrivalRows, routes)
@@ -943,7 +960,8 @@ const createCapacityLevelingRouter = ({ pool, verifyPlanner, loadCalendar, cache
         }
         const sourceRows = filterExcludedNeedWipRows(
           consolidateLotArrivals(
-            await withRouteRuntimes(queryDb, composeSourceRows(state, works.rows, liveGates, syncLotsByGate, passedRows))
+            await withRouteRuntimes(queryDb, composeSourceRows(state, works.rows, liveGates, syncLotsByGate, passedRows,
+              firstDayOfPreviousMonth(today)))
           ),
           excludedNeedSet
         );
@@ -1014,28 +1032,43 @@ const createCapacityLevelingRouter = ({ pool, verifyPlanner, loadCalendar, cache
         );
         const sourceRows = filterExcludedNeedWipRows(
           consolidateLotArrivals(
-            await withRouteRuntimes(client, composeSourceRows(state, liveRows, liveGates, syncLotsByGate, passedRows))
+            await withRouteRuntimes(client, composeSourceRows(state, liveRows, liveGates, syncLotsByGate, passedRows,
+              firstDayOfPreviousMonth(today)))
           ),
           excludedNeedSet
         );
         const config = await readConfig(client);
         const { cards } = buildArrivalCards(sourceRows, [], today, config);
         const source = new Map(cards.map((card) => [`${card.workKey}|${card.gate}`, card]));
-        const moves = entries.flatMap((entry) => entry.moves);
+        // A card that already passed its gate keeps its saved planned date on every save: client moves are ignored.
+        const passedKeys = new Set(cards.filter((card) => card.passedGate && modes.has(card.gate))
+          .map((card) => `${card.workKey}|${card.gate}`));
+        const moves = entries.flatMap((entry) => entry.moves)
+          .filter((move) => !passedKeys.has(`${move.workKey}|${move.gate}`));
         const missing = moves.filter((move) => !source.has(`${move.workKey}|${move.gate}`));
         if (missing.length) return { conflict: "WORK_NOT_FOUND", missing: missing.length };
         const { moves: carriedPreviousMoves, history: previousHistory } = carrySyncedMoves(state, sourceRows,
           new Set(entries.filter((entry) => entry.mode === "sync").map((entry) => entry.gate)));
         const previousMoves = consolidateLotMoves(carriedPreviousMoves, sourceRows);
         const submittedKeys = new Set(moves.map((move) => `${move.workKey}|${move.gate}`));
-        // Gates not saved now keep every saved move; saved gates keep past moves unless reset.
+        // Gates not saved now keep every saved move; saved gates keep passed cards' moves, and past moves unless reset.
         const keptMoves = previousMoves.filter((move) => {
           const mode = modes.get(move.gate_name);
           if (mode === undefined) return true;
           const key = `${move.work_key}|${move.gate_name}`;
+          if (passedKeys.has(key)) return true;
           return mode !== "reset" && move.planned_date < today && source.has(key) && !submittedKeys.has(key);
         }).map((move) => ({ workKey: move.work_key, gate: move.gate_name, plannedDate: move.planned_date }));
         const storedMoves = [...moves, ...keptMoves];
+        // Client moves of passed cards that would have changed their date: reported, so the planner knows
+        // the lot passed the gate before the save and kept its date.
+        const keptDates = new Map(keptMoves.map((move) => [`${move.workKey}|${move.gate}`, move.plannedDate]));
+        const passedKept = entries.flatMap((entry) => entry.moves).flatMap((move) => {
+          const key = `${move.workKey}|${move.gate}`;
+          if (!passedKeys.has(key)) return [];
+          const plannedDate = keptDates.get(key) ?? source.get(key).baseDate;
+          return move.plannedDate === plannedDate ? [] : [{ gate: move.gate, lotNo: source.get(key).lotNo ?? null, plannedDate }];
+        });
         const gateConfig = new Map(config.map((gate) => [gate.gate, gate]));
         if (moves.length) {
           const moving = moves.map((move) => source.get(`${move.workKey}|${move.gate}`));
@@ -1107,7 +1140,7 @@ const createCapacityLevelingRouter = ({ pool, verifyPlanner, loadCalendar, cache
             releasedThroughDate: nextReleasedThroughDate,
           });
         }
-        if (!planned.length) return { saved: [], unchanged };
+        if (!planned.length) return { saved: [], unchanged, passedKept };
 
         // Saved view for History (derived cache): each saved gate's board exactly as it is saved now.
         const end = addDays(today, 27);
@@ -1140,7 +1173,7 @@ const createCapacityLevelingRouter = ({ pool, verifyPlanner, loadCalendar, cache
           releasedThroughDate,
         })));
         await clearSharedDrafts(client, planned.map(({ entry }) => entry.gate));
-        return { saved: planned.map(({ entry, revisionNo }) => ({ gate: entry.gate, revision: revisionNo })), unchanged };
+        return { saved: planned.map(({ entry, revisionNo }) => ({ gate: entry.gate, revision: revisionNo })), unchanged, passedKept };
       });
       if (outcome.conflict === "GATE_REVISION_CONFLICT") {
         return res.status(409).json({ status: "ERROR", code: outcome.conflict, gates: outcome.gates,
@@ -1159,7 +1192,7 @@ const createCapacityLevelingRouter = ({ pool, verifyPlanner, loadCalendar, cache
           kind: "save",
         });
       }
-      return res.json({ status: "OK", data: { saved: outcome.saved, unchanged: outcome.unchanged },
+      return res.json({ status: "OK", data: { saved: outcome.saved, unchanged: outcome.unchanged, passedKept: outcome.passedKept },
         message: outcome.saved.length ? "Saved." : "No changes to save." });
     } catch (error) {
       return fail(res, error, "Unable to save. Nothing was changed.");
@@ -1250,6 +1283,7 @@ const createCapacityLevelingRouter = ({ pool, verifyPlanner, loadCalendar, cache
         actorName: nameOf(req),
       });
       invalidatePlanCaches();
+      presenceRouter.broadcastNeedWip?.({ action: "exclude", gate, prdName, dueDate, by: actorOf(req), byName: nameOf(req) });
       return res.json({ status: "OK", data: { item } });
     } catch (error) {
       return fail(res, error, "Unable to remove Input WIP from the board.");
@@ -1265,6 +1299,7 @@ const createCapacityLevelingRouter = ({ pool, verifyPlanner, loadCalendar, cache
       if (restoreAll) {
         const count = await excludedNeedWipStore.restoreGate(pool, gate);
         invalidatePlanCaches();
+        presenceRouter.broadcastNeedWip?.({ action: "restore", gate, restoreAll: true, by: actorOf(req), byName: nameOf(req) });
         return res.json({ status: "OK", data: { gate, restoredCount: count } });
       }
       const prdName = typeof req.body?.prdName === "string" ? req.body.prdName.trim() : "";
@@ -1273,6 +1308,7 @@ const createCapacityLevelingRouter = ({ pool, verifyPlanner, loadCalendar, cache
       if (!isDate(dueDate)) throw new ValidationError("A valid due date (YYYY-MM-DD) is required.");
       const restored = await excludedNeedWipStore.restore(pool, { gate, prdName, dueDate });
       invalidatePlanCaches();
+      presenceRouter.broadcastNeedWip?.({ action: "restore", gate, prdName, dueDate, by: actorOf(req), byName: nameOf(req) });
       return res.json({ status: "OK", data: { gate, prdName, dueDate, restored } });
     } catch (error) {
       return fail(res, error, "Unable to restore Input WIP to the board.");

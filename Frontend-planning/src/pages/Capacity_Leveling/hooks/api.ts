@@ -248,6 +248,8 @@ export interface GateSaveResult {
   saved: { gate: string; revision: number }[];
   /** Gates sent without any change: they stay on their revision. */
   unchanged: string[];
+  /** Moves not applied because the lot passed the gate before the save, with the date each kept. */
+  passedKept?: { gate: string; lotNo: string | null; plannedDate: string }[];
 }
 
 /** Save the chosen gates. Each gate is checked on its own; a stale gate rejects the whole request. */

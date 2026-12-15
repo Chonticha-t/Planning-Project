@@ -15,13 +15,13 @@ export interface RoutingStep {
 export interface LotRouting {
   key: string;
   status: string;
-  observed?: { process: string | null; enteredAt: string | null } | null;
+  observed?: { process: string | null; factory?: string | null; enteredAt: string | null } | null;
   current: { seq: number; process: string | null; gate: string | null; stepInGate: number | null; totalInGate: number | null; enteredAt: string | null } | null;
   steps: RoutingStep[];
 }
 export const ROUTING_MESSAGES: Record<string, string> = {
   no_displayed_routing: "No processes are available in the displayed routing scope.",
-  outside_displayed_routing: "The current WIP position is before the displayed routing. No displayed process is highlighted.",
+  outside_displayed_routing: "The lot has not reached the displayed routing yet (it is still in a process before FFPC). No displayed process is highlighted.",
   no_routing: "No routing master found for this product.",
   no_lot: "This requirement has no production lot. Current position is unavailable.",
   no_wip: "No current WIP record found. Completion cannot be inferred.",
@@ -61,7 +61,8 @@ export function useLotRouting(lots: LotItem[]) {
             if (!result || !expected.has(result.key) || received.has(result.key)) return false;
             received.add(result.key);
             return (result.status === "matched" || Object.prototype.hasOwnProperty.call(ROUTING_MESSAGES, result.status))
-              && (result.observed == null || textOrNull(result.observed.process) && textOrNull(result.observed.enteredAt))
+              && (result.observed == null || textOrNull(result.observed.process) && textOrNull(result.observed.enteredAt)
+                && (result.observed.factory === undefined || textOrNull(result.observed.factory)))
               && (result.current === null || Number.isInteger(result.current.seq) && textOrNull(result.current.process)
                 && textOrNull(result.current.gate) && textOrNull(result.current.enteredAt)
                 && integerOrNull(result.current.stepInGate) && integerOrNull(result.current.totalInGate))

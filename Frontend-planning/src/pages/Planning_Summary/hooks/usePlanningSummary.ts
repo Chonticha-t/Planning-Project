@@ -20,6 +20,7 @@ import {
   type DistinctFilters,
 } from "../types";
 import { toDMY } from "../../SO_Balance/utils";
+import { skipSuccessMessage } from "../skipNotice";
 
 export const EMPTY_FILTER: PlanningSummaryFilter = {
   prd_name: "",
@@ -262,6 +263,7 @@ export const usePlanningSummary = () => {
             lot_no: string;
             skipped_due_date: string;
             new_due_date: string | null;
+            unassigned_due_date?: string | null;
           }>
         >(
           PLANNING_SUMMARY_SKIP_DUE_API,
@@ -276,11 +278,13 @@ export const usePlanningSummary = () => {
         );
 
         if (res.data?.status === "OK") {
-          const newDue = res.data.data?.new_due_date;
           toast.success(
-            newDue
-              ? `Skipped Lot ${row.lot_no} from ${toDMY(row.due_date)} to Due Date ${toDMY(newDue)}`
-              : `Skipped Lot ${row.lot_no} (${toDMY(row.due_date)}) — waiting for next Due Date`,
+            skipSuccessMessage(
+              row.lot_no,
+              row.due_date,
+              res.data.data?.new_due_date,
+              res.data.data?.unassigned_due_date,
+            ),
             { id: toastId, duration: 4000 }
           );
           await fetchData(activeFilterRef.current, { silent: true });

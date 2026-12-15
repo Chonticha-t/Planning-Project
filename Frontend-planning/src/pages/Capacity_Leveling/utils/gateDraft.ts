@@ -20,6 +20,15 @@ export const gateMode = (gate: string, resetGates: ReadonlySet<string>, syncGate
   resetGates.has(gate) ? "reset" : syncGates.has(gate) ? "sync" : "normal";
 
 /**
+ * The date a card's draft is compared with: the Summary Gate date on a gate being reset, otherwise the
+ * saved date. A card that already passed its gate keeps its saved date even on a reset gate.
+ */
+export const draftCompareDate = (
+  lot: Pick<LotItem, "gate" | "baseDate" | "savedDate" | "passedGate">,
+  resetGates: ReadonlySet<string>,
+): string => (resetGates.has(lot.gate) && !lot.passedGate ? lot.baseDate : lot.savedDate);
+
+/**
  * Unsaved changes per gate, in the order of `gateOrder`. A date change compares the planned date
  * with the gate's saved revision (or with the source date after Reset to Required on that gate).
  * A day counts as reordered when its board order differs from the saved order. Gates after
@@ -43,7 +52,7 @@ export const summarizeGateDrafts = (
   };
   for (const gate of [...resetGates, ...syncGates]) entry(gate);
   for (const lot of lots) {
-    if (lot.plannedDate !== (resetGates.has(lot.gate) ? lot.baseDate : lot.savedDate)) entry(lot.gate).movedCards++;
+    if (lot.plannedDate !== draftCompareDate(lot, resetGates)) entry(lot.gate).movedCards++;
   }
   const localKeys = new Set(localOrderKeys);
   if (localKeys.size > 0) {
@@ -160,9 +169,26 @@ export const buildGateSaveEntries = (
       baseRevision: baseRevision(gate),
       mode: gateSaveMode,
       ...(chosenSyncLots && chosenSyncLots.length > 0 ? { syncLots: [...chosenSyncLots] } : {}),
-      moves: lots.flatMap((lot) => lot.gate === gate && lot.plannedDate !== lot.baseDate && lot.plannedDate >= today
+      moves: lots.flatMap((lot) => lot.gate === gate && !lot.passedGate && lot.plannedDate !== lot.baseDate && lot.plannedDate >= today
         ? [{ workKey: lot.workKey, gate: lot.gate, plannedDate: lot.plannedDate }] : []),
       boardCardOrder: order.filter((group) => group.gate === gate),
     };
   });
+};
+
+/** A move the server ignored because the lot passed its gate before the save; plannedDate is the date it kept. */
+export interface PassedKeptMove {
+  gate: string;
+  lotNo: string | null;
+  plannedDate: string;
+}
+
+/** Warning after a save whose moves of lots that passed the gate meanwhile were not applied; null when none. */
+export const passedKeptMessage = (items: readonly PassedKeptMove[]): string | null => {
+  if (!items.length) return null;
+  const label = (item: PassedKeptMove) => (item.lotNo ? `${item.lotNo} (${item.gate})` : `${item.gate} card`);
+  if (items.length === 1) return `${label(items[0])} passed the gate before saving; its date stayed ${items[0].plannedDate}.`;
+  const shown = items.slice(0, 3).map(label).join(", ");
+  const more = items.length > 3 ? ` and ${items.length - 3} more` : "";
+  return `${items.length} lots passed the gate before saving and kept their planned date: ${shown}${more}.`;
 };

@@ -487,7 +487,7 @@ test("table returns recalculation timing metadata computed on the database clock
     assert.deepEqual(res.body.recalc, {
       last_updated_at: "2026-12-08 13:10:00",
       elapsed_sec: 42.5,
-      interval_sec: 120,
+      interval_sec: 300,
     });
   });
 
@@ -518,7 +518,7 @@ test("table returns recalculation timing metadata computed on the database clock
     assert.deepEqual(res.body.recalc, {
       last_updated_at: null,
       elapsed_sec: null,
-      interval_sec: 120,
+      interval_sec: 300,
     });
   });
 });

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import dayjs from "dayjs";
 import toast from "react-hot-toast";
@@ -11,6 +11,7 @@ import type { LotItem } from "../../Capacity_Leveling/types";
 import type { CountUnit, InGateCategory, InGateView, MonthOutputScope, WorkMode } from "../types";
 import { gateRevisionLabel, gateRevisionOf, planStatus, savedPlanGates, savedViewRows } from "../savedPlan";
 import { buildWorkRows } from "../finishedPlan";
+import { followToday } from "../todayRollover";
 import {
   buildSaveOrderItems,
   computeOrderDiff,
@@ -29,6 +30,7 @@ const CATEGORIES: InGateCategory[] = ["ALL", "EFPC_GEN", "EFPC_AUTO", "EFPC_NON"
 const DEFAULT_FPC_GATES = ["FVAC", "AT-FVAC", "FADL", "AT-FADL", "NON-FADL", "NON-FBLK", "FIN", "AT-FIN", "NON-FIN"];
 const DEFAULT_SMT_GATES = ["MMOT", "MBLK", "MFIN"];
 const TV_REFRESH_MS = 60000;
+const TODAY_CHECK_MS = 60000;
 
 export interface StagedReorder {
   scopeKey: string;
@@ -44,10 +46,29 @@ export default function usePlanningInGate() {
   const [params, setParams] = useSearchParams();
   const rawCategory = params.get("cat") ?? (params.get("group") === "SMT" ? "SMT" : "EFPC_GEN");
   const category = CATEGORIES.includes(rawCategory as InGateCategory) ? rawCategory as InGateCategory : "EFPC_GEN";
-  const today = dayjs().format("YYYY-MM-DD");
+  const [today, setToday] = useState(() => dayjs().format("YYYY-MM-DD"));
   const [date, setDate] = useState(today);
   const [selectedGate, setSelectedGate] = useState("FVAC");
   const [month, setMonth] = useState(today.slice(0, 7));
+  // A page left open past midnight (TV mode) moves to the new day; a date or month the user picked stays.
+  const todayRef = useRef(today);
+  useEffect(() => {
+    function checkToday() {
+      const next = dayjs().format("YYYY-MM-DD");
+      const previous = todayRef.current;
+      if (next === previous) return;
+      todayRef.current = next;
+      setToday(next);
+      setDate((value) => followToday(previous, next, { date: value, month: "" }).date);
+      setMonth((value) => followToday(previous, next, { date: "", month: value }).month);
+    }
+    const timer = window.setInterval(checkToday, TODAY_CHECK_MS);
+    document.addEventListener("visibilitychange", checkToday);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", checkToday);
+    };
+  }, []);
   const view: InGateView = params.get("view") === "month" ? "month" : "day";
   const [workMode, setWorkMode] = useState<WorkMode>("view");
   const [outputScope, setOutputScope] = useState<MonthOutputScope>("all");

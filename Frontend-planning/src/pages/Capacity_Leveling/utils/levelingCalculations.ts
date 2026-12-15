@@ -58,6 +58,7 @@ export const toCapacityLotItem = (card: ApiCard): LotItem => {
   return {
     ...item,
     label: isNeed ? INPUT_WIP_LABEL : trimmedLot || INPUT_WIP_LABEL,
+    ...(isNeed ? { loadMin: 0, loadReason: null, routeRuntimeMin: null } : {}),
   };
 };
 
@@ -159,13 +160,14 @@ const isPassedRow = (row: GateArrivalRow) => row.gate_state === "passed" || row.
 
 /**
  * Same rule as the server: pcs_lot / uph * 60 of the gate's own process (minutes/lot),
- * counted once per distinct physical lot_no, plus Need WIP scaled by (qty / pcs_lot).
+ * counted once per distinct physical lot_no. Input WIP (Need WIP) rows add no load.
  */
 const totalBucketRuntimeMin = (rows: GateArrivalRow[], cards: Map<string, LotItem>): number => {
   const lots = new Map<string, number>();
-  const needs = new Map<string, number>();
   for (const row of rows) {
-    if (isPassedRow(row)) continue;
+    if (isPassedRow(row) || isGateNeedWip(row) || isNeedWipLabel(row.lot_no)) continue;
+    const lotNo = row.lot_no?.trim() ?? "";
+    if (!lotNo) continue;
     const card = cards.get(siblingKey(row.workKey, row.gate_name));
     const rowRt = typeof row.route_runtime_min === "number" && Number.isFinite(row.route_runtime_min) && row.route_runtime_min > 0
       ? row.route_runtime_min
@@ -174,28 +176,17 @@ const totalBucketRuntimeMin = (rows: GateArrivalRow[], cards: Map<string, LotIte
       ? card.loadMin
       : null;
     const runtimeMin = rowRt ?? cardRt ?? 0;
-
-    if (isGateNeedWip(row)) {
-      const needKey = row.workKey || JSON.stringify([row.prd_name, row.item, row.due_date, row.pri]);
-      const prev = needs.get(needKey) ?? 0;
-      if (runtimeMin > prev || !needs.has(needKey)) needs.set(needKey, Math.max(prev, runtimeMin));
-      continue;
-    }
-
-    const lotNo = row.lot_no?.trim() ?? "";
-    if (!lotNo) continue;
     const prev = lots.get(lotNo) ?? 0;
     if (runtimeMin > prev || !lots.has(lotNo)) lots.set(lotNo, Math.max(prev, runtimeMin));
   }
   let total = 0;
   for (const mins of lots.values()) total += mins;
-  for (const mins of needs.values()) total += mins;
   return round2(total);
 };
 
-/** Why a lot or Need WIP card adds no load, or null when its load is counted normally. */
+/** Why an actual lot adds no load, or null when its load is counted normally (or for Input WIP). */
 export const zeroLoadReason = (lot: Pick<LotItem, "kind" | "label" | "gateState" | "loadReason">) =>
-  (lotKind(lot as LotItem) === "lot" || lotKind(lot as LotItem) === "need") &&
+  lotKind(lot as LotItem) === "lot" &&
   (lot.loadReason === "missing_uph" || lot.loadReason === "not_in_routing")
     ? lot.loadReason
     : null;
@@ -386,7 +377,8 @@ export const buildBoardLots = (data: LevelingData, lots: LotItem[], category: Pr
     const lot: LotItem = {
       ...representative, id, plannedDate: date, product: new Set(rows.map((row) => row.prd_name)).size > 1 ? "Multiple products" : representative.product, qty: summary.total.piece, sheets: summary.total.sheet,
       kind: summary.total.lot ? "lot" : summary.needCount ? "need" : "unidentified",
-      loadMin: summary.total.lot || summary.needCount ? representative.loadMin : 0,
+      loadMin: summary.total.lot ? representative.loadMin : 0,
+      ...(summary.total.lot ? {} : { loadReason: null, routeRuntimeMin: null }),
       status: activeRow?.status ?? representative.status,
       gateState: liveGateState,
       savedGateState,

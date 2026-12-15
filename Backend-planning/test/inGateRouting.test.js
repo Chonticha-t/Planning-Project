@@ -29,7 +29,8 @@ test("display excludes PRE_FFPC but position matching still checks the full mast
   const result = resolveRoute(item, routes, [wip()]);
   assert.equal(result.status, "outside_displayed_routing");
   assert.equal(result.current, null);
-  assert.equal(result.observed.process, null);
+  assert.equal(result.observed.process, "PROCESS-A");
+  assert.equal(result.observed.factory, "FACTORY-A");
   assert.deepEqual(result.steps.map(step => step.seq), [20]);
   const repeated = resolveRoute(item, [route({ gate_name: "PRE_FFPC" }), route({ seq: 20 })], [wip()]);
   assert.equal(repeated.status, "ambiguous");

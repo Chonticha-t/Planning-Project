@@ -640,7 +640,10 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
         const existing = gridByDate.get(date);
         if (existing) return existing;
         const d = dayjs(date);
-        const loadMin = dateLots.reduce((sum, lot) => sum + (lot.loadMin ?? 0), 0);
+        const loadMin = dateLots.reduce(
+          (sum, lot) => sum + (lotKind(lot) === "lot" ? (lot.loadMin ?? 0) : 0),
+          0
+        );
         const lotCount = dateLots.filter((lot) => lotKind(lot) === "lot").length;
         const needCount = dateLots.filter((lot) => lotKind(lot) === "need").length;
         const unidentifiedCount = dateLots.length - lotCount - needCount;

@@ -4,7 +4,7 @@ const express = require("express");
 const {
   LEVELING_GATES, FPC_NON_GATES, GATE_GROUP, CAPACITY_RESOURCE_GROUPS, DEFAULT_SHIFT, SHIFT_FIXED_MIN, MANPOWER_GATES, ValidationError, shiftMinutesPerMachine, effectiveShift, dayCapacity,
   loadStatus, buildCapacityConfig, capacityGridsByGroup, parseSettingsPayload, occupancyCalendarRange, parsePlanPayload, isDate, arrivalWorkKey, buildArrivalCards, arrivalEndDate,
-  attachRouteRuntimes, routeRuntimeBasis, carryMovesToNewCards, renameMoveHistory,
+  attachRouteRuntimes, routeRuntimeBasis, applyCapacityConfigToSnapshot, carryMovesToNewCards, renameMoveHistory, firstDayOfPreviousMonth, keepPassedLockedRows,
 } = require("../routes/10.17.87.244/Planning System/Capacity Leveling/capacityLeveling");
 const { createCapacityLevelingRouter, PLAN_METHOD } = require("../routes/10.17.87.244/Planning System/Capacity Leveling/capacityLevelingRouter");
 const { buildSavedMoveHistory, findReorderedBoardIds, HISTORY_LIMIT } = require("../routes/10.17.87.244/Planning System/Capacity Leveling/capacityLevelingHistory");
@@ -200,21 +200,44 @@ test("gate process runtime (pcs_lot / uph * 60) drives load; missing UPH and gat
     ["PRD-A", "FADL", 240, "runtime"],
     ["PRD-A", "AT-FIN", 369, "runtime"],
     ["PRD-S", "MMOT", null, "missing_uph"],
-    ["PRD-A", "FADL", 120, "runtime"],
+    ["PRD-A", "FADL", null, null],
     ["PRD-X", "FVAC", null, "not_in_routing"],
   ]);
   const { cards } = buildArrivalCards(rows, [], "2026-11-12");
   // Summary Gate lead_days is still 2 (the arrow out of FADL) and only sets the occupancy window.
-  // Need WIP scales runtime by (qty / pcs_lot): (1000 / 2000) * 240 = 120 min.
+  // Input WIP (Need WIP) does not contribute to gate load (loadMin stays 0 so it can still be moved).
   assert.deepEqual(cards.map((card) => [card.gate, card.leadDays, card.loadMin, card.loadReason]), [
     ["FADL", 2, 240, "runtime"],
     ["AT-FIN", 2, 369, "runtime"],
     ["MMOT", 2, 0, "missing_uph"],
-    ["FADL", 2, 120, "runtime"],
+    ["FADL", 2, 0, null],
     ["FVAC", 2, 0, "not_in_routing"],
   ]);
   assert.equal(cards[0].routeRuntimeMin, 240);
+  assert.equal(cards[3].routeRuntimeMin, null);
   assert.deepEqual(routeRuntimeBasis([work()]), { runtimeMin: 0, reason: "not_in_routing" });
+});
+
+test("applyCapacityConfigToSnapshot forces Input WIP (Need WIP) cards to zero load even on older snapshots", () => {
+  const config = buildCapacityConfig([]);
+  const snapshot = {
+    days: [{ date: "2026-11-16", isWorking: true }],
+    calendarDays: [{ date: "2026-11-16", isWorking: true }],
+    gates: [{ gate: "FADL", group: "FPC", standardShiftMin: { day: 465, night: 465 } }],
+    capacity: { FADL: {} },
+    cards: [
+      { id: "lot-1", gate: "FADL", kind: "lot", plannedDate: "2026-11-16", loadMin: 240, loadReason: "runtime", routeRuntimeMin: 240 },
+      { id: "need-1", gate: "FADL", kind: "need", plannedDate: "2026-11-16", loadMin: 120, loadReason: "runtime", routeRuntimeMin: 120 },
+    ],
+  };
+  const updated = applyCapacityConfigToSnapshot(snapshot, config);
+  assert.deepEqual(
+    updated.cards.map((card) => [card.id, card.loadMin, card.loadReason, card.routeRuntimeMin]),
+    [
+      ["lot-1", 240, "runtime", 240],
+      ["need-1", 0, null, null],
+    ]
+  );
 });
 
 test("arrival cards flag orphan moves, changed sources, undated rows and duplicate allocations", () => {
@@ -443,7 +466,7 @@ test("same-day order saves as the gate's first revision and reloads in another s
   await withApi(pool, async api => {
     const response = await api("/save", { method: "POST", body: saveBody({ boardCardOrder: [group] }) });
     assert.equal(response.status, 200);
-    assert.deepEqual((await response.json()).data, { saved: [{ gate: "FADL", revision: 1 }], unchanged: [] });
+    assert.deepEqual((await response.json()).data, { saved: [{ gate: "FADL", revision: 1 }], unchanged: [], passedKept: [] });
   });
   await withApi(pool, async api => {
     const { data } = await (await api("/load?startdate=2026-11-12&stopdate=2026-11-20")).json();
@@ -460,7 +483,7 @@ test("same-day order saves as the gate's first revision and reloads in another s
     assert.deepEqual((await stale.json()).gates, ["FADL"]);
     // Saving FADL again without changes keeps it on r1.
     const same = await api("/save", { method: "POST", body: saveBody({ base: { FADL: 1 }, boardCardOrder: [group] }) });
-    assert.deepEqual((await same.json()).data, { saved: [], unchanged: ["FADL"] });
+    assert.deepEqual((await same.json()).data, { saved: [], unchanged: ["FADL"], passedKept: [] });
   });
   // Only the saved gate has a revision; the other gates still follow Summary Gate live.
   assert.deepEqual(pool.planTables.revisions.map((r) => [r.gate, r.revisionNo]), [["FADL", 1]]);
@@ -1298,8 +1321,8 @@ test("load cache reuses a complete view, reports metadata, and expires against t
     assert.equal(pool.log.filter(entry => /planning_summary_gate/.test(entry.sql)).length, 1);
     await new Promise(resolve => setImmediate(resolve));
     const record = records.find(record => record.cacheStatus === "HIT");
-    // Current DB date, capacity settings, special days and each gate's current revision.
-    assert.equal(record.queryCount, 4);
+    // Current DB date, capacity settings, special days, each gate's current revision and the excluded Input WIP list.
+    assert.equal(record.queryCount, 5);
     assert.equal(record.rowCount, 1);
     assert.ok(record.responseBytes > 0);
     assert.ok(record.totalMs >= 0);
@@ -2806,4 +2829,223 @@ test("live qty/sheets auto-sync on saved cards and selective syncLots handles gh
       "ghost lot and old Need WIP are removed while replacing real lot is pulled in"
     );
   }, { cacheOptions: { ttlMs: 0 }, inGateCacheOptions: { ttlMs: 0 } });
+});
+
+test("firstDayOfPreviousMonth crosses years and month lengths", () => {
+  assert.equal(firstDayOfPreviousMonth("2026-12-14"), "2026-11-01");
+  assert.equal(firstDayOfPreviousMonth("2026-01-05"), "2025-12-01");
+  assert.equal(firstDayOfPreviousMonth("2026-03-31"), "2026-02-01");
+});
+
+test("keepPassedLockedRows keeps every allocation of a passed lot planned on or after the window start", () => {
+  const at = (lot, extra = {}) => work({ gate_name: "FVAC", lot_no: lot, arrive_by: "2026-12-15",
+    card_key: `LOT:${lot}@${extra.arrive_by ?? "2026-12-15"}`, ...extra });
+  const dropped = [
+    at("L-DONE"), at("L-DONE", { due_date: "2026-12-30" }), // two SO allocations of one lot
+    at("L-BACK"),                                            // back at FVAC for rework
+    at("L-GONE"),                                            // left without evidence
+    at("L-EDGE", { arrive_by: "2026-10-31" }),               // its card is planned on the window start
+    at("L-OLD", { arrive_by: "2026-10-30" }),                // no card date: arrive_by is before the window
+    work({ gate_name: "FVAC", lot_no: null, gate_state: "need_wip", status: "need wip", arrive_by: "2026-12-15" }),
+  ];
+  const passedRow = (lot) => ({ gate_name: "FVAC", lot_no: lot, prd_name: "PRD-A", gate_state: "passed",
+    current_gate: "FADL", proc_disp: "X", is_hold: false });
+  const evidence = [passedRow("L-DONE"), passedRow("L-EDGE"), passedRow("L-OLD"), passedRow("L-BACK"),
+    work({ gate_name: "FVAC", lot_no: "L-BACK", gate_state: "in_gate" })];
+  const planned = new Map([["LOT:L-DONE@2026-12-15|FVAC", "2026-12-16"], ["LOT:L-EDGE@2026-10-31|FVAC", "2026-11-01"]]);
+  const kept = keepPassedLockedRows(dropped, evidence, planned, "2026-11-01");
+  assert.deepEqual(kept.map((row) => [row.lot_no, row.due_date, row.passed_gate, row.card_key]), [
+    ["L-DONE", "2026-11-25", true, "LOT:L-DONE@2026-12-15"],
+    ["L-DONE", "2026-12-30", true, "LOT:L-DONE@2026-12-15"],
+    ["L-EDGE", "2026-11-25", true, "LOT:L-EDGE@2026-10-31"],
+  ]);
+  assert.deepEqual(keepPassedLockedRows(dropped, evidence, planned, "2026-11-02").map((row) => row.lot_no), ["L-DONE", "L-DONE"]);
+});
+
+test("a passed card keeps its saved planned date on every save; a client move for it is ignored, even onto a closed day", async () => {
+  const rowBase = { gate_name: "FVAC", prev_gate: null, prev_must_out: null, next_gate: null, next_must_out: null };
+  const done = work({ ...rowBase, lot_no: "L-DONE", arrive_by: "2026-11-16", pri: 1 });
+  const wait = work({ ...rowBase, lot_no: "L-WAIT", arrive_by: "2026-11-16", pri: 2 });
+  let live = [done, wait];
+  let passed = [];
+  let specials = [];
+  const pool = fakePool([
+    [/CURRENT_DATE::text/, [{ today: "2026-11-12" }]],
+    [/FROM planning\.capacity_special_day/, () => specials],
+    [/gate_state = 'passed'/, () => passed],
+    [/planning_summary_gate/, () => live],
+  ]);
+  const plannedOf = (revisionNo, lot) => pool.planTables.cards
+    .find((card) => card.gate_name === "FVAC" && card.revisionNo === revisionNo && card.lot_no === lot)?.planned_date;
+  await withApi(pool, async (api) => {
+    const moveDone = { workKey: arrivalWorkKey(done), gate: "FVAC", plannedDate: "2026-11-18" };
+    const moveWait = { workKey: arrivalWorkKey(wait), gate: "FVAC", plannedDate: "2026-11-17" };
+    assert.equal((await api("/save", { method: "POST", body: saveBody({ moves: [moveDone] }) })).status, 200);
+    live = [wait];
+    passed = [{ gate_name: "FVAC", lot_no: "L-DONE", prd_name: "PRD-A", item: "94-1", po_no: null, due_date: "2026-11-25",
+      gate_state: "passed", current_gate: "FADL", proc_disp: "A", is_hold: false }];
+    // The client no longer sends the passed card's move: its date stays.
+    assert.equal((await api("/save", { method: "POST", body: saveBody({ base: { FVAC: 1 }, moves: [moveWait] }) })).status, 200);
+    assert.equal(plannedOf(2, "L-DONE"), "2026-11-18");
+    // A stale client still sending the passed card's move, whose day is now closed, is ignored, not refused.
+    specials = ["day", "night"].map((shift_code) => ({ gate_name: "FVAC", shift_code, special_date: "2026-11-18", day_type: "off", mc: null }));
+    const stale = await api("/save", { method: "POST",
+      body: saveBody({ base: { FVAC: 2 }, moves: [moveWait, moveDone] }) });
+    assert.equal(stale.status, 200);
+    assert.deepEqual((await stale.json()).data.unchanged, ["FVAC"]);
+    assert.deepEqual(revisionsOf(pool, "FVAC"), [1, 2]);
+  });
+});
+
+test("full sync, reset and selective sync keep the gate's passed lots planned since the 1st of last month on their saved date", async () => {
+  const at = (lot, extra = {}) => work({ gate_name: "FVAC", lot_no: lot, arrive_by: "2026-12-15", prev_gate: null,
+    prev_must_out: null, next_gate: null, next_must_out: null, ...extra });
+  const first = [at("L-DONE"), at("L-WAIT"), at("L-BACK"), at("L-GONE"), at("L-OLD", { arrive_by: "2026-10-30" })];
+  const passedRow = (lot) => ({ gate_name: "FVAC", lot_no: lot, prd_name: "PRD-A", item: "94-1", po_no: null,
+    due_date: "2026-11-25", gate_state: "passed", current_gate: "FADL", proc_disp: "A", is_hold: false });
+  let live = first;
+  let passed = [];
+  let outputLog = [];
+  const pool = fakePool([
+    [/CURRENT_DATE::text/, [{ today: "2026-12-14" }]],
+    [/FROM planning\.gate_output_log/, () => outputLog],
+    [/gate_state = 'passed'/, () => passed],
+    [/planning_summary_gate/, () => live],
+  ]);
+  const lotsOf = (cards) => cards.map((card) => card.lotNo ?? card.lot_no).sort();
+  const revisionCards = (revisionNo) => pool.planTables.cards.filter((card) => card.gate_name === "FVAC" && card.revisionNo === revisionNo);
+  const url = "/load?startdate=2026-12-14&stopdate=2026-12-27&refresh=true";
+  await withApi(pool, async (api) => {
+    const moveDone = { workKey: arrivalWorkKey(first[0]), gate: "FVAC", plannedDate: "2026-12-16" };
+    assert.equal((await api("/save", { method: "POST", body: saveBody({ moves: [moveDone] }) })).status, 200);
+    // L-DONE and L-OLD passed FVAC; L-BACK is back for rework; L-GONE left without passing; L-NEW is new.
+    live = [at("L-WAIT"), at("L-BACK"), at("L-NEW", { arrive_by: "2026-12-17" })];
+    passed = [passedRow("L-DONE"), passedRow("L-OLD")];
+    outputLog = [{ gate_name: "FVAC", lot_no: "L-BACK", prd_name: "PRD-A", next_gate: "FADL" }];
+
+    const preview = (await (await api(`${url}&sync=FVAC`)).json()).data;
+    assert.deepEqual(lotsOf(preview.cards), ["L-BACK", "L-DONE", "L-NEW", "L-WAIT"]);
+    const doneCard = preview.cards.find((card) => card.lotNo === "L-DONE");
+    assert.deepEqual([doneCard.passedGate, doneCard.plannedDate], [true, "2026-12-16"]);
+    assert.equal(preview.cards.find((card) => card.lotNo === "L-BACK").passedGate, false);
+
+    assert.equal((await api("/save", { method: "POST", body: saveBody({ base: { FVAC: 1 }, mode: "sync", gates: ["FVAC"] }) })).status, 200);
+    assert.deepEqual(lotsOf(revisionCards(2)), lotsOf(preview.cards));
+    assert.equal(revisionCards(2).find((card) => card.lot_no === "L-DONE").planned_date, "2026-12-16");
+    const current = (await (await api("/current")).json()).data;
+    assert.equal(current.snapshot.cards.find((card) => card.lotNo === "L-DONE").passedGate, true);
+
+    // Reset: the passed lot keeps its date.
+    const reset = (await (await api(`${url}&reset=FVAC`)).json()).data;
+    assert.equal(reset.cards.find((card) => card.lotNo === "L-DONE").plannedDate, "2026-12-16");
+    assert.equal((await api("/save", { method: "POST", body: saveBody({ base: { FVAC: 2 }, mode: "reset", gates: ["FVAC"] }) })).status, 200);
+    assert.equal(revisionCards(3).find((card) => card.lot_no === "L-DONE").planned_date, "2026-12-16");
+
+    // Selective Update Lots naming a lot that just passed keeps it; one with no evidence still goes.
+    live = [at("L-BACK")];
+    passed = [passedRow("L-DONE"), passedRow("L-WAIT")];
+    const selective = (await (await api("/load", { method: "POST", body: { startdate: "2026-12-14", stopdate: "2026-12-27",
+      refresh: true, syncLots: { FVAC: ["L-WAIT", "L-NEW"] } } })).json()).data;
+    assert.deepEqual(lotsOf(selective.cards), ["L-BACK", "L-DONE", "L-WAIT"]);
+    assert.equal(selective.cards.find((card) => card.lotNo === "L-WAIT").passedGate, true);
+  }, { cacheOptions: { ttlMs: 0 }, inGateCacheOptions: { ttlMs: 0 } });
+});
+
+test("/current (Planning In Gate) leaves out Need WIP the planner excluded, even on a saved gate and without a cache refresh", async () => {
+  const rows = [
+    work({ gate_name: "FVAC", lot_no: "L_LIVE", prd_name: "P1", due_date: "2026-12-20", arrive_by: "2026-12-14", pri: 1 }),
+    work({ gate_name: "FVAC", lot_no: "NEED WIP", gate_state: "need_wip", prd_name: "P_NEED", due_date: "2026-12-22",
+      arrive_by: "2026-12-15", qty: 3000, sheets: 30, pri: 2 }),
+  ];
+  let excluded = [];
+  const pool = fakePool([
+    [/CURRENT_DATE::text/, [{ today: "2026-12-10" }]],
+    [/FROM planning\.capacity_leveling_excluded_need_wip/, () => excluded],
+    [/planning_summary_gate/, () => rows],
+  ]);
+  await withApi(pool, async (api) => {
+    assert.equal((await api("/save", { method: "POST", body: saveBody({ gates: ["FVAC"] }) })).status, 200);
+    const needCards = async () => (await (await api("/current")).json()).data.snapshot.cards
+      .filter((card) => card.kind === "need").map((card) => card.prdName);
+    assert.deepEqual(await needCards(), ["P_NEED"]);
+    // Excluded by another backend process: this process's cache was not invalidated.
+    excluded = [{ gate_name: "FVAC", prd_name: "P_NEED", due_date: "2026-12-22", arrive_by: "2026-12-15", qty: 3000,
+      excluded_by: "planner", excluded_by_name: "Planner", excluded_at: "2026-12-10 08:00" }];
+    assert.deepEqual(await needCards(), []);
+    assert.deepEqual((await (await api("/current")).json()).data.snapshot.cards.map((card) => card.lotNo).filter(Boolean), ["L_LIVE"]);
+  });
+});
+
+test("excluding or restoring Input WIP tells every open board through the presence stream", { timeout: 5000 }, async () => {
+  const pool = fakePool([
+    [/INSERT INTO planning\.capacity_leveling_excluded_need_wip/, [{ gate_name: "FVAC", prd_name: "P_NEED", due_date: "2026-12-22",
+      arrive_by: null, qty: null, excluded_by: "planner", excluded_by_name: "planner", excluded_at: "2026-12-14 08:00" }]],
+  ]);
+  await withApi(pool, async (api) => {
+    const reader = (await api("/presence/events")).body.pipeThrough(new TextDecoderStream()).getReader();
+    let buffer = "";
+    const nextEvent = async () => {
+      while (!buffer.includes("\n\n")) buffer += (await reader.read()).value;
+      const end = buffer.indexOf("\n\n");
+      const [eventLine, dataLine] = buffer.slice(0, end).split("\n");
+      buffer = buffer.slice(end + 2);
+      return { event: eventLine.slice("event: ".length), data: JSON.parse(dataLine.slice("data: ".length)) };
+    };
+    const nextOf = async (name) => { for (;;) { const item = await nextEvent(); if (item.event === name) return item.data; } };
+    assert.equal((await nextEvent()).event, "presence");
+
+    assert.equal((await api("/excluded-need-wip", { method: "POST",
+      body: { gate: "FVAC", prdName: "P_NEED", dueDate: "2026-12-22" } })).status, 200);
+    assert.deepEqual(await nextOf("need_wip"), { action: "exclude", gate: "FVAC", prdName: "P_NEED", dueDate: "2026-12-22",
+      by: "planner", byName: "planner" });
+
+    assert.equal((await api("/excluded-need-wip", { method: "DELETE", body: { gate: "FVAC", restoreAll: true } })).status, 200);
+    assert.deepEqual(await nextOf("need_wip"), { action: "restore", gate: "FVAC", restoreAll: true, by: "planner", byName: "planner" });
+
+    assert.equal((await api("/excluded-need-wip", { method: "DELETE",
+      body: { gate: "FVAC", prdName: "P_NEED", dueDate: "2026-12-22" } })).status, 200);
+    assert.deepEqual(await nextOf("need_wip"), { action: "restore", gate: "FVAC", prdName: "P_NEED", dueDate: "2026-12-22",
+      by: "planner", byName: "planner" });
+    await reader.cancel();
+  });
+});
+
+test("/save reports a move it ignored because the lot passed the gate meanwhile, with the date it kept", async () => {
+  const rowBase = { gate_name: "FVAC", prev_gate: null, prev_must_out: null, next_gate: null, next_must_out: null };
+  const done = work({ ...rowBase, lot_no: "L-DONE", arrive_by: "2026-11-16", pri: 1 });
+  const wait = work({ ...rowBase, lot_no: "L-WAIT", arrive_by: "2026-11-16", pri: 2 });
+  let live = [done, wait];
+  let passed = [];
+  const pool = fakePool([
+    [/CURRENT_DATE::text/, [{ today: "2026-11-12" }]],
+    [/gate_state = 'passed'/, () => passed],
+    [/planning_summary_gate/, () => live],
+  ]);
+  await withApi(pool, async (api) => {
+    const moveDone = { workKey: arrivalWorkKey(done), gate: "FVAC", plannedDate: "2026-11-18" };
+    assert.deepEqual((await (await api("/save", { method: "POST", body: saveBody({ moves: [moveDone] }) })).json()).data.passedKept, []);
+    live = [wait];
+    passed = [{ gate_name: "FVAC", lot_no: "L-DONE", prd_name: "PRD-A", item: "94-1", po_no: null, due_date: "2026-11-25",
+      gate_state: "passed", current_gate: "FADL", proc_disp: "A", is_hold: false }];
+    // The board still showed L-DONE as waiting: the planner moved it to the 19th.
+    const moved = await (await api("/save", { method: "POST",
+      body: saveBody({ base: { FVAC: 1 }, moves: [{ ...moveDone, plannedDate: "2026-11-19" }] }) })).json();
+    assert.deepEqual(moved.data.passedKept, [{ gate: "FVAC", lotNo: "L-DONE", plannedDate: "2026-11-18" }]);
+    assert.deepEqual(moved.data.unchanged, ["FVAC"]);
+    // Resending the date it already has is not reported.
+    const same = await (await api("/save", { method: "POST", body: saveBody({ base: { FVAC: 1 }, moves: [moveDone] }) })).json();
+    assert.deepEqual(same.data.passedKept, []);
+  });
+});
+
+test("the excluded Input WIP table comes from smartfactory: Node never creates it and a missing table is SCHEMA_NOT_READY", async () => {
+  const missing = Object.assign(new Error("relation does not exist"), { code: "42P01" });
+  const pool = fakePool([[/planning\.capacity_leveling_excluded_need_wip/, missing]]);
+  await withApi(pool, async (api) => {
+    const res = await api("/excluded-need-wip", { method: "POST", body: { gate: "FVAC", prdName: "P_NEED", dueDate: "2026-12-22" } });
+    assert.equal(res.status, 503);
+    assert.equal((await res.json()).code, "SCHEMA_NOT_READY");
+    assert.equal((await api("/excluded-need-wip")).status, 503);
+  });
+  assert.equal(pool.log.some((entry) => /CREATE TABLE/i.test(entry.sql)), false);
 });

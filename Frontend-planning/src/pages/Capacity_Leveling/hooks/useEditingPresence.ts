@@ -9,7 +9,7 @@ import {
   type LiveBoardActivity,
   type LivePeerActivity,
 } from "../utils/editingPresence";
-import type { NoteUpdatedEvent, PlanSavedEvent, SharedDraftEvent } from "../utils/sharedDraft";
+import type { NeedWipEvent, NoteUpdatedEvent, PlanSavedEvent, SharedDraftEvent } from "../utils/sharedDraft";
 
 const BASE = `${getApiBaseUrl()}/capacity_leveling`;
 const IDLE_MS = 120000;
@@ -22,6 +22,7 @@ export interface PresenceStreamCallbacks {
   onDraft?: (event: SharedDraftEvent) => void;
   onPlanSaved?: (event: PlanSavedEvent) => void;
   onNoteUpdated?: (event: NoteUpdatedEvent) => void;
+  onNeedWip?: (event: NeedWipEvent) => void;
 }
 
 export function useEditingPresence(
@@ -180,6 +181,17 @@ export function useEditingPresence(
           awaitPresence();
         } catch {
           // Ignore malformed note event.
+        }
+      });
+      source.addEventListener("need_wip", event => {
+        if (stream !== source) return;
+        try {
+          const body = JSON.parse((event as MessageEvent).data) as NeedWipEvent;
+          if (!body || typeof body.gate !== "string") return;
+          callbacksRef.current?.onNeedWip?.(body);
+          awaitPresence();
+        } catch {
+          // Ignore malformed need_wip event.
         }
       });
       source.onerror = () => { if (stream === source) retry(); };

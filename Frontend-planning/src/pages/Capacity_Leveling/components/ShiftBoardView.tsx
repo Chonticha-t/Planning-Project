@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "motion/react";
 import dayjs from "dayjs";
-import { Info, Moon, MoreVertical, Redo2, Sun, Trash2, Undo2, X } from "lucide-react";
+import { Info, Moon, MoreVertical, PackagePlus, Redo2, Sun, Trash2, Undo2, X } from "lucide-react";
 import type {
   BoardShiftAllocation,
   DayGateLoad,
@@ -330,6 +330,8 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
       Boolean(pendingLots && Object.prototype.hasOwnProperty.call(pendingLots, lot.label.trim()));
     const pendingReason = isPendingLot ? pendingLots?.[lot.label.trim()] ?? null : null;
 
+    const isNeedCard = !passed && lotKind(lot) === "need";
+
     const shiftLeftBorder = isNew
       ? "border-l-[3.5px] border-l-[#4f46e5]"
       : variant === "day"
@@ -338,6 +340,8 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
       ? "border-l-2 border-l-indigo-500"
       : variant === "over"
       ? "border-l-2 border-l-rose-500"
+      : isNeedCard
+      ? "border-l-2 border-l-orange-400"
       : "border-l-2 border-l-slate-500";
 
     const lotNote = lotKind(lot) === "lot" ? lotNotes?.[lot.label.trim()] : undefined;
@@ -354,6 +358,8 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
     // The selected and highlighted states keep the same borders so the rows never change height.
     let cardStyle = isNew
       ? `border-b border-slate-100 ${shiftLeftBorder} bg-[#eef2ff] text-base-content hover:bg-[#e0e7ff]/80`
+      : isNeedCard
+      ? `border-b border-orange-100/90 ${shiftLeftBorder} bg-orange-50/25 text-base-content hover:bg-orange-50/70`
       : `border-b border-slate-100 ${shiftLeftBorder} bg-base-100 text-base-content hover:bg-slate-50`;
     if (isExactSelected) {
       cardStyle =
@@ -444,7 +450,11 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
           ? `Combined SO Dues (${dues.length}): ${dues.map((d) => dayjs(d).format("DD/MM")).join(", ")}`
           : null;
       })(),
-      lot.loadMin !== null && !passed ? `Load: ${formatMinutes(lot.loadMin)}` : null,
+      lotKind(lot) === "need"
+        ? "No load counted"
+        : lot.loadMin !== null && !passed
+        ? `Load: ${formatMinutes(lot.loadMin)}`
+        : null,
       alloc?.reason ? alloc.reason : null,
       moved
         ? `Moved from ${dayjs(lot.baseDate).format("DD/MM/YYYY")}`
@@ -568,161 +578,217 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
           }}
           title={tooltipParts.join(" | ")}
           style={peerInlineStyle}
-          className={`relative group flex items-center justify-between gap-2 pl-2.5 pr-3 py-[7px] text-xs transition-colors select-none ${
+          className={`relative group flex items-center justify-between gap-2 ${
+            isNeedCard ? "pl-2.5 pr-2 py-[7px]" : "pl-2.5 pr-3 py-[7px]"
+          } text-xs transition-colors select-none ${
             readOnly || passed ? "cursor-pointer" : "cursor-grab active:cursor-grabbing"
           } ${isDragging ? "opacity-45 border-dashed" : ""} ${cardStyle}`}
         >
-          <div className="flex items-center gap-2 min-w-0">
-            {isEditMode && !passed && (
-              <input
-                type="checkbox"
-                aria-label={`Select ${lot.product} ${lot.label}`}
-                checked={isBatchSelected}
-                onClick={(e) => e.stopPropagation()}
-                onChange={() => onToggleSelection(lot.id)}
-                className="w-3.5 h-3.5 rounded border border-base-300 text-[#4f46e5] accent-[#4f46e5] shrink-0 cursor-pointer"
-              />
-            )}
-            {queuePos !== undefined && (
-              <span
-                className={`w-4 text-center text-[10px] font-mono font-semibold tabular-nums shrink-0 ${
-                  isDarkCard
-                    ? "text-white/80"
-                    : "text-base-content/40"
-                }`}
-              >
-                {queuePos}
-              </span>
-            )}
-            {passed && (
-              <svg
-                width="13"
-                height="13"
-                viewBox="0 0 24 24"
-                role="img"
-                aria-label={passedText ?? undefined}
-                className="shrink-0 mx-[1.5px]"
-              >
-                <circle cx="12" cy="12" r="11" fill={isDarkCard ? "#ffffff" : "#059669"} />
-                <path
-                  d="m7.5 12.5 3 3 6-6"
-                  fill="none"
-                  stroke={isDarkCard ? "#059669" : "#ffffff"}
-                  strokeWidth="2.6"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                />
-              </svg>
-            )}
-            {moved && !passed && (
-              <span
-                aria-label={isLate ? "Moved (Late)" : isEarly ? "Moved (Early · Coming)" : "Moved (On time)"}
-                title={`Moved from ${dayjs(lot.baseDate).format("DD/MM/YYYY")}${
-                  isLate ? " · Late" : isEarly ? " · Early (Coming)" : " · On time"
-                }`}
-                className={`h-2 w-2 rounded-full shrink-0 ${
-                  isLate ? "bg-rose-500" : isEarly ? "bg-amber-400" : "bg-emerald-500"
-                } ${isDarkCard ? "ring-1 ring-white/85" : ""}`}
-              />
-            )}
-            {isNew && (
-              <span
-                style={isPeerFilled && peerColor ? { color: peerColor.solid } : undefined}
-                className={`inline-flex shrink-0 items-center rounded px-1.5 py-0.5 text-[9.5px] font-extrabold uppercase tracking-wide leading-none ${
-                  isDarkCard
-                    ? "bg-white text-[#4f46e5]"
-                    : "bg-[#4f46e5] text-white"
-                }`}
-              >
-                NEW
-              </span>
-            )}
-            <span className={`${passed ? "font-medium" : "font-semibold"} text-[11.5px] leading-tight truncate`}>
-              {lot.product}
-            </span>
-          </div>
-          <div className="flex items-center gap-1 shrink-0">
-            {lotNote && (
-              <span
-                aria-label={`Has note: ${lotNote.note}`}
-                title={`Note (${lotNote.updatedBy}): ${lotNote.note}`}
-                className="pointer-events-none inline-flex items-center justify-center"
-              >
-                <svg width="12" height="13" viewBox="0 0 14 16" fill="none" aria-hidden="true">
-                  <path
-                    d="M2.5 1.5H8.8L12.5 5.2V13.5C12.5 14.05 12.05 14.5 11.5 14.5H2.5C1.95 14.5 1.5 14.05 1.5 13.5V2.5C1.5 1.95 1.95 1.5 2.5 1.5Z"
-                    fill={isDarkCard ? "#dbeafe" : "#2563eb"}
-                    stroke={isDarkCard ? "#1e3a8a" : "#1d4ed8"}
-                    strokeWidth="1.2"
-                    strokeLinejoin="round"
+          {isNeedCard ? (
+            <>
+              <div className="flex items-center gap-2 min-w-0 flex-1">
+                {isEditMode && (
+                  <input
+                    type="checkbox"
+                    aria-label={`Select ${lot.product} ${lot.label}`}
+                    checked={isBatchSelected}
+                    onClick={(e) => e.stopPropagation()}
+                    onChange={() => onToggleSelection(lot.id)}
+                    className="w-3.5 h-3.5 rounded border border-base-300 text-[#4f46e5] accent-[#4f46e5] shrink-0 cursor-pointer"
                   />
-                  <path
-                    d="M8.8 1.5V5.2H12.5"
-                    fill="#93c5fd"
-                    stroke={isDarkCard ? "#1e3a8a" : "#1d4ed8"}
-                    strokeWidth="1.1"
-                    strokeLinejoin="round"
+                )}
+                {queuePos !== undefined && (
+                  <span
+                    className={`w-4 text-center text-[10px] font-mono font-semibold tabular-nums shrink-0 ${
+                      isDarkCard ? "text-white/80" : "text-orange-600/60"
+                    }`}
+                  >
+                    {queuePos}
+                  </span>
+                )}
+                {moved && (
+                  <span
+                    aria-label={isLate ? "Moved (Late)" : isEarly ? "Moved (Early · Coming)" : "Moved (On time)"}
+                    title={`Moved from ${dayjs(lot.baseDate).format("DD/MM/YYYY")}${
+                      isLate ? " · Late" : isEarly ? " · Early (Coming)" : " · On time"
+                    }`}
+                    className={`h-2 w-2 rounded-full shrink-0 ${
+                      isLate ? "bg-rose-500" : isEarly ? "bg-amber-400" : "bg-emerald-500"
+                    } ${isDarkCard ? "ring-1 ring-white/85" : ""}`}
                   />
-                  <path
-                    d="M4 7.8H10M4 10.2H10M4 12.4H7.6"
-                    stroke={isDarkCard ? "#1d4ed8" : "#ffffff"}
-                    strokeWidth="1.15"
-                    strokeLinecap="round"
+                )}
+                {isNew && (
+                  <span
+                    style={isPeerFilled && peerColor ? { color: peerColor.solid } : undefined}
+                    className={`inline-flex shrink-0 items-center rounded px-1.5 py-0.5 text-[9.5px] font-extrabold uppercase tracking-wide leading-none ${
+                      isDarkCard
+                        ? "bg-white text-[#4f46e5]"
+                        : "bg-[#4f46e5] text-white"
+                    }`}
+                  >
+                    NEW
+                  </span>
+                )}
+                <span className="font-semibold text-[11.5px] leading-tight truncate">
+                  {lot.product}
+                </span>
+              </div>
+              {!readOnly && onRequestExcludeNeedWip && (
+                <button
+                  type="button"
+                  data-need-wip-menu="trigger"
+                  aria-label={`More actions for ${lot.product} Input WIP`}
+                  aria-expanded={needMenu?.lot.id === lot.id}
+                  aria-haspopup="menu"
+                  title="Options"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    if (needMenu?.lot.id === lot.id) {
+                      setNeedMenu(null);
+                      return;
+                    }
+                    const rect = e.currentTarget.getBoundingClientRect();
+                    const menuWidth = 176;
+                    const left = Math.max(
+                      8,
+                      Math.min(rect.right - menuWidth, window.innerWidth - menuWidth - 8)
+                    );
+                    const top = Math.min(rect.bottom + 4, window.innerHeight - 56);
+                    setNeedMenu({ lot, top, left });
+                  }}
+                  onDoubleClick={(e) => e.stopPropagation()}
+                  className={`inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-md transition-colors cursor-pointer ${
+                    isDarkCard
+                      ? "text-white/80 hover:bg-white/20 hover:text-white"
+                      : needMenu?.lot.id === lot.id
+                      ? "bg-orange-200/80 text-orange-900"
+                      : "text-orange-400/90 hover:bg-orange-100 hover:text-orange-700"
+                  }`}
+                >
+                  <MoreVertical size={13} />
+                </button>
+              )}
+            </>
+          ) : (
+            <>
+              <div className="flex items-center gap-2 min-w-0">
+                {isEditMode && !passed && (
+                  <input
+                    type="checkbox"
+                    aria-label={`Select ${lot.product} ${lot.label}`}
+                    checked={isBatchSelected}
+                    onClick={(e) => e.stopPropagation()}
+                    onChange={() => onToggleSelection(lot.id)}
+                    className="w-3.5 h-3.5 rounded border border-base-300 text-[#4f46e5] accent-[#4f46e5] shrink-0 cursor-pointer"
                   />
-                </svg>
-              </span>
-            )}
-            <span
-              className={`text-[10.5px] font-mono tabular-nums ${
-                isExactSelected || isPeerFilled
-                  ? "text-white font-semibold"
-                  : isSameProduct
-                  ? "text-white/85"
-                  : variant === "other"
-                  ? "text-base-content/75 font-medium"
-                  : passed
-                  ? "text-slate-600"
-                  : "text-base-content/60"
-              }`}
-            >
-              {lot.label}
-            </span>
-            {!readOnly && !passed && lotKind(lot) === "need" && onRequestExcludeNeedWip && (
-              <button
-                type="button"
-                data-need-wip-menu="trigger"
-                aria-label={`More actions for ${lot.product} Input WIP`}
-                aria-expanded={needMenu?.lot.id === lot.id}
-                aria-haspopup="menu"
-                title="Options"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  if (needMenu?.lot.id === lot.id) {
-                    setNeedMenu(null);
-                    return;
-                  }
-                  const rect = e.currentTarget.getBoundingClientRect();
-                  const menuWidth = 176;
-                  const left = Math.max(
-                    8,
-                    Math.min(rect.right - menuWidth, window.innerWidth - menuWidth - 8)
-                  );
-                  const top = Math.min(rect.bottom + 4, window.innerHeight - 56);
-                  setNeedMenu({ lot, top, left });
-                }}
-                onDoubleClick={(e) => e.stopPropagation()}
-                className={`-mr-1 inline-flex h-5 w-5 items-center justify-center rounded transition-colors cursor-pointer ${
-                  isDarkCard
-                    ? "text-white/80 hover:bg-white/20 hover:text-white"
-                    : needMenu?.lot.id === lot.id
-                    ? "bg-slate-200 text-slate-900"
-                    : "text-base-content/45 hover:bg-slate-200/80 hover:text-base-content"
-                }`}
-              >
-                <MoreVertical size={13} />
-              </button>
-            )}
-          </div>
+                )}
+                {queuePos !== undefined && (
+                  <span
+                    className={`w-4 text-center text-[10px] font-mono font-semibold tabular-nums shrink-0 ${
+                      isDarkCard
+                        ? "text-white/80"
+                        : "text-base-content/40"
+                    }`}
+                  >
+                    {queuePos}
+                  </span>
+                )}
+                {passed && (
+                  <svg
+                    width="13"
+                    height="13"
+                    viewBox="0 0 24 24"
+                    role="img"
+                    aria-label={passedText ?? undefined}
+                    className="shrink-0 mx-[1.5px]"
+                  >
+                    <circle cx="12" cy="12" r="11" fill={isDarkCard ? "#ffffff" : "#059669"} />
+                    <path
+                      d="m7.5 12.5 3 3 6-6"
+                      fill="none"
+                      stroke={isDarkCard ? "#059669" : "#ffffff"}
+                      strokeWidth="2.6"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                  </svg>
+                )}
+                {moved && !passed && (
+                  <span
+                    aria-label={isLate ? "Moved (Late)" : isEarly ? "Moved (Early · Coming)" : "Moved (On time)"}
+                    title={`Moved from ${dayjs(lot.baseDate).format("DD/MM/YYYY")}${
+                      isLate ? " · Late" : isEarly ? " · Early (Coming)" : " · On time"
+                    }`}
+                    className={`h-2 w-2 rounded-full shrink-0 ${
+                      isLate ? "bg-rose-500" : isEarly ? "bg-amber-400" : "bg-emerald-500"
+                    } ${isDarkCard ? "ring-1 ring-white/85" : ""}`}
+                  />
+                )}
+                {isNew && (
+                  <span
+                    style={isPeerFilled && peerColor ? { color: peerColor.solid } : undefined}
+                    className={`inline-flex shrink-0 items-center rounded px-1.5 py-0.5 text-[9.5px] font-extrabold uppercase tracking-wide leading-none ${
+                      isDarkCard
+                        ? "bg-white text-[#4f46e5]"
+                        : "bg-[#4f46e5] text-white"
+                    }`}
+                  >
+                    NEW
+                  </span>
+                )}
+                <span className={`${passed ? "font-medium" : "font-semibold"} text-[11.5px] leading-tight truncate`}>
+                  {lot.product}
+                </span>
+              </div>
+              <div className="flex items-center gap-1 shrink-0">
+                {lotNote && (
+                  <span
+                    aria-label={`Has note: ${lotNote.note}`}
+                    title={`Note (${lotNote.updatedBy}): ${lotNote.note}`}
+                    className="pointer-events-none inline-flex items-center justify-center"
+                  >
+                    <svg width="12" height="13" viewBox="0 0 14 16" fill="none" aria-hidden="true">
+                      <path
+                        d="M2.5 1.5H8.8L12.5 5.2V13.5C12.5 14.05 12.05 14.5 11.5 14.5H2.5C1.95 14.5 1.5 14.05 1.5 13.5V2.5C1.5 1.95 1.95 1.5 2.5 1.5Z"
+                        fill={isDarkCard ? "#dbeafe" : "#2563eb"}
+                        stroke={isDarkCard ? "#1e3a8a" : "#1d4ed8"}
+                        strokeWidth="1.2"
+                        strokeLinejoin="round"
+                      />
+                      <path
+                        d="M8.8 1.5V5.2H12.5"
+                        fill="#93c5fd"
+                        stroke={isDarkCard ? "#1e3a8a" : "#1d4ed8"}
+                        strokeWidth="1.1"
+                        strokeLinejoin="round"
+                      />
+                      <path
+                        d="M4 7.8H10M4 10.2H10M4 12.4H7.6"
+                        stroke={isDarkCard ? "#1d4ed8" : "#ffffff"}
+                        strokeWidth="1.15"
+                        strokeLinecap="round"
+                      />
+                    </svg>
+                  </span>
+                )}
+                <span
+                  className={`text-[10.5px] font-mono tabular-nums ${
+                    isExactSelected || isPeerFilled
+                      ? "text-white font-semibold"
+                      : isSameProduct
+                      ? "text-white/85"
+                      : variant === "other"
+                      ? "text-base-content/75 font-medium"
+                      : passed
+                      ? "text-slate-600"
+                      : "text-base-content/60"
+                  }`}
+                >
+                  {lot.label}
+                </span>
+              </div>
+            </>
+          )}
         </div>
       </div>
     );
@@ -1112,14 +1178,24 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
                     onClick={() => {
                       if (isEditMode) toggleGroupSelection(otherLots);
                     }}
-                    className={`flex items-center justify-between text-[11px] px-3 py-1.5 bg-slate-50/80 border-b border-slate-200 text-base-content/75 ${
-                      isEditMode
-                        ? "cursor-pointer select-none hover:bg-slate-100"
-                        : ""
+                    className={`flex items-center justify-between text-[11px] px-3 py-1.5 border-b ${
+                      hasInputWip
+                        ? `bg-orange-50/75 border-orange-200/75 text-orange-800 ${
+                            isEditMode
+                              ? "cursor-pointer select-none hover:bg-orange-100/70"
+                              : ""
+                          }`
+                        : `bg-slate-50/80 border-slate-200 text-base-content/75 ${
+                            isEditMode
+                              ? "cursor-pointer select-none hover:bg-slate-100"
+                              : ""
+                          }`
                     }`}
                     title={
                       isEditMode
                         ? `Select all ${otherSectionLabel} lots (${otherLots.length})`
+                        : hasInputWip && !hasNoShift
+                        ? "Planned Input WIP (not counted in load)"
                         : undefined
                     }
                   >
@@ -1132,10 +1208,19 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
                           ariaLabel={`Select all ${otherSectionLabel} lots on ${col.displayDate}`}
                         />
                       )}
+                      {hasInputWip && (
+                        <PackagePlus size={11} className="text-orange-500 shrink-0" />
+                      )}
                       <span>{otherSectionLabel}</span>
                     </span>
-                    <span className="font-semibold tabular-nums text-base-content/55">
-                      {otherLots.length}
+                    <span
+                      className={`font-semibold tabular-nums ${
+                        hasInputWip ? "text-orange-700/75" : "text-base-content/55"
+                      }`}
+                    >
+                      {hasInputWip && !hasNoShift
+                        ? `${otherLots.length} · no load`
+                        : otherLots.length}
                     </span>
                   </div>
                   {otherLots.map((lot) => renderLotRow(lot, "other"))}

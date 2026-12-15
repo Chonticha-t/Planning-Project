@@ -33,7 +33,7 @@ export function LiveRouteDetails({ lot, route, loading, error, retry, onClose }:
             <strong>Current: {current.process || "—"}</strong><div>Gate: {current.gate || "—"}{current.stepInGate && current.totalInGate ? ` · Step ${current.stepInGate}/${current.totalInGate}` : ""}</div>
             {current.gate !== lot.gate && <p className="mt-1">The lot is currently outside the selected gate ({lot.gate}).</p>}
           </div> : <div role="status" className="mt-3 text-xs text-amber-700">
-            {route?.observed?.process && <p className="font-bold mb-1">WIP process: {route.observed.process}</p>}
+            {route?.observed?.process && <p className="font-bold mb-1">WIP process: {route.observed.factory ? `${route.observed.factory} · ` : ""}{route.observed.process}</p>}
             {ROUTING_MESSAGES[route?.status ?? ""] ?? "The saved card represents multiple or unsupported identities. Current position cannot be confirmed."}
           </div>}
           <div className="mt-3 text-[11px] font-bold uppercase text-base-content/55">Processes before entering the next gate</div>

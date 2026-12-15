@@ -34,6 +34,26 @@ function createMockDb(initial = {}) {
     if (/^(BEGIN|COMMIT|ROLLBACK)$/i.test(normalized)) {
       return { rows: [] };
     }
+    if (/^SET LOCAL lock_timeout/i.test(normalized)) {
+      return { rows: [] };
+    }
+    if (/pg_advisory_xact_lock\(\$1::bigint\)/i.test(normalized)) {
+      if (initial.lockError) {
+        const err = new Error("canceling statement due to lock timeout");
+        err.code = "55P03";
+        throw err;
+      }
+      return { rows: [{}] };
+    }
+    if (/pg_try_advisory_xact_lock\(\$1::bigint\)/i.test(normalized)) {
+      return { rows: [{ locked: !initial.lockBusy }] };
+    }
+    if (/^SELECT DISTINCT ps\.prd_name FROM planning\.planning_summary ps/i.test(normalized)) {
+      return { rows: (initial.conflictProducts || []).map((prd_name) => ({ prd_name })) };
+    }
+    if (/AS max_updated_at/i.test(normalized)) {
+      return { rows: [] };
+    }
     if (/^CREATE TABLE IF NOT EXISTS planning\.planning_lot_assign/i.test(normalized)) {
       return { rows: [] };
     }
@@ -41,12 +61,14 @@ function createMockDb(initial = {}) {
       return { rows: [] };
     }
 
-    if (/FROM planning\.wip_in_process\s+WHERE prd_name = \$1/i.test(normalized)) {
+    if (/FROM planning\.wip_in_process\b.*WHERE (w\.)?prd_name = \$1/i.test(normalized)) {
       const [prd_name] = params;
+      // Mirrors the SQL: the gate comes from the routing join, or (old query) from proc_disp
+      const gateFromRouting = /planning\.prd_routing_master/i.test(normalized);
       return {
         rows: wipRows
           .filter((r) => r.prd_name === prd_name)
-          .map((r) => ({ ...r })),
+          .map((r) => ({ ...r, gate_name: gateFromRouting ? r.routing_gate ?? null : r.proc_disp ?? null })),
       };
     }
 
@@ -136,6 +158,17 @@ function createMockDb(initial = {}) {
     if (/^DELETE FROM planning\.planning_lot_skip WHERE lot_no = \$1/i.test(normalized)) {
       skipRows.delete(params[0]);
       return { rows: [] };
+    }
+
+    if (/^INSERT INTO planning\.planning_lot_assign\b/i.test(normalized)) {
+      const [prd_name, lot_no, target_due_date, original_due_date] = params;
+      assignRows.set(lot_no, { prd_name, lot_no, target_due_date, original_due_date });
+      return { rows: [] };
+    }
+    if (/^DELETE FROM planning\.planning_lot_assign WHERE lot_no = \$1/i.test(normalized)) {
+      const existing = assignRows.get(params[0]);
+      assignRows.delete(params[0]);
+      return { rows: existing ? [existing] : [] };
     }
 
     if (/FROM planning\.planning_lot_assign\s+WHERE prd_name = \$1/i.test(normalized)) {
@@ -343,6 +376,7 @@ function createMockDb(initial = {}) {
   };
 
   return {
+    intervals: [],
     pool: {
       query: runQuery,
       connect: async () => ({
@@ -360,7 +394,10 @@ async function withPlanningSummaryApp(db, callback) {
     exports: {},
     console,
     process,
-    setInterval: () => 0,
+    setInterval: (fn) => {
+      db.intervals.push(fn);
+      return 0;
+    },
     clearInterval() {},
     require(name) {
       if (name === "express") return express;
@@ -401,6 +438,7 @@ async function withPlanningSummaryApp(db, callback) {
 
   try {
     await callback({
+      baseUrl,
       get: async (urlPath) => {
         const res = await fetch(`${baseUrl}${urlPath}`);
         return { status: res.status, body: await res.json() };
@@ -859,5 +897,216 @@ test("GET /table uses deduplicated LEFT JOIN CTEs instead of per-row correlated 
     assert.match(tableSql, /LEFT JOIN lot_assign_dedup la ON la\.lot_no = b\.lot_no/);
     assert.doesNotMatch(tableSql, /WHERE ls\.lot_no = planning\.planning_summary\.lot_no/);
     assert.doesNotMatch(tableSql, /WHERE la\.lot_no = planning\.planning_summary\.lot_no/);
+  });
+});
+
+const summaryRow = (overrides) => ({
+  prd_name: "PROD-F",
+  item: "94-001",
+  due_date: "2026-11-20",
+  due_datetime: "2026-11-20 00:00:00",
+  ship_to_p1: null,
+  ship_to_p1_datetime: null,
+  scan_in: null,
+  priority: "Normal",
+  day_left: 2,
+  po_bal: 100,
+  inventory: 0,
+  net_required_pcs: -100,
+  cal_net_required: -100,
+  status: "production plan",
+  lot_no: null,
+  proc_disp: "PROC-A",
+  seq: 10,
+  net_wip_qty: 100,
+  rem_wip_qty: 0,
+  factory_desc: "FAC-1",
+  prd_type: "FPC",
+  gate_name: "FADL",
+  yield: 99,
+  lot_status: "WIP",
+  lot_problem: null,
+  pending_reason: null,
+  updated_at: "2026-11-18 10:00:00",
+  ...overrides,
+});
+
+const lotsByDue = (db) =>
+  Object.fromEntries(
+    db.state.summaryRows
+      .filter((r) => r.lot_no)
+      .map((r) => [r.lot_no, r.due_date])
+  );
+
+test("reallocation orders lots like planning_summary.py: seq, then scan_in past PRE_FFPC, then lot", async () => {
+  // Same seq at FADL: LOT-200 scanned in first, so it takes the earlier due date even though LOT-100 sorts first.
+  const db = createMockDb({
+    summaryRows: [
+      summaryRow({ lot_no: "LOT-100", scan_in: "2026-11-18 12:00:00" }),
+      summaryRow({ due_date: "2026-11-25", due_datetime: "2026-11-25 00:00:00", lot_no: "LOT-200", scan_in: "2026-11-17 08:00:00" }),
+    ],
+  });
+  await withPlanningSummaryApp(db, async (api) => {
+    const res = await api.post("/unskip_due", { prd_name: "PROD-F", lot_no: "LOT-999" });
+    assert.equal(res.status, 200);
+  });
+  assert.deepEqual(lotsByDue(db), { "LOT-200": "2026-11-20", "LOT-100": "2026-11-25" });
+});
+
+test("reallocation ignores scan_in at PRE_FFPC and orders those lots by lot number", async () => {
+  const db = createMockDb({
+    summaryRows: [
+      summaryRow({ lot_no: "LOT-200", gate_name: "PRE_FFPC", scan_in: "2026-11-17 08:00:00" }),
+      summaryRow({ due_date: "2026-11-25", due_datetime: "2026-11-25 00:00:00", lot_no: "LOT-100", gate_name: "PRE_FFPC", scan_in: "2026-11-18 12:00:00" }),
+    ],
+  });
+  await withPlanningSummaryApp(db, async (api) => {
+    const res = await api.post("/unskip_due", { prd_name: "PROD-F", lot_no: "LOT-999" });
+    assert.equal(res.status, 200);
+  });
+  assert.deepEqual(lotsByDue(db), { "LOT-100": "2026-11-20", "LOT-200": "2026-11-25" });
+});
+
+test("a lot restored from wip_in_process keeps its routing gate, not its process name", async () => {
+  const db = createMockDb({
+    summaryRows: [summaryRow({ lot_no: null, status: "need wip", net_wip_qty: null, gate_name: null })],
+    wipRows: [{ prd_name: "PROD-F", lot_no: "LOT-300", proc_disp: "FADL1", routing_gate: "FADL", seq: 10, net_wip_qty: 100, lot_status: "WIP" }],
+  });
+  await withPlanningSummaryApp(db, async (api) => {
+    const res = await api.post("/unskip_due", { prd_name: "PROD-F", lot_no: "LOT-300" });
+    assert.equal(res.status, 200);
+  });
+  const row = db.state.summaryRows.find((r) => r.lot_no === "LOT-300");
+  assert.equal(row?.gate_name, "FADL");
+});
+
+// Node and planning_summary.py share this lock (planning_summary.py SUMMARY_WRITE_LOCK_KEY = 0x504C4E53554D4D59)
+const SUMMARY_WRITE_LOCK_KEY = "5786085741084626265";
+
+const lockCallsAfterBegin = (queries) => {
+  const begin = queries.indexOf("BEGIN");
+  return queries.slice(begin + 1, begin + 3);
+};
+
+for (const [route, body] of [
+  ["/skip_due", { prd_name: "PROD-F", lot_no: "LOT-100", due_date: "2026-11-20", seq: 10 }],
+  ["/unskip_due", { prd_name: "PROD-F", lot_no: "LOT-100" }],
+  ["/assign_wip_due", { prd_name: "PROD-F", lot_no: "LOT-100", target_due_date: "2026-11-25" }],
+  ["/unassign_wip_due", { prd_name: "PROD-F", lot_no: "LOT-100" }],
+]) {
+  test(`${route} takes the planning_summary write lock before it reads or writes`, async () => {
+    const db = createMockDb({
+      summaryRows: [
+        summaryRow({ lot_no: "LOT-100", scan_in: "2026-11-18 12:00:00" }),
+        summaryRow({ due_date: "2026-11-25", due_datetime: "2026-11-25 00:00:00", lot_no: null, status: "need wip", net_wip_qty: null }),
+      ],
+      assignRows: route === "/unassign_wip_due"
+        ? [{ prd_name: "PROD-F", lot_no: "LOT-100", target_due_date: "2026-11-20" }]
+        : [],
+    });
+    let lockParams = null;
+    const query = db.pool.query;
+    const spy = async (sql, params) => {
+      if (/pg_advisory_xact_lock/.test(sql)) lockParams = params;
+      return query(sql, params);
+    };
+    db.pool.query = spy;
+    db.pool.connect = async () => ({ query: spy, release() {} });
+    await withPlanningSummaryApp(db, async (api) => {
+      const res = await api.post(route, body);
+      assert.equal(res.status, 200, JSON.stringify(res.body));
+    });
+    const [timeout, lock] = lockCallsAfterBegin(db.state.queries);
+    assert.match(timeout, /^SET LOCAL lock_timeout = '30s'$/);
+    assert.equal(lock, "SELECT pg_advisory_xact_lock($1::bigint)");
+    // lockParams comes from the route's vm context, so compare its items, not the array itself
+    assert.deepEqual([...lockParams], [SUMMARY_WRITE_LOCK_KEY]);
+  });
+}
+
+test("a Skip that waits too long for the rebuild answers 503 SUMMARY_BUSY", async () => {
+  const db = createMockDb({
+    lockError: true,
+    summaryRows: [summaryRow({ lot_no: "LOT-100" })],
+  });
+  await withPlanningSummaryApp(db, async (api) => {
+    const res = await api.post("/skip_due", { prd_name: "PROD-F", lot_no: "LOT-100", due_date: "2026-11-20" });
+    assert.equal(res.status, 503);
+    assert.equal(res.body.code, "SUMMARY_BUSY");
+  });
+  assert.equal(db.state.queries.includes("ROLLBACK"), true);
+  assert.equal(db.state.queries.some((q) => q.startsWith("INSERT INTO planning.planning_lot_skip")), false);
+});
+
+const runConflictPoll = async (db) => {
+  await withPlanningSummaryApp(db, async (api) => {
+    // The poll runs only while a page listens on /stream
+    const controller = new AbortController();
+    const stream = await fetch(`${api.baseUrl}/stream`, { signal: controller.signal });
+    try {
+      // The first interval is the module's change poll; /stream adds its own heartbeat after it
+      await db.intervals[0]();
+    } finally {
+      controller.abort();
+      await stream.body?.cancel().catch(() => {});
+    }
+  });
+};
+
+test("the conflict poll re-allocates under the write lock", async () => {
+  const db = createMockDb({
+    conflictProducts: ["PROD-F"],
+    summaryRows: [summaryRow({ lot_no: "LOT-100" })],
+  });
+  await runConflictPoll(db);
+  // No lock_timeout here: the poll only tries the lock
+  const [lock] = lockCallsAfterBegin(db.state.queries);
+  assert.equal(lock, "SELECT pg_try_advisory_xact_lock($1::bigint) AS locked");
+  assert.equal(db.state.queries.some((q) => q.startsWith("DELETE FROM planning.planning_summary")), true);
+});
+
+test("the conflict poll skips its turn while planning_summary.py holds the lock", async () => {
+  const db = createMockDb({
+    lockBusy: true,
+    conflictProducts: ["PROD-F"],
+    summaryRows: [summaryRow({ lot_no: "LOT-100" })],
+  });
+  await runConflictPoll(db);
+  assert.equal(db.state.queries.some((q) => q.startsWith("DELETE FROM planning.planning_summary")), false);
+  assert.equal(db.state.queries.includes("ROLLBACK"), true);
+});
+
+test("skip_due removes the lot's Assign Due, so the skip moves it to the next due date", async () => {
+  const db = createMockDb({
+    summaryRows: [
+      summaryRow({ lot_no: "LOT-100", scan_in: "2026-11-18 12:00:00" }),
+      summaryRow({ due_date: "2026-11-25", due_datetime: "2026-11-25 00:00:00", lot_no: null, status: "need wip", net_wip_qty: null }),
+    ],
+    assignRows: [{ prd_name: "PROD-F", lot_no: "LOT-100", target_due_date: "2026-11-20", original_due_date: "2026-11-25" }],
+  });
+  await withPlanningSummaryApp(db, async (api) => {
+    const res = await api.post("/skip_due", { prd_name: "PROD-F", lot_no: "LOT-100", due_date: "2026-11-20", seq: 10 });
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    assert.equal(res.body.data.new_due_date, "2026-11-25");
+    assert.equal(res.body.data.unassigned_due_date, "2026-11-20");
+    assert.match(res.body.message, /Assign Due .* removed/);
+  });
+  assert.equal(db.state.assignRows.has("LOT-100"), false);
+  assert.equal(db.state.skipRows.get("LOT-100")?.skipped_due_date, "2026-11-20");
+  assert.deepEqual(lotsByDue(db), { "LOT-100": "2026-11-25" });
+});
+
+test("skip_due on a lot without Assign Due reports no removed assignment", async () => {
+  const db = createMockDb({
+    summaryRows: [
+      summaryRow({ lot_no: "LOT-100" }),
+      summaryRow({ due_date: "2026-11-25", due_datetime: "2026-11-25 00:00:00", lot_no: null, status: "need wip", net_wip_qty: null }),
+    ],
+  });
+  await withPlanningSummaryApp(db, async (api) => {
+    const res = await api.post("/skip_due", { prd_name: "PROD-F", lot_no: "LOT-100", due_date: "2026-11-20", seq: 10 });
+    assert.equal(res.status, 200);
+    assert.equal(res.body.data.unassigned_due_date, null);
+    assert.doesNotMatch(res.body.message, /Assign Due/);
   });
 });

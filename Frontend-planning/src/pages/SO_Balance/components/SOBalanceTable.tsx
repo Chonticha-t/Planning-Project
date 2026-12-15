@@ -3,6 +3,7 @@ import {
   DataGrid,
   GridColDef,
   GridColumnGroupingModel,
+  GridRowHeightParams,
   GridSortModel,
 } from "@mui/x-data-grid";
 import {
@@ -303,7 +304,7 @@ const StatusPill = ({
   );
 };
 
-// Inline PO Return / Undo pill shown on the right of OPR product names
+// Compact PO Return / Undo pill shown under OPR product names so the full product code stays unobstructed
 const StockSkipInlineAction = ({
   row,
   onStockSkip,
@@ -323,7 +324,7 @@ const StockSkipInlineAction = ({
           e.stopPropagation();
           onStockSkip(row, "undo");
         }}
-        className="inline-flex h-5.5 shrink-0 items-center justify-center gap-1 rounded-full border border-base-300 bg-base-100 px-2.5 text-[10.5px] font-semibold text-base-content/75 hover:bg-base-content hover:text-base-100 transition-colors cursor-pointer"
+        className="inline-flex h-5 shrink-0 items-center justify-center gap-1 rounded-full border border-base-300 bg-base-100 px-2 text-[10.5px] font-semibold text-base-content/75 hover:bg-base-content hover:text-base-100 transition-colors cursor-pointer"
         title="Undo PO Return"
         aria-label={`Undo PO Return ${row.prd_name} due ${toDMY(row.due_date)}`}
       >
@@ -341,7 +342,7 @@ const StockSkipInlineAction = ({
           e.stopPropagation();
           onStockSkip(row, "skip");
         }}
-        className="inline-flex h-5.5 shrink-0 items-center justify-center gap-1 rounded-full border border-base-300 bg-base-100 px-2.5 text-[10.5px] font-semibold text-base-content/75 hover:bg-base-content hover:text-base-100 transition-colors cursor-pointer"
+        className="inline-flex h-5 shrink-0 items-center justify-center gap-1 rounded-full border border-base-300 bg-base-100 px-2 text-[10.5px] font-semibold text-base-content/75 hover:bg-base-content hover:text-base-100 transition-colors cursor-pointer"
         title="PO Return: this due date will not consume stock and Net Required = 0"
         aria-label={`Mark PO Return ${row.prd_name} due ${toDMY(row.due_date)}`}
       >
@@ -354,6 +355,22 @@ const StockSkipInlineAction = ({
   return null;
 };
 
+const PRODUCT_COL_MIN_WIDTH = 210;
+const PRODUCT_COL_MAX_WIDTH = 340;
+const PRODUCT_CHAR_PX = 9.2;
+
+const hasRowProductActions = (
+  row: TableRow,
+  onStockSkip?: (row: PlanningRow, mode: StockSkipMode) => void,
+) => {
+  if (row.__isReturnSubRow) return false;
+  const hasExpandableReturn = row.status !== "so return" && Number(row.so_return_bal) > 0;
+  const hasSkipAction = Boolean(
+    onStockSkip && isOprProduct(row.prd_name) && stockSkipAction(row) !== null,
+  );
+  return hasExpandableReturn || hasSkipAction;
+};
+
 const rowKey = (r: Pick<PlanningRow, "prd_name" | "due_date">) => `${r.prd_name}|${r.due_date}`;
 
 const getColumns = (
@@ -364,6 +381,7 @@ const getColumns = (
   onToggleRow?: (row: PlanningRow) => void,
   collapsedReturnKeys?: ReadonlySet<string>,
   onToggleExpandReturn?: (key: string) => void,
+  productColMinWidth = PRODUCT_COL_MIN_WIDTH,
 ): GridColDef<TableRow>[] => {
   const selectCol: GridColDef<TableRow> = {
     field: "__select",
@@ -401,8 +419,8 @@ const getColumns = (
       field: "prd_name",
       headerName: "Product",
       headerAlign: "center",
-      flex: 1.15,
-      minWidth: 190,
+      flex: 1.35,
+      minWidth: productColMinWidth,
       renderCell: ({ row, value }) => {
         if (row.__isReturnSubRow) {
           return (
@@ -411,7 +429,7 @@ const getColumns = (
                 aria-hidden="true"
                 className="w-2.5 h-3 -mt-2 shrink-0 border-l border-b border-slate-300 rounded-bl-[3px]"
               />
-              <span className="text-[12.5px] font-medium text-slate-700 truncate">
+              <span className="text-[12.5px] font-medium text-slate-700 whitespace-nowrap">
                 PO Return
               </span>
               <span className="inline-flex h-4 items-center rounded bg-slate-200/80 px-1.5 font-mono text-[10px] font-semibold text-slate-600 shrink-0">
@@ -423,40 +441,47 @@ const getColumns = (
         const key = rowKey(row);
         const returnQty = Number(row.so_return_bal) || 0;
         const hasExpandableReturn = row.status !== "so return" && returnQty > 0;
+        const hasActions = hasRowProductActions(row, onStockSkip);
         const isExpanded = !collapsedReturnKeys?.has(key);
         return (
-          <div className="flex items-center justify-between gap-2 w-full h-full min-w-0">
+          <div
+            className={`flex flex-col justify-center w-full min-w-0 ${
+              hasActions ? "gap-0.5 py-1.5" : "py-1"
+            }`}
+          >
             <span
-              className="font-bold text-base-content text-[13.5px] tracking-tight truncate min-w-0"
+              className="font-bold text-base-content text-[13.5px] leading-snug tracking-tight break-words"
               title={value}
             >
               {value}
             </span>
-            <div className="flex items-center gap-1.5 shrink-0">
-              {hasExpandableReturn && (
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onToggleExpandReturn?.(key);
-                  }}
-                  aria-expanded={isExpanded}
-                  aria-label={`${isExpanded ? "Hide" : "Show"} PO Return (${returnQty.toLocaleString("en-US")} pcs) for ${row.prd_name}`}
-                  title={`PO Return: ${returnQty.toLocaleString("en-US")} pcs — click to ${isExpanded ? "collapse" : "expand"}`}
-                  className="inline-flex items-center gap-0.5 px-1 py-0.5 rounded text-[11px] font-semibold text-violet-700 hover:text-violet-900 hover:bg-slate-100 transition-colors cursor-pointer shrink-0"
-                >
-                  <span>PO Return</span>
-                  <ChevronDown
-                    size={12}
-                    strokeWidth={2.25}
-                    className={`shrink-0 transition-transform duration-150 ${
-                      isExpanded ? "rotate-180" : ""
-                    }`}
-                  />
-                </button>
-              )}
-              <StockSkipInlineAction row={row} onStockSkip={onStockSkip} />
-            </div>
+            {hasActions && (
+              <div className="flex items-center gap-1.5 flex-wrap">
+                {hasExpandableReturn && (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onToggleExpandReturn?.(key);
+                    }}
+                    aria-expanded={isExpanded}
+                    aria-label={`${isExpanded ? "Hide" : "Show"} PO Return (${returnQty.toLocaleString("en-US")} pcs) for ${row.prd_name}`}
+                    title={`PO Return: ${returnQty.toLocaleString("en-US")} pcs — click to ${isExpanded ? "collapse" : "expand"}`}
+                    className="-ml-1 inline-flex h-5 items-center gap-0.5 px-1 rounded text-[11px] font-semibold leading-none text-violet-700 hover:text-violet-900 hover:bg-violet-50 transition-colors cursor-pointer shrink-0"
+                  >
+                    <span>PO Return</span>
+                    <ChevronDown
+                      size={12}
+                      strokeWidth={2.25}
+                      className={`shrink-0 transition-transform duration-150 ${
+                        isExpanded ? "rotate-180" : ""
+                      }`}
+                    />
+                  </button>
+                )}
+                <StockSkipInlineAction row={row} onStockSkip={onStockSkip} />
+              </div>
+            )}
           </div>
         );
       },
@@ -717,6 +742,32 @@ const SOBalanceTable = ({
     setSelectedKeys(new Set());
   }, []);
 
+  const productColMinWidth = useMemo(() => {
+    let maxLen = 0;
+    for (const r of rows) {
+      const len = r.prd_name?.trim().length ?? 0;
+      if (len > maxLen) maxLen = len;
+    }
+    return Math.min(
+      PRODUCT_COL_MAX_WIDTH,
+      Math.max(PRODUCT_COL_MIN_WIDTH, Math.ceil(maxLen * PRODUCT_CHAR_PX + 32)),
+    );
+  }, [rows]);
+
+  const getRowHeight = useCallback(
+    ({ model }: GridRowHeightParams) => {
+      const row = model as TableRow;
+      if (row.__isReturnSubRow) return 40;
+      const hasActions = hasRowProductActions(row, onStockSkip);
+      const usableWidth = Math.max(120, productColMinWidth - 28);
+      const charsPerLine = Math.max(1, Math.floor(usableWidth / PRODUCT_CHAR_PX));
+      const nameLines = Math.max(1, Math.ceil((row.prd_name?.trim().length ?? 0) / charsPerLine));
+      const extraNameHeight = (nameLines - 1) * 18;
+      return (hasActions ? 58 : 43) + extraNameHeight;
+    },
+    [onStockSkip, productColMinWidth],
+  );
+
   const columns = useMemo(
     () =>
       getColumns(
@@ -727,6 +778,7 @@ const SOBalanceTable = ({
         handleToggleRow,
         collapsedReturnKeys,
         handleToggleExpandReturn,
+        productColMinWidth,
       ),
     [
       onViewHistory,
@@ -736,6 +788,7 @@ const SOBalanceTable = ({
       handleToggleRow,
       collapsedReturnKeys,
       handleToggleExpandReturn,
+      productColMinWidth,
     ],
   );
 
@@ -882,6 +935,7 @@ const SOBalanceTable = ({
           getRowClassName={(params) => (params.row.__isReturnSubRow ? "po-return-subrow" : "")}
           sortingMode="server"
           rowHeight={43}
+          getRowHeight={getRowHeight}
           resizeThrottleMs={0}
           columnHeaderHeight={36}
           columnGroupHeaderHeight={GROUP_HEADER_H}
@@ -978,6 +1032,8 @@ const SOBalanceTable = ({
             "& .MuiDataGrid-cell[data-field='prd_name']": {
               display: "flex",
               alignItems: "center",
+              whiteSpace: "normal",
+              lineHeight: "normal",
             },
             "& .MuiDataGrid-cell[data-field='status'], & .MuiDataGrid-cell[data-field='__select']":
               {

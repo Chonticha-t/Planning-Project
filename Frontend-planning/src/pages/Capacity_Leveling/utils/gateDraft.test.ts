@@ -3,7 +3,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import type { LotItem } from "../types";
-import { buildGateSaveEntries, carryDraftToNewCards, gateMode, summarizeGateDrafts } from "./gateDraft.ts";
+import { buildGateSaveEntries, carryDraftToNewCards, draftCompareDate, gateMode, passedKeptMessage, summarizeGateDrafts } from "./gateDraft.ts";
 
 const lot = (gate: string, lotNo: string, dates: { base?: string; saved?: string; planned?: string } = {}): LotItem => {
   const base = dates.base ?? "2026-12-05";
@@ -91,4 +91,29 @@ test("an unsaved draft follows its card to a new id when a lot's arrive date or 
   assert.equal(none([need(5).id], [need(5)], [need(7), { ...need(8), id: "NEED:other|FVAC" }]), 0);
   const unidentified = { id: "UNID:x#1|FVAC", gate: "FVAC", kind: "unidentified", lotNo: "" };
   assert.equal(none([unidentified.id], [unidentified], [{ ...unidentified, id: "UNID:x#2|FVAC" }]), 0);
+});
+
+test("a passed card on a reset gate is compared with its saved date and never sent as a move", () => {
+  const passed = { ...lot("FIN", "P", { base: "2026-12-05", saved: "2026-12-08" }), passedGate: true } as LotItem;
+  const open = lot("FIN", "Q", { base: "2026-12-05", saved: "2026-12-08" });
+  const reset = new Set(["FIN"]);
+  assert.equal(draftCompareDate(passed, reset), "2026-12-08");
+  assert.equal(draftCompareDate(open, reset), "2026-12-05");
+  assert.equal(draftCompareDate(open, new Set()), "2026-12-08");
+  assert.deepEqual(summarizeGateDrafts([passed], [], new Map(), new Map(), [], ["FIN"], reset)
+    .map((item) => [item.gate, item.movedCards]), [["FIN", 0]]);
+  const [entry] = buildGateSaveEntries([passed, open], [], new Map(), TODAY, ["FIN"], () => 1, () => "normal");
+  assert.deepEqual(entry.moves, [{ workKey: "LOT:Q@2026-12-05", gate: "FIN", plannedDate: "2026-12-08" }]);
+});
+
+test("a save that kept passed lots on their date says which lots and dates", () => {
+  assert.equal(passedKeptMessage([]), null);
+  assert.equal(passedKeptMessage([{ gate: "FVAC", lotNo: "L001", plannedDate: "2026-12-18" }]),
+    "L001 (FVAC) passed the gate before saving; its date stayed 2026-12-18.");
+  assert.equal(passedKeptMessage([
+    { gate: "FVAC", lotNo: "L001", plannedDate: "2026-12-18" },
+    { gate: "FADL", lotNo: null, plannedDate: "2026-12-19" },
+    { gate: "FIN", lotNo: "L003", plannedDate: "2026-12-20" },
+    { gate: "FIN", lotNo: "L004", plannedDate: "2026-12-20" },
+  ]), "4 lots passed the gate before saving and kept their planned date: L001 (FVAC), FADL card, L003 (FIN) and 1 more.");
 });

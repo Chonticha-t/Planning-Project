@@ -11,10 +11,10 @@ const realtimePollMs = () => {
   return Number.isFinite(value) && value > 0 ? Math.max(1000, value) : 2500;
 };
 
-/** Scheduled smartfactory so_balance.py refresh interval in seconds (SO_BALANCE_RECALC_INTERVAL_SEC, default 120). */
+/** Scheduled smartfactory so_balance.py refresh interval in seconds (SO_BALANCE_RECALC_INTERVAL_SEC, default 300: the command runs every 5 minutes). */
 const recalcIntervalSec = () => {
   const value = Number(process.env.SO_BALANCE_RECALC_INTERVAL_SEC);
-  return Number.isFinite(value) && value > 0 ? Math.round(value) : 120;
+  return Number.isFinite(value) && value > 0 ? Math.round(value) : 300;
 };
 
 const RECALC_STATUS_SQL =
@@ -715,7 +715,7 @@ router.get("/stock_skip/check", async (req, res) => {
 });
 
 // POST /api_p1/planning/stock_skip — Skip Stock: an OPR due date cuts no stock and needs nothing
-// body: { prd_name, due_date, reason }. so_balance applies it on its next run (every 2 minutes).
+// body: { prd_name, due_date, reason }. so_balance applies it on its next run (every 5 minutes).
 router.post("/stock_skip", verifyPlanner, async (req, res) => {
   setNoCache(res);
   const prd_name = asStr(req.body?.prd_name);

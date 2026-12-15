@@ -27,7 +27,7 @@ function resolveRoute(item, routes, wips) {
   const wip = matches[0];
   if (wip.prd_name !== item.product) return { ...result, status: "product_mismatch" };
   const enteredAt = wip.in_date ?? null;
-  result.observed = { process: wip.proc_disp, enteredAt };
+  result.observed = { process: wip.proc_disp, factory: wip.factory_desc ?? null, enteredAt };
   const candidates = routes.filter(row => row.prd_name === item.product
     && row.factory_desc === wip.factory_desc && clean(row.proc_disp) === clean(wip.proc_disp) && clean(wip.proc_disp));
   // WIP seq is derived upstream from the first matching process name; repeated names cannot prove an occurrence.
@@ -35,9 +35,8 @@ function resolveRoute(item, routes, wips) {
   const current = candidates[0];
   if (!current) return { ...result, status: "process_not_found" };
   if (!Number.isInteger(wip.seq) || current.seq !== wip.seq) return { ...result, status: "inconsistent_position" };
-  if (clean(current.gate_name).toUpperCase() === "PRE_FFPC") {
-    return { ...result, status: "outside_displayed_routing", observed: { process: null, enteredAt } };
-  }
+  // Before FFPC (e.g. still in K1): the position is known, it just lies before the displayed routing.
+  if (clean(current.gate_name).toUpperCase() === "PRE_FFPC") return { ...result, status: "outside_displayed_routing" };
   return { ...result, status: "matched", current: {
     seq: current.seq, process: wip.proc_disp, gate: canonicalGate(current.gate_name),
     stepInGate: current.step_in_gate, totalInGate: current.total_proc_in_gate, enteredAt,

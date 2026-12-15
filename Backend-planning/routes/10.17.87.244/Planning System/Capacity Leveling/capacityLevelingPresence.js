@@ -257,6 +257,10 @@ const createPresenceRouter = ({ pool, verifyPlanner }) => {
   router.broadcastPlanSaved = (payload) => {
     if (viewers.size) broadcastEvent("plan_saved", payload);
   };
+  // Input WIP (Need WIP) excluded from or restored to a gate board.
+  router.broadcastNeedWip = (payload) => {
+    if (viewers.size) broadcastEvent("need_wip", payload);
+  };
   router.broadcastNote = (payload) => {
     if (viewers.size) broadcastEvent("note", payload);
   };
