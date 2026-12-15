@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import type { BoardShiftAllocation, LevelingData, LotItem } from "../../Capacity_Leveling/types";
 import type { CountUnit, InGateCategory, MonthOutputScope } from "../types";
@@ -9,8 +9,7 @@ import { PlannedArrivalDrawer } from "./PlannedArrivalDrawer";
 import { formatGateQuantity } from "../../Planning_Summary_Gate/utils/gateUnits";
 import { planShiftTotals, savedMonth, type PlanShiftSummary } from "../utils/savedPlan";
 import { MonthlyChart, type ChartDay } from "./MonthlyChart";
-import { ChevronDown, ChevronRight } from "lucide-react";
-import { classifyOutputProducts, monthLabel, type OutputProductScope } from "../utils/outputScope";
+import { Maximize2, Minimize2 } from "lucide-react";
 
 interface Props {
   rows: LotItem[];
@@ -111,19 +110,6 @@ function ShiftPair({ plan, actual, unit, dayStart = false, total = false, tone =
   return <>{cell(plan, "plan")}{cell(actual, "actual")}</>;
 }
 
-const SCOPE_DOT: Record<OutputProductScope["status"], string> = {
-  in_plan: "bg-emerald-500",
-  other_month: "bg-amber-400",
-  not_in_plan: "bg-base-content/25",
-};
-
-const scopeText = (scope?: OutputProductScope) => !scope || scope.status === "not_in_plan" ? "Not in current plan"
-  : scope.status === "other_month" ? `Planned in ${monthLabel(scope.month)}` : "Saved arrivals";
-
-const scopeTitle = (scope?: OutputProductScope) => !scope || scope.status === "not_in_plan"
-  ? "No card in the gate's current revision: the output comes from lots of an earlier revision (for example lots a reset dropped)."
-  : scope.status === "other_month" ? "In the gate's current revision, but planned in another month." : undefined;
-
 /** Keep saved arrivals separate from observed output and unknown historical coverage. */
 export function ApiMonthlySummary({
   rows, snapshot, month, today, unit, search, planName, planScope, planAsOf = "", onPlanAsOfChange, gate, category, output,
@@ -133,12 +119,18 @@ export function ApiMonthlySummary({
   // A new search or output scope closes the open day details.
   const [searchedFor, setSearchedFor] = useState(`${search}\0${outputScope}`);
   const currentFilterKey = `${search}\0${outputScope}`;
-  const [outsideOpen, setOutsideOpen] = useState(false);
   if (searchedFor !== currentFilterKey) {
     setSearchedFor(currentFilterKey);
     setSelected(null);
-    setOutsideOpen(false);
   }
+  const [fullView, setFullView] = useState(false);
+  // Esc leaves the full view, as on the Capacity Leveling board.
+  useEffect(() => {
+    if (!fullView) return;
+    const onKey = (event: KeyboardEvent) => { if (event.key === "Escape") setFullView(false); };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [fullView]);
   const tableScrollRef = useRef<HTMLDivElement>(null);
   const tableRef = useRef<HTMLTableElement>(null);
   const theadRef = useRef<HTMLTableSectionElement>(null);
@@ -220,10 +212,6 @@ export function ApiMonthlySummary({
   const actual = useMemo(() => observedMonth(records, unit), [records, unit]);
   const products = useMemo(() => [...new Set([...data.products.map(row => row.product), ...actual.products.keys()])].sort(), [data, actual]);
   const plans = useMemo(() => new Map(data.products.map(row => [row.product, row])), [data]);
-  const scopes = useMemo(() => classifyOutputProducts(filtered, month, products), [filtered, month, products]);
-  // Products planned this month come first; output outside this month's plan sits in a folded group.
-  const plannedProducts = products.filter(product => scopes.get(product)?.status === "in_plan");
-  const outsideProducts = products.filter(product => scopes.get(product)?.status !== "in_plan");
   const fmt = (value: number | null) => fmtQuantity(value, unit);
   const show = (value: number | null | undefined, present = value !== undefined) => showQuantity(value, unit, present);
   const workToday = output.data?.workToday ?? today;
@@ -317,14 +305,9 @@ export function ApiMonthlySummary({
   ];
   const renderProductRow = (product: string) => {
         const plan = plans.get(product);
-        const total = actual.products.get(product);
         return <tr key={product} className="group even:bg-base-200/25 hover:bg-[#316be8]/[0.04]">
           <th scope="row" className="sticky left-0 z-10 bg-base-100 px-3 py-1 text-left border-b border-base-200 group-hover:bg-base-200">
             <div className="font-bold text-base-content">{product}</div>
-            <div className="flex items-center gap-1 text-[10px] leading-tight font-normal text-base-content/50" title={scopeTitle(scopes.get(product))}>
-              <i className={`inline-block size-1.5 rounded-full ${SCOPE_DOT[scopes.get(product)?.status ?? "not_in_plan"]}`} />
-              {scopeText(scopes.get(product))}{total ? " · Observed output" : ""}
-            </div>
           </th>
           {tableDays.map(day => {
             const cell = actual.cells.get(JSON.stringify([product, day.date]));
@@ -403,13 +386,7 @@ export function ApiMonthlySummary({
       <span className="inline-flex items-center gap-1.5"><b className="text-rose-600">!</b>Over capacity</span>
       <span><b className="text-orange-600">PLN</b> plan · <b className="text-[#316be8]">ACT</b> actual · <b>TTL</b> D/S + N/S</span>
       <span className="inline-flex items-center gap-1.5"><b className="rounded-md bg-emerald-500/15 px-1 text-emerald-700">ACT</b>met plan <b className="ml-1 rounded-md bg-rose-500/[0.12] px-1 text-rose-600">ACT</b>below plan</span>
-      <span className="inline-flex items-center gap-1">
-        <i className={`size-1.5 rounded-full ${SCOPE_DOT.in_plan}`} />Planned this month
-        <i className={`ml-2 size-1.5 rounded-full ${SCOPE_DOT.other_month}`} />Planned in another month
-        <i className={`ml-2 size-1.5 rounded-full ${SCOPE_DOT.not_in_plan}`} />Not in current plan
-      </span>
       <span className="inline-flex items-center gap-1.5"><i className="h-0.5 w-5 bg-[#f97316]" />{planName ? `${planName} line` : "Saved arrivals unavailable"}</span>
-      <span className="ml-auto">Click a PLN or ACT number to inspect lots · — No evidence · N/A Unknown quantity</span>
     </div>
     {typeof document !== "undefined" && createPortal(
       <div
@@ -433,7 +410,20 @@ export function ApiMonthlySummary({
       </div>,
       document.body
     )}
-    <div ref={tableScrollRef} className="max-h-[75vh] overflow-auto rounded-xl border border-base-300 bg-base-100">
+    <div className={fullView ? "fixed inset-0 z-[100] flex flex-col gap-2.5 p-3.5 bg-base-100" : "flex flex-col gap-2"}>
+    <div className="flex items-center justify-between gap-2 pt-1">
+      <h3 className="text-sm font-extrabold uppercase tracking-wider">
+        Daily plan vs actual
+        <span className="ml-2 text-xs font-semibold normal-case tracking-normal text-base-content/50">{gate} · {month} · {unit}</span>
+      </h3>
+      <button type="button" aria-pressed={fullView} onClick={() => setFullView(value => !value)}
+        title={fullView ? "Exit full view (Esc)" : "Expand table to full view"}
+        className={`inline-flex h-7 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-semibold transition-colors cursor-pointer ${fullView ? "border-primary bg-primary text-primary-content shadow-xs" : "border-base-content/9 bg-base-100 text-base-content/70 hover:bg-base-200"}`}>
+        {fullView ? <Minimize2 size={13} /> : <Maximize2 size={13} />}
+        <span>{fullView ? "Exit" : "Full"}</span>
+      </button>
+    </div>
+    <div ref={tableScrollRef} className={`${fullView ? "flex-1 min-h-0" : "max-h-[75vh]"} overflow-auto rounded-xl border border-base-300 bg-base-100`}>
       <table ref={tableRef} className="w-full border-separate border-spacing-0 text-xs tabular-nums">
         <thead ref={theadRef} className="sticky top-0 z-30 bg-base-100 text-xs text-base-content/60"><tr>
           <th scope="col" rowSpan={3} className="sticky left-0 z-20 bg-base-100 px-3 py-1 text-left text-[11px] font-bold uppercase tracking-wider text-base-content/60 border-b-2 border-base-300 min-w-[150px]">Product</th>
@@ -456,7 +446,7 @@ export function ApiMonthlySummary({
             className={`px-0.5 py-0.5 min-w-[36px] text-center text-[10px] font-bold tracking-wide border-b-2 border-b-base-300 ${i === 0 ? DAY_GUTTER : i === 4 ? TTL_EDGE : "border-l border-l-base-200"} ${color} ${fill || "bg-base-100"}`}>{head}</th>)}
         </Fragment>)}</tr></thead>
         <tbody>
-        <tr className="bg-base-200/70 [&>td]:border-b-2 [&>td]:border-b-base-300"><th scope="row" title="Includes the output outside this month's plan" className="sticky left-0 z-10 bg-base-200 px-3 py-1.5 text-left font-bold border-b-2 border-base-300">Daily total</th>
+        <tr className="bg-base-200/70 [&>td]:border-b-2 [&>td]:border-b-base-300"><th scope="row" title="Includes all output of the month" className="sticky left-0 z-10 bg-base-200 px-3 py-1.5 text-left font-bold border-b-2 border-base-300">Daily total</th>
           {tableDays.map(day => {
             const cell = actual.dates.get(day.date);
             const planTitle = snapshot ? formatPlanTooltip(day.shifts, unit) : undefined;
@@ -473,22 +463,11 @@ export function ApiMonthlySummary({
             </Fragment>;
           })}
         </tr>
-          {plannedProducts.map(renderProductRow)}
-          {outsideProducts.length > 0 && <tr>
-            <th scope="rowgroup" className="sticky left-0 z-10 bg-base-200 px-3 py-1.5 text-left border-y border-base-300">
-              <button type="button" aria-expanded={outsideOpen} onClick={() => setOutsideOpen(open => !open)}
-                title="Products with output this month but no saved arrivals this month in the gate's current revision"
-                className="inline-flex items-center gap-1 whitespace-nowrap text-[11px] font-bold text-base-content/70 hover:text-base-content cursor-pointer focus-visible:outline-2 focus-visible:outline-[#316be8]">
-                {outsideOpen ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
-                Output outside this month's plan ({outsideProducts.length})
-              </button>
-            </th>
-            <td colSpan={tableDays.length * 6} className="bg-base-200 border-y border-base-300" />
-          </tr>}
-          {outsideOpen && outsideProducts.map(renderProductRow)}
+          {products.map(renderProductRow)}
           {!products.length && <tr><td colSpan={tableDays.length * 6 + 1} className="py-10 text-center text-base-content/50">{output.loading ? "Loading monthly output…" : "No saved arrivals or observed output match this month and filter."}</td></tr>}
         </tbody>
       </table>
+    </div>
     </div>
     {selection && (
       <ObservedLotDrawer
