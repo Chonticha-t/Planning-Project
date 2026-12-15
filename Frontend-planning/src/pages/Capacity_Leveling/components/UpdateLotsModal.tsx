@@ -165,13 +165,9 @@ const formatRemovedNeedReason = (
 ): { label: string; cls: string } => {
   switch (detail.reasonCode) {
     case "covered_wip":
-      return {
-        label: "WIP enough",
-        cls: "text-emerald-700",
-      };
     case "covered_fg":
       return {
-        label: "FG stock enough",
+        label: "WIP / FG enough",
         cls: "text-emerald-700",
       };
     case "due_moved": {
