@@ -344,6 +344,8 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
   const [renderLimit, setRenderLimit] = useState(INITIAL_RENDER_LIMIT);
   const [openRowMenu, setOpenRowMenu] = useState<UpdateGroupId | null>(null);
   const [dateGroupMode, setDateGroupMode] = useState<"product" | "flat">("flat");
+  // Plan Date Updated: show only delayed or only earlier rows.
+  const [dateShiftFilter, setDateShiftFilter] = useState<"all" | "later" | "earlier">("all");
   const [expandedProducts, setExpandedProducts] = useState<ReadonlySet<string>>(new Set());
   const [expandedLotLists, setExpandedLotLists] = useState<ReadonlySet<string>>(new Set());
   const [removedDetailsByLot, setRemovedDetailsByLot] = useState<
@@ -375,6 +377,7 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
     setRenderLimit(INITIAL_RENDER_LIMIT);
     setOpenRowMenu(null);
     setDateGroupMode("flat");
+    setDateShiftFilter("all");
     setExpandedProducts(new Set());
     setExpandedLotLists(new Set());
     setRemovedDetailsByLot({});
@@ -595,7 +598,7 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
     return () => controller.abort();
   }, [removedNeedsInScope, removedNeedDetailsByKey]);
 
-  const visibleDetailItems = useMemo(() => {
+  const searchedDetailItems = useMemo(() => {
     const q = search.trim().toLowerCase();
     return scopedItems.filter((item) => {
       if (
@@ -626,6 +629,13 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
       );
     });
   }, [scopedItems, view, activeCategory, search, removedDetailsByLot, removedNeedDetailsByKey]);
+
+  const visibleDetailItems = useMemo(() => {
+    if (view !== "detail" || activeCategory !== "plan_date" || dateShiftFilter === "all") {
+      return searchedDetailItems;
+    }
+    return searchedDetailItems.filter((item) => item.shiftDirection === dateShiftFilter);
+  }, [searchedDetailItems, view, activeCategory, dateShiftFilter]);
 
   const selectedVisibleCount = useMemo(
     () => visibleDetailItems.filter((item) => selectedIds.has(item.id)).length,
@@ -658,6 +668,7 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
         ? scopedItems
         : scopedItems.filter((item) => CATEGORY_TO_GROUP[item.category] === cat);
     setActiveCategory(cat);
+    setDateShiftFilter("all");
     setView("detail");
     setSearch("");
     setRenderLimit(INITIAL_RENDER_LIMIT);
@@ -726,15 +737,6 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
         if (select) next.add(item.id);
         else next.delete(item.id);
       }
-      return next;
-    });
-  };
-
-  const selectOnlyVisibleItems = (targetItems: readonly PlanUpdateItem[]) => {
-    const visibleIdSet = new Set(visibleDetailItems.map((item) => item.id));
-    setSelectedIds((prev) => {
-      const next = new Set([...prev].filter((id) => !visibleIdSet.has(id)));
-      for (const item of targetItems) next.add(item.id);
       return next;
     });
   };
@@ -931,6 +933,7 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
         shownItems: lateShown,
         productGroups: buildProductGroups("later", lateAll),
         bandCls: "bg-amber-50/80 text-amber-800",
+        barCls: "shadow-[inset_4px_0_0_#d97706] text-amber-800",
         newDateCls: "text-amber-700",
         deltaPrefix: "+",
       },
@@ -941,7 +944,9 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
         shownItems: earlierShown,
         productGroups: buildProductGroups("earlier", earlierAll),
         bandCls: "bg-indigo-50/60 text-[#4f46e5]",
-        newDateCls: "text-[#4f46e5]",
+        barCls: "shadow-[inset_4px_0_0_#4f46e5] text-[#4338ca]",
+        // Moved closer: red, same as a due date pulled in.
+        newDateCls: "text-rose-600",
         deltaPrefix: "-",
       },
       {
@@ -951,6 +956,7 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
         shownItems: otherShown,
         productGroups: buildProductGroups("changed", otherAll),
         bandCls: "bg-slate-50 text-slate-700",
+        barCls: "shadow-[inset_4px_0_0_#64748b] text-slate-700",
         newDateCls: "text-slate-800",
         deltaPrefix: "",
       },
@@ -1305,45 +1311,56 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
               </div>
 
               {showingItemList && (
-                isDateChangedDetail && visibleDetailItems.length > 0 ? (() => {
-                  const delayItems = visibleDetailItems.filter((item) => item.shiftDirection === "later");
-                  const earlierItems = visibleDetailItems.filter((item) => item.shiftDirection === "earlier");
-                  const isDelayOnly =
-                    delayItems.length > 0 &&
-                    selectedVisibleCount === delayItems.length &&
-                    delayItems.every((item) => selectedIds.has(item.id));
-                  const isEarlierOnly =
-                    earlierItems.length > 0 &&
-                    selectedVisibleCount === earlierItems.length &&
-                    earlierItems.every((item) => selectedIds.has(item.id));
+                isDateChangedDetail && searchedDetailItems.length > 0 ? (() => {
+                  const delayItems = searchedDetailItems.filter((item) => item.shiftDirection === "later");
+                  const earlierItems = searchedDetailItems.filter((item) => item.shiftDirection === "earlier");
+                  // Filter the list, and select exactly what is shown so Apply never
+                  // includes rows the planner cannot see.
+                  const applyShiftFilter = (
+                    next: "all" | "later" | "earlier",
+                    items: readonly PlanUpdateItem[]
+                  ) => {
+                    setDateShiftFilter(next);
+                    setRenderLimit(INITIAL_RENDER_LIMIT);
+                    const searchedIds = new Set(searchedDetailItems.map((item) => item.id));
+                    setSelectedIds((prev) => {
+                      const kept = [...prev].filter((id) => !searchedIds.has(id));
+                      return new Set([...kept, ...items.map((item) => item.id)]);
+                    });
+                  };
+                  const isAll = dateShiftFilter === "all";
+                  const isDelayOnly = dateShiftFilter === "later";
+                  const isEarlierOnly = dateShiftFilter === "earlier";
                   return (
                     <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5 text-xs">
                       <div className="inline-flex items-center gap-2">
                         <div
                           role="group"
-                          aria-label="Quick select plan date updates"
+                          aria-label="Filter plan date updates"
                           className="inline-flex items-center rounded-md border border-slate-200 bg-slate-100/80 p-0.5 text-[11px] tabular-nums"
                         >
                           <button
                             type="button"
                             disabled={busy}
-                            onClick={() => selectOnlyVisibleItems(visibleDetailItems)}
+                            aria-pressed={isAll}
+                            onClick={() => applyShiftFilter("all", searchedDetailItems)}
                             className={`inline-flex items-center gap-1 rounded px-2 py-0.5 font-semibold transition-colors cursor-pointer ${
-                              allVisibleSelected
+                              isAll
                                 ? "bg-white text-slate-900 shadow-2xs"
                                 : "text-slate-500 hover:text-slate-800"
                             }`}
                           >
                             <span>All</span>
-                            <span className={allVisibleSelected ? "text-slate-500" : "text-slate-400"}>
-                              {visibleDetailItems.length}
+                            <span className={isAll ? "text-slate-500" : "text-slate-400"}>
+                              {searchedDetailItems.length}
                             </span>
                           </button>
                           {delayItems.length > 0 && (
                             <button
                               type="button"
                               disabled={busy}
-                              onClick={() => selectOnlyVisibleItems(delayItems)}
+                              aria-pressed={isDelayOnly}
+                              onClick={() => applyShiftFilter("later", delayItems)}
                               className={`inline-flex items-center gap-1 rounded px-2 py-0.5 font-semibold transition-colors cursor-pointer ${
                                 isDelayOnly
                                   ? "bg-white text-amber-700 shadow-2xs"
@@ -1360,15 +1377,16 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
                             <button
                               type="button"
                               disabled={busy}
-                              onClick={() => selectOnlyVisibleItems(earlierItems)}
+                              aria-pressed={isEarlierOnly}
+                              onClick={() => applyShiftFilter("earlier", earlierItems)}
                               className={`inline-flex items-center gap-1 rounded px-2 py-0.5 font-semibold transition-colors cursor-pointer ${
                                 isEarlierOnly
-                                  ? "bg-white text-[#4f46e5] shadow-2xs"
-                                  : "text-slate-500 hover:text-[#4f46e5]"
+                                  ? "bg-white text-rose-600 shadow-2xs"
+                                  : "text-slate-500 hover:text-rose-600"
                               }`}
                             >
                               <span>Earlier</span>
-                              <span className={isEarlierOnly ? "text-[#4f46e5]" : "text-slate-400"}>
+                              <span className={isEarlierOnly ? "text-rose-500" : "text-slate-400"}>
                                 {earlierItems.length}
                               </span>
                             </button>
@@ -1495,8 +1513,9 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
                             <span className="text-[14px] font-semibold text-slate-900">
                               {meta.title}
                             </span>
-                            <span className="text-[12.5px] text-slate-400">
-                              · {items.length}
+                            <span className="text-[12.5px] text-slate-300">·</span>
+                            <span className="text-[13px] font-bold tabular-nums text-[#4f46e5]">
+                              {items.length.toLocaleString("en-US")}
                             </span>
                           </div>
                           <p className="mt-0.5 text-[12.5px] leading-snug text-slate-500">
@@ -1852,7 +1871,7 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
                     return (
                       <div key={band.key}>
                         {/* Band Header (Late first, then Earlier) */}
-                        <div className={`sticky top-0 z-10 flex items-center justify-between border-y border-slate-100 px-7 py-1.5 text-[11px] font-semibold backdrop-blur-xs ${band.bandCls}`}>
+                        <div className={`sticky top-0 z-10 flex items-center justify-between border-y border-slate-200 bg-white px-7 py-2 text-[12px] font-bold ${band.barCls}`}>
                           <label className="inline-flex items-center gap-2 cursor-pointer">
                             <input
                               type="checkbox"
@@ -1953,15 +1972,16 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
                                     <div
                                       className={`grid ${
                                         showGateCol
-                                          ? "grid-cols-[18px_1fr_64px_76px_76px]"
-                                          : "grid-cols-[18px_1fr_84px_84px]"
-                                      } items-center gap-2 border-b border-slate-100 pl-12 pr-7 py-1 text-[10px] font-semibold uppercase tracking-wide text-slate-400`}
+                                          ? "grid-cols-[18px_minmax(0,1fr)_52px_70px_70px_82px]"
+                                          : "grid-cols-[18px_minmax(0,1fr)_70px_70px_82px]"
+                                      } items-center gap-x-2 border-b border-slate-100 pl-12 pr-7 py-1 text-[10px] font-semibold uppercase tracking-wide text-slate-500`}
                                     >
                                       <span />
-                                      <span>Lot / Due</span>
+                                      <span>Lot</span>
                                       {showGateCol && <span>Gate</span>}
+                                      <span>Due</span>
                                       <span>Current</span>
-                                      <span>New plan</span>
+                              <span>New plan</span>
                                     </div>
                                     <div className="divide-y divide-slate-100/80">
                                       {group.items.map((item) => {
@@ -1974,9 +1994,9 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
                                             }}
                                             className={`grid ${
                                               showGateCol
-                                                ? "grid-cols-[18px_1fr_64px_76px_76px]"
-                                                : "grid-cols-[18px_1fr_84px_84px]"
-                                            } items-center gap-2 pl-12 pr-7 py-1.5 transition-colors cursor-pointer ${
+                                                ? "grid-cols-[18px_minmax(0,1fr)_52px_70px_70px_82px]"
+                                                : "grid-cols-[18px_minmax(0,1fr)_70px_70px_82px]"
+                                            } items-center gap-x-2 pl-12 pr-7 py-1.5 transition-colors cursor-pointer ${
                                               checked
                                                 ? "bg-indigo-50/35 hover:bg-indigo-50/60"
                                                 : "bg-slate-50/30 hover:bg-slate-100/60"
@@ -1991,23 +2011,21 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
                                               aria-label={`Select ${item.prdName} ${item.lotNo} on ${item.gate}`}
                                               className="h-3.5 w-3.5 rounded accent-[#4f46e5] cursor-pointer"
                                             />
-                                            <div className="min-w-0 truncate font-mono text-[11px] text-slate-700">
+                                            <div className="min-w-0 truncate font-mono text-[11.5px] font-medium text-[#4338ca]">
                                               {item.lotNo}
-                                              {item.dueDate ? (
-                                                <span className="font-sans text-[10.5px] text-slate-500">
-                                                  {" "}· Due <span className="font-semibold text-slate-700">{fmtPlanDate(item.dueDate)}</span>
-                                                </span>
-                                              ) : null}
                                             </div>
                                             {showGateCol && (
-                                              <span className="text-[11px] font-medium text-slate-600">
+                                              <span className={`text-[11px] font-semibold ${gateTextClass(item.gate)}`}>
                                                 {item.gate}
                                               </span>
                                             )}
-                                            <span className="font-mono text-[11px] text-slate-500">
+                                            <span className="font-mono text-[12px] font-bold text-slate-900">
+                                              {fmtPlanDate(item.dueDate)}
+                                            </span>
+                                            <span className="font-mono text-[11.5px] text-slate-500">
                                               {fmtPlanDate(item.currentPlanDate)}
                                             </span>
-                                            <span className={`font-mono text-[11px] font-semibold ${band.newDateCls}`}>
+                                            <span className={`font-mono text-[11.5px] font-bold ${band.newDateCls}`}>
                                               {fmtPlanDate(item.newPlanDate ?? item.arriveBy)}
                                             </span>
                                           </div>
@@ -2026,94 +2044,106 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
                 </div>
               ) : isDateChangedDetail ? (
                 <div>
-                  {/* Sticky Column Header: Current plan vs New plan */}
-                  <div className="sticky top-0 z-10 grid grid-cols-[18px_1fr_70px_96px_84px] items-center gap-2 border-b border-slate-200 bg-slate-50 px-7 py-1.5 text-[10.5px] font-semibold uppercase tracking-wide text-slate-500 whitespace-nowrap">
-                    <span />
-                    <span>Product / Lot</span>
-                    <span>Gate</span>
-                    <span>Current plan</span>
-                    <span>New plan</span>
-                  </div>
-
-                  {dateChangedBands.map((band) => {
-                    const selectedInBand = band.allItems.filter((item) => selectedIds.has(item.id)).length;
-                    const allInBand = band.allItems.length > 0 && selectedInBand === band.allItems.length;
-                    const someInBand = selectedInBand > 0 && selectedInBand < band.allItems.length;
-                    return (
-                      <div key={band.key}>
-                        {/* Band Header (Late first, then Earlier) */}
-                        <div className={`flex items-center justify-between border-y border-slate-100 px-7 py-1 text-[11px] font-semibold ${band.bandCls}`}>
-                          <label className="inline-flex items-center gap-2 cursor-pointer">
-                            <input
-                              type="checkbox"
-                              disabled={busy}
-                              checked={allInBand}
-                              ref={(el) => {
-                                if (el) el.indeterminate = someInBand;
-                              }}
-                              onChange={() => toggleGroupItems(band.allItems, !allInBand)}
-                              className="h-3.5 w-3.5 rounded accent-[#4f46e5] cursor-pointer"
-                            />
-                            <span>
-                              {band.label} · {band.allItems.length}
-                            </span>
-                          </label>
-                          <span className="text-[10.5px] font-medium opacity-75">
-                            {selectedInBand}/{band.allItems.length} selected
-                          </span>
-                        </div>
-
-                        <div className="divide-y divide-slate-100">
-                          {band.shownItems.map((item) => {
-                            const checked = selectedIds.has(item.id);
-                            return (
-                              <div
-                                key={item.id}
-                                onClick={() => {
-                                  if (!busy) toggleItem(item.id);
-                                }}
-                                className={`grid grid-cols-[18px_1fr_70px_96px_84px] items-center gap-2 px-7 py-1.5 transition-colors cursor-pointer ${
-                                  checked
-                                    ? "bg-slate-50/90 hover:bg-slate-100/70"
-                                    : "bg-white hover:bg-slate-50/70"
-                                }`}
-                              >
+                  {(() => {
+                    const showGateCol = selectedGate === "ALL";
+                    // Literal class names so Tailwind can see them.
+                    const gridCls = showGateCol
+                      ? "grid-cols-[18px_minmax(0,1fr)_52px_70px_70px_82px]"
+                      : "grid-cols-[18px_minmax(0,1fr)_70px_70px_82px]";
+                    return dateChangedBands.map((band) => {
+                      const selectedInBand = band.allItems.filter((item) => selectedIds.has(item.id)).length;
+                      const allInBand = band.allItems.length > 0 && selectedInBand === band.allItems.length;
+                      const someInBand = selectedInBand > 0 && selectedInBand < band.allItems.length;
+                      return (
+                        <div key={band.key}>
+                          {/* Band header + column header stay pinned together while scrolling */}
+                          <div className="sticky top-0 z-10 bg-white">
+                            <div className={`flex items-center justify-between border-y border-slate-200 bg-white px-7 py-2 text-[12px] font-bold ${band.barCls}`}>
+                              <label className="inline-flex items-center gap-2 cursor-pointer">
                                 <input
                                   type="checkbox"
                                   disabled={busy}
-                                  checked={checked}
-                                  onChange={() => toggleItem(item.id)}
-                                  onClick={(e) => e.stopPropagation()}
-                                  aria-label={`Select ${item.prdName} ${item.lotNo} on ${item.gate}`}
+                                  checked={allInBand}
+                                  ref={(el) => {
+                                    if (el) el.indeterminate = someInBand;
+                                  }}
+                                  onChange={() => toggleGroupItems(band.allItems, !allInBand)}
                                   className="h-3.5 w-3.5 rounded accent-[#4f46e5] cursor-pointer"
                                 />
-                                <div className="min-w-0 leading-tight">
-                                  <div className="truncate text-[12px] font-semibold text-slate-900">
-                                    {item.prdName || "—"}
+                                <span>
+                                  {band.label} · {band.allItems.length}
+                                </span>
+                              </label>
+                              <span className="text-[10.5px] font-medium text-slate-500">
+                                {selectedInBand}/{band.allItems.length} selected
+                              </span>
+                            </div>
+                            <div
+                              className={`grid ${gridCls} items-center gap-x-2 border-b border-slate-100 bg-slate-50 px-7 py-1 text-[10px] font-semibold uppercase tracking-wide text-slate-500`}
+                            >
+                              <span />
+                              <span>Product / Lot</span>
+                              {showGateCol && <span>Gate</span>}
+                              <span>Due</span>
+                              <span>Current</span>
+                              <span>New plan</span>
+                            </div>
+                          </div>
+
+                          <div className="divide-y divide-slate-100">
+                            {band.shownItems.map((item) => {
+                              const checked = selectedIds.has(item.id);
+                              return (
+                                <div
+                                  key={item.id}
+                                  onClick={() => {
+                                    if (!busy) toggleItem(item.id);
+                                  }}
+                                  className={`grid ${gridCls} items-center gap-x-2 px-7 py-2 transition-colors cursor-pointer ${
+                                    checked
+                                      ? "bg-slate-50/90 hover:bg-slate-100/70"
+                                      : "bg-white hover:bg-slate-50/70"
+                                  }`}
+                                >
+                                  <input
+                                    type="checkbox"
+                                    disabled={busy}
+                                    checked={checked}
+                                    onChange={() => toggleItem(item.id)}
+                                    onClick={(e) => e.stopPropagation()}
+                                    aria-label={`Select ${item.prdName} ${item.lotNo} on ${item.gate}`}
+                                    className="h-3.5 w-3.5 rounded accent-[#4f46e5] cursor-pointer"
+                                  />
+                                  <div className="min-w-0 leading-tight">
+                                    <div className="truncate text-[12.5px] font-semibold text-slate-900" title={item.prdName}>
+                                      {item.prdName || "—"}
+                                    </div>
+                                    <div className="mt-0.5 truncate font-mono text-[11.5px] font-medium text-[#4338ca]">
+                                      {item.lotNo}
+                                    </div>
                                   </div>
-                                  <div className="truncate font-mono text-[10.5px] text-slate-500">
-                                    {item.lotNo}
-                                    {item.dueDate ? (
-                                      <span className="font-sans text-slate-500"> · Due <span className="font-semibold text-slate-700">{fmtPlanDate(item.dueDate)}</span></span>
-                                    ) : null}
-                                  </div>
+                                  {showGateCol && (
+                                    <span className={`text-[11px] font-semibold ${gateTextClass(item.gate)}`}>
+                                      {item.gate}
+                                    </span>
+                                  )}
+                                  <span className="font-mono text-[12.5px] font-bold text-slate-900">
+                                    {fmtPlanDate(item.dueDate)}
+                                  </span>
+                                  <span className="font-mono text-[12px] text-slate-500">
+                                    {fmtPlanDate(item.currentPlanDate)}
+                                  </span>
+                                  <span className={`font-mono text-[12px] font-bold ${band.newDateCls}`}>
+                                    {fmtPlanDate(item.newPlanDate ?? item.arriveBy)}
+                                  </span>
                                 </div>
-                                <span className="text-[11px] font-medium text-slate-600">
-                                  {item.gate}
-                                </span>
-                                <span className="font-mono text-[11.5px] text-slate-500">
-                                  {fmtPlanDate(item.currentPlanDate)}
-                                </span>
-                                <span className={`font-mono text-[11.5px] font-semibold ${band.newDateCls}`}>
-                                  {fmtPlanDate(item.newPlanDate ?? item.arriveBy)}
-                                </span>
-                              </div>
-                            );
-                          })}
+                              );
+                            })}
+                          </div>
                         </div>
-                      </div>
-                    );
-                  })}
+                      );
+                    });
+                  })()}
 
                   {hiddenCount > 0 && (
                     <div className="border-t border-slate-100 px-6 py-3 text-center">
