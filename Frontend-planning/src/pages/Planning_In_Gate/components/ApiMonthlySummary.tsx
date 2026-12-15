@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { Check } from "lucide-react";
 import type { BoardShiftAllocation, LevelingData, LotItem } from "../../Capacity_Leveling/types";
@@ -137,30 +137,49 @@ function TotalProgress({
   );
 }
 
-function summarizePlanOther(planCell: PlanShiftSummary, unit: CountUnit): { label: string; title: string } | null {
-  const values: (number | null)[] = [];
-  const parts: string[] = [];
-  if (planCell.hasNoLoad) {
-    values.push(planCell.noLoad);
-    parts.push(`No load ${fmtQuantity(planCell.noLoad, unit)}`);
-  }
-  if (planCell.hasNeed) {
-    values.push(planCell.need);
-    parts.push(`Need WIP ${fmtQuantity(planCell.need, unit)}`);
-  }
-  if (planCell.hasUnassigned) {
-    values.push(planCell.unassigned);
-    parts.push(`Unassigned ${fmtQuantity(planCell.unassigned, unit)}`);
-  }
-  if (!values.length) return null;
-  const total = values.reduce<number | null>(
-    (acc, val) => (acc === null || val === null ? null : acc + val),
-    0,
-  );
-  return {
-    label: total === null ? "N/A" : `+${fmtQuantity(total, unit)}`,
-    title: parts.join(" · "),
+/** 2026-12-24 → 24/12/2026, as in the planners' sheet. */
+const fmtSheetDate = (date: string) => date.split("-").reverse().join("/");
+
+interface ShiftSide { value: number | null | undefined; has: boolean; title?: string; label?: string; onClick?: () => void }
+
+/** Column tint shared by a day's header and body cells. */
+const dayTone = (day: { date: string; off: boolean }, workToday: string) =>
+  day.date === workToday ? "bg-[#316be8]/[0.06]" : day.off ? "bg-base-200/60" : "";
+
+/** Grey gutter that separates one day's block from the next. */
+const DAY_GUTTER = "border-l-2 border-l-base-300";
+/** Line between N/S and the TTL group. */
+const TTL_EDGE = "border-l-2 border-l-[#334155]/20";
+
+/** ACT chip: green when the plan is met, red when below it, actual-blue when there is no plan. */
+const attainTone = (ratio: number | null) => ratio === null ? "text-[#316be8]"
+  : ratio >= 1 ? "bg-emerald-500/15 text-emerald-700" : "bg-rose-500/[0.12] text-rose-600";
+
+/** One group's PLN and ACT cells (D/S, N/S or the day's TTL). */
+function ShiftPair({ plan, actual, unit, dayStart = false, total = false, tone = "", strong = false, extra }: {
+  plan: ShiftSide; actual: ShiftSide; unit: CountUnit; dayStart?: boolean; total?: boolean; tone?: string; strong?: boolean; extra?: ReactNode;
+}) {
+  const ratio = plan.has && actual.has && typeof plan.value === "number" && typeof actual.value === "number" && plan.value > 0
+    ? actual.value / plan.value : null;
+  const pct = ratio === null ? "" : ` · ${Math.round(ratio * 100)}% of plan`;
+  const cell = (side: ShiftSide, kind: "plan" | "actual") => {
+    const text = side.has ? showQuantity(side.value ?? null, unit, true) : "–";
+    const title = side.title && kind === "actual" ? side.title + pct : side.title;
+    const body = <span className={!side.has ? "text-base-content/20"
+      : kind === "plan" ? `font-medium ${strong ? "text-base-content" : "text-base-content/70"}`
+        : `inline-block rounded-md px-1 py-px ${total ? "font-extrabold" : "font-bold"} ${attainTone(ratio)}`}>{text}</span>;
+    const edge = kind === "actual" ? "border-l border-l-base-200/70"
+      : dayStart ? DAY_GUTTER : total ? TTL_EDGE : "border-l border-l-base-200";
+    const fill = total ? "bg-[#316be8]/[0.035]" : tone;
+    return <td className={`px-0.5 py-1 text-center whitespace-nowrap border-b border-b-base-200 ${edge} ${fill}`}>
+      {side.has && side.onClick
+        ? <button type="button" aria-label={side.label} title={title} onClick={side.onClick}
+            className="cursor-pointer rounded transition-colors hover:bg-[#316be8]/10 focus-visible:outline-2 focus-visible:outline-[#316be8]">{body}</button>
+        : <span title={title}>{body}</span>}
+      {kind === "plan" && extra}
+    </td>;
   };
+  return <>{cell(plan, "plan")}{cell(actual, "actual")}</>;
 }
 
 /** Keep saved arrivals separate from observed output and unknown historical coverage. */
@@ -396,20 +415,11 @@ export function ApiMonthlySummary({
     <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-base-content/70">
       <span className="inline-flex items-center gap-1.5"><i className="size-3 rounded-sm bg-[#f5c542]" />D/S</span>
       <span className="inline-flex items-center gap-1.5"><i className="size-3 rounded-sm bg-[#6d4fd8]" />N/S</span>
-      <span className="inline-flex items-center gap-1.5">
-        <span className="inline-flex h-3.5 items-center rounded bg-rose-600 px-1 text-[9px] font-bold leading-none text-white">!</span>
-        Over capacity
-      </span>
-      <span className="inline-flex items-center gap-1.5">
-        <span className="inline-block h-3.5 w-4 rounded-sm border border-base-300 border-l-[3px] border-l-[#316be8] bg-base-100" />
-        Actual (observed)
-      </span>
-      <span className="inline-flex items-center gap-1.5">
-        <span className="inline-block h-3.5 w-4 rounded-sm border border-dashed border-[#f97316]/70 bg-[#f97316]/[0.06]" />
-        Plan (saved arrivals)
-      </span>
+      <span className="inline-flex items-center gap-1.5"><b className="text-rose-600">!</b>Over capacity</span>
+      <span><b className="text-orange-600">PLN</b> plan · <b className="text-[#316be8]">ACT</b> actual · <b>TTL</b> D/S + N/S</span>
+      <span className="inline-flex items-center gap-1.5"><b className="rounded-md bg-emerald-500/15 px-1 text-emerald-700">ACT</b>met plan <b className="ml-1 rounded-md bg-rose-500/[0.12] px-1 text-rose-600">ACT</b>below plan</span>
       <span className="inline-flex items-center gap-1.5"><i className="h-0.5 w-5 bg-[#f97316]" />{planName ? `${planName} line` : "Saved arrivals unavailable"}</span>
-      <span className="ml-auto">Click Actual or Plan to inspect lots · — No evidence · N/A Unknown quantity</span>
+      <span className="ml-auto">Click a PLN or ACT number to inspect lots · — No evidence · N/A Unknown quantity</span>
     </div>
     {typeof document !== "undefined" && createPortal(
       <div
@@ -433,21 +443,40 @@ export function ApiMonthlySummary({
       </div>,
       document.body
     )}
-    <div ref={tableScrollRef} className="overflow-x-auto">
-      <table ref={tableRef} className="w-full border-separate border-spacing-0 text-sm tabular-nums">
-        <thead ref={theadRef}><tr className="text-xs text-base-content/60">
-          <th scope="col" className="sticky left-0 z-10 bg-base-100 py-2 pr-4 text-left font-semibold uppercase tracking-wide border-b border-base-300 min-w-[170px]">Product</th>
-          {data.days.map(day => <th key={day.date} scope="col" className={`px-1 py-2 text-center font-normal border-b border-l border-base-300 min-w-[96px] ${day.date === workToday ? "bg-[#316be8] text-white rounded-t-lg" : ""}`}>
-            <div>{['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa'][new Date(`${day.date}T00:00:00Z`).getUTCDay()]}</div>
-            <div className="text-sm font-bold">{day.day}</div>{day.off && <small>OFF</small>}
+    <div ref={tableScrollRef} className="overflow-x-auto rounded-xl border border-base-300 bg-base-100">
+      <table ref={tableRef} className="w-full border-separate border-spacing-0 text-xs tabular-nums">
+        <thead ref={theadRef} className="text-xs text-base-content/60"><tr>
+          <th scope="col" rowSpan={3} className="sticky left-0 z-20 bg-base-100 px-3 py-1 text-left text-[11px] font-bold uppercase tracking-wider text-base-content/60 border-b-2 border-base-300 min-w-[150px]">Product</th>
+          {data.days.map(day => <th key={day.date} scope="colgroup" colSpan={6}
+            className={`px-1.5 py-2 text-center ${DAY_GUTTER} ${day.date === workToday ? "bg-[#316be8] text-white" : day.off ? "bg-base-200/70 text-base-content/40" : "bg-[#316be8]/[0.07] text-[#2552b8]"}`}>
+            <span className="text-[11px] font-extrabold">{fmtSheetDate(day.date).slice(0, 2)}</span>
+            <span className="text-[11px] font-bold opacity-70">{fmtSheetDate(day.date).slice(2)}</span>
+            <span className="ml-1.5 text-[10px] font-semibold opacity-60">
+              {['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][new Date(`${day.date}T00:00:00Z`).getUTCDay()]}
+              {day.off && " · Off"}
+              {day.date === workToday && " · Today"}
+            </span>
           </th>)}
-          <th scope="col" className="sticky right-0 z-10 bg-base-100 py-2 pl-3 pr-2 text-right font-semibold uppercase tracking-wide border-b border-l border-base-300 min-w-[136px]">
+          <th scope="col" rowSpan={3} className="sticky right-0 z-20 bg-base-100 px-3 py-1 text-right text-[11px] font-bold uppercase tracking-wider text-base-content/60 border-b-2 border-l border-base-300 min-w-[120px]">
             <div>Total</div>
             <div className="text-[10px] font-normal normal-case tracking-normal text-base-content/50">
               {snapshot ? "Actual / Plan" : "Observed"}
             </div>
           </th>
-        </tr></thead>
+        </tr>
+        <tr>{data.days.map(day => <Fragment key={day.date}>
+          {[["D/S", "Day shift"], ["N/S", "Night shift"], ["TTL", "Day total (D/S + N/S)"]].map(([head, title], i) =>
+            <th key={head} scope="colgroup" colSpan={2} title={title}
+              className={`py-1 text-center text-[11px] font-extrabold tracking-wide ${i === 0 ? `${DAY_GUTTER} bg-[#f5c542] text-[#5c3d00]` : i === 1 ? "border-l border-l-white/40 bg-[#6d4fd8] text-white" : `${TTL_EDGE} bg-[#334155] text-white`}`}>{head}</th>)}
+        </Fragment>)}</tr>
+        <tr>{data.days.map(day => <Fragment key={day.date}>
+          {[
+            ["PLN", "text-orange-600", ""], ["ACT", "text-[#316be8]", ""],
+            ["PLN", "text-orange-600", ""], ["ACT", "text-[#316be8]", ""],
+            ["PLN", "text-orange-600", "bg-[#316be8]/[0.06]"], ["ACT", "text-[#316be8]", "bg-[#316be8]/[0.06]"],
+          ].map(([head, color, fill], i) => <th key={i} scope="col" title={i % 2 ? "Actual (observed)" : "Plan (saved arrivals)"}
+            className={`px-0.5 py-0.5 min-w-[36px] text-center text-[10px] font-bold tracking-wide border-b-2 border-b-base-300 ${i === 0 ? DAY_GUTTER : i === 4 ? TTL_EDGE : "border-l border-l-base-200"} ${color} ${fill || "bg-base-100"}`}>{head}</th>)}
+        </Fragment>)}</tr></thead>
         <tbody>{products.map(product => {
           const plan = plans.get(product);
           const total = actual.products.get(product);
@@ -456,123 +485,38 @@ export function ApiMonthlySummary({
             total ? `Observed · D/S ${show(total.ds, total.hasDs)} · N/S ${show(total.ns, total.hasNs)} · Total ${show(total.total, true)}` : null,
             hasProductPlan && plan ? formatPlanTooltip(plan.shifts, unit) : null,
           ].filter(Boolean).join("\n") || undefined;
-          return <tr key={product}>
-            <th scope="row" className="sticky left-0 z-10 bg-base-100 py-2 pr-4 text-left border-b border-base-200"><div className="font-bold">{product}</div><div className="text-xs font-normal text-base-content/50">{plan ? "Saved arrivals" : "No saved arrivals"}{total ? " · Observed output" : ""}</div></th>
+          return <tr key={product} className="group even:bg-base-200/25 hover:bg-[#316be8]/[0.04]">
+            <th scope="row" className="sticky left-0 z-10 bg-base-100 px-3 py-1 text-left border-b border-base-200 group-hover:bg-base-200">
+              <div className="font-bold text-base-content">{product}</div>
+              <div className="flex items-center gap-1 text-[10px] leading-tight font-normal text-base-content/50">
+                <i className={`inline-block size-1.5 rounded-full ${plan ? "bg-emerald-500" : "bg-base-content/25"}`} />
+                {plan ? "Saved arrivals" : "No saved arrivals"}{total ? " · Observed output" : ""}
+              </div>
+            </th>
             {data.days.map(day => {
               const cell = actual.cells.get(JSON.stringify([product, day.date]));
               const planCell = snapshot ? plan?.shiftCells[day.date] : undefined;
               const hasPlan = Boolean(planCell && planCell.total !== 0);
-              if (!cell && !hasPlan) {
-                return <td key={day.date} className="px-1 py-1.5 border-b border-l border-base-200 text-center text-base-content/25">–</td>;
-              }
-              const metDayPlan = Boolean(
-                cell &&
-                hasPlan &&
-                planCell &&
-                typeof cell.total === "number" &&
-                typeof planCell.total === "number" &&
-                planCell.total > 0 &&
-                cell.total >= planCell.total,
-              );
-              const planOther = hasPlan && planCell ? summarizePlanOther(planCell, unit) : null;
-              return <td key={day.date} className="px-1 py-1.5 border-b border-l border-base-200 align-middle">
-                <div className="flex flex-col gap-1">
-                  {cell && (
-                    <button
-                      type="button"
-                      disabled={!output.data}
-                      aria-label={`Observed output ${product} ${day.date}`}
-                      title={`Observed · D/S ${show(cell.ds, cell.hasDs)} · N/S ${show(cell.ns, cell.hasNs)} · Total ${show(cell.total, true)}`}
-                      onClick={() => setSelected({ date: day.date, product, mode: "actual", asOf: output.data?.checkedAt })}
-                      className="w-full rounded-lg border border-base-300/90 border-l-[3px] border-l-[#316be8] bg-base-100 px-1.5 py-1 text-left transition-colors hover:border-[#316be8]/60 hover:bg-base-200/50 disabled:opacity-50 cursor-pointer"
-                    >
-                      <div className="flex items-baseline justify-between gap-1.5 leading-none">
-                        <span className="text-[9.5px] font-bold uppercase tracking-wider text-blue-600">Actual</span>
-                        <span
-                          className={`text-[13px] font-extrabold tabular-nums whitespace-nowrap ${
-                            metDayPlan ? "text-emerald-600" : "text-base-content"
-                          }`}
-                        >
-                          {show(cell.total, true)}
-                        </span>
-                      </div>
-                      <div className="mt-1 flex items-center gap-1 whitespace-nowrap">
-                        <span
-                          className={`flex-1 min-w-5 rounded px-1 py-0.5 text-center text-[10px] font-bold leading-none ${
-                            cell.hasDs ? "bg-[#fdecb3] text-[#8a5a00]" : "bg-base-200/70 text-base-content/30"
-                          }`}
-                        >
-                          {cell.hasDs ? show(cell.ds, true) : "–"}
-                        </span>
-                        <span
-                          className={`flex-1 min-w-5 rounded px-1 py-0.5 text-center text-[10px] font-bold leading-none ${
-                            cell.hasNs ? "bg-[#e9e3fb] text-[#5a3fc0]" : "bg-base-200/70 text-base-content/30"
-                          }`}
-                        >
-                          {cell.hasNs ? show(cell.ns, true) : "–"}
-                        </span>
-                      </div>
-                    </button>
-                  )}
-                  {hasPlan && planCell && (
-                    <button
-                      type="button"
-                      disabled={!snapshot}
-                      aria-label={`Planned arrivals ${product} ${day.date}`}
-                      title={formatPlanTooltip(planCell, unit)}
-                      onClick={() => setSelected({ date: day.date, product, mode: "plan" })}
-                      className="w-full rounded-lg border border-dashed border-[#f97316]/55 bg-[#f97316]/[0.04] px-1.5 py-1 text-left transition-colors hover:border-[#f97316] hover:bg-[#f97316]/[0.09] disabled:opacity-50 cursor-pointer"
-                    >
-                      <div className="flex items-baseline justify-between gap-1.5 leading-none">
-                        <span className="text-[9.5px] font-bold uppercase tracking-wider text-orange-600">Plan</span>
-                        <span className="text-[12px] font-bold text-base-content/80 tabular-nums whitespace-nowrap">
-                          {show(planCell.total, true)}
-                        </span>
-                      </div>
-                      <div className="mt-1 flex items-center gap-1 whitespace-nowrap">
-                        <span
-                          className={`flex-1 min-w-5 rounded px-1 py-0.5 text-center text-[10px] font-semibold leading-none ${
-                            planCell.hasDs
-                              ? "border border-[#e5b325]/60 bg-[#fdecb3]/55 text-[#8a5a00]"
-                              : "bg-base-200/60 text-base-content/30"
-                          }`}
-                        >
-                          {planCell.hasDs ? show(planCell.ds, true) : "–"}
-                        </span>
-                        <span
-                          className={`flex-1 min-w-5 rounded px-1 py-0.5 text-center text-[10px] font-semibold leading-none ${
-                            planCell.hasNs
-                              ? "border border-[#7c62dc]/50 bg-[#e9e3fb]/55 text-[#5a3fc0]"
-                              : "bg-base-200/60 text-base-content/30"
-                          }`}
-                        >
-                          {planCell.hasNs ? show(planCell.ns, true) : "–"}
-                        </span>
-                        {planCell.hasOver && (
-                          <span
-                            title={`Over capacity: ${show(planCell.over, true)}`}
-                            className="shrink-0 rounded bg-rose-600 px-1 py-0.5 text-center text-[10px] font-bold leading-none text-white"
-                          >
-                            !{show(planCell.over, true)}
-                          </span>
-                        )}
-                        {planOther && (
-                          <span
-                            title={planOther.title}
-                            className="shrink-0 rounded bg-base-300/80 px-1 py-0.5 text-center text-[10px] font-semibold leading-none text-base-content/75"
-                          >
-                            {planOther.label}
-                          </span>
-                        )}
-                      </div>
-                    </button>
-                  )}
-                </div>
-              </td>;
+              const openPlan = hasPlan ? () => setSelected({ date: day.date, product, mode: "plan" }) : undefined;
+              const openActual = cell && output.data ? () => setSelected({ date: day.date, product, mode: "actual", asOf: output.data?.checkedAt }) : undefined;
+              const planTitle = hasPlan && planCell ? formatPlanTooltip(planCell, unit) : undefined;
+              const actualTitle = cell ? `Observed · D/S ${show(cell.ds, cell.hasDs)} · N/S ${show(cell.ns, cell.hasNs)} · Total ${show(cell.total, true)}` : undefined;
+              return <Fragment key={day.date}>
+                <ShiftPair unit={unit} tone={dayTone(day, workToday)} dayStart
+                  plan={{ value: planCell?.ds, has: hasPlan && Boolean(planCell?.hasDs), title: planTitle, label: `Planned arrivals ${product} ${day.date} D/S`, onClick: openPlan }}
+                  actual={{ value: cell?.ds, has: Boolean(cell?.hasDs), title: actualTitle, label: `Observed output ${product} ${day.date} D/S`, onClick: openActual }} />
+                <ShiftPair unit={unit} tone={dayTone(day, workToday)}
+                  plan={{ value: planCell?.ns, has: hasPlan && Boolean(planCell?.hasNs), title: planTitle, label: `Planned arrivals ${product} ${day.date} N/S`, onClick: openPlan }}
+                  actual={{ value: cell?.ns, has: Boolean(cell?.hasNs), title: actualTitle, label: `Observed output ${product} ${day.date} N/S`, onClick: openActual }}
+                  extra={planCell?.hasOver && <sup title={`Over capacity: ${show(planCell.over, true)}`} className="ml-0.5 font-bold text-rose-600">!</sup>} />
+                <ShiftPair unit={unit} total
+                  plan={{ value: planCell?.total, has: hasPlan, title: planTitle, label: `Planned arrivals ${product} ${day.date} total`, onClick: openPlan }}
+                  actual={{ value: cell?.total, has: Boolean(cell), title: actualTitle, label: `Observed output ${product} ${day.date} total`, onClick: openActual }} />
+              </Fragment>;
             })}
             <td
               title={totalTitle}
-              className="sticky right-0 z-10 bg-base-100 py-2 pl-3 pr-2 text-right border-b border-l border-base-200 align-middle"
+              className="sticky right-0 z-10 bg-base-100 px-3 py-1 text-right border-b border-l border-base-200 align-middle group-hover:bg-base-200"
             >
               <TotalProgress
                 observed={total?.total}
@@ -586,11 +530,25 @@ export function ApiMonthlySummary({
             </td>
           </tr>;
         })}
-          {!products.length && <tr><td colSpan={data.days.length + 2} className="py-10 text-center text-base-content/50">{output.loading ? "Loading monthly output…" : "No saved arrivals or observed output match this month and filter."}</td></tr>}
+          {!products.length && <tr><td colSpan={data.days.length * 6 + 2} className="py-10 text-center text-base-content/50">{output.loading ? "Loading monthly output…" : "No saved arrivals or observed output match this month and filter."}</td></tr>}
         </tbody>
-        <tfoot><tr><th scope="row" className="sticky left-0 z-10 bg-base-100 py-3 pr-4 text-left font-bold border-t-2 border-base-300">Observed / Arrivals</th>
-          {data.days.map(day => <td key={day.date} title={snapshot ? formatPlanTooltip(day.shifts, unit) : undefined} className="py-3 text-center border-t-2 border-base-300">{show(actual.dates.get(day.date)?.total, actual.dates.has(day.date))}<span className="text-base-content/50"> / {snapshot ? fmt(day.plan) : "—"}</span></td>)}
-          <td title={planTooltip} className="sticky right-0 z-10 bg-base-100 py-2.5 pl-3 pr-2 text-right border-t-2 border-l border-base-300 align-middle">
+        <tfoot><tr className="bg-base-200/70 [&>td]:border-t-2 [&>td]:border-t-base-300 [&>td]:border-b-0"><th scope="row" className="sticky left-0 z-10 bg-base-200 px-3 py-1.5 text-left font-bold border-t-2 border-base-300">Daily total</th>
+          {data.days.map(day => {
+            const cell = actual.dates.get(day.date);
+            const planTitle = snapshot ? formatPlanTooltip(day.shifts, unit) : undefined;
+            return <Fragment key={day.date}>
+              <ShiftPair unit={unit} tone={dayTone(day, workToday)} dayStart
+                plan={{ value: day.shifts.ds, has: Boolean(snapshot && day.shifts.hasDs), title: planTitle }} strong
+                actual={{ value: cell?.ds, has: Boolean(cell?.hasDs) }} />
+              <ShiftPair unit={unit} tone={dayTone(day, workToday)}
+                plan={{ value: day.shifts.ns, has: Boolean(snapshot && day.shifts.hasNs), title: planTitle }} strong
+                actual={{ value: cell?.ns, has: Boolean(cell?.hasNs) }} />
+              <ShiftPair unit={unit} total strong
+                plan={{ value: day.plan, has: Boolean(snapshot && day.lots.length), title: planTitle }}
+                actual={{ value: cell?.total, has: Boolean(cell) }} />
+            </Fragment>;
+          })}
+          <td title={planTooltip} className="sticky right-0 z-10 bg-base-200 px-3 py-1.5 text-right border-t-2 border-l border-base-300 align-middle">
             <TotalProgress
               observed={actual.total}
               hasObserved={records.length > 0}
