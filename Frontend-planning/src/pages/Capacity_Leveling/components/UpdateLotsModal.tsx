@@ -2374,7 +2374,9 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
                             if (!problem) return null;
                             return (
                               <div className="mt-1.5 border-l-2 border-slate-200 pl-2 text-[11px] leading-snug text-slate-500">
-                                <p>{problem}</p>
+                                <p>
+                                  <span className="font-semibold text-slate-600">Problem:</span> {problem}
+                                </p>
                               </div>
                             );
                           })()}
