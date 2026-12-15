@@ -154,6 +154,32 @@ const fmtPlanDate = (iso: string | undefined): string => {
   return parsed.isValid() ? parsed.format("DD/MM/YY") : iso;
 };
 
+// Comparable YYYY-MM-DD key from an ISO date or a DD/MM/YY(YY) label.
+const toDueDayKey = (value: string | undefined | null): string | null => {
+  if (!value) return null;
+  const text = value.trim();
+  const iso = text.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (iso) return `${iso[1]}-${iso[2]}-${iso[3]}`;
+  const dmy = text.match(/^(\d{1,2})\/(\d{1,2})\/(\d{2}|\d{4})$/);
+  if (dmy) {
+    const year = dmy[3].length === 2 ? `20${dmy[3]}` : dmy[3];
+    return `${year}-${dmy[2].padStart(2, "0")}-${dmy[1].padStart(2, "0")}`;
+  }
+  return null;
+};
+
+// True when the due date moved closer (the new due is before the old one).
+const isDuePulledIn = (
+  fromDue: string | undefined | null,
+  toDue: string | undefined | null
+): boolean => {
+  const from = toDueDayKey(fromDue);
+  const to = toDueDayKey(toDue);
+  return Boolean(from && to && to < from);
+};
+
+const PULLED_IN_DUE_CLASS = "text-rose-600";
+
 const fmtWholePcs = (value: number | undefined): string =>
   Math.round(Number(value) || 0).toLocaleString("en-US");
 
@@ -1505,6 +1531,30 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
                                 <span className="text-[11px] text-slate-400">Checking...</span>
                               ) : d ? (() => {
                                 const info = formatRemovedNeedReason(d);
+                                if (d.reasonCode === "due_moved" && d.movedToDates.length > 0) {
+                                  const shown = d.movedToDates.slice(0, 2);
+                                  const extra = d.movedToDates.length - shown.length;
+                                  return (
+                                    <span className={`text-[11.5px] font-semibold whitespace-nowrap ${info.cls}`}>
+                                      Due moved to{" "}
+                                      {shown.map((date, idx) => (
+                                        <React.Fragment key={`${date}-${idx}`}>
+                                          {idx > 0 && ", "}
+                                          <span
+                                            className={
+                                              isDuePulledIn(item.dueDate, date)
+                                                ? PULLED_IN_DUE_CLASS
+                                                : undefined
+                                            }
+                                          >
+                                            {fmtPlanDate(date)}
+                                          </span>
+                                        </React.Fragment>
+                                      ))}
+                                      {extra > 0 && ` +${extra}`}
+                                    </span>
+                                  );
+                                }
                                 return (
                                   <span className={`text-[11.5px] font-semibold whitespace-nowrap ${info.cls}`}>
                                     {info.label}
@@ -2120,12 +2170,17 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
                                   ? fmtPlanDate(item.dueDate)
                                   : parsed?.[2];
                                 if (fromLabel && toLabel) {
+                                  const pulledIn = item.oldDueDate && item.dueDate
+                                    ? isDuePulledIn(item.oldDueDate, item.dueDate)
+                                    : isDuePulledIn(parsed?.[1], parsed?.[2]);
                                   return (
                                     <span className="font-normal text-slate-600">
                                       Due updated from{" "}
                                       <span className="text-slate-500">{fromLabel}</span>{" "}
                                       to{" "}
-                                      <strong className="font-bold text-[#2563eb]">
+                                      <strong
+                                        className={`font-bold ${pulledIn ? PULLED_IN_DUE_CLASS : "text-[#2563eb]"}`}
+                                      >
                                         {toLabel}
                                       </strong>
                                     </span>
