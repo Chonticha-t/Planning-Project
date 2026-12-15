@@ -20,7 +20,7 @@ const Planning_In_Gate = () => {
   const { requirePlanner } = useAuth();
   const {
     today, category, view, date, setDate, month, setMonth, unit, setUnit, search, setSearch,
-    workMode, setWorkMode, outputScope, setOutputScope, planAsOf, setPlanAsOf, tvMode, setTvMode, exporting,
+    workMode, setWorkMode, outputScope, setOutputScope, tvMode, setTvMode, exporting,
     saved, loading, error, reload, finished, monthly,
     gates, gate, setSelectedGate, gateRows, dayPlanLots, savedPlanLots, scheduledDates, queue, visible,
     allocations, monthAllocations, finishedRows,
@@ -70,11 +70,12 @@ const Planning_In_Gate = () => {
 
   return <div className={`planning-summary-gate flex flex-col gap-4 w-full ${tvMode ? "fixed inset-0 z-[100] overflow-y-auto bg-base-200 p-4 sm:p-6" : ""}`}>
     <InGateHeader snapshotOnly busy={loading || exporting || finished.loading || monthly.loading} exportDisabled={!saved || Boolean(error) || !visible.length}
-      monthStatus={monthly.loading ? "Loading observed output…" : monthly.error ? (monthly.data ? "Showing last checked output" : "Observed output unavailable") : outputScope === "plan" && saved ? `Saved arrivals · Output in the ${planAsOf ? `plan as of ${planAsOf}` : "current plan"} only` : "Saved arrivals · All observed gate output"}
+      monthStatus={monthly.loading ? "Loading observed output…" : monthly.error ? (monthly.data ? "Showing last checked output" : "Observed output unavailable") : outputScope === "plan" && saved ? `Saved arrivals · Output in the current plan only` : "Saved arrivals · All observed gate output"}
       view={view} onViewChange={changeView} month={month} thisMonth={today.slice(0, 7)} onMonthChange={setMonth}
       unit={unit} onUnitChange={setUnit} category={category} onCategoryChange={changeCategory}
       date={date} todayStr={today} onDateChange={setDate} orderBy="plan" onOrderByChange={() => {}}
-      search={search} onSearchChange={setSearch} onExcel={() => void exportPlan()} onRefresh={refresh}
+      search={search} onSearchChange={setSearch}
+      searchLots={view === "month" ? gateRows.filter(row => row.plannedDate.startsWith(`${month}-`)) : dayPlanLots} onExcel={() => void exportPlan()} onRefresh={refresh}
       workMode={workMode} onWorkModeChange={setWorkMode} tvMode={tvMode} onTvModeChange={setTvMode} />
     {saved && error && <div role="alert" className="rounded-xl border border-warning/30 bg-warning/10 p-3 text-sm">
       {error} Showing the last loaded plan. <button type="button" className="btn btn-xs ml-2" onClick={reload}>Retry plan</button>
@@ -106,7 +107,7 @@ const Planning_In_Gate = () => {
               Saved gates: {saved.revisions.map(revision => `${revision.gate} r${revision.revision}`).join(", ")}
             </div>
           </div>
-          : view === "month" ?<ApiMonthlySummary key={JSON.stringify([gateRevision?.revision ?? 0, category, gate, month])} rows={gateRows} snapshot={saved?.snapshot} month={month} today={today} unit={unit} search={tableSearch} planName={gateRevision ? planLabel : undefined} planScope={saved ? planAsOf || "current" : undefined} planAsOf={planAsOf} onPlanAsOfChange={setPlanAsOf} gate={gate} category={category} output={monthly} outputScope={outputScope} onOutputScopeChange={setOutputScope} allocations={monthAllocations} tvMode={tvMode} /> : saved ?
+          : view === "month" ?<ApiMonthlySummary key={JSON.stringify([gateRevision?.revision ?? 0, category, gate, month])} rows={gateRows} snapshot={saved?.snapshot} month={month} today={today} unit={unit} search={tableSearch} planName={gateRevision ? planLabel : undefined} planScope={saved ? "current" : undefined} gate={gate} category={category} output={monthly} outputScope={outputScope} onOutputScopeChange={setOutputScope} allocations={monthAllocations} tvMode={tvMode} /> : saved ?
             <div className="p-4 sm:p-5 flex flex-col gap-3">
               {/* Clean Unified Queue Header */}
               <div className="flex flex-wrap items-center justify-between gap-3 pb-2 border-b border-base-200">

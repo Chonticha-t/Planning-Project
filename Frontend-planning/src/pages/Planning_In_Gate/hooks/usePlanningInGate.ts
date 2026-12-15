@@ -73,7 +73,6 @@ export default function usePlanningInGate() {
   const [workMode, setWorkMode] = useState<WorkMode>("view");
   const [outputScope, setOutputScope] = useState<MonthOutputScope>("all");
   // Monthly "In Plan only": empty = each gate's current plan, YYYY-MM-DD = the plan at the end of that day.
-  const [planAsOf, setPlanAsOf] = useState("");
   const [unit, setUnit] = useState<CountUnit>("lots");
   const [search, setSearch] = useState("");
   const [tvMode, setTvMode] = useState(false);
@@ -83,7 +82,7 @@ export default function usePlanningInGate() {
   const { revalidate: revalidateOrders } = inGateOrders;
   const finished = useFinishedToday(date, view === "day");
   const effectiveOutputScope: MonthOutputScope = outputScope === "plan" && saved ? "plan" : "all";
-  const monthlyPlan = effectiveOutputScope === "plan" ? planAsOf || "current" : null;
+  const monthlyPlan = effectiveOutputScope === "plan" ? "current" : null;
   const monthly = useMonthlyOutput(month, category, search, view === "month", monthlyPlan);
   const { loading: observedLoading, revalidate: revalidateObserved } = view === "day" ? finished : monthly;
 
@@ -549,7 +548,7 @@ export default function usePlanningInGate() {
 
   return {
     today, category, view, date, setDate, month, setMonth, unit, setUnit, search, setSearch,
-    workMode, setWorkMode, outputScope: effectiveOutputScope, setOutputScope, planAsOf, setPlanAsOf, tvMode, setTvMode, exporting,
+    workMode, setWorkMode, outputScope: effectiveOutputScope, setOutputScope, tvMode, setTvMode, exporting,
     saved, loading, error, reload, finished, monthly,
     gates, gate, setSelectedGate, gateRows, dayPlanLots, savedPlanLots, scheduledDates, queue, visible,
     allocations, monthAllocations, finishedRows,

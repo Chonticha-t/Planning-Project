@@ -22,9 +22,6 @@ interface Props {
   planName?: string;
   /** "current" or YYYY-MM-DD; undefined = no saved plan. */
   planScope?: string;
-  /** Empty = the current plan; YYYY-MM-DD = the plan as it stood at the end of that day. */
-  planAsOf?: string;
-  onPlanAsOfChange?: (value: string) => void;
   gate: string;
   category: InGateCategory;
   output: ReturnType<typeof useMonthlyOutput>;
@@ -120,7 +117,7 @@ function ShiftPair({ plan, actual, unit, dayStart = false, total = false, tone =
 
 /** Keep saved arrivals separate from observed output and unknown historical coverage. */
 export function ApiMonthlySummary({
-  rows, snapshot, month, today, unit, search, planName, planScope, planAsOf = "", onPlanAsOfChange, gate, category, output,
+  rows, snapshot, month, today, unit, search, planName, planScope, gate, category, output,
   outputScope = "all", onOutputScopeChange, allocations, tvMode = false,
 }: Props) {
   const [selected, setSelected] = useState<{ date: string; product?: string; mode: "actual" | "plan"; asOf?: string } | null>(null);
@@ -241,7 +238,7 @@ export function ApiMonthlySummary({
     month, category, search, gate, date: selected.date, product: selected.product, asOf: selected.asOf,
     ...(outputScope === "plan" && planScope ? { plan: planScope } : {}),
   } : null, [selected, month, category, search, gate, outputScope, planScope]);
-  const planLabel = planAsOf ? `plan as of ${planAsOf}` : "current plan";
+  const planLabel = "current plan";
   const selectedRows = selected ? filtered.filter(row => row.plannedDate === selected.date && (!selected.product || row.product === selected.product)) : [];
   const selectedSummary = selected?.mode === "plan" ? planShiftTotals(selectedRows, unit, allocations) : null;
   const planTooltip = snapshot ? formatPlanTooltip(data.shifts, unit) : undefined;
@@ -368,14 +365,6 @@ export function ApiMonthlySummary({
               In Plan only
             </button>
           </div>
-          {outputScope === "plan" && onPlanAsOfChange && (
-            <label className="inline-flex items-center gap-1.5" title="Each gate's plan as it stood at the end of this day. Empty = current plan.">
-              <span className="font-semibold text-base-content/60">as of</span>
-              <input type="date" aria-label="Plan as of" className="input input-xs h-8 w-auto rounded-lg" value={planAsOf} max={today}
-                onChange={(event) => onPlanAsOfChange(event.target.value)} />
-              {planAsOf && <button type="button" className="btn btn-ghost btn-xs h-8" onClick={() => onPlanAsOfChange("")}>Current</button>}
-            </label>
-          )}
         </div>
       )}
     </div>

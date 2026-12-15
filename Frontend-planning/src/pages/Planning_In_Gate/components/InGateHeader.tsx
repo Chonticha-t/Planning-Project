@@ -1,6 +1,8 @@
-import React, { useRef } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import dayjs from "dayjs";
 import {
+  Check,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Search,
@@ -68,6 +70,8 @@ interface InGateHeaderProps {
   onOrderByChange: (o: OrderBy) => void;
   search: string;
   onSearchChange: (s: string) => void;
+  /** Lots of the current view, for the product / lot dropdown. */
+  searchLots?: readonly { id: string; label: string; product: string; kind?: string }[];
   onExcel: () => void;
   onRefresh: () => void;
   workMode: WorkMode;
@@ -96,6 +100,7 @@ export const InGateHeader: React.FC<InGateHeaderProps> = ({
   onDateChange,
   search,
   onSearchChange,
+  searchLots = [],
   onExcel,
   onRefresh,
   workMode,
@@ -108,6 +113,28 @@ export const InGateHeader: React.FC<InGateHeaderProps> = ({
   const isToday = date === todayStr;
   const m = dayjs(`${month}-01`);
   const isMonth = view === "month";
+  const searchRef = useRef<HTMLDivElement>(null);
+  const [searchOpen, setSearchOpen] = useState(false);
+  // Same product / lot picker as the Capacity Leveling board.
+  useEffect(() => {
+    if (!searchOpen) return;
+    const onDown = (e: MouseEvent) => { if (!searchRef.current?.contains(e.target as Node)) setSearchOpen(false); };
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") setSearchOpen(false); };
+    document.addEventListener("mousedown", onDown);
+    document.addEventListener("keydown", onKey);
+    return () => { document.removeEventListener("mousedown", onDown); document.removeEventListener("keydown", onKey); };
+  }, [searchOpen]);
+  const searchOptions = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    const counts = new Map<string, number>();
+    for (const lot of searchLots) if (lot.product) counts.set(lot.product, (counts.get(lot.product) ?? 0) + 1);
+    const products = [...counts].sort(([a], [b]) => a.localeCompare(b))
+      .filter(([product]) => !q || product.toLowerCase().includes(q));
+    const lots = q ? searchLots.filter(lot => (lot.kind ?? "lot") === "lot" && lot.label.toLowerCase().includes(q)).slice(0, 200) : [];
+    return { products, lots };
+  }, [searchLots, search]);
+  const pickSearch = (value: string) => { onSearchChange(value); setSearchOpen(false); };
+  const optionClass = (active: boolean) => `w-full flex items-center justify-between gap-2 px-3 py-1.5 text-left hover:bg-base-200 transition-colors cursor-pointer ${active ? "font-bold text-[#4f46e5] bg-[#eef2ff]/60" : "text-base-content"}`;
   const dayLabel = `${isToday ? "Today · " : ""}${d.format("ddd DD/MM")}`;
 
   return (
@@ -244,7 +271,7 @@ export const InGateHeader: React.FC<InGateHeaderProps> = ({
         </div>
 
         {/* Search product */}
-        <div className="relative w-36 sm:w-44 lg:w-48 shrink-0">
+        <div ref={searchRef} className="relative w-36 sm:w-44 lg:w-48 shrink-0">
           <Search
             size={13}
             className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 z-10 text-base-content/40"
@@ -253,18 +280,68 @@ export const InGateHeader: React.FC<InGateHeaderProps> = ({
             type="text"
             placeholder="Search product / lot"
             value={search}
-            onChange={(e) => onSearchChange(e.target.value)}
-            className="input input-xs input-bordered w-full pl-7 pr-6 rounded-lg h-8 text-xs bg-base-200/40 focus:bg-base-100"
+            onFocus={() => setSearchOpen(true)}
+            onClick={() => setSearchOpen(true)}
+            onChange={(e) => { onSearchChange(e.target.value); setSearchOpen(true); }}
+            className={`input input-xs input-bordered w-full pl-7 pr-6 rounded-lg h-8 text-xs placeholder:text-base-content/40 ${search
+              ? "bg-[#eef2ff] border-indigo-300 text-[#4f46e5] font-semibold focus:bg-base-100 focus:text-base-content"
+              : "bg-base-200/40 focus:bg-base-100"}`}
           />
-          {search && (
+          {search ? (
             <button
               type="button"
-              onClick={() => onSearchChange("")}
+              onClick={() => pickSearch("")}
               className="absolute right-2 top-1/2 -translate-y-1/2 z-10 text-base-content/40 hover:text-base-content cursor-pointer"
               title="Clear search"
             >
               <X size={12} />
             </button>
+          ) : (
+            <button
+              type="button"
+              tabIndex={-1}
+              onClick={() => setSearchOpen(open => !open)}
+              className="absolute right-2 top-1/2 -translate-y-1/2 z-10 text-base-content/40 hover:text-base-content cursor-pointer"
+              aria-label="Toggle product and lot list"
+            >
+              <ChevronDown size={12} className={`transition-transform ${searchOpen ? "rotate-180" : ""}`} />
+            </button>
+          )}
+          {searchOpen && (
+            <div className="absolute left-0 top-full z-[110] mt-1 w-64 sm:w-72 rounded-xl border border-base-300 bg-base-100 shadow-xl overflow-hidden">
+              <ul className="max-h-80 overflow-y-auto py-1 text-xs thin-scrollbar">
+                {searchOptions.products.length === 0 && searchOptions.lots.length === 0 ? (
+                  <li className="px-3 py-3 text-center text-base-content/40">No matching product or lot</li>
+                ) : (
+                  <>
+                    {searchOptions.products.map(([product, count]) => {
+                      const active = search.trim().toLowerCase() === product.toLowerCase();
+                      return <li key={`prd-${product}`}>
+                        <button type="button" onClick={() => pickSearch(product)} className={`${optionClass(active)} ${active ? "" : "font-medium"}`}>
+                          <span className="truncate">{product}</span>
+                          <span className="inline-flex items-center gap-1 shrink-0">
+                            <span className="text-[11px] tabular-nums text-base-content/45">{count}</span>
+                            {active && <Check size={13} className="text-[#4f46e5] shrink-0" />}
+                          </span>
+                        </button>
+                      </li>;
+                    })}
+                    {searchOptions.lots.map(lot => {
+                      const active = search.trim().toLowerCase() === lot.label.toLowerCase();
+                      return <li key={`lot-${lot.id}`}>
+                        <button type="button" onClick={() => pickSearch(lot.label)} className={optionClass(active)}>
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            <span className="font-mono font-semibold text-[11.5px] tabular-nums shrink-0">{lot.label}</span>
+                            <span className="text-[11px] text-base-content/50 truncate">{lot.product}</span>
+                          </div>
+                          {active && <Check size={13} className="text-[#4f46e5] shrink-0" />}
+                        </button>
+                      </li>;
+                    })}
+                  </>
+                )}
+              </ul>
+            </div>
           )}
         </div>
       </div>
