@@ -6,14 +6,12 @@ import {
   ArrowLeft,
   ArrowLeftRight,
   ArrowUpRight,
-  Ban,
   Bell,
   Calendar,
   Check,
   ChevronDown,
   ChevronRight,
   Clock,
-  FileText,
   MoreHorizontal,
   Plus,
   RefreshCw,
@@ -31,7 +29,6 @@ import {
   type RemovedNeedWipDetail,
   type RemovedWipLotDetail,
 } from "../hooks/api";
-import { PLAN_UPDATE_CATEGORY_ORDER } from "../utils/levelingCalculations";
 
 export interface UpdateLotsSelection {
   gates: string[];
@@ -68,61 +65,67 @@ interface PlanUpdatesPopoverProps {
 
 type PopoverView = "overview" | "detail";
 
+type UpdateGroupId = "removed_lots" | "new_lots" | "input_wip" | "plan_date" | "so_due";
+
+const UPDATE_GROUP_ORDER: readonly UpdateGroupId[] = [
+  "removed_lots",
+  "new_lots",
+  "input_wip",
+  "plan_date",
+  "so_due",
+];
+
+const CATEGORY_TO_GROUP: Record<PlanUpdateCategory, UpdateGroupId> = {
+  removed_wip: "removed_lots",
+  not_in_routing: "removed_lots",
+  new_lot: "new_lots",
+  need_to_lot: "input_wip",
+  need_changed: "input_wip",
+  date_changed: "plan_date",
+  due_changed: "so_due",
+};
+
 interface CategoryMeta {
-  id: PlanUpdateCategory;
+  id: UpdateGroupId;
   title: string;
   desc: string;
   actionLabel: PlanUpdateAction;
   Icon: React.FC<{ size?: number; strokeWidth?: number }>;
 }
 
-const CATEGORY_META: Record<PlanUpdateCategory, CategoryMeta> = {
-  removed_wip: {
-    id: "removed_wip",
-    title: "Removed from WIP",
-    desc: "No longer in WIP (scrapped / cancelled)",
+const GROUP_META: Record<UpdateGroupId, CategoryMeta> = {
+  removed_lots: {
+    id: "removed_lots",
+    title: "Removed Lots",
+    desc: "Left WIP or routing no longer visits this gate",
     actionLabel: "Remove",
     Icon: Trash2,
   },
-  not_in_routing: {
-    id: "not_in_routing",
-    title: "Not in Routing",
-    desc: "Product routing no longer visits this gate",
-    actionLabel: "Remove",
-    Icon: Ban,
-  },
-  need_to_lot: {
-    id: "need_to_lot",
-    title: "Input WIP",
-    desc: "Real lot created to replace saved Need WIP",
-    actionLabel: "Replace",
-    Icon: ArrowLeftRight,
-  },
-  need_changed: {
-    id: "need_changed",
-    title: "Need WIP Updated",
-    desc: "Need WIP added, removed, or qty adjusted",
-    actionLabel: "Update",
-    Icon: FileText,
-  },
-  new_lot: {
-    id: "new_lot",
-    title: "New lots",
-    desc: "New WIP lots waiting in Summary Gate",
+  new_lots: {
+    id: "new_lots",
+    title: "New Lots",
+    desc: "New real WIP lots waiting in Summary Gate",
     actionLabel: "Add",
     Icon: Plus,
   },
-  date_changed: {
-    id: "date_changed",
+  input_wip: {
+    id: "input_wip",
+    title: "Input WIP Updated",
+    desc: "Replaced by real lot, removed, date or qty updated",
+    actionLabel: "Update",
+    Icon: ArrowLeftRight,
+  },
+  plan_date: {
+    id: "plan_date",
     title: "Plan Date Updated",
-    desc: "Gate plan date shifted earlier or later",
+    desc: "Gate arrival date shifted earlier or later",
     actionLabel: "Update",
     Icon: Calendar,
   },
-  due_changed: {
-    id: "due_changed",
+  so_due: {
+    id: "so_due",
     title: "SO Due Updated",
-    desc: "Customer due date or must-out updated",
+    desc: "Customer due date updated",
     actionLabel: "Update",
     Icon: Clock,
   },
@@ -273,13 +276,13 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
 
   const [anchorPos, setAnchorPos] = useState<{ top: number; right: number } | null>(null);
   const [view, setView] = useState<PopoverView>("overview");
-  const [activeCategory, setActiveCategory] = useState<PlanUpdateCategory | "ALL">("ALL");
+  const [activeCategory, setActiveCategory] = useState<UpdateGroupId | "ALL">("ALL");
   const [selectedGate, setSelectedGate] = useState<string>(currentGate || "ALL");
   const [gateMenuOpen, setGateMenuOpen] = useState(false);
   const [search, setSearch] = useState("");
   const [selectedIds, setSelectedIds] = useState<ReadonlySet<string>>(new Set());
   const [renderLimit, setRenderLimit] = useState(INITIAL_RENDER_LIMIT);
-  const [openRowMenu, setOpenRowMenu] = useState<PlanUpdateCategory | null>(null);
+  const [openRowMenu, setOpenRowMenu] = useState<UpdateGroupId | null>(null);
   const [dateGroupMode, setDateGroupMode] = useState<"product" | "flat">("flat");
   const [expandedProducts, setExpandedProducts] = useState<ReadonlySet<string>>(new Set());
   const [expandedLotLists, setExpandedLotLists] = useState<ReadonlySet<string>>(new Set());
@@ -339,20 +342,22 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
           window.setTimeout(updateAnchorPos, 420);
         }
       }
+      const targetGroup = CATEGORY_TO_GROUP[initialFocus.category];
       const targetGate = initialFocus.gate || currentGate || "ALL";
       const targetSearch = initialFocus.search?.trim() ?? "";
       const q = targetSearch.toLowerCase();
       const matching = updates.filter((item) => {
         if (targetGate !== "ALL" && item.gate !== targetGate) return false;
-        if (item.category !== initialFocus.category) return false;
+        if (CATEGORY_TO_GROUP[item.category] !== targetGroup) return false;
         if (!q) return true;
         return (
           item.lotNo.toLowerCase().includes(q) ||
+          Boolean(item.lotNos?.some((ln) => ln.toLowerCase().includes(q))) ||
           item.prdName.toLowerCase().includes(q)
         );
       });
       setView("detail");
-      setActiveCategory(initialFocus.category);
+      setActiveCategory(targetGroup);
       setSelectedGate(targetGate);
       setSearch(targetSearch);
       setSelectedIds(new Set(matching.map((item) => item.id)));
@@ -432,28 +437,29 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
   );
 
   const allCategoryGroups = useMemo(() => {
-    const byCat = new Map<PlanUpdateCategory, PlanUpdateItem[]>();
+    const byGroup = new Map<UpdateGroupId, PlanUpdateItem[]>();
     for (const item of scopedItems) {
-      const list = byCat.get(item.category);
+      const gid = CATEGORY_TO_GROUP[item.category];
+      const list = byGroup.get(gid);
       if (list) list.push(item);
-      else byCat.set(item.category, [item]);
+      else byGroup.set(gid, [item]);
     }
-    return PLAN_UPDATE_CATEGORY_ORDER.map((id) => ({
-      meta: CATEGORY_META[id],
-      items: byCat.get(id) ?? [],
+    return UPDATE_GROUP_ORDER.map((id) => ({
+      meta: GROUP_META[id],
+      items: byGroup.get(id) ?? [],
     })).filter((group) => group.items.length > 0);
   }, [scopedItems]);
 
   const isOverviewSearching = view === "overview" && search.trim().length > 0;
   const showingItemList = view === "detail" || isOverviewSearching;
 
-  // Fetch lot_status, pending_reason, lot_problem from smart.smart_pln_wip_process_product on demand for Removed from WIP lots.
+  // Fetch lot_status, pending_reason, lot_problem from smart.smart_pln_wip_process_product on demand for Removed Lots.
   const removedLotsInScope = useMemo(() => {
     if (!isOpen || !showingItemList) return [];
     const lotSet = new Set<string>();
     for (const item of scopedItems) {
       if (item.category !== "removed_wip") continue;
-      if (view === "detail" && activeCategory !== "ALL" && activeCategory !== "removed_wip") continue;
+      if (view === "detail" && activeCategory !== "ALL" && activeCategory !== "removed_lots") continue;
       const lot = item.lotNo?.trim();
       if (lot) lotSet.add(lot);
     }
@@ -485,14 +491,14 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
     return () => controller.abort();
   }, [removedLotsInScope, removedDetailsByLot]);
 
-  // Fetch exact removal reason for Removed Need WIP items on demand when viewing Need WIP changed.
+  // Fetch exact removal reason for Removed Input WIP items on demand when viewing Input WIP Updated.
   const removedNeedsInScope = useMemo(() => {
     if (!isOpen || !showingItemList) return [];
     const byKey = new Map<string, { gate: string; prdName: string; dueDate: string }>();
     for (const item of scopedItems) {
       if (item.category !== "need_changed") continue;
       if (item.needChangeKind !== "removed" && item.badge !== "Removed") continue;
-      if (view === "detail" && activeCategory !== "ALL" && activeCategory !== "need_changed") continue;
+      if (view === "detail" && activeCategory !== "ALL" && activeCategory !== "input_wip") continue;
       const prdName = item.prdName?.trim();
       if (!item.gate || !prdName || !item.dueDate) continue;
       const key = `${item.gate}|${prdName}|${item.dueDate}`;
@@ -532,7 +538,13 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
   const visibleDetailItems = useMemo(() => {
     const q = search.trim().toLowerCase();
     return scopedItems.filter((item) => {
-      if (view === "detail" && activeCategory !== "ALL" && item.category !== activeCategory) return false;
+      if (
+        view === "detail" &&
+        activeCategory !== "ALL" &&
+        CATEGORY_TO_GROUP[item.category] !== activeCategory
+      ) {
+        return false;
+      }
       if (!q) return true;
       const detail = item.category === "removed_wip" ? removedDetailsByLot[item.lotNo] : null;
       const needReason =
@@ -580,15 +592,18 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
     [selectedScopedItems]
   );
 
-  const handleOpenCategory = (cat: PlanUpdateCategory | "ALL") => {
+  const handleOpenCategory = (cat: UpdateGroupId | "ALL") => {
     const matching =
-      cat === "ALL" ? scopedItems : scopedItems.filter((item) => item.category === cat);
+      cat === "ALL"
+        ? scopedItems
+        : scopedItems.filter((item) => CATEGORY_TO_GROUP[item.category] === cat);
     setActiveCategory(cat);
     setView("detail");
     setSearch("");
     setRenderLimit(INITIAL_RENDER_LIMIT);
     setOpenRowMenu(null);
     setExpandedProducts(new Set());
+    setExpandedLotLists(new Set());
     setSelectedIds(new Set(matching.map((item) => item.id)));
   };
 
@@ -606,6 +621,7 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
     setRenderLimit(INITIAL_RENDER_LIMIT);
     setOpenRowMenu(null);
     setExpandedProducts(new Set());
+    setExpandedLotLists(new Set());
     const nextScoped =
       nextGate === "ALL"
         ? updates
@@ -614,7 +630,7 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
       const matching =
         activeCategory === "ALL"
           ? nextScoped
-          : nextScoped.filter((item) => item.category === activeCategory);
+          : nextScoped.filter((item) => CATEGORY_TO_GROUP[item.category] === activeCategory);
       setSelectedIds(new Set(matching.map((item) => item.id)));
     } else {
       const validIds = new Set(nextScoped.map((item) => item.id));
@@ -695,9 +711,9 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
   const currentGateCount = currentGate ? (countByGate.get(currentGate) ?? 0) : totalCount;
   const badgeLabel = totalCount.toLocaleString("en-US");
   const refreshTargetGate = selectedGate !== "ALL" ? selectedGate : currentGate;
-  const activeCatMeta = activeCategory !== "ALL" ? CATEGORY_META[activeCategory] : null;
-  const isDateChangedDetail = view === "detail" && activeCategory === "date_changed";
-  const isNeedChangedDetail = view === "detail" && activeCategory === "need_changed";
+  const activeCatMeta = activeCategory !== "ALL" ? GROUP_META[activeCategory] : null;
+  const isDateChangedDetail = view === "detail" && activeCategory === "plan_date";
+  const isNeedChangedDetail = view === "detail" && activeCategory === "input_wip";
   const renderedItems = visibleDetailItems.slice(0, renderLimit);
   const hiddenCount = Math.max(0, visibleDetailItems.length - renderedItems.length);
 
@@ -819,10 +835,12 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
     [dateChangedBands]
   );
 
-  // Split Need WIP Changed items into 4 clear action bands: Removed -> Date changed -> Qty adjusted -> New Need WIP.
+  // Split Input WIP Updated items into 5 clear action bands:
+  // Replaced by Real Lot -> Removed -> Date Updated -> Qty Adjusted -> New Input WIP.
   const needChangedBands = useMemo(() => {
     if (!isNeedChangedDetail) return [];
-    const kindOf = (item: PlanUpdateItem): "removed" | "date" | "qty" | "new" => {
+    const kindOf = (item: PlanUpdateItem): "replaced" | "removed" | "date" | "qty" | "new" => {
+      if (item.category === "need_to_lot") return "replaced";
       if (item.needChangeKind) return item.needChangeKind;
       if (item.badge === "Removed") return "removed";
       if (item.badge === "New Need" || item.badge === "New Input WIP") return "new";
@@ -831,12 +849,19 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
     };
 
     const defs: Array<{
-      key: "removed" | "date" | "qty" | "new";
+      key: "replaced" | "removed" | "date" | "qty" | "new";
       label: string;
       bandCls: string;
       accentCls: string;
       colRightLabel: string;
     }> = [
+      {
+        key: "replaced",
+        label: "Replaced by Real Lot",
+        bandCls: "bg-emerald-50/80 text-emerald-800",
+        accentCls: "text-emerald-700",
+        colRightLabel: "Plan",
+      },
       {
         key: "removed",
         label: "Removed",
@@ -860,7 +885,7 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
       },
       {
         key: "new",
-        label: "New Need WIP",
+        label: "New Input WIP",
         bandCls: "bg-indigo-50/60 text-[#4f46e5]",
         accentCls: "text-[#4f46e5]",
         colRightLabel: "Added qty",
@@ -1535,20 +1560,96 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
                         <div>
                             <div
                               className={`grid ${
-                                showGateCol
-                                  ? "grid-cols-[18px_1fr_54px_74px_156px]"
-                                  : "grid-cols-[18px_1fr_78px_162px]"
+                                band.key === "replaced"
+                                  ? showGateCol
+                                    ? "grid-cols-[18px_1fr_54px_74px]"
+                                    : "grid-cols-[18px_1fr_78px]"
+                                  : showGateCol
+                                    ? "grid-cols-[18px_1fr_54px_74px_156px]"
+                                    : "grid-cols-[18px_1fr_78px_162px]"
                               } items-center gap-2 border-b border-slate-100 bg-slate-50/80 px-7 py-1 text-[10px] font-semibold uppercase tracking-wide text-slate-400`}
                             >
                               <span />
-                              <span>Product / Due</span>
+                              <span>{band.key === "replaced" ? "Product / Real Lots" : "Product / Due"}</span>
                               {showGateCol && <span>Gate</span>}
-                              <span>{band.key === "date" ? "Current" : "Plan"}</span>
+                              {band.key !== "replaced" && (
+                                <span>{band.key === "date" ? "Current" : "Plan"}</span>
+                              )}
                               <span className="text-right">{band.colRightLabel}</span>
                             </div>
                             <div className="divide-y divide-slate-100">
                               {band.shownItems.map((item) => {
                                 const checked = selectedIds.has(item.id);
+                                if (band.key === "replaced") {
+                                  const lotNos = item.lotNos && item.lotNos.length > 0 ? item.lotNos : [item.lotNo];
+                                  const isExpanded = expandedLotLists.has(item.id);
+                                  const visibleLots = isExpanded ? lotNos : lotNos.slice(0, 4);
+                                  const hiddenLots = Math.max(0, lotNos.length - 4);
+                                  return (
+                                    <div
+                                      key={item.id}
+                                      onClick={() => {
+                                        if (!busy) toggleItem(item.id);
+                                      }}
+                                      className={`grid ${
+                                        showGateCol
+                                          ? "grid-cols-[18px_1fr_54px_74px]"
+                                          : "grid-cols-[18px_1fr_78px]"
+                                      } items-start gap-2 px-7 py-2 transition-colors cursor-pointer ${
+                                        checked
+                                          ? "bg-slate-50/90 hover:bg-slate-100/70"
+                                          : "bg-white hover:bg-slate-50/70"
+                                      }`}
+                                    >
+                                      <input
+                                        type="checkbox"
+                                        disabled={busy}
+                                        checked={checked}
+                                        onChange={() => toggleItem(item.id)}
+                                        onClick={(e) => e.stopPropagation()}
+                                        aria-label={`Select ${item.prdName} Due ${item.dueDate} on ${item.gate}`}
+                                        className="mt-0.5 h-3.5 w-3.5 rounded accent-[#4f46e5] cursor-pointer"
+                                      />
+                                      <div className="min-w-0 leading-tight">
+                                        <div className="flex items-baseline gap-1.5 min-w-0">
+                                          <span className="truncate text-[12px] font-semibold text-slate-900">
+                                            {item.prdName || "—"}
+                                          </span>
+                                          {item.dueDate && (
+                                            <span className="shrink-0 text-[10.5px] text-slate-400">
+                                              · Due {fmtPlanDate(item.dueDate)}
+                                            </span>
+                                          )}
+                                        </div>
+                                        <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 font-mono text-[11px] text-emerald-700 leading-snug">
+                                          <span>{visibleLots.join(", ")}</span>
+                                          {hiddenLots > 0 && (
+                                            <button
+                                              type="button"
+                                              onClick={(e) => {
+                                                e.stopPropagation();
+                                                toggleLotListExpanded(item.id);
+                                              }}
+                                              className="font-sans text-[10.5px] font-semibold text-[#4f46e5] hover:text-[#3730a3] hover:underline cursor-pointer"
+                                            >
+                                              {isExpanded
+                                                ? "Show less"
+                                                : `+${hiddenLots} more ${hiddenLots === 1 ? "lot" : "lots"}`}
+                                            </button>
+                                          )}
+                                        </div>
+                                      </div>
+                                      {showGateCol && (
+                                        <span className="pt-0.5 text-[11px] font-medium text-slate-600">
+                                          {item.gate}
+                                        </span>
+                                      )}
+                                      <span className="pt-0.5 text-right font-mono text-[12px] font-medium text-slate-700">
+                                        {fmtPlanDate(item.arriveBy)}
+                                      </span>
+                                    </div>
+                                  );
+                                }
                                 return (
                                   <div
                                     key={item.id}
