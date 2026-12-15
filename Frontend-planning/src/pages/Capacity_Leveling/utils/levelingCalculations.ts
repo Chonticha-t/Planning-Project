@@ -817,6 +817,8 @@ export interface PlanUpdateItem {
   gate: string;
   prdName: string;
   lotNo: string;
+  /** All replacement real lot numbers when multiple lots replace a single Need WIP (need_to_lot). */
+  lotNos?: string[];
   /** Exact tokens for syncLotsByGate[gate] (lotNo or "NEED:<prdName>"). */
   syncTokens: string[];
   /** Newly pulled real lot keys ("gate|lotNo|arriveBy") for board highlight. */
@@ -1228,15 +1230,20 @@ export const classifyPlanUpdates = (
         if (candidates.length > 0) {
           for (const lot of candidates) claimedNewLots.add(`${lot.gate}|${lot.lotNo}`);
           const primary = candidates[0];
+          const candidateLotNos = candidates.map((l) => l.lotNo);
+          const extraLots = candidateLotNos.length - 4;
           const lotLabel =
-            candidates.length === 1 ? primary.lotNo : `${primary.lotNo} (+${candidates.length - 1})`;
+            candidateLotNos.length <= 4
+              ? candidateLotNos.join(", ")
+              : `${candidateLotNos.slice(0, 4).join(", ")} (+${extraLots} more ${extraLots === 1 ? "lot" : "lots"})`;
           updates.push({
             id: `need_to_lot|${key}`,
             category: "need_to_lot",
             gate: saved.gate,
             prdName: saved.prdName,
             lotNo: lotLabel,
-            syncTokens: [`NEED:${saved.prdName}`, ...candidates.map((l) => l.lotNo)],
+            lotNos: candidateLotNos,
+            syncTokens: [`NEED:${saved.prdName}`, ...candidateLotNos],
             addedLotKeys: candidates.map((l) => `${l.gate}|${l.lotNo}|${l.arriveBy}`),
             oldText: "",
             newText: `Plan ${formatShortPlanDate(primary.arriveBy)}${saved.dueDate ? ` · Due ${formatShortPlanDate(saved.dueDate)}` : ""}`,

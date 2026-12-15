@@ -282,6 +282,7 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
   const [openRowMenu, setOpenRowMenu] = useState<PlanUpdateCategory | null>(null);
   const [dateGroupMode, setDateGroupMode] = useState<"product" | "flat">("flat");
   const [expandedProducts, setExpandedProducts] = useState<ReadonlySet<string>>(new Set());
+  const [expandedLotLists, setExpandedLotLists] = useState<ReadonlySet<string>>(new Set());
   const [removedDetailsByLot, setRemovedDetailsByLot] = useState<
     Record<string, RemovedWipLotDetail | null>
   >({});
@@ -312,6 +313,7 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
     setOpenRowMenu(null);
     setDateGroupMode("flat");
     setExpandedProducts(new Set());
+    setExpandedLotLists(new Set());
     setRemovedDetailsByLot({});
     setRemovedNeedDetailsByKey({});
     if (initialFocus) {
@@ -540,6 +542,7 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
       return (
         item.prdName.toLowerCase().includes(q) ||
         item.lotNo.toLowerCase().includes(q) ||
+        Boolean(item.lotNos?.some((ln) => ln.toLowerCase().includes(q))) ||
         item.gate.toLowerCase().includes(q) ||
         item.badge.toLowerCase().includes(q) ||
         item.oldText.toLowerCase().includes(q) ||
@@ -703,6 +706,15 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
       const next = new Set(prev);
       if (next.has(groupKey)) next.delete(groupKey);
       else next.add(groupKey);
+      return next;
+    });
+  };
+
+  const toggleLotListExpanded = (itemId: string) => {
+    setExpandedLotLists((prev) => {
+      const next = new Set(prev);
+      if (next.has(itemId)) next.delete(itemId);
+      else next.add(itemId);
       return next;
     });
   };
@@ -1927,39 +1939,77 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
                           className="mt-1 h-4 w-4 shrink-0 rounded accent-[#4f46e5] cursor-pointer"
                         />
                         <div className="min-w-0 flex-1">
-                          <div className="flex items-center justify-between gap-2">
-                            <div className="flex items-center gap-2 min-w-0">
-                              <span className="truncate text-[13px] font-semibold text-slate-900">
-                                {item.prdName || "—"}
-                              </span>
-                              {item.category === "removed_wip" && onJumpToBoardLot ? (
-                                <button
-                                  type="button"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    onJumpToBoardLot(item);
-                                  }}
-                                  title="View this lot on Gate Arrival Board"
-                                  className="group/link inline-flex shrink-0 items-center gap-0.5 font-mono text-xs font-medium text-[#4f46e5] hover:text-[#3730a3] hover:underline cursor-pointer"
-                                >
-                                  <span>{item.lotNo}</span>
-                                  <ArrowUpRight
-                                    size={11}
-                                    className="shrink-0 opacity-75 transition-transform group-hover/link:translate-x-0.5 group-hover/link:-translate-y-0.5"
-                                  />
-                                </button>
-                              ) : (
-                                <span className="shrink-0 font-mono text-xs text-slate-500">
-                                  {item.lotNo}
-                                </span>
-                              )}
-                            </div>
-                            <span
-                              className={`shrink-0 text-[11.5px] font-semibold ${BADGE_TEXT_CLASS[item.badgeTone]}`}
-                            >
-                              {item.badge}
-                            </span>
-                          </div>
+                          {(() => {
+                            const multiLotNos =
+                              item.category === "need_to_lot" && item.lotNos && item.lotNos.length > 1
+                                ? item.lotNos
+                                : null;
+                            const isLotListExpanded = Boolean(multiLotNos && expandedLotLists.has(item.id));
+                            const visibleLotNos = multiLotNos
+                              ? isLotListExpanded
+                                ? multiLotNos
+                                : multiLotNos.slice(0, 4)
+                              : null;
+                            const hiddenLotCount = multiLotNos ? Math.max(0, multiLotNos.length - 4) : 0;
+                            return (
+                              <>
+                                <div className="flex items-center justify-between gap-2">
+                                  <div className="flex items-center gap-2 min-w-0">
+                                    <span className="truncate text-[13px] font-semibold text-slate-900">
+                                      {item.prdName || "—"}
+                                    </span>
+                                    {!multiLotNos && (
+                                      item.category === "removed_wip" && onJumpToBoardLot ? (
+                                        <button
+                                          type="button"
+                                          onClick={(e) => {
+                                            e.stopPropagation();
+                                            onJumpToBoardLot(item);
+                                          }}
+                                          title="View this lot on Gate Arrival Board"
+                                          className="group/link inline-flex shrink-0 items-center gap-0.5 font-mono text-xs font-medium text-[#4f46e5] hover:text-[#3730a3] hover:underline cursor-pointer"
+                                        >
+                                          <span>{item.lotNo}</span>
+                                          <ArrowUpRight
+                                            size={11}
+                                            className="shrink-0 opacity-75 transition-transform group-hover/link:translate-x-0.5 group-hover/link:-translate-y-0.5"
+                                          />
+                                        </button>
+                                      ) : (
+                                        <span className="shrink-0 font-mono text-xs text-slate-500">
+                                          {item.lotNo}
+                                        </span>
+                                      )
+                                    )}
+                                  </div>
+                                  <span
+                                    className={`shrink-0 text-[11.5px] font-semibold ${BADGE_TEXT_CLASS[item.badgeTone]}`}
+                                  >
+                                    {item.badge}
+                                  </span>
+                                </div>
+                                {multiLotNos && visibleLotNos && (
+                                  <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 font-mono text-[11.5px] text-slate-600 leading-snug">
+                                    <span>{visibleLotNos.join(", ")}</span>
+                                    {hiddenLotCount > 0 && (
+                                      <button
+                                        type="button"
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          toggleLotListExpanded(item.id);
+                                        }}
+                                        className="font-sans text-[11px] font-semibold text-[#4f46e5] hover:text-[#3730a3] hover:underline cursor-pointer"
+                                      >
+                                        {isLotListExpanded
+                                          ? "Show less"
+                                          : `+${hiddenLotCount} more ${hiddenLotCount === 1 ? "lot" : "lots"}`}
+                                      </button>
+                                    )}
+                                  </div>
+                                )}
+                              </>
+                            );
+                          })()}
                           <div className="mt-0.5 flex items-center justify-between gap-2 text-[11px]">
                             <div className="truncate text-slate-500">
                               {item.category === "due_changed" ? (() => {
