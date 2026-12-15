@@ -158,12 +158,12 @@ const gateTextClass = (gate: string): string => {
   return (section && GATE_LINE_TEXT_CLASS[section.label]) || "text-slate-600";
 };
 
-// A due date within this many days from today is shown as urgent.
-const URGENT_DUE_DAYS = 7;
-const isUrgentDue = (iso: string | undefined): boolean => {
-  if (!iso) return false;
-  const due = dayjs(iso);
-  return due.isValid() && due.diff(dayjs().startOf("day"), "day") <= URGENT_DUE_DAYS;
+// Whole days from one due date to another (negative = moved earlier).
+const dueShiftDays = (fromDue: string | undefined, toDue: string | undefined): number | null => {
+  const from = toDueDayKey(fromDue);
+  const to = toDueDayKey(toDue);
+  if (!from || !to) return null;
+  return dayjs(to).diff(dayjs(from), "day");
 };
 
 // "6.1 Scrap" -> "Scrap (6.1)", so the words come first.
@@ -235,7 +235,7 @@ const formatRemovedNeedReason = (
       const extra = detail.movedToDates.length > 2 ? ` +${detail.movedToDates.length - 2}` : "";
       return {
         label: targets ? `Due moved to ${targets}${extra}` : "Due moved",
-        cls: "text-[#4f46e5]",
+        cls: "text-blue-700",
         dotCls: "bg-[#4f46e5]",
       };
     }
@@ -982,6 +982,8 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
       label: string;
       bandCls: string;
       accentCls: string;
+      /** Left bar + title colour of the pinned band header (white background). */
+      barCls: string;
       colRightLabel: string;
     }> = [
       {
@@ -989,6 +991,7 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
         label: "Replaced by Real Lot",
         bandCls: "bg-emerald-50/80 text-emerald-800",
         accentCls: "text-emerald-700",
+        barCls: "shadow-[inset_4px_0_0_#059669] text-emerald-800",
         colRightLabel: "Plan",
       },
       {
@@ -996,6 +999,7 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
         label: "Removed",
         bandCls: "bg-rose-50/80 text-rose-700",
         accentCls: "text-rose-600",
+        barCls: "shadow-[inset_4px_0_0_#e11d48] text-rose-700",
         colRightLabel: "Reason",
       },
       {
@@ -1003,6 +1007,7 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
         label: "Date Updated",
         bandCls: "bg-amber-50/80 text-amber-800",
         accentCls: "text-amber-700",
+        barCls: "shadow-[inset_4px_0_0_#d97706] text-amber-800",
         colRightLabel: "New plan",
       },
       {
@@ -1010,6 +1015,7 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
         label: "Qty adjusted",
         bandCls: "bg-orange-50/75 text-orange-800",
         accentCls: "text-amber-700",
+        barCls: "shadow-[inset_4px_0_0_#ea580c] text-orange-800",
         colRightLabel: "Qty change",
       },
       {
@@ -1017,6 +1023,7 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
         label: "New Input WIP",
         bandCls: "bg-indigo-50/60 text-[#4f46e5]",
         accentCls: "text-[#4f46e5]",
+        barCls: "shadow-[inset_4px_0_0_#4f46e5] text-[#4338ca]",
         colRightLabel: "Added qty",
       },
     ];
@@ -1590,10 +1597,10 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
                     // Literal class names so Tailwind can see them.
                     const gridCls = hasRightCol
                       ? showGateCol
-                        ? "grid-cols-[18px_minmax(0,1fr)_76px_52px_92px]"
+                        ? "grid-cols-[18px_minmax(0,1fr)_52px_76px_92px]"
                         : "grid-cols-[18px_minmax(0,1fr)_76px_92px]"
                       : showGateCol
-                        ? "grid-cols-[18px_minmax(0,1fr)_76px_52px]"
+                        ? "grid-cols-[18px_minmax(0,1fr)_52px_76px]"
                         : "grid-cols-[18px_minmax(0,1fr)_76px]";
                     const planDateOf = (item: PlanUpdateItem): string | undefined => {
                       switch (band.key) {
@@ -1652,24 +1659,23 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
                         return <span className="text-[11px] text-slate-400">Reason not available</span>;
                       }
                       const info = formatRemovedNeedReason(d);
-                      const dot = (
-                        <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${info.dotCls}`} aria-hidden />
-                      );
+                      const label = <span className="font-normal text-slate-500">Reason:</span>;
                       if (d.reasonCode === "due_moved" && d.movedToDates.length > 0) {
                         return (
                           <span className={`inline-flex flex-wrap items-center gap-x-1 text-[11.5px] font-semibold ${info.cls}`}>
-                            {dot}
-                            <span>Due moved to</span>
+                            {label}
+                            <span>Due moved</span>
+                            <span className="font-mono font-medium text-slate-500">{fmtPlanDate(item.dueDate)}</span>
+                            <span className="text-slate-400" aria-hidden>→</span>
                             {d.movedToDates.map((date, idx) => {
-                              const pulledIn = isDuePulledIn(item.dueDate, date);
+                              const shift = dueShiftDays(item.dueDate, date);
+                              const pulledIn = shift !== null && shift < 0;
                               return (
-                                <span key={`${date}-${idx}`} className="font-mono">
-                                  <span className={pulledIn ? PULLED_IN_DUE_CLASS : undefined}>
-                                    {fmtPlanDate(date)}
-                                  </span>
-                                  {pulledIn && (
-                                    <span className={`font-sans text-[10.5px] font-medium ${PULLED_IN_DUE_CLASS}`}>
-                                      {" "}(earlier)
+                                <span key={`${date}-${idx}`} className={`font-mono ${pulledIn ? PULLED_IN_DUE_CLASS : ""}`}>
+                                  {fmtPlanDate(date)}
+                                  {shift !== null && shift !== 0 && (
+                                    <span className="font-sans text-[10.5px] font-medium">
+                                      {" "}({shift > 0 ? "+" : "−"}{Math.abs(shift)}d)
                                     </span>
                                   )}
                                   {idx < d.movedToDates.length - 1 && ","}
@@ -1681,7 +1687,7 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
                       }
                       return (
                         <span className={`inline-flex items-center gap-1 text-[11.5px] font-semibold ${info.cls}`}>
-                          {dot}
+                          {label}
                           {info.label}
                         </span>
                       );
@@ -1691,7 +1697,7 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
                       <div key={band.key}>
                         {/* Band Header + column header stay pinned together while scrolling */}
                         <div className="sticky top-0 z-10 bg-white">
-                          <div className={`flex items-center justify-between border-y border-slate-100 px-7 py-1.5 text-[11px] font-semibold backdrop-blur-xs ${band.bandCls}`}>
+                          <div className={`flex items-center justify-between border-y border-slate-200 bg-white px-7 py-2 text-[12px] font-bold ${band.barCls}`}>
                             <label className="inline-flex items-center gap-2 cursor-pointer">
                               <input
                                 type="checkbox"
@@ -1707,7 +1713,7 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
                                 {band.label} · {band.allItems.length}
                               </span>
                             </label>
-                            <span className="text-[10.5px] font-medium opacity-75">
+                            <span className="text-[10.5px] font-medium text-slate-500">
                               {selectedInBand}/{band.allItems.length} selected
                             </span>
                           </div>
@@ -1716,8 +1722,8 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
                           >
                             <span />
                             <span>Product / Plan</span>
-                            <span>Due</span>
                             {showGateCol && <span>Gate</span>}
+                            <span>Due</span>
                             {hasRightCol && <span className="text-right">{band.colRightLabel}</span>}
                           </div>
                         </div>
@@ -1777,14 +1783,16 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
                                     <span className="font-mono font-medium text-slate-700">{fmtPlanDate(planDateOf(item))}</span>
                                   </span>
                                 </div>
-                                <span className="font-mono text-[12.5px] font-bold text-slate-900">
-                                  {fmtPlanDate(item.dueDate)}
-                                </span>
                                 {showGateCol && (
-                                  <span className="text-[11px] font-medium text-slate-600">
+                                  <span className={`text-[11px] font-semibold ${gateTextClass(item.gate)}`}>
                                     {item.gate}
                                   </span>
                                 )}
+                                <span
+                                  className="font-mono text-[12.5px] font-bold text-slate-900"
+                                >
+                                  {fmtPlanDate(item.dueDate)}
+                                </span>
                                 {hasRightCol && renderRightCell(item)}
 
                                 {band.key === "removed" && (
@@ -1794,7 +1802,7 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
                                 )}
                                 {band.key === "replaced" && (
                                   <div className="col-[2/-1] flex min-w-0 items-start gap-1 leading-snug">
-                                    <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 font-mono text-[11px] text-emerald-700">
+                                    <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 font-mono text-[12px] font-medium text-[#4338ca]">
                                       <span>{visibleLots.join(", ")}</span>
                                       {hiddenLots > 0 && (
                                         <button
@@ -2125,8 +2133,8 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
                     const showGateCol = selectedGate === "ALL";
                     // Literal class names so Tailwind can see them.
                     const gridCls = showGateCol
-                      ? "grid-cols-[18px_minmax(0,1fr)_52px_76px]"
-                      : "grid-cols-[18px_minmax(0,1fr)_76px]";
+                      ? "grid-cols-[18px_minmax(0,1fr)_88px_52px_76px]"
+                      : "grid-cols-[18px_minmax(0,1fr)_88px_76px]";
                     return (
                       <>
                         <div
@@ -2134,6 +2142,7 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
                         >
                           <span />
                           <span>Product / Plan</span>
+                          <span>Lot</span>
                           {showGateCol && <span>Gate</span>}
                           <span className="text-right">Due</span>
                         </div>
@@ -2162,28 +2171,23 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
                                   className="h-3.5 w-3.5 rounded accent-[#4f46e5] cursor-pointer"
                                 />
                                 <div className="min-w-0 leading-tight">
-                                  <div className="flex min-w-0 items-baseline gap-2">
-                                    <span className="truncate text-[12.5px] font-semibold text-slate-900" title={item.prdName}>
-                                      {item.prdName || "—"}
-                                    </span>
-                                    <span className="shrink-0 font-mono text-[12.5px] font-medium text-[#4338ca]">
-                                      {item.lotNo}
-                                    </span>
+                                  <div className="truncate text-[12.5px] font-semibold text-slate-900" title={item.prdName}>
+                                    {item.prdName || "—"}
                                   </div>
                                   <div className="mt-0.5 text-[11.5px] text-slate-500">
                                     Plan <span className="font-mono font-medium text-slate-700">{fmtPlanDate(item.arriveBy)}</span>
                                   </div>
                                 </div>
+                                <span className="truncate font-mono text-[12.5px] font-medium text-[#4338ca]" title={item.lotNo}>
+                                  {item.lotNo}
+                                </span>
                                 {showGateCol && (
                                   <span className={`text-[11px] font-semibold ${gateTextClass(item.gate)}`}>
                                     {item.gate}
                                   </span>
                                 )}
                                 <span
-                                  className={`text-right font-mono text-[12.5px] font-bold ${
-                                    isUrgentDue(item.dueDate) ? "text-rose-600" : "text-slate-900"
-                                  }`}
-                                  title={isUrgentDue(item.dueDate) ? `Due within ${URGENT_DUE_DAYS} days` : undefined}
+                                  className="text-right font-mono text-[12.5px] font-bold text-slate-900"
                                 >
                                   {fmtPlanDate(item.dueDate)}
                                 </span>
