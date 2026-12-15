@@ -1,5 +1,5 @@
 import React from "react";
-import { formatQty } from "../utils";
+import { formatQty } from "../utils/forecastUtils";
 import type { ForecastKpiStats, ForecastUnit } from "../types";
 
 interface ForecastSummaryCardsProps {

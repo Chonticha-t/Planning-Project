@@ -2,7 +2,7 @@ import { useState, useEffect, useMemo, useCallback, useRef, useDeferredValue } f
 import axios from "axios";
 import dayjs from "dayjs";
 import { useGateToday } from "./useGateToday";
-import { gateInCategory } from "../gateUnits";
+import { gateInCategory } from "../utils/gateUnits";
 import {
   PLANNING_SUMMARY_GATE_VIEW_API,
   PLANNING_SUMMARY_GATE_CALENDAR_API,

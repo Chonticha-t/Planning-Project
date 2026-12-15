@@ -1,4 +1,4 @@
-import { toDMY } from "../SO_Balance/utils.ts";
+import { toDMY } from "../../SO_Balance/utils/soBalanceUtils.ts";
 
 // Skip Due removes the lot's Assign Due on the server (an assignment would otherwise outrank the
 // skip and nothing would move), so the confirm dialog says so before the planner confirms.

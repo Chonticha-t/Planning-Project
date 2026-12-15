@@ -1,4 +1,4 @@
-import type { ForecastUnit, ProcessFilter } from "./types";
+import type { ForecastUnit, ProcessFilter } from "../types";
 
 export const SERIES_COLORS = [
   "#1d63dc", // Blue

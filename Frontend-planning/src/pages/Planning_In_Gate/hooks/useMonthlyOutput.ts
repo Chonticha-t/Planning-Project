@@ -2,7 +2,7 @@ import { useCallback } from "react";
 import axios from "axios";
 import { getApiBaseUrl } from "@/utils/apiConfig";
 import type { InGateCategory } from "../types";
-import { validateMonthlyOutput } from "../monthlyOutput";
+import { validateMonthlyOutput } from "../utils/monthlyOutput";
 import { useInGateRead } from "./useInGateRead";
 
 const errorMessage = () => "Unable to load observed output. Please retry.";

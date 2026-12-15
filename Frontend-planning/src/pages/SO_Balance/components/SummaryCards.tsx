@@ -3,7 +3,7 @@ import { CheckCircle2, Clock, CornerUpLeft, Factory, Package } from "lucide-reac
 import dayjs from "dayjs";
 import { KpiCard, KpiFooter, KpiHeader, KpiMetric, KpiRatioBar, KpiValue } from "@/components/KpiCard";
 import type { PlanningSummaryRow } from "../types";
-import { toDMY } from "../utils";
+import { toDMY } from "../utils/soBalanceUtils";
 
 interface SummaryCardsProps {
   /** No data yet (first load): show a dash, not zeros from the empty summary */

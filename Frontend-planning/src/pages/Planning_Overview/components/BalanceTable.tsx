@@ -2,7 +2,7 @@ import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useStat
 import { createPortal } from "react-dom";
 import { Maximize2, Minimize2 } from "lucide-react";
 import type { OverviewDay, OverviewProduct } from "../types";
-import { dayLabel, formatQty } from "../overviewView";
+import { dayLabel, formatQty } from "../utils/overviewView";
 
 const ROW_HEIGHT = 36; // matches h-9 (2.25rem)
 const OVERSCAN = 14;

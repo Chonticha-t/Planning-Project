@@ -20,7 +20,7 @@ import {
   parseLocalTimestampMs,
   type RecalcMeta,
   createLatestRequestGate,
-} from "../utils";
+} from "../utils/soBalanceUtils";
 
 export const EMPTY_FILTER: PlanningFilter = {
   status: "",

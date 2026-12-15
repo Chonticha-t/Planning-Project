@@ -59,7 +59,8 @@ Planning-project/
     │   ├── components/               # Common UI Components (Modal, Confirm, Watermark)
     │   ├── context/                  # State กลาง (AuthContext ฯลฯ)
     │   ├── Layout/                   # Layout หลัก (Sidebar Drawer, Header, Navigation)
-    │   └── utils/ (utility/)         # Helper functions, Excel Export, API config
+    │   ├── styles/                   # CSS กลาง (index.css, Swal_custom.css)
+    │   └── utils/                    # Helper กลาง (apiConfig, themeUtils, excel/)
     ├── .env                          # VITE_API_BASE_URL สำหรับชี้ไปยัง Backend
     └── package.json                  # Frontend Dependencies
 ```

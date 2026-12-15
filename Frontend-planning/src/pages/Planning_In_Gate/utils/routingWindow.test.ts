@@ -2,7 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { gateTransitions } from "./routingWindow.ts";
-import type { RoutingStep } from "./hooks/useLotRouting";
+import type { RoutingStep } from "../hooks/useLotRouting";
 const step = (seq: number, gate: string | null): RoutingStep => ({ seq, gate, process: `PROCESS-${seq}`,
   processId: null, stepInGate: null, totalInGate: null, updatedAt: null });
 

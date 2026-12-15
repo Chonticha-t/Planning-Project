@@ -19,8 +19,8 @@ import {
   type PlanningSummaryKPI,
   type DistinctFilters,
 } from "../types";
-import { toDMY } from "../../SO_Balance/utils";
-import { skipSuccessMessage } from "../skipNotice";
+import { toDMY } from "../../SO_Balance/utils/soBalanceUtils";
+import { skipSuccessMessage } from "../utils/skipNotice";
 
 export const EMPTY_FILTER: PlanningSummaryFilter = {
   prd_name: "",

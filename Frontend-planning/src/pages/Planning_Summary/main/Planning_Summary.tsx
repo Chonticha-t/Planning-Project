@@ -9,8 +9,8 @@ import FilterBar from "../components/FilterBar";
 import PlanningSummaryTable, {
   formatScanWip,
 } from "../components/PlanningSummaryTable";
-import { exportToExcel } from "@/utility/Service/xlxs/exportToExcel";
-import { toDMY } from "../../SO_Balance/utils";
+import { exportToExcel } from "@/utils/excel/exportToExcel";
+import { toDMY } from "../../SO_Balance/utils/soBalanceUtils";
 import "../../Planning_Summary_Gate/gateTheme.css";
 
 const Planning_Summary: React.FC = () => {

@@ -2,7 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import type { DayGateLoad, GateCell } from "../types";
-import { formatGateQuantity } from "../../Planning_Summary_Gate/gateUnits.ts";
+import { formatGateQuantity } from "../../Planning_Summary_Gate/utils/gateUnits.ts";
 import { dailyGateTotals } from "./dailyGateTotals.ts";
 
 const gates = [{ gate: "GATE_A" }, { gate: "GATE_B" }];

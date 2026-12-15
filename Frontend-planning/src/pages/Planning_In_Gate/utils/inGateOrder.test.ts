@@ -1,8 +1,8 @@
 /// <reference types="node" />
 import test from "node:test";
 import assert from "node:assert/strict";
-import type { LevelingData, LotItem } from "../Capacity_Leveling/types";
-import { applyBoardCardOrder, readBoardCardOrder, reorderBoardCards } from "../Capacity_Leveling/utils/boardCardOrder.ts";
+import type { LevelingData, LotItem } from "../../Capacity_Leveling/types";
+import { applyBoardCardOrder, readBoardCardOrder, reorderBoardCards } from "../../Capacity_Leveling/utils/boardCardOrder.ts";
 import {
   buildSaveOrderItems,
   computeOrderDiff,
@@ -11,7 +11,7 @@ import {
   mergeInGateOrders,
   orderScopeKey,
 } from "./inGateOrder.ts";
-import type { InGateQueueOrder } from "./types";
+import type { InGateQueueOrder } from "../types";
 
 const DAY = "2026-11-23";
 

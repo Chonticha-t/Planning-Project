@@ -21,9 +21,9 @@ import {
   computeSoReturnTotal,
   groupHistoryByLine,
   type SOBalanceHistoryLineGroup,
-} from "../historyGrouping";
+} from "../utils/historyGrouping";
 import type { PlanningRow, SOBalanceHistoryRow, ApiResponse } from "../types";
-import { toDMY } from "../utils";
+import { toDMY } from "../utils/soBalanceUtils";
 
 interface SOBalanceHistoryModalProps {
   isOpen: boolean;

@@ -1,6 +1,6 @@
 import dayjs from "dayjs";
 import { mergeMoveHistory } from "./moveHistory.ts";
-import { buildGateGroupMap, isGateNeedWip, matchesGateCategory, summarizeGateQuantities } from "../../Planning_Summary_Gate/gateUnits.ts";
+import { buildGateGroupMap, isGateNeedWip, matchesGateCategory, summarizeGateQuantities } from "../../Planning_Summary_Gate/utils/gateUnits.ts";
 import type {
   ApiCard,
   DayGateLoad,

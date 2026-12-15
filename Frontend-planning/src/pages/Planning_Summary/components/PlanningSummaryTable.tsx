@@ -19,8 +19,8 @@ import { useConfirm } from "@/components/ConfirmDialog";
 import { useAuth } from "@/context/AuthContext";
 import { type PlanningSummaryRow } from "../types";
 import { WipAssignModal } from "./WipAssignModal";
-import { toDMY } from "../../SO_Balance/utils";
-import { assignRemovalNotice } from "../skipNotice";
+import { toDMY } from "../../SO_Balance/utils/soBalanceUtils";
+import { assignRemovalNotice } from "../utils/skipNotice";
 
 interface PlanningSummaryTableProps {
   rows: PlanningSummaryRow[];

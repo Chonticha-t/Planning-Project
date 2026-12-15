@@ -14,7 +14,7 @@ import { HistoryPanel } from "../components/HistoryPanel";
 import { PlannedDateDropdown } from "../components/PlannedDateDropdown";
 import { ResetInGateOrderModal } from "../components/ResetInGateOrderModal";
 import { useDebouncedValue } from "../hooks/useDebouncedValue";
-import { gateRevisionLabel, gateRevisionOf } from "../savedPlan";
+import { gateRevisionLabel, gateRevisionOf } from "../utils/savedPlan";
 
 const Planning_In_Gate = () => {
   const { requirePlanner } = useAuth();

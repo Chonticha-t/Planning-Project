@@ -1,4 +1,4 @@
-import type { CountUnit, InGateCategory } from "./types";
+import type { CountUnit, InGateCategory } from "../types";
 
 export interface OutputGroup {
   gate: string; product: string; date: string; shift: "D/S" | "N/S";

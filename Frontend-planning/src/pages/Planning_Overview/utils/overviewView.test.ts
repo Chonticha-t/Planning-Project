@@ -1,7 +1,7 @@
 /// <reference types="node" />
 import test from "node:test";
 import assert from "node:assert/strict";
-import type { OverviewProduct } from "./types.ts";
+import type { OverviewProduct } from "../types.ts";
 import {
   addDays,
   computeKpi,

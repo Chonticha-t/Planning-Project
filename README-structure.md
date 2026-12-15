@@ -7,18 +7,31 @@
 ---
 📂 Project Structure
 ```bash
-my-react-app/
-├── src/                # Application source code
-│   ├── components/     # Reusable UI components
-│   ├── hooks/          # Custom React hooks
-│   ├── pages/          # Page-level components
-│   ├── routes/         # App routes config
-│   ├── styles/         # Global & Tailwind styles
+Frontend-planning/
+├── src/
+│   ├── assets/         # Images and icons
+│   ├── components/     # UI components shared by several pages
+│   ├── context/        # Global state (AuthContext)
+│   ├── Layout/         # Side drawer menu and top app bar
+│   ├── pages/          # One folder per page (see below)
+│   ├── routes/         # Routes and drawer menu (config.tsx)
+│   ├── styles/         # Global CSS (index.css, Swal_custom.css)
+│   ├── utils/          # Shared helpers (apiConfig, themeUtils, excel/)
+│   ├── App.tsx
 │   └── main.tsx        # App entry point
-├── public/             # Static assets
+├── public/             # Static assets served as-is (favicon)
 ├── package.json        # Dependencies & scripts
 ├── tsconfig.json       # TypeScript config
 └── vite.config.ts      # Vite config
+
+# Every page has the same layout:
+src/pages/<Page>/
+├── components/         # UI pieces used only by this page
+├── hooks/              # API calls and state (hooks/api.ts)
+├── main/<Page>.tsx     # Page entry
+├── utils/              # Pure logic, each file next to its *.test.ts
+├── types.ts            # Types for this page
+└── *.css               # Page-only styles (some pages)
 
 ```
 ---

@@ -4,11 +4,11 @@ import { Check } from "lucide-react";
 import type { BoardShiftAllocation, LevelingData, LotItem } from "../../Capacity_Leveling/types";
 import type { CountUnit, InGateCategory, MonthOutputScope } from "../types";
 import type { useMonthlyOutput } from "../hooks/useMonthlyOutput";
-import { computeMonthlyKpis, observedMonth } from "../monthlyOutput";
+import { computeMonthlyKpis, observedMonth } from "../utils/monthlyOutput";
 import { ObservedLotDrawer } from "./ObservedLotDrawer";
 import { PlannedArrivalDrawer } from "./PlannedArrivalDrawer";
-import { formatGateQuantity } from "../../Planning_Summary_Gate/gateUnits";
-import { planShiftTotals, savedMonth, type PlanShiftSummary } from "../savedPlan";
+import { formatGateQuantity } from "../../Planning_Summary_Gate/utils/gateUnits";
+import { planShiftTotals, savedMonth, type PlanShiftSummary } from "../utils/savedPlan";
 import { MonthlyChart, type ChartDay } from "./MonthlyChart";
 
 interface Props {

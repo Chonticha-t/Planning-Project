@@ -1,6 +1,6 @@
 import axios from "axios";
 import { fetchCurrentPlan } from "../../Capacity_Leveling/hooks/api";
-import { readLatestSavedPlan } from "../savedPlan";
+import { readLatestSavedPlan } from "../utils/savedPlan";
 import { useInGateRead } from "./useInGateRead";
 
 const read = (signal: AbortSignal, refresh: boolean) => readLatestSavedPlan({

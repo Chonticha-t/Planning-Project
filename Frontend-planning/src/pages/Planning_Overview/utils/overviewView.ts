@@ -1,4 +1,4 @@
-import type { OverviewProduct, ShowFilter, UnitFilter } from "./types";
+import type { OverviewProduct, ShowFilter, UnitFilter } from "../types";
 
 export const WINDOW_SIZE = 7;
 

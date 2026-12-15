@@ -1,9 +1,9 @@
 /// <reference types="node" />
 import test from "node:test";
 import assert from "node:assert/strict";
-import type { ApiCard, CurrentPlanDetail, GateRevisionInfo, LevelingData } from "../Capacity_Leveling/types";
-import { allocateBoardShifts } from "../Capacity_Leveling/utils/boardShiftAllocation.ts";
-import { gateInCategory } from "../Planning_Summary_Gate/gateUnits.ts";
+import type { ApiCard, CurrentPlanDetail, GateRevisionInfo, LevelingData } from "../../Capacity_Leveling/types";
+import { allocateBoardShifts } from "../../Capacity_Leveling/utils/boardShiftAllocation.ts";
+import { gateInCategory } from "../../Planning_Summary_Gate/utils/gateUnits.ts";
 import { gateRevisionLabel, gateRevisionOf, planQuantity, planShiftBadge, planShiftTotals, planStatus, readLatestSavedPlan, savedMonth, savedPlanGates, savedPlanRows, savedViewRows, summarizeActivePlan, validateSnapshot } from "./savedPlan.ts";
 
 const day = "2026-11-16";

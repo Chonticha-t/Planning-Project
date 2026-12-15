@@ -8,7 +8,7 @@ import {
   Check,
 } from "lucide-react";
 import type { PlanningSummaryRow } from "../types";
-import { toDMY } from "../../SO_Balance/utils";
+import { toDMY } from "../../SO_Balance/utils/soBalanceUtils";
 import { useConfirm } from "@/components/ConfirmDialog";
 
 interface WipAssignModalProps {

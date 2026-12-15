@@ -1,5 +1,5 @@
-import type { LotItem } from "../Capacity_Leveling/types";
-import type { FinishedEvidence } from "./hooks/useFinishedToday";
+import type { LotItem } from "../../Capacity_Leveling/types";
+import type { FinishedEvidence } from "../hooks/useFinishedToday";
 
 const identity = (product: string, lot: string, gate: string) => JSON.stringify([product, lot.trim(), gate]);
 export type FinishedPlanMatch = { status: "matched"; lot: LotItem } | { status: "unplanned" | "ambiguous"; lot: null };

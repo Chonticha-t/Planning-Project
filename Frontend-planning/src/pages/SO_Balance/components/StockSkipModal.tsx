@@ -10,7 +10,7 @@ import {
   SO_BALANCE_STOCK_SKIP_CHECK_API,
 } from "../hooks/api";
 import type { PlanningRow } from "../types";
-import { estimateSkipWaterfallImpact, toDMY } from "../utils";
+import { estimateSkipWaterfallImpact, toDMY } from "../utils/soBalanceUtils";
 
 export type StockSkipMode = "skip" | "edit" | "undo" | "bulk-skip" | "bulk-undo";
 

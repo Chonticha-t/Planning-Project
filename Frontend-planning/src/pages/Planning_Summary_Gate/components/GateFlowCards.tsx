@@ -1,6 +1,6 @@
 import React from "react";
 import type { GateFlowSummary, GateUnit } from "../types";
-import { formatGateQuantity, GATE_UNIT_LABELS } from "../gateUnits";
+import { formatGateQuantity, GATE_UNIT_LABELS } from "../utils/gateUnits";
 
 interface GateFlowCardsProps {
   gateFlowList: GateFlowSummary[];

@@ -4,7 +4,7 @@ import toast from "react-hot-toast";
 import { AlertTriangle, RefreshCw } from "lucide-react";
 
 import "../../Planning_Summary_Gate/gateTheme.css";
-import { fpcLineOf, gateInCategory } from "../../Planning_Summary_Gate/gateUnits";
+import { fpcLineOf, gateInCategory } from "../../Planning_Summary_Gate/utils/gateUnits";
 import type {
   ProcessCategory,
   PlanMode,

@@ -1,7 +1,7 @@
 import axios from "axios";
 import { getApiBaseUrl } from "@/utils/apiConfig";
 import type { InGateQueueOrder, OrderHistoryEntry } from "../types";
-import type { SaveOrderItemInput } from "../inGateOrder";
+import type { SaveOrderItemInput } from "../utils/inGateOrder";
 
 const BASE = () => `${getApiBaseUrl()}/in_gate`;
 

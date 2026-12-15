@@ -1,9 +1,9 @@
 /// <reference types="node" />
 import test from "node:test";
 import assert from "node:assert/strict";
-import type { SOBalanceHistoryRow } from "./types.ts";
+import type { SOBalanceHistoryRow } from "../types.ts";
 import { computeLatestLinesTotal, computeSoReturnTotal, groupHistoryByLine } from "./historyGrouping.ts";
-import { isSoReturn } from "./utils.ts";
+import { isSoReturn } from "./soBalanceUtils.ts";
 
 const row = (overrides: Partial<SOBalanceHistoryRow>): SOBalanceHistoryRow => ({
   prd_name: "TEST-PRODUCT",

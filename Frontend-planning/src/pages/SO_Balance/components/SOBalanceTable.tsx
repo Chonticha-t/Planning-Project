@@ -29,7 +29,7 @@ import {
   stockSkipAction,
   toDMY,
   type RecalcMeta,
-} from "../utils";
+} from "../utils/soBalanceUtils";
 
 export { SORT_OPTIONS };
 

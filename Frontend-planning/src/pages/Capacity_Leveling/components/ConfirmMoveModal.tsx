@@ -1,4 +1,4 @@
-import { formatGateQuantity } from "../../Planning_Summary_Gate/gateUnits";
+import { formatGateQuantity } from "../../Planning_Summary_Gate/utils/gateUnits";
 import React, { useEffect } from "react";
 import { createPortal } from "react-dom";
 import dayjs from "dayjs";

@@ -2,10 +2,10 @@ import { useMemo, useState } from "react";
 import { ArrowDown, ArrowUp, ArrowUpToLine, Check, GripVertical } from "lucide-react";
 import type { BoardShiftAllocation, CapacityDay, LotItem } from "../../Capacity_Leveling/types";
 import { loadStatus } from "../../Capacity_Leveling/utils/levelingCalculations";
-import { formatGateQuantity } from "../../Planning_Summary_Gate/gateUnits";
-import { planStatus, summarizeActivePlan } from "../savedPlan";
+import { formatGateQuantity } from "../../Planning_Summary_Gate/utils/gateUnits";
+import { planStatus, summarizeActivePlan } from "../utils/savedPlan";
 import { ROUTING_MESSAGES, useLotRouting, type LotRouting } from "../hooks/useLotRouting";
-import { routeBadge, type RouteBadgeTone } from "../routeBadge";
+import { routeBadge, type RouteBadgeTone } from "../utils/routeBadge";
 
 // Every pill keeps the same border, size and text weight so the column reads evenly; only the dot differs.
 // at: blue dot; before (e.g. still in K1): hollow ring plus a muted factory prefix; check: amber, data disagree; none: grey.
@@ -17,7 +17,7 @@ const ROUTE_BADGE_STYLE: Record<RouteBadgeTone, { pill: string; dot: string }> =
 };
 import { LiveRouteDetails } from "./LiveRouteDetails";
 import type { FinishedEvidence, FinishedState } from "../hooks/useFinishedToday";
-import { buildWorkRows } from "../finishedPlan";
+import { buildWorkRows } from "../utils/finishedPlan";
 
 const unavailable = <span className="text-base-content/40" title="Not available in the saved plan">—</span>;
 const PAGE_SIZE = 100;

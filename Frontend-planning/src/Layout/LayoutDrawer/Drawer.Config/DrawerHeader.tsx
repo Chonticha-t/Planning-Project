@@ -1,6 +1,6 @@
 import { Menu } from "lucide-react";
 import { motion } from "motion/react";
-import FujiLogo from "../assets/pic/Fuji.png";
+import FujiLogo from "../../../assets/icon/Fuji.png";
 import LogoText from "../Components/Other/LogoText";
 
 interface DrawerHeaderProps {

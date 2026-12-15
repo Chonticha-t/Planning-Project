@@ -15,7 +15,7 @@ import {
   STATUS_LABEL,
   statusText,
   stockSkipAction,
-} from "./utils.ts";
+} from "./soBalanceUtils.ts";
 
 test("2Z and OPR due dates are both shown as PO Return, told apart by their tag", () => {
   assert.equal(STATUS_LABEL["so return"].label, "PO Return");

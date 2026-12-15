@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { formatAxisTick, matchesProcessFilter } from "./utils.ts";
+import { formatAxisTick, matchesProcessFilter } from "./forecastUtils.ts";
 
 test("process filter matches FPC and SMT product types in any case and tolerates a missing type", () => {
   assert.equal(matchesProcessFilter("E-FPC", "FPC"), true);

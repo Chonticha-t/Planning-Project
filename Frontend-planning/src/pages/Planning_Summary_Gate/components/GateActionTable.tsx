@@ -11,8 +11,8 @@ import {
 } from "lucide-react";
 import type { GridSortDirection, GridSortModel } from "@mui/x-data-grid";
 import type { GateStatusFilter, LotStatusFilter, PlanningSummaryGateRow, GateQuantitySummary, GateUnit } from "../types";
-import { formatGateName } from "../gatePresentation";
-import { formatGateQuantity, GATE_UNIT_LABELS } from "../gateUnits";
+import { formatGateName } from "../utils/gatePresentation";
+import { formatGateQuantity, GATE_UNIT_LABELS } from "../utils/gateUnits";
 
 interface GateActionTableProps {
   unit: GateUnit;

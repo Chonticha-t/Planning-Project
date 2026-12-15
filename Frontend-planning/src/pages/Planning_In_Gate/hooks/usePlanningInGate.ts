@@ -2,16 +2,16 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import dayjs from "dayjs";
 import toast from "react-hot-toast";
-import { exportToExcel } from "@/utility/Service/xlxs/exportToExcel";
-import { buildGateGroupMap, formatGateQuantity, gateInCategory, matchesGateCategory } from "../../Planning_Summary_Gate/gateUnits";
+import { exportToExcel } from "@/utils/excel/exportToExcel";
+import { buildGateGroupMap, formatGateQuantity, gateInCategory, matchesGateCategory } from "../../Planning_Summary_Gate/utils/gateUnits";
 import { allocateBoardShifts } from "../../Capacity_Leveling/utils/boardShiftAllocation";
 import { applyBoardCardOrder, readBoardCardOrder, reorderBoardCards, type BoardCardOrder } from "../../Capacity_Leveling/utils/boardCardOrder";
 import { buildBoardLots, toLotItem } from "../../Capacity_Leveling/utils/levelingCalculations";
 import type { LotItem } from "../../Capacity_Leveling/types";
 import type { CountUnit, InGateCategory, InGateView, MonthOutputScope, WorkMode } from "../types";
-import { gateRevisionLabel, gateRevisionOf, planStatus, savedPlanGates, savedViewRows } from "../savedPlan";
-import { buildWorkRows } from "../finishedPlan";
-import { followToday } from "../todayRollover";
+import { gateRevisionLabel, gateRevisionOf, planStatus, savedPlanGates, savedViewRows } from "../utils/savedPlan";
+import { buildWorkRows } from "../utils/finishedPlan";
+import { followToday } from "../utils/todayRollover";
 import {
   buildSaveOrderItems,
   computeOrderDiff,
@@ -19,7 +19,7 @@ import {
   hasActiveInGateOrder,
   mergeInGateOrders,
   orderScopeKey,
-} from "../inGateOrder";
+} from "../utils/inGateOrder";
 import { saveInGateOrder } from "./inGateOrderApi";
 import { useInGateOrders } from "./useInGateOrders";
 import { useSavedPlan } from "./useSavedPlan";

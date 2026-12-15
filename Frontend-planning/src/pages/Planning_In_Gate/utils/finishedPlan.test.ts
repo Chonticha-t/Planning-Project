@@ -1,9 +1,9 @@
 /// <reference types="node" />
 import test from "node:test";
 import assert from "node:assert/strict";
-import type { LotItem } from "../Capacity_Leveling/types";
-import type { FinishedEvidence } from "./hooks/useFinishedToday";
-import { allocateBoardShifts } from "../Capacity_Leveling/utils/boardShiftAllocation.ts";
+import type { LotItem } from "../../Capacity_Leveling/types";
+import type { FinishedEvidence } from "../hooks/useFinishedToday";
+import { allocateBoardShifts } from "../../Capacity_Leveling/utils/boardShiftAllocation.ts";
 import { buildWorkRows, indexFinishedPlans, matchFinishedPlan } from "./finishedPlan.ts";
 
 const lot = (extra: Partial<LotItem> = {}): LotItem => ({

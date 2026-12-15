@@ -1,8 +1,8 @@
-import type { BoardShiftAllocation, CurrentPlanDetail, GateRevisionInfo, LevelingData, LotItem, ProcessCategory } from "../Capacity_Leveling/types";
-import type { CountUnit } from "./types";
-import { buildBoardLots, toLotItem } from "../Capacity_Leveling/utils/levelingCalculations.ts";
-import { applyBoardCardOrder, readBoardCardOrder } from "../Capacity_Leveling/utils/boardCardOrder.ts";
-import { gateInCategory } from "../Planning_Summary_Gate/gateUnits.ts";
+import type { BoardShiftAllocation, CurrentPlanDetail, GateRevisionInfo, LevelingData, LotItem, ProcessCategory } from "../../Capacity_Leveling/types";
+import type { CountUnit } from "../types";
+import { buildBoardLots, toLotItem } from "../../Capacity_Leveling/utils/levelingCalculations.ts";
+import { applyBoardCardOrder, readBoardCardOrder } from "../../Capacity_Leveling/utils/boardCardOrder.ts";
+import { gateInCategory } from "../../Planning_Summary_Gate/utils/gateUnits.ts";
 
 /** Every gate's current Capacity Leveling plan (its newest revision) on one live board. */
 export interface SavedGatePlan {

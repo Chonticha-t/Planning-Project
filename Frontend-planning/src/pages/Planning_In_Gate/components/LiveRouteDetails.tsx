@@ -2,7 +2,7 @@ import { createPortal } from "react-dom";
 import { ArrowRight, X } from "lucide-react";
 import type { LotItem } from "../../Capacity_Leveling/types";
 import { ROUTING_MESSAGES, type LotRouting } from "../hooks/useLotRouting";
-import { gateTransitions } from "../routingWindow";
+import { gateTransitions } from "../utils/routingWindow";
 
 interface Props {
   lot: LotItem; route?: LotRouting; loading: boolean; error?: string;

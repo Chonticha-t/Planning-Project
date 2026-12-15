@@ -1,5 +1,5 @@
 import { memo, type ReactNode } from "react";
-import { formatQty, type OverviewKpi } from "../overviewView";
+import { formatQty, type OverviewKpi } from "../utils/overviewView";
 
 const Card = ({
   label,

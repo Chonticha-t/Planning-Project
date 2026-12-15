@@ -1,6 +1,6 @@
 import React from "react";
 import { ChevronDown, ChevronRight } from "lucide-react";
-import { formatQty } from "../utils";
+import { formatQty } from "../utils/forecastUtils";
 import type {
   TableGroupMode,
   ForecastWeekMeta,

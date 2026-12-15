@@ -1,5 +1,5 @@
 import React, { useRef, useState, useEffect, useMemo } from "react";
-import { formatQty, formatAxisTick } from "../utils";
+import { formatQty, formatAxisTick } from "../utils/forecastUtils";
 import type {
   ProcessFilter,
   ForecastUnit,

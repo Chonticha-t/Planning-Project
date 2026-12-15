@@ -4,7 +4,7 @@ import { AnimatePresence, motion } from "motion/react";
 import dayjs from "dayjs";
 import { Calendar, Clock, Package, X } from "lucide-react";
 import type { DayGateLoad, LotItem } from "../types";
-import { formatGateQuantity } from "../../Planning_Summary_Gate/gateUnits";
+import { formatGateQuantity } from "../../Planning_Summary_Gate/utils/gateUnits";
 import { cellPct, loadStatus } from "../utils/levelingCalculations";
 
 interface ConfirmExcludeNeedWipModalProps {

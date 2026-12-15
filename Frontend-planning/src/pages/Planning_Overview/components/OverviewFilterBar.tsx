@@ -2,7 +2,7 @@ import { memo, useEffect, useRef, useState } from "react";
 import { ArrowDown, ArrowUp, ArrowUpDown, CalendarRange, Check, ChevronDown, FileSpreadsheet, RefreshCw } from "lucide-react";
 import ProductCombobox from "../../SO_Balance/components/ProductCombobox";
 import type { Horizon, UnitFilter } from "../types";
-import { addDays, rangeLabel } from "../overviewView";
+import { addDays, rangeLabel } from "../utils/overviewView";
 
 export type OverviewSortField = "prd_name" | "fg_stock";
 export type OverviewSort = { field: OverviewSortField; dir: "asc" | "desc" } | null;

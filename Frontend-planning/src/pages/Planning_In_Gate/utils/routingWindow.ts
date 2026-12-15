@@ -1,4 +1,4 @@
-import type { RoutingStep } from "./hooks/useLotRouting";
+import type { RoutingStep } from "../hooks/useLotRouting";
 
 /** Keep each occurrence separate when a route visits the same gate more than once. */
 export function gateTransitions(steps: readonly RoutingStep[], gate: string) {

@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 import dayjs from "dayjs";
 import { X } from "lucide-react";
 import type { DayGateLoad, GateInfo, PlanMode, LevelingKpiData, ProcessCategory } from "../types";
-import { formatGateQuantity } from "../../Planning_Summary_Gate/gateUnits";
+import { formatGateQuantity } from "../../Planning_Summary_Gate/utils/gateUnits";
 import { cellPct, loadStatus, pctPillClass } from "../utils/levelingCalculations";
 import { dailyGateTotals } from "../utils/dailyGateTotals";
 

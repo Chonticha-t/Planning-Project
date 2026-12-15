@@ -8,7 +8,7 @@ import {
   ThemeProvider as ThemeProvider_mui,
   createTheme,
 } from "@mui/material/styles";
-import { getThemeColors, observeThemeChanges } from "./themeUtils";
+import { getThemeColors, observeThemeChanges } from "./utils/themeUtils";
 import AppRoutes from "@/routes/AppRoutes";
 import { ConfirmProvider } from "@/components/ConfirmDialog";
 import { AuthProvider } from "@/context/AuthContext";

@@ -1,7 +1,7 @@
 import React, { memo, useMemo } from "react";
 import type { GateUnit, GateUnitMode, MatrixDayCell, MatrixGateRow } from "../types";
-import { ARRIVAL_GATE_WIDTH, getArrivalMinWidth } from "../arrivalLayout";
-import { formatGateQuantity, GATE_UNIT_LABELS, GATE_UNIT_TITLES } from "../gateUnits";
+import { ARRIVAL_GATE_WIDTH, getArrivalMinWidth } from "../utils/arrivalLayout";
+import { formatGateQuantity, GATE_UNIT_LABELS, GATE_UNIT_TITLES } from "../utils/gateUnits";
 
 interface GateMatrixTableProps {
   matrixRows: MatrixGateRow[];

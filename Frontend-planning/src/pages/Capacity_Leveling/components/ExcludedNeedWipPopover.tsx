@@ -4,7 +4,7 @@ import { AnimatePresence, motion } from "motion/react";
 import dayjs from "dayjs";
 import { RotateCcw, Trash2, X } from "lucide-react";
 import type { ExcludedNeedWipItem } from "../types";
-import { formatGateQuantity } from "../../Planning_Summary_Gate/gateUnits";
+import { formatGateQuantity } from "../../Planning_Summary_Gate/utils/gateUnits";
 
 interface ExcludedNeedWipPopoverProps {
   gate: string;

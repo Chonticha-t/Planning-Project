@@ -31,7 +31,7 @@ import { SHIFT_FIXED_MIN, MANPOWER_GATES, formatMinutes, shiftCapacityMin } from
 import { mcTypesLabel, mcTypesOf, sameMcTypes, withMcType } from "../utils/mcTypes";
 import { hasStandard, resetGateToStandard, standardChanges, standardLabel } from "../utils/capacityStandard";
 import type { EditingScope } from "../utils/editingPresence";
-import { fpcLineOf, gateInCategory, SMT_GATES } from "../../Planning_Summary_Gate/gateUnits";
+import { fpcLineOf, gateInCategory, SMT_GATES } from "../../Planning_Summary_Gate/utils/gateUnits";
 
 interface CapacityModalProps {
   isOpen: boolean;

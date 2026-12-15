@@ -1,5 +1,5 @@
-import type { SOBalanceHistoryRow } from "./types";
-import { isSoReturn } from "./utils.ts";
+import type { SOBalanceHistoryRow } from "../types";
+import { isSoReturn } from "./soBalanceUtils.ts";
 
 export interface SOBalanceHistoryLineEntry extends SOBalanceHistoryRow {
   isInitial: boolean;

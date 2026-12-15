@@ -12,9 +12,9 @@ import SOBalanceTable, { type TableScopeFilter } from "../components/SOBalanceTa
 import SOBalanceHistoryModal from "../components/SOBalanceHistoryModal";
 import StockSkipModal, { type StockSkipMode } from "../components/StockSkipModal";
 import { useAuth } from "@/context/AuthContext";
-import { exportToExcel } from "@/utility/Service/xlxs/exportToExcel";
+import { exportToExcel } from "@/utils/excel/exportToExcel";
 import "../../Planning_Summary_Gate/gateTheme.css";
-import { getStockSkipState, isOprProduct, statusText, toDMY } from "../utils";
+import { getStockSkipState, isOprProduct, statusText, toDMY } from "../utils/soBalanceUtils";
 
 const Planning_Overview = React.lazy(
   () => import("@/pages/Planning_Overview/main/Planning_Overview")

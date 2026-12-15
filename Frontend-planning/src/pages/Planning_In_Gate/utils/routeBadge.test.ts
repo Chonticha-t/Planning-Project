@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import type { LotRouting } from "./hooks/useLotRouting.ts";
+import type { LotRouting } from "../hooks/useLotRouting.ts";
 import { routeBadge } from "./routeBadge.ts";
 
 const base: LotRouting = { key: "k", status: "no_wip", current: null, observed: null, steps: [] };

@@ -1,4 +1,4 @@
-import type { LotRouting } from "./hooks/useLotRouting.ts";
+import type { LotRouting } from "../hooks/useLotRouting.ts";
 
 /** at: inside the displayed routing; before: known position before it (e.g. K1); check: data disagree; none: no position. */
 export type RouteBadgeTone = "at" | "before" | "check" | "none";

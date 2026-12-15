@@ -2,7 +2,7 @@
 // Run with: npm test  (Node's built-in runner; no browser needed)
 import test from "node:test";
 import assert from "node:assert/strict";
-import { summarizeGateQuantities } from "../../Planning_Summary_Gate/gateUnits.ts";
+import { summarizeGateQuantities } from "../../Planning_Summary_Gate/utils/gateUnits.ts";
 import { allocateBoardShifts, allocatePreviewMoveShifts } from "./boardShiftAllocation.ts";
 import { applyBoardCardOrder, readBoardCardOrder, reorderBoardCards, serializeBoardCardOrder, type BoardCardOrder } from "./boardCardOrder.ts";
 import {

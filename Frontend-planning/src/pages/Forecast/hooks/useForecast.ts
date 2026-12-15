@@ -5,7 +5,7 @@ import {
   formatQty,
   SERIES_COLORS,
   OTHERS_COLOR,
-} from "../utils";
+} from "../utils/forecastUtils";
 import type {
   ProcessFilter,
   ForecastUnit,

@@ -1,4 +1,4 @@
-import type { GateQuantitySummary, GateUnit, GateUnitValues, PlanningSummaryGateRow, ProcessGroupFilter } from "./types";
+import type { GateQuantitySummary, GateUnit, GateUnitValues, PlanningSummaryGateRow, ProcessGroupFilter } from "../types";
 
 export const GATE_UNIT_LABELS: Record<GateUnit, string> = { piece: "pcs", sheet: "sheets", lot: "lots" };
 export const GATE_UNIT_TITLES: Record<GateUnit, string> = { piece: "Piece", sheet: "Sheet", lot: "Lot" };

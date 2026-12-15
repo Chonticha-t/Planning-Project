@@ -14,7 +14,7 @@ import {
   Sun,
   X,
 } from "lucide-react";
-import { formatGateQuantity } from "../../Planning_Summary_Gate/gateUnits";
+import { formatGateQuantity } from "../../Planning_Summary_Gate/utils/gateUnits";
 import type { BoardShiftAllocation, LevelingData, LotItem } from "../types";
 import { allocateBoardShifts } from "../utils/boardShiftAllocation";
 

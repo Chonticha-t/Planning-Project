@@ -11,8 +11,8 @@ import {
   ReferenceArea,
 } from "recharts";
 import type { GateDailyChartData, GateUnit } from "../types";
-import { formatGateQuantity, GATE_UNIT_LABELS, GATE_UNIT_TITLES } from "../gateUnits";
-import { ARRIVAL_GATE_WIDTH, getArrivalMinWidth } from "../arrivalLayout";
+import { formatGateQuantity, GATE_UNIT_LABELS, GATE_UNIT_TITLES } from "../utils/gateUnits";
+import { ARRIVAL_GATE_WIDTH, getArrivalMinWidth } from "../utils/arrivalLayout";
 
 interface GateMustOutChartProps {
   gateName: string;

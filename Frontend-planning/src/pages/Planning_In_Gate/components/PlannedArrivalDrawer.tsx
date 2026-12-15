@@ -4,8 +4,8 @@ import dayjs from "dayjs";
 import { Calendar as CalendarIcon, Inbox, Search, X } from "lucide-react";
 import type { BoardShiftAllocation, LotItem } from "../../Capacity_Leveling/types";
 import type { CountUnit } from "../types";
-import { formatGateQuantity } from "../../Planning_Summary_Gate/gateUnits";
-import { planQuantity, planShiftBadge, planStatus, type PlanShiftSummary } from "../savedPlan";
+import { formatGateQuantity } from "../../Planning_Summary_Gate/utils/gateUnits";
+import { planQuantity, planShiftBadge, planStatus, type PlanShiftSummary } from "../utils/savedPlan";
 
 type ShiftBucket = "all" | "ds" | "ns" | "over" | "other";
 
