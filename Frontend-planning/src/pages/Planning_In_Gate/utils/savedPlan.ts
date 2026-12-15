@@ -207,7 +207,8 @@ export function planShiftTotals(
 
   const bucket = (group: LotItem[]) => (group.length > 0 ? planQuantity(group, unit) : null);
   return {
-    total: planQuantity(items, unit),
+    // Need WIP is shown on its own: the total counts physical lots only.
+    total: planQuantity(items.filter(row => row.kind === "lot"), unit),
     ds: bucket(dsItems),
     ns: bucket(nsItems),
     over: bucket(overItems),
@@ -264,7 +265,7 @@ export function savedMonth(
       day: i + 1,
       off: calendar.get(date) === false,
       lots,
-      plan: planQuantity(lots, unit),
+      plan: planQuantity(lots.filter(row => row.kind === "lot"), unit),
       shifts: planShiftTotals(lots, unit, allocations),
     };
   });
@@ -272,10 +273,10 @@ export function savedMonth(
     const productLots = monthRows.filter(row => row.product === product);
     return {
       product,
-      total: planQuantity(productLots, unit),
+      total: planQuantity(productLots.filter(row => row.kind === "lot"), unit),
       shifts: planShiftTotals(productLots, unit, allocations),
       cells: Object.fromEntries(days.map(day => [
-        day.date, planQuantity(productLots.filter(row => row.plannedDate === day.date), unit),
+        day.date, planQuantity(productLots.filter(row => row.plannedDate === day.date && row.kind === "lot"), unit),
       ])),
       shiftCells: Object.fromEntries(days.map(day => {
         const cellLots = productLots.filter(row => row.plannedDate === day.date);
@@ -286,7 +287,7 @@ export function savedMonth(
   return {
     days,
     products,
-    total: planQuantity(monthRows, unit),
+    total: planQuantity(monthRows.filter(row => row.kind === "lot"), unit),
     shifts: planShiftTotals(monthRows, unit, allocations),
   };
 }

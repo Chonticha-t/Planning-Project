@@ -53,6 +53,14 @@ const formatPlanBreakdown = (shifts: PlanShiftSummary, unit: CountUnit) => {
   return parts.join(" · ");
 };
 
+/** Planned lots of the TTL that no shift took (Over, No load, Unassigned): a grey +N mark. */
+const offShiftMark = (shifts: PlanShiftSummary | undefined, unit: CountUnit) => {
+  if (!shifts) return null;
+  const rest = [shifts.over, shifts.noLoad, shifts.unassigned].reduce<number>((sum, value) => sum + (value ?? 0), 0);
+  if (rest <= 0) return null;
+  return <sup title={`Not in D/S or N/S: ${formatPlanBreakdown(shifts, unit)}`} className="ml-0.5 font-semibold text-base-content/40">+{fmtQuantity(rest, unit)}</sup>;
+};
+
 const formatPlanTooltip = (shifts: PlanShiftSummary, unit: CountUnit) => `Plan · ${formatPlanBreakdown(shifts, unit)}`;
 
 /** 2026-12-24 → 24/12/2026, as in the planners' sheet. */
@@ -327,6 +335,7 @@ export function ApiMonthlySummary({
                 extra={planCell?.hasOver && <sup title={`Over capacity: ${show(planCell.over, true)}`} className="ml-0.5 font-bold text-rose-600">!</sup>} />
               <ShiftPair unit={unit} total
                 plan={{ value: planCell?.total, has: hasPlan, title: planTitle, label: `Planned arrivals ${product} ${day.date} total`, onClick: openPlan }}
+                extra={offShiftMark(planCell, unit)}
                 actual={{ value: cell?.total, has: Boolean(cell), title: actualTitle, label: `Observed output ${product} ${day.date} total`, onClick: openActual }} />
             </Fragment>;
           })}
@@ -384,7 +393,7 @@ export function ApiMonthlySummary({
       <span className="inline-flex items-center gap-1.5"><i className="size-3 rounded-sm bg-[#f5c542]" />D/S</span>
       <span className="inline-flex items-center gap-1.5"><i className="size-3 rounded-sm bg-[#6d4fd8]" />N/S</span>
       <span className="inline-flex items-center gap-1.5"><b className="text-rose-600">!</b>Over capacity</span>
-      <span><b className="text-orange-600">PLN</b> plan · <b className="text-[#316be8]">ACT</b> actual · <b>TTL</b> D/S + N/S</span>
+      <span><b className="text-orange-600">PLN</b> plan · <b className="text-[#316be8]">ACT</b> actual · <b>TTL</b> all planned lots of the day · <b className="text-base-content/40">+N</b> not in a shift (Over, No load, Unassigned)</span>
       <span className="inline-flex items-center gap-1.5"><b className="rounded-md bg-emerald-500/15 px-1 text-emerald-700">ACT</b>met plan <b className="ml-1 rounded-md bg-rose-500/[0.12] px-1 text-rose-600">ACT</b>below plan</span>
       <span className="inline-flex items-center gap-1.5"><i className="h-0.5 w-5 bg-[#f97316]" />{planName ? `${planName} line` : "Saved arrivals unavailable"}</span>
     </div>
@@ -444,9 +453,8 @@ export function ApiMonthlySummary({
             ["PLN", "text-orange-600", "bg-[#316be8]/[0.06]"], ["ACT", "text-[#316be8]", "bg-[#316be8]/[0.06]"],
           ].map(([head, color, fill], i) => <th key={i} scope="col" title={i % 2 ? "Actual (observed)" : "Plan (saved arrivals)"}
             className={`px-0.5 py-0.5 min-w-[36px] text-center text-[10px] font-bold tracking-wide border-b-2 border-b-base-300 ${i === 0 ? DAY_GUTTER : i === 4 ? TTL_EDGE : "border-l border-l-base-200"} ${color} ${fill || "bg-base-100"}`}>{head}</th>)}
-        </Fragment>)}</tr></thead>
-        <tbody>
-        <tr className="bg-base-200/70 [&>td]:border-b-2 [&>td]:border-b-base-300"><th scope="row" title="Includes all output of the month" className="sticky left-0 z-10 bg-base-200 px-3 py-1.5 text-left font-bold border-b-2 border-base-300">Daily total</th>
+        </Fragment>)}</tr>
+        <tr className="text-base-content bg-base-200/70 [&>td]:border-b-2 [&>td]:border-b-base-300"><th scope="row" title="Includes all output of the month" className="sticky left-0 z-10 bg-base-200 px-3 py-1.5 text-left font-bold border-b-2 border-base-300">Daily total</th>
           {tableDays.map(day => {
             const cell = actual.dates.get(day.date);
             const planTitle = snapshot ? formatPlanTooltip(day.shifts, unit) : undefined;
@@ -458,11 +466,13 @@ export function ApiMonthlySummary({
                 plan={{ value: day.shifts.ns, has: Boolean(snapshot && day.shifts.hasNs), title: planTitle }} strong
                 actual={{ value: cell?.ns, has: Boolean(cell?.hasNs) }} />
               <ShiftPair unit={unit} total strong
-                plan={{ value: day.plan, has: Boolean(snapshot && day.lots.length), title: planTitle }}
+                plan={{ value: day.plan, has: Boolean(snapshot && day.lots.some(lot => lot.kind === "lot")), title: planTitle }}
+                extra={snapshot && offShiftMark(day.shifts, unit)}
                 actual={{ value: cell?.total, has: Boolean(cell) }} />
             </Fragment>;
           })}
-        </tr>
+        </tr></thead>
+        <tbody>
           {products.map(renderProductRow)}
           {!products.length && <tr><td colSpan={tableDays.length * 6 + 1} className="py-10 text-center text-base-content/50">{output.loading ? "Loading monthly output…" : "No saved arrivals or observed output match this month and filter."}</td></tr>}
         </tbody>

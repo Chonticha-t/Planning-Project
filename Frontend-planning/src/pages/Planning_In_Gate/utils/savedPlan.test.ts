@@ -166,7 +166,9 @@ test("unknown quantities stay unknown and Need WIP is not counted as a physical 
   rows[0].kind = "need";
   assert.equal(planQuantity(rows, "lots"), 2);
   assert.equal(planQuantity(rows, "sheets"), null);
-  assert.equal(savedMonth(rows, data, "2026-11", "sheets").total, null);
+  // Need WIP stays out of the plan total, so its unknown quantity does not blank it.
+  assert.equal(savedMonth(rows, data, "2026-11", "sheets").total, 20);
+  assert.equal(savedMonth(rows.map((row, i) => i === 1 ? { ...row, sheets: null } : row), data, "2026-11", "sheets").total, null);
   assert.equal(planStatus(rows[0]), "Need WIP");
   rows[1].gateState = "in_gate";
   assert.equal(planStatus(rows[1]), "In gate", "being in a gate must not invent a Running status");
