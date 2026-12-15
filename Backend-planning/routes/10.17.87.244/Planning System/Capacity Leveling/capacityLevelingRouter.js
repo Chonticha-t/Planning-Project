@@ -235,6 +235,13 @@ const SOURCE_CHECK_WIP_LOTS_SQL = `
   FROM planning.wip_in_process
   WHERE lot IS NOT NULL AND TRIM(lot) <> ''`;
 
+const PENDING_WIP_LOTS_SQL = `
+  SELECT DISTINCT TRIM(lot) AS lot_no,
+         NULLIF(TRIM(pending_reason), '') AS pending_reason
+  FROM planning.wip_in_process
+  WHERE UPPER(COALESCE(lot_status, '')) = 'PENDING'
+    AND lot IS NOT NULL AND TRIM(lot) <> ''`;
+
 const SOURCE_CHECK_ROUTED_GATES_SQL = `
   SELECT r.prd_name,
          array_agg(DISTINCT CASE r.gate_name WHEN 'MMOT1' THEN 'MMOT' WHEN 'MBLK1' THEN 'MBLK' ELSE r.gate_name END) AS gates
@@ -923,11 +930,17 @@ const createCapacityLevelingRouter = ({ pool, verifyPlanner, loadCalendar, cache
         // Saved moves, order and history still apply after Update Lots; only the source rows go live.
         const worksPromise = queryDb.query(useLightLiveStatus ? LIVE_STATUS_SQL : WORKS_SQL, [LEVELING_GATES]);
         const statePromise = current.length ? store.readBoardState(queryDb, current) : Promise.resolve(null);
-        const [works, state, passedRows] = await Promise.all([
+        const pendingPromise = queryDb.query(PENDING_WIP_LOTS_SQL).catch(() => ({ rows: [] }));
+        const [works, state, passedRows, pendingRes] = await Promise.all([
           worksPromise,
           statePromise,
           statePromise.then((board) => readPassedRows(queryDb, board)),
+          pendingPromise,
         ]);
+        const pendingLots = Object.create(null);
+        for (const row of pendingRes.rows || []) {
+          if (row.lot_no) pendingLots[row.lot_no] = row.pending_reason ?? null;
+        }
         const sourceRows = filterExcludedNeedWipRows(
           consolidateLotArrivals(
             await withRouteRuntimes(queryDb, composeSourceRows(state, works.rows, liveGates, syncLotsByGate, passedRows))
@@ -941,6 +954,7 @@ const createCapacityLevelingRouter = ({ pool, verifyPlanner, loadCalendar, cache
           history, order: state?.boardCardOrder,
           revisions: current.map(revisionInfo), legacy: false, calculationMethod: PLAN_METHOD });
         view.excludedNeedWips = excludedNeedWips;
+        view.pendingLots = pendingLots;
         if (loadRowCounts.size > 32) loadRowCounts.clear();
         loadRowCounts.set(key, view.arrivalRows.length);
         // Strip duplicate card.allocations & capacityByGroup (when ?compact=true) and cache pre-gzipped JSON.

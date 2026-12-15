@@ -2390,6 +2390,7 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
                 onFocusedLotItemChange={setFocusedBoardLot}
                 onReorderHoverChange={setReorderHoverTarget}
                 excludedNeedWips={data?.excludedNeedWips}
+                pendingLots={data?.pendingLots}
                 excludedBusy={excludingNeedWip}
                 onRequestExcludeNeedWip={handleRequestExcludeNeedWip}
                 onRestoreExcludedNeedWip={handleRestoreExcludedNeedWip}

@@ -116,6 +116,7 @@ interface ReleaseBoardProps {
   onRestoreAllExcludedNeedWips?: (gate: string) => void;
   removedWipLotKeys?: ReadonlySet<string>;
   onOpenRemovedWipNotice?: (lot: LotItem) => void;
+  pendingLots?: Readonly<Record<string, string | null>>;
   jumpTarget?: BoardJumpTarget | null;
 }
 
@@ -175,6 +176,7 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
   onRestoreAllExcludedNeedWips,
   removedWipLotKeys,
   onOpenRemovedWipNotice,
+  pendingLots,
   jumpTarget = null,
 }) => {
   const excludedForGate = useMemo(
@@ -214,6 +216,7 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
   const [shiftFilter, setShiftFilter] = useState<"ALL" | BoardShiftAllocation["status"]>("ALL");
   const [notesOnlyFilter, setNotesOnlyFilter] = useState(false);
   const [tf2OnlyFilter, setTf2OnlyFilter] = useState(false);
+  const [pendingOnlyFilter, setPendingOnlyFilter] = useState(false);
   const [removedOnlyFilter, setRemovedOnlyFilter] = useState(false);
   const [newOnlyFilter, setNewOnlyFilter] = useState(false);
   const [showPastDays, setShowPastDays] = useState(false);
@@ -225,6 +228,19 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
   const tf2InGateCount = useMemo(
     () => lots.filter((lot) => lot.hasTf2 === true).length,
     [lots]
+  );
+
+  const isPendingLot = useCallback(
+    (lot: LotItem) =>
+      !lot.passedGate &&
+      lotKind(lot) === "lot" &&
+      Boolean(pendingLots && Object.prototype.hasOwnProperty.call(pendingLots, lot.label.trim())),
+    [pendingLots]
+  );
+
+  const pendingInGateCount = useMemo(
+    () => lots.filter(isPendingLot).length + pastLots.filter(isPendingLot).length,
+    [lots, pastLots, isPendingLot]
   );
 
   const isRemovedWipLot = useCallback(
@@ -368,6 +384,10 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
         return false;
       }
 
+      if (pendingOnlyFilter && !isPendingLot(lot)) {
+        return false;
+      }
+
       if (removedOnlyFilter && !isRemovedWipLot(lot)) {
         return false;
       }
@@ -378,7 +398,7 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
 
       return true;
     });
-  }, [lots, searchQuery, gateStateFilter, shiftFilter, shiftAllocations, notesOnlyFilter, hasLotNote, tf2OnlyFilter, removedOnlyFilter, isRemovedWipLot, newOnlyFilter, isNewLot]);
+  }, [lots, searchQuery, gateStateFilter, shiftFilter, shiftAllocations, notesOnlyFilter, hasLotNote, tf2OnlyFilter, pendingOnlyFilter, isPendingLot, removedOnlyFilter, isRemovedWipLot, newOnlyFilter, isNewLot]);
 
   const filteredPastLots = useMemo(() => {
     if (pastLots.length === 0) return [];
@@ -402,24 +422,26 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
       }
       if (notesOnlyFilter && !hasLotNote(lot)) return false;
       if (tf2OnlyFilter && !lot.hasTf2) return false;
+      if (pendingOnlyFilter && !isPendingLot(lot)) return false;
       if (removedOnlyFilter && !isRemovedWipLot(lot)) return false;
       if (newOnlyFilter && !isNewLot(lot)) return false;
       return true;
     });
-  }, [pastLots, searchQuery, gateStateFilter, notesOnlyFilter, hasLotNote, tf2OnlyFilter, removedOnlyFilter, isRemovedWipLot, newOnlyFilter, isNewLot]);
+  }, [pastLots, searchQuery, gateStateFilter, notesOnlyFilter, hasLotNote, tf2OnlyFilter, pendingOnlyFilter, isPendingLot, removedOnlyFilter, isRemovedWipLot, newOnlyFilter, isNewLot]);
 
   useEffect(() => {
     if (filteredPastLots.length === 0) setShowPastDays(false);
-    else if (removedOnlyFilter) setShowPastDays(true);
-  }, [filteredPastLots.length, removedOnlyFilter]);
+    else if (removedOnlyFilter || pendingOnlyFilter) setShowPastDays(true);
+  }, [filteredPastLots.length, removedOnlyFilter, pendingOnlyFilter]);
 
-  const isFiltered = searchQuery.trim() !== "" || gateStateFilter !== "ALL" || shiftFilter !== "ALL" || notesOnlyFilter || tf2OnlyFilter || removedOnlyFilter || newOnlyFilter;
+  const isFiltered = searchQuery.trim() !== "" || gateStateFilter !== "ALL" || shiftFilter !== "ALL" || notesOnlyFilter || tf2OnlyFilter || pendingOnlyFilter || removedOnlyFilter || newOnlyFilter;
   const clearAllFilters = useCallback(() => {
     setSearchQuery("");
     setGateStateFilter("ALL");
     setShiftFilter("ALL");
     setNotesOnlyFilter(false);
     setTf2OnlyFilter(false);
+    setPendingOnlyFilter(false);
     setRemovedOnlyFilter(false);
     setNewOnlyFilter(false);
   }, []);
@@ -522,6 +544,7 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
     setShiftFilter("ALL");
     setNotesOnlyFilter(false);
     setTf2OnlyFilter(false);
+    setPendingOnlyFilter(false);
     setRemovedOnlyFilter(false);
     setNewOnlyFilter(false);
     setSearchQuery(jumpTarget.searchText);
@@ -1194,6 +1217,36 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
         )}
       </button>
 
+      {/* Pending Filter Toggle */}
+      <button
+        type="button"
+        aria-pressed={pendingOnlyFilter}
+        onClick={() => setPendingOnlyFilter((prev) => !prev)}
+        title={
+          pendingOnlyFilter
+            ? "Showing only Pending lots (click to show all)"
+            : `Filter board to Pending lots at ${boardGate} (${pendingInGateCount})`
+        }
+        className={`inline-flex h-7 shrink-0 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-semibold transition-colors cursor-pointer tabular-nums ${
+          pendingOnlyFilter
+            ? "bg-[#d97706] border-[#d97706] text-white"
+            : "bg-base-200/40 border-base-content/9 text-base-content/75 hover:bg-base-200"
+        }`}
+      >
+        <span>Pending</span>
+        {pendingInGateCount > 0 && (
+          <span
+            className={`inline-flex items-center rounded px-1.5 py-0.5 text-[10px] font-bold leading-none ${
+              pendingOnlyFilter
+                ? "bg-white/20 text-white"
+                : "bg-amber-100 text-amber-800"
+            }`}
+          >
+            {pendingInGateCount}
+          </span>
+        )}
+      </button>
+
       {/* Removed from WIP Filter Toggle */}
       <button
         type="button"
@@ -1786,6 +1839,7 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
           onRequestExcludeNeedWip={onRequestExcludeNeedWip}
           removedWipLotKeys={removedWipLotKeys}
           onOpenRemovedWipNotice={onOpenRemovedWipNotice}
+          pendingLots={pendingLots}
           focusedJumpLot={jumpTarget}
         />
       )}

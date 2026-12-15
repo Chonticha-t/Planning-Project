@@ -81,6 +81,7 @@ interface ShiftBoardViewProps {
   onRequestExcludeNeedWip?: (lot: LotItem) => void;
   removedWipLotKeys?: ReadonlySet<string>;
   onOpenRemovedWipNotice?: (lot: LotItem) => void;
+  pendingLots?: Readonly<Record<string, string | null>>;
   focusedJumpLot?: { gate: string; lotId: string; product: string; nonce: number } | null;
 }
 
@@ -177,6 +178,7 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
   onRequestExcludeNeedWip,
   removedWipLotKeys,
   onOpenRemovedWipNotice,
+  pendingLots,
   focusedJumpLot = null,
 }) => {
   const [focusedLot, setFocusedLot] = useState<{ id: string; product: string } | null>(null);
@@ -322,6 +324,11 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
       !passed &&
       lotKind(lot) === "lot" &&
       Boolean(removedWipLotKeys?.has(`${lot.gate}|${lot.label.trim()}`));
+    const isPendingLot =
+      !passed &&
+      lotKind(lot) === "lot" &&
+      Boolean(pendingLots && Object.prototype.hasOwnProperty.call(pendingLots, lot.label.trim()));
+    const pendingReason = isPendingLot ? pendingLots?.[lot.label.trim()] ?? null : null;
 
     const shiftLeftBorder = isNew
       ? "border-l-[3.5px] border-l-[#4f46e5]"
@@ -422,6 +429,7 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
         : null,
       passedText,
       lot.hasTf2 ? "TF-2" : null,
+      isPendingLot ? (pendingReason ? `PENDING (${pendingReason})` : "PENDING") : null,
       isNew ? "NEW (Just pulled from Summary Gate)" : null,
       `${lot.product} · ${lot.label}`,
       (() => {
@@ -454,7 +462,7 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
     return (
       <div
         key={lot.id}
-        className={`relative shrink-0 ${primaryPeer ? "mt-3.5" : lot.hasTf2 || isRemovedWip ? "mt-3" : ""}`}
+        className={`relative shrink-0 ${primaryPeer ? "mt-3.5" : lot.hasTf2 || isRemovedWip || isPendingLot ? "mt-3" : ""}`}
         onDragOver={(e) => onCardDragOver(e, lot)}
         onDrop={(e) => onCardDrop(e, lot)}
       >
@@ -494,7 +502,7 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
             <span className="truncate">{peerTagText}</span>
           </div>
         )}
-        {(lot.hasTf2 || isRemovedWip) && (
+        {(lot.hasTf2 || isRemovedWip || isPendingLot) && (
           <div className="absolute -top-[11px] right-0 z-10 inline-flex items-center gap-0.5">
             {isRemovedWip && (
               <button
@@ -510,6 +518,15 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
               >
                 REMOVED
               </button>
+            )}
+            {isPendingLot && (
+              <div
+                title={pendingReason ? `Pending: ${pendingReason}` : "Pending lot"}
+                aria-label={pendingReason ? `Pending: ${pendingReason}` : "Pending lot"}
+                className="inline-flex items-center rounded-t bg-[#d97706] px-1 py-[1.5px] text-[8px] font-bold leading-none tracking-tight text-white"
+              >
+                PENDING
+              </div>
             )}
             {lot.hasTf2 && (
               <div

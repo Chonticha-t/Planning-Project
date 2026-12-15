@@ -260,6 +260,8 @@ export interface LevelingData {
   boardCardOrder?: BoardCardOrderGroup[];
   /** Need WIP (Input WIP) items explicitly excluded from gate boards by planners. */
   excludedNeedWips?: ExcludedNeedWipItem[];
+  /** Live PENDING lots from planning.wip_in_process keyed by lotNo -> pending_reason (or null). */
+  pendingLots?: Readonly<Record<string, string | null>>;
 }
 
 /** Card as returned by the API before it is adapted for the board. */
