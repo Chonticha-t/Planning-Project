@@ -153,17 +153,10 @@ const GATE_LINE_TEXT_CLASS: Record<string, string> = {
   "FPC-NON": "text-amber-700",
   SMT: "text-teal-700",
 };
+
 const gateTextClass = (gate: string): string => {
   const section = GATE_GROUP_SECTIONS.find((s) => s.gates.includes(gate));
   return (section && GATE_LINE_TEXT_CLASS[section.label]) || "text-slate-600";
-};
-
-// Whole days from one due date to another (negative = moved earlier).
-const dueShiftDays = (fromDue: string | undefined, toDue: string | undefined): number | null => {
-  const from = toDueDayKey(fromDue);
-  const to = toDueDayKey(toDue);
-  if (!from || !to) return null;
-  return dayjs(to).diff(dayjs(from), "day");
 };
 
 // "6.1 Scrap" -> "Scrap (6.1)", so the words come first.
@@ -1693,28 +1686,45 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
                       const info = formatRemovedNeedReason(d);
                       const label = <span className="font-normal text-slate-500">Reason:</span>;
                       if (d.reasonCode === "due_moved" && d.movedToDates.length > 0) {
+                        // Where the due was, then each SO and the due it moved to
+                        // (a date that moved closer is red).
+                        // One row per SO / PO and its new due date, so every row reads on its own.
+                        const moveRows =
+                          d.moves && d.moves.length > 0
+                            ? d.moves
+                            : d.movedToDates.map((dueDate) => ({ soNo: "", poNo: "", dueDate }));
                         return (
-                          <span className={`inline-flex flex-wrap items-center gap-x-1 text-[11.5px] font-semibold ${info.cls}`}>
-                            {label}
-                            <span>Due moved</span>
-                            <span className="font-mono font-medium text-slate-500">{fmtPlanDate(item.dueDate)}</span>
-                            <span className="text-slate-400" aria-hidden>→</span>
-                            {d.movedToDates.map((date, idx) => {
-                              const shift = dueShiftDays(item.dueDate, date);
-                              const pulledIn = shift !== null && shift < 0;
-                              return (
-                                <span key={`${date}-${idx}`} className={`font-mono ${pulledIn ? PULLED_IN_DUE_CLASS : ""}`}>
-                                  {fmtPlanDate(date)}
-                                  {shift !== null && shift !== 0 && (
-                                    <span className="font-sans text-[10.5px] font-medium">
-                                      {" "}({shift > 0 ? "+" : "−"}{Math.abs(shift)}d)
-                                    </span>
-                                  )}
-                                  {idx < d.movedToDates.length - 1 && ","}
-                                </span>
-                              );
-                            })}
-                          </span>
+                          <div className="text-[11.5px] leading-snug">
+                            <div className={`font-semibold ${info.cls}`}>
+                              {label} Due moved{" "}
+                              <span className="font-normal text-slate-500">from</span>{" "}
+                              <span className="font-mono font-medium text-slate-600">{fmtPlanDate(item.dueDate)}</span>
+                            </div>
+                            <div className="mt-1 grid w-fit grid-cols-[auto_auto_auto] items-center gap-x-2 gap-y-0.5 border-l-2 border-slate-200 pl-2">
+                              {moveRows.map((row, idx) => (
+                                <React.Fragment key={`${row.soNo}-${row.poNo}-${row.dueDate}-${idx}`}>
+                                  <span className="font-mono text-slate-700">
+                                    {row.soNo ? (
+                                      <>
+                                        SO {row.soNo}
+                                        {row.poNo && <span className="text-slate-500"> · PO {row.poNo}</span>}
+                                      </>
+                                    ) : (
+                                      "To"
+                                    )}
+                                  </span>
+                                  <span className="text-slate-400" aria-hidden>→</span>
+                                  <span
+                                    className={`font-mono font-bold ${
+                                      isDuePulledIn(item.dueDate, row.dueDate) ? PULLED_IN_DUE_CLASS : "text-blue-700"
+                                    }`}
+                                  >
+                                    {fmtPlanDate(row.dueDate)}
+                                  </span>
+                                </React.Fragment>
+                              ))}
+                            </div>
+                          </div>
                         );
                       }
                       return (

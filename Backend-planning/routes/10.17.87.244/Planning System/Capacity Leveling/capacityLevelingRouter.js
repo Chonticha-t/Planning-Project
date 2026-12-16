@@ -1441,7 +1441,12 @@ const createCapacityLevelingRouter = ({ pool, verifyPlanner, loadCalendar, cache
           .query(
             `SELECT TRIM(h.prd_name) AS prd_name,
                     to_char(h.due_date, 'YYYY-MM-DD') AS old_due_date,
-                    ARRAY_AGG(DISTINCT to_char(c2.due_date, 'YYYY-MM-DD') ORDER BY to_char(c2.due_date, 'YYYY-MM-DD')) AS moved_to_dates
+                    ARRAY_AGG(DISTINCT to_char(c2.due_date, 'YYYY-MM-DD') ORDER BY to_char(c2.due_date, 'YYYY-MM-DD')) AS moved_to_dates,
+                    JSONB_AGG(DISTINCT jsonb_build_object(
+                      'soNo', TRIM(h.so_no),
+                      'poNo', TRIM(h.po_no),
+                      'dueDate', to_char(c2.due_date, 'YYYY-MM-DD')
+                    )) AS moves
              FROM planning.so_balance_history_so_no h
              JOIN unnest($1::text[], $2::date[]) AS req(prd_name, due_date)
                ON TRIM(h.prd_name) = req.prd_name
@@ -1485,6 +1490,23 @@ const createCapacityLevelingRouter = ({ pool, verifyPlanner, loadCalendar, cache
           Array.isArray(r.moved_to_dates) ? r.moved_to_dates.filter(Boolean) : [],
         ])
       );
+      // Which SO / PO went to which new due date, ordered by date, SO, PO (plain
+      // comparison, so both databases give the same order).
+      const movesByPrdDue = new Map(
+        movedRes.rows.map((r) => [
+          `${r.prd_name}|${r.old_due_date}`,
+          (Array.isArray(r.moves) ? r.moves : [])
+            .filter((m) => m && m.soNo && m.dueDate)
+            .map((m) => ({ soNo: String(m.soNo), poNo: m.poNo ? String(m.poNo) : "", dueDate: String(m.dueDate) }))
+            .sort((a, b) => {
+              for (const k of ["dueDate", "soNo", "poNo"]) {
+                if (a[k] < b[k]) return -1;
+                if (a[k] > b[k]) return 1;
+              }
+              return 0;
+            }),
+        ])
+      );
 
       const detailsByKey = Object.create(null);
       for (const item of items) {
@@ -1501,7 +1523,12 @@ const createCapacityLevelingRouter = ({ pool, verifyPlanner, loadCalendar, cache
         } else if (so && so.soBal > 0 && (so.netRequired <= 0 || so.isReady)) {
           detailsByKey[item.key] = { reasonCode: "covered_fg", lotCount: 0, movedToDates: [] };
         } else if (movedToDates.length > 0) {
-          detailsByKey[item.key] = { reasonCode: "due_moved", lotCount: 0, movedToDates };
+          detailsByKey[item.key] = {
+            reasonCode: "due_moved",
+            lotCount: 0,
+            movedToDates,
+            moves: movesByPrdDue.get(pdKey) ?? [],
+          };
         } else if (!so || so.soBal <= 0) {
           detailsByKey[item.key] = { reasonCode: "so_closed", lotCount: 0, movedToDates: [] };
         } else {
