@@ -25,8 +25,6 @@ interface GateFilterBarProps {
   planWindow: PlanWindow;
   onPlanWindowChange: (pw: PlanWindow) => void;
   products?: string[];
-  selectedProduct?: string;
-  onProductChange?: (prd: string) => void;
   search: string;
   onSearchChange: (val: string) => void;
   lastUpdated?: string;
@@ -41,8 +39,6 @@ export const GateFilterBar: React.FC<GateFilterBarProps> = ({
   planWindow,
   onPlanWindowChange,
   products = [],
-  selectedProduct = "",
-  onProductChange,
   search,
   onSearchChange,
   lastUpdated,
@@ -50,7 +46,6 @@ export const GateFilterBar: React.FC<GateFilterBarProps> = ({
   onRefresh,
 }) => {
   const [dropdownOpen, setDropdownOpen] = useState(false);
-  const [dropdownQuery, setDropdownQuery] = useState("");
   const dropdownRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -64,10 +59,10 @@ export const GateFilterBar: React.FC<GateFilterBarProps> = ({
   }, []);
 
   const filteredProducts = useMemo(() => {
-    const q = dropdownQuery.trim().toLowerCase();
+    const q = search.trim().toLowerCase();
     if (!q) return products;
     return products.filter((p) => p.toLowerCase().includes(q));
-  }, [products, dropdownQuery]);
+  }, [products, search]);
 
   const dateRangeDisplay = useMemo(() => {
     const start = dayjs(todayStr);
@@ -78,7 +73,7 @@ export const GateFilterBar: React.FC<GateFilterBarProps> = ({
 
   return (
     <div className="flex flex-wrap items-center justify-between gap-3 p-3 rounded-2xl bg-base-100 border border-base-content/9 shadow-xs">
-      {/* Left controls: Process group, Plan window, Date range, Product Dropdown, Search */}
+      {/* Left controls: Process group, Plan window, Date range, Search */}
       <div className="flex flex-wrap items-center gap-2.5">
         {/* Process Group Pill Switcher */}
         <div role="group" aria-label="Process group" className="inline-flex h-8 items-center gap-0.5 bg-base-200/80 p-0.5 rounded-lg border border-base-content/9">
@@ -134,124 +129,83 @@ export const GateFilterBar: React.FC<GateFilterBarProps> = ({
           <span>{dateRangeDisplay}</span>
         </div>
 
-        {/* Product Dropdown Filter */}
-        {onProductChange && (
-          <div ref={dropdownRef} className="relative">
-            <div className="inline-flex items-center">
-              <button
-                type="button"
-                onClick={() => {
-                  setDropdownOpen((prev) => !prev);
-                  setDropdownQuery("");
-                }}
-                className={`inline-flex items-center justify-between gap-2 h-8 px-3 rounded-lg border text-xs font-semibold transition-all cursor-pointer min-w-[170px] max-w-[240px] ${
-                  selectedProduct
-                    ? "bg-[#eef2ff] border-indigo-300 text-[#4f46e5]"
-                    : "bg-base-200/40 border-base-content/9 text-base-content/80 hover:bg-base-200/70"
-                }`}
-              >
-                <span className="truncate">
-                  {selectedProduct ? selectedProduct : `All Products (${products.length})`}
-                </span>
-                <ChevronDown
-                  size={13}
-                  className={`shrink-0 opacity-60 transition-transform ${dropdownOpen ? "rotate-180" : ""}`}
-                />
-              </button>
-              {selectedProduct && (
-                <button
-                  type="button"
-                  onClick={() => onProductChange("")}
-                  className="ml-1 p-1 rounded-lg text-base-content/50 hover:text-base-content hover:bg-base-200 transition-colors cursor-pointer"
-                  title="Clear product filter"
-                >
-                  <X size={13} />
-                </button>
-              )}
-            </div>
-
-            {dropdownOpen && (
-              <div className="absolute left-0 z-50 mt-1.5 w-64 rounded-xl border border-base-content/9 bg-base-100 shadow-xl overflow-hidden">
-                <div className="p-2 border-b border-base-200 bg-base-200/30">
-                  <div className="relative">
-                    <Search size={13} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-base-content/40" />
-                    <input
-                      type="text"
-                      placeholder="Filter product list..."
-                      value={dropdownQuery}
-                      onChange={(e) => setDropdownQuery(e.target.value)}
-                      autoFocus
-                      className="input input-xs input-bordered w-full pl-7 rounded-lg h-7 text-xs bg-base-100"
-                    />
-                  </div>
-                </div>
-                <ul className="max-h-60 overflow-y-auto py-1 text-xs">
-                  <li>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        onProductChange("");
-                        setDropdownOpen(false);
-                      }}
-                      className={`w-full flex items-center justify-between px-3 py-1.5 text-left hover:bg-base-200 transition-colors cursor-pointer ${
-                        !selectedProduct ? "font-bold text-[#4f46e5] bg-[#eef2ff]/60" : "text-base-content/80 font-medium"
-                      }`}
-                    >
-                      <span>All Products ({products.length})</span>
-                      {!selectedProduct && <Check size={13} className="text-[#4f46e5]" />}
-                    </button>
-                  </li>
-                  {filteredProducts.length === 0 ? (
-                    <li className="px-3 py-3 text-center text-base-content/40">
-                      No matching product
-                    </li>
-                  ) : (
-                    filteredProducts.map((prd) => {
-                      const isActive = selectedProduct === prd;
-                      return (
-                        <li key={prd}>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              onProductChange(prd);
-                              setDropdownOpen(false);
-                            }}
-                            className={`w-full flex items-center justify-between px-3 py-1.5 text-left hover:bg-base-200 transition-colors cursor-pointer ${
-                              isActive ? "font-bold text-[#4f46e5] bg-[#eef2ff]/60" : "text-base-content font-medium"
-                            }`}
-                          >
-                            <span className="truncate">{prd}</span>
-                            {isActive && <Check size={13} className="text-[#4f46e5] shrink-0" />}
-                          </button>
-                        </li>
-                      );
-                    })
-                  )}
-                </ul>
-              </div>
-            )}
-          </div>
-        )}
-
-        {/* Search Input (Product / Lot No / SO) */}
-        <div className="relative min-w-[210px] sm:min-w-[250px]">
+        {/* Search Product / Lot No / SO, with a product list to pick from (as in Capacity Leveling) */}
+        <div ref={dropdownRef} className="relative min-w-[210px] sm:min-w-[250px]">
           <Search size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 z-10 text-base-content/40" />
           <input
             type="text"
             placeholder="Search Product / Lot No / SO"
             value={search}
-            onChange={(e) => onSearchChange(e.target.value)}
-            className="input input-xs input-bordered border-base-content/9 w-full pl-8 pr-7 rounded-lg h-8 text-xs bg-base-200/40 focus:bg-base-100"
+            onFocus={() => setDropdownOpen(true)}
+            onClick={() => setDropdownOpen(true)}
+            onKeyDown={(e) => {
+              if (e.key === "Escape") setDropdownOpen(false);
+            }}
+            onChange={(e) => {
+              onSearchChange(e.target.value);
+              setDropdownOpen(true);
+            }}
+            className={`input input-xs input-bordered border-base-content/9 w-full pl-8 pr-7 rounded-lg h-8 text-xs placeholder:text-base-content/40 ${
+              search
+                ? "bg-[#eef2ff] border-indigo-300 text-[#4f46e5] font-semibold focus:bg-base-100 focus:text-base-content"
+                : "bg-base-200/40 focus:bg-base-100"
+            }`}
           />
-          {search && (
+          {search ? (
             <button
               type="button"
-              onClick={() => onSearchChange("")}
+              onClick={() => {
+                onSearchChange("");
+                setDropdownOpen(false);
+              }}
               className="absolute right-2 top-1/2 -translate-y-1/2 z-10 text-base-content/40 hover:text-base-content cursor-pointer"
               title="Clear search"
             >
               <X size={13} />
             </button>
+          ) : (
+            <button
+              type="button"
+              tabIndex={-1}
+              onClick={() => setDropdownOpen((prev) => !prev)}
+              className="absolute right-2 top-1/2 -translate-y-1/2 z-10 text-base-content/40 hover:text-base-content cursor-pointer"
+              aria-label="Toggle product list"
+            >
+              <ChevronDown size={13} className={`transition-transform ${dropdownOpen ? "rotate-180" : ""}`} />
+            </button>
+          )}
+
+          {dropdownOpen && (
+            <div className="absolute left-0 top-full z-50 mt-1 w-64 sm:w-72 rounded-xl border border-base-content/9 bg-base-100 shadow-xl overflow-hidden">
+              <ul className="max-h-80 overflow-y-auto py-1 text-xs">
+                {filteredProducts.length === 0 ? (
+                  <li className="px-3 py-3 text-center text-base-content/40">
+                    No matching product
+                  </li>
+                ) : (
+                  filteredProducts.map((prd) => {
+                    const isActive = search.trim().toLowerCase() === prd.toLowerCase();
+                    return (
+                      <li key={prd}>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onSearchChange(prd);
+                            setDropdownOpen(false);
+                          }}
+                          className={`w-full flex items-center justify-between gap-2 px-3 py-1.5 text-left hover:bg-base-200 transition-colors cursor-pointer ${
+                            isActive ? "font-bold text-[#4f46e5] bg-[#eef2ff]/60" : "text-base-content font-medium"
+                          }`}
+                        >
+                          <span className="truncate">{prd}</span>
+                          {isActive && <Check size={13} className="text-[#4f46e5] shrink-0" />}
+                        </button>
+                      </li>
+                    );
+                  })
+                )}
+              </ul>
+            </div>
           )}
         </div>
       </div>

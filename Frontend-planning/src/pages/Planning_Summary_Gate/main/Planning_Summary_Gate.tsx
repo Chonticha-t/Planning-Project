@@ -43,7 +43,6 @@ const Planning_Summary_Gate: React.FC = () => {
     availableCurrentProcesses,
     setCategory,
     setPlanWindow,
-    setSelectedProduct,
     setSearch,
     selectGate,
     selectDate,
@@ -79,8 +78,6 @@ const Planning_Summary_Gate: React.FC = () => {
         planWindow={filters.planWindow}
         onPlanWindowChange={setPlanWindow}
         products={availableProducts}
-        selectedProduct={filters.selectedProduct}
-        onProductChange={setSelectedProduct}
         search={filters.search}
         onSearchChange={setSearch}
         lastUpdated={lastUpdated}
