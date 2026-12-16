@@ -522,3 +522,31 @@ test("table returns recalculation timing metadata computed on the database clock
     });
   });
 });
+
+test("POST /stock_skip and /stock_skip/bulk acquire SUMMARY_WRITE_LOCK_KEY right after BEGIN and map 55P03 to 503 SUMMARY_BUSY", async () => {
+  const SUMMARY_WRITE_LOCK_KEY = "5786085741084626265";
+  for (const [urlPath, body] of [
+    ["/stock_skip", skipBody],
+    ["/stock_skip/bulk", { items: [{ prd_name: "OPR-100", due_date: "2026-12-10" }], reason: "Batch skip" }],
+  ]) {
+    await withSOBalanceApi({ respond: skipResponder({ balance: okBalance }) }, async (_g, queries, _e, send) => {
+      const res = await send("POST", urlPath, body);
+      assert.equal(res.status, 200);
+      const beginIdx = queries.findIndex((q) => q.sql === "BEGIN");
+      assert.ok(beginIdx >= 0);
+      assert.equal(queries[beginIdx + 1].sql, "SET LOCAL lock_timeout = '30s'");
+      assert.equal(queries[beginIdx + 2].sql, "SELECT pg_advisory_xact_lock($1::bigint)");
+      assert.deepEqual(Array.from(queries[beginIdx + 2].params), [SUMMARY_WRITE_LOCK_KEY]);
+    });
+
+    await withSOBalanceApi(
+      { respond: skipResponder({ balance: okBalance, error: { match: /pg_advisory_xact_lock/, code: "55P03" } }) },
+      async (_g, queries, _e, send) => {
+        const res = await send("POST", urlPath, body);
+        assert.equal(res.status, 503);
+        assert.equal(res.body.code, "SUMMARY_BUSY");
+        assert.ok(queries.some((q) => q.sql === "ROLLBACK"));
+      }
+    );
+  }
+});

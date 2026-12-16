@@ -19,6 +19,9 @@ function createMockDb(initial = {}) {
   const assignRows = new Map(
     (initial.assignRows || []).map((r) => [r.lot_no, { ...r }])
   );
+  const poReturnRows = new Set(
+    (initial.poReturnRows || []).map((r) => `${String(r.prd_name).trim()}|${r.due_date}`)
+  );
 
   const likePatternToText = (val) =>
     String(val || "")
@@ -32,6 +35,9 @@ function createMockDb(initial = {}) {
     queries.push(normalized);
 
     if (/^(BEGIN|COMMIT|ROLLBACK)$/i.test(normalized)) {
+      return { rows: [] };
+    }
+    if (/^(SAVEPOINT|RELEASE SAVEPOINT|ROLLBACK TO SAVEPOINT)\s+\w+$/i.test(normalized)) {
       return { rows: [] };
     }
     if (/^SET LOCAL lock_timeout/i.test(normalized)) {
@@ -163,6 +169,33 @@ function createMockDb(initial = {}) {
     if (/^INSERT INTO planning\.planning_lot_assign\b/i.test(normalized)) {
       const [prd_name, lot_no, target_due_date, original_due_date] = params;
       assignRows.set(lot_no, { prd_name, lot_no, target_due_date, original_due_date });
+      return { rows: [] };
+    }
+    if (/^SELECT 1 FROM planning\.so_balance_po_return\b/i.test(normalized)) {
+      if (initial.poReturnTableMissing) {
+        const err = new Error('relation "planning.so_balance_po_return" does not exist');
+        err.code = "42P01";
+        throw err;
+      }
+      const [prd_name, due_date] = params;
+      return { rows: poReturnRows.has(`${String(prd_name).trim()}|${due_date}`) ? [{ "?column?": 1 }] : [] };
+    }
+    if (/^SELECT 1 FROM planning\.planning_summary\b/i.test(normalized)) {
+      const [prd_name, due_date] = params;
+      const found = summaryRows.some(
+        (r) =>
+          r.prd_name === prd_name &&
+          r.due_date === due_date &&
+          (!r.status || r.status.toLowerCase() !== "ready")
+      );
+      return { rows: found ? [{ "?column?": 1 }] : [] };
+    }
+    if (/^DELETE FROM planning\.planning_lot_assign WHERE prd_name = \$1 AND lot_no = ANY\(\$2::text\[\]\)/i.test(normalized)) {
+      const [prd_name, lotNos] = params;
+      for (const lotNo of lotNos || []) {
+        const existing = assignRows.get(lotNo);
+        if (existing && existing.prd_name === prd_name) assignRows.delete(lotNo);
+      }
       return { rows: [] };
     }
     if (/^DELETE FROM planning\.planning_lot_assign WHERE lot_no = \$1/i.test(normalized)) {
@@ -1109,4 +1142,135 @@ test("skip_due on a lot without Assign Due reports no removed assignment", async
     assert.equal(res.body.data.unassigned_due_date, null);
     assert.doesNotMatch(res.body.message, /Assign Due/);
   });
+});
+
+test("assign_wip_due rejects a target due date marked as PO Return (OPR) in so_balance_po_return", async () => {
+  const db = createMockDb({
+    summaryRows: [
+      summaryRow({ prd_name: "OPR-054S-0B", due_date: "2027-02-01", due_datetime: "2027-02-01 00:00:00", lot_no: "LOT-100", lot_status: "WIP" }),
+      summaryRow({ prd_name: "OPR-054S-0B", due_date: "2027-02-03", due_datetime: "2027-02-03 00:00:00", lot_no: null, status: "need wip", net_wip_qty: null }),
+    ],
+    poReturnRows: [{ prd_name: "OPR-054S-0B", due_date: "2027-02-03" }],
+  });
+  await withPlanningSummaryApp(db, async (api) => {
+    const res = await api.post("/assign_wip_due", {
+      prd_name: "OPR-054S-0B",
+      lot_no: "LOT-100",
+      target_due_date: "2027-02-03",
+      original_due_date: "2027-02-01",
+    });
+    assert.equal(res.status, 409);
+    assert.equal(res.body.code, "PO_RETURN_DUE_DATE");
+  });
+  assert.equal(db.state.assignRows.size, 0);
+  assert.equal(db.state.queries.includes("ROLLBACK"), true);
+});
+
+test("assign_wip_due succeeds gracefully when planning.so_balance_po_return table does not exist yet (42P01)", async () => {
+  const db = createMockDb({
+    poReturnTableMissing: true,
+    summaryRows: [
+      summaryRow({ lot_no: "LOT-100", lot_status: "WIP" }),
+      summaryRow({ due_date: "2026-11-25", due_datetime: "2026-11-25 00:00:00", lot_no: null, status: "need wip", net_wip_qty: null }),
+    ],
+  });
+  await withPlanningSummaryApp(db, async (api) => {
+    const res = await api.post("/assign_wip_due", {
+      prd_name: "PROD-F",
+      lot_no: "LOT-100",
+      target_due_date: "2026-11-25",
+    });
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    assert.equal(res.body.data.target_due_date, "2026-11-25");
+  });
+  assert.equal(db.state.queries.includes("ROLLBACK TO SAVEPOINT sp_po_return_check"), true);
+});
+
+test("assign_wip_due rejects a target due date that is missing or ready in planning_summary", async () => {
+  const db = createMockDb({
+    summaryRows: [
+      summaryRow({ lot_no: "LOT-100", lot_status: "WIP" }),
+      summaryRow({ due_date: "2026-11-28", due_datetime: "2026-11-28 00:00:00", lot_no: null, status: "ready", net_wip_qty: null }),
+    ],
+  });
+  await withPlanningSummaryApp(db, async (api) => {
+    for (const target_due_date of ["2026-11-28", "2026-12-01"]) {
+      const res = await api.post("/assign_wip_due", {
+        prd_name: "PROD-F",
+        lot_no: "LOT-100",
+        target_due_date,
+      });
+      assert.equal(res.status, 409);
+      assert.equal(res.body.code, "DUE_DATE_NOT_AVAILABLE");
+    }
+  });
+  assert.equal(db.state.assignRows.size, 0);
+});
+
+test("assign_wip_due rolls back with 409 ASSIGN_NOT_APPLIED instead of fake 200 when the lot cannot be placed", async () => {
+  const db = createMockDb({
+    summaryRows: [
+      summaryRow({ due_date: "2026-11-20", lot_no: "LOT-A", lot_status: "WIP", net_required_pcs: -100, net_wip_qty: 100 }),
+      summaryRow({ due_date: "2026-11-25", due_datetime: "2026-11-25 00:00:00", lot_no: "LOT-B", lot_status: "WIP", net_required_pcs: -100, net_wip_qty: 100 }),
+    ],
+    assignRows: [{ prd_name: "PROD-F", lot_no: "LOT-B", target_due_date: "2026-11-25", original_due_date: "2026-11-25" }],
+  });
+  // LOT-B (higher seq/same seq earlier? Give LOT-B higher seq) already fills 2026-11-25 completely, so LOT-A cannot fit on 2026-11-25
+  db.state.summaryRows[0].seq = 5;
+  db.state.summaryRows[1].seq = 20;
+  await withPlanningSummaryApp(db, async (api) => {
+    const res = await api.post("/assign_wip_due", {
+      prd_name: "PROD-F",
+      lot_no: "LOT-A",
+      target_due_date: "2026-11-25",
+    });
+    assert.equal(res.status, 409, JSON.stringify(res.body));
+    assert.equal(res.body.code, "ASSIGN_NOT_APPLIED");
+  });
+  assert.equal(db.state.queries.includes("ROLLBACK"), true);
+});
+
+test("orphaned planning_lot_assign is auto-released back to FIFO and pulls the lot from wip_in_process", async () => {
+  const db = createMockDb({
+    conflictProducts: ["OPR-054S-0B"],
+    summaryRows: [
+      // Due 2027-02-03 disappeared (e.g. PO Return / Ready / SO closed); 2027-02-01 now shows need wip
+      summaryRow({
+        prd_name: "OPR-054S-0B",
+        due_date: "2027-02-01",
+        due_datetime: "2027-02-01 00:00:00",
+        status: "need wip",
+        lot_no: null,
+        net_required_pcs: -100,
+        cal_net_required: -100,
+        net_wip_qty: null,
+      }),
+    ],
+    assignRows: [
+      { prd_name: "OPR-054S-0B", lot_no: "LOT-999", target_due_date: "2027-02-03", original_due_date: "2027-02-01" },
+    ],
+    wipRows: [
+      {
+        prd_name: "OPR-054S-0B",
+        item: "94001",
+        lot_no: "LOT-999",
+        proc_disp: "FFPC",
+        routing_gate: "FFPC",
+        seq: 10,
+        net_wip_qty: 100,
+        factory_desc: "A1",
+        prd_type: "FPC",
+        scan_in: "2027-01-10 08:00:00",
+        yield: 100,
+        lot_status: "WIP",
+        lot_problem: null,
+        pending_reason: null,
+      },
+    ],
+  });
+  await runConflictPoll(db);
+  // Orphaned assign row is deleted and LOT-999 is restored into FIFO on 2027-02-01 (no fake need wip)
+  assert.equal(db.state.assignRows.has("LOT-999"), false);
+  assert.deepEqual(lotsByDue(db), { "LOT-999": "2027-02-01" });
+  assert.equal(db.state.summaryRows.some((r) => r.status === "need wip"), false);
 });

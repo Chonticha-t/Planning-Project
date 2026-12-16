@@ -611,6 +611,22 @@ const stockSkipKeyError = (prd_name, due_date) => {
 
 const STOCK_SKIP_BULK_MAX = 100;
 
+// Shared with Planning Summary (Planning Summary.js) and Django planning_summary.py so
+// PO Return (so_balance_po_return) and Assign Due (planning_lot_assign) never race.
+const SUMMARY_WRITE_LOCK_KEY = "5786085741084626265";
+const SUMMARY_LOCK_TIMEOUT = "30s";
+const lockSummaryWrites = async (client) => {
+  await client.query(`SET LOCAL lock_timeout = '${SUMMARY_LOCK_TIMEOUT}'`);
+  await client.query("SELECT pg_advisory_xact_lock($1::bigint)", [SUMMARY_WRITE_LOCK_KEY]);
+};
+const isSummaryBusy = (err) => err?.code === "55P03";
+const summaryBusy = (res) =>
+  res.status(503).json({
+    status: "ERROR",
+    code: "SUMMARY_BUSY",
+    message: "Planning Summary is being recalculated. Try again in a moment.",
+  });
+
 // Best-effort hook when an external single-product recalc endpoint (SO_BALANCE_RECALC_URL) is configured.
 const triggerStockSkipRecalc = async (prdNames) => {
   const url = String(process.env.SO_BALANCE_RECALC_URL || "").trim();
@@ -738,6 +754,7 @@ router.post("/stock_skip", verifyPlanner, async (req, res) => {
   try {
     client = await pool_smart.connect();
     await client.query("BEGIN");
+    await lockSummaryWrites(client);
 
     const check = await checkStockSkipEligibility(client, prd_name, due_date);
     if (!check.ok) {
@@ -779,6 +796,7 @@ router.post("/stock_skip", verifyPlanner, async (req, res) => {
     });
   } catch (err) {
     if (client) await client.query("ROLLBACK").catch(() => {});
+    if (isSummaryBusy(err)) return summaryBusy(res);
     if (isSchemaNotReady(err)) return schemaNotReady(res);
     console.error("Error saving Skip Stock:", err);
     return res.status(500).json({ status: "ERROR", code: "INTERNAL", message: "Internal Server Error" });
@@ -869,6 +887,7 @@ router.post("/stock_skip/bulk", verifyPlanner, async (req, res) => {
   try {
     client = await pool_smart.connect();
     await client.query("BEGIN");
+    await lockSummaryWrites(client);
 
     const insertedRows = [];
     for (const { prd_name, due_date } of items) {
@@ -915,6 +934,7 @@ router.post("/stock_skip/bulk", verifyPlanner, async (req, res) => {
     });
   } catch (err) {
     if (client) await client.query("ROLLBACK").catch(() => {});
+    if (isSummaryBusy(err)) return summaryBusy(res);
     if (isSchemaNotReady(err)) return schemaNotReady(res);
     console.error("Error bulk saving Skip Stock:", err);
     return res.status(500).json({ status: "ERROR", code: "INTERNAL", message: "Internal Server Error" });

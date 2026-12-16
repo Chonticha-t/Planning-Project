@@ -355,6 +355,26 @@ const reallocateProductWithSkips = async (client, prdName, options = {}) => {
     String(a.due_date).localeCompare(String(b.due_date))
   );
 
+  // ปลด Assign อัตโนมัติสำหรับ Lot ที่ target_due_date หายไปจากแผนแล้ว (เช่น Ready, PO Return, ปิด SO)
+  // เพื่อไม่ให้ Lot หายไปจาก planning_summary และกลับเข้าคิว FIFO ปกติ
+  const orphanedAssignLotNos = new Set();
+  for (const [lotNo, assign] of assignMap.entries()) {
+    if (!poMap.has(assign.target_due_date)) {
+      orphanedAssignLotNos.add(lotNo);
+      assignMap.delete(lotNo);
+    }
+  }
+  if (orphanedAssignLotNos.size > 0) {
+    await client.query(
+      `
+        DELETE FROM planning.planning_lot_assign
+        WHERE prd_name = $1
+          AND lot_no = ANY($2::text[])
+      `,
+      [prdName, Array.from(orphanedAssignLotNos)]
+    );
+  }
+
   await refreshPoCalendarFields(client, poList);
 
   // 2. รวบรวม WIP Lots ทั้งหมดของ prd_name นี้ แล้วเรียงตาม FIFO (seq DESC NULLS LAST, lot_no ASC)
@@ -430,6 +450,7 @@ const reallocateProductWithSkips = async (client, prdName, options = {}) => {
       (snap.last_due_date && poMap.has(snap.last_due_date)) ||
       skipMap.has(lotNo) ||
       assignMap.has(lotNo) ||
+      orphanedAssignLotNos.has(lotNo) ||
       restoredLotNos.has(lotNo);
     if (!isEligible) continue;
 
@@ -797,6 +818,20 @@ setInterval(async () => {
       INNER JOIN planning.planning_lot_assign la ON la.lot_no = ps.lot_no
       WHERE ps.due_date != la.target_due_date
         AND (ps.status IS NULL OR LOWER(ps.status) != 'ready')
+      UNION
+      SELECT DISTINCT la.prd_name
+      FROM planning.planning_lot_assign la
+      WHERE EXISTS (
+        SELECT 1 FROM planning.planning_summary ps2
+        WHERE ps2.prd_name = la.prd_name
+          AND (ps2.status IS NULL OR LOWER(ps2.status) != 'ready')
+      )
+      AND NOT EXISTS (
+        SELECT 1 FROM planning.planning_summary ps3
+        WHERE ps3.prd_name = la.prd_name
+          AND ps3.due_date = la.target_due_date
+          AND (ps3.status IS NULL OR LOWER(ps3.status) != 'ready')
+      )
     `);
 
     if (conflictCheck.rows.length > 0) {
@@ -1640,6 +1675,60 @@ router.post("/assign_wip_due", verifyPlanner, async (req, res) => {
     await lockSummaryWrites(client);
     await ensureAssignTable(client);
 
+    // ตรวจสอบว่า target_due_date ไม่ถูก mark เป็น PO Return (OPR) อยู่ (ป้องกันชนกับ SO Balance)
+    let isPoReturn = false;
+    await client.query("SAVEPOINT sp_po_return_check");
+    try {
+      const poReturnCheck = await client.query(
+        `
+          SELECT 1
+          FROM planning.so_balance_po_return
+          WHERE TRIM(prd_name) = $1
+            AND due_date = $2::date
+          LIMIT 1
+        `,
+        [prd_name, target_due_date]
+      );
+      isPoReturn = poReturnCheck.rows.length > 0;
+      await client.query("RELEASE SAVEPOINT sp_po_return_check");
+    } catch (checkErr) {
+      await client.query("ROLLBACK TO SAVEPOINT sp_po_return_check");
+      if (checkErr?.code !== "42P01") throw checkErr;
+    }
+    if (isPoReturn) {
+      await client.query("ROLLBACK");
+      return res.status(409).json({
+        status: "ERROR",
+        code: "PO_RETURN_DUE_DATE",
+        data: null,
+        message:
+          "This due date is marked as PO Return and cannot have WIP lots assigned to it.",
+      });
+    }
+
+    // ตรวจสอบว่า target_due_date ยังมีอยู่ใน Planning Summary (ไม่ใช่ Ready / PO Return / SO ที่ปิดไปแล้ว)
+    const dueCheck = await client.query(
+      `
+        SELECT 1
+        FROM planning.planning_summary
+        WHERE prd_name = $1
+          AND due_date = $2::date
+          AND (status IS NULL OR LOWER(status) != 'ready')
+        LIMIT 1
+      `,
+      [prd_name, target_due_date]
+    );
+    if (dueCheck.rows.length === 0) {
+      await client.query("ROLLBACK");
+      return res.status(409).json({
+        status: "ERROR",
+        code: "DUE_DATE_NOT_AVAILABLE",
+        data: null,
+        message:
+          "Target due date is not active in Planning Summary (it may be Ready, PO Return, or closed).",
+      });
+    }
+
     const assignedBy = req.user?.username || "admin";
     await client.query(
       `
@@ -1679,7 +1768,16 @@ router.post("/assign_wip_due", verifyPlanner, async (req, res) => {
       prd_name
     );
 
-    const assignedDue = assignedDueDateByLot.get(lot_no) || target_due_date;
+    const assignedDue = assignedDueDateByLot.get(lot_no);
+    if (!assignedDue || assignedDue !== target_due_date) {
+      await client.query("ROLLBACK");
+      return res.status(409).json({
+        status: "ERROR",
+        code: "ASSIGN_NOT_APPLIED",
+        data: null,
+        message: `Unable to assign Lot ${lot_no} to Due Date ${target_due_date}. The lot may have no remaining WIP or the due date is already filled.`,
+      });
+    }
 
     await client.query("COMMIT");
     broadcastChange();

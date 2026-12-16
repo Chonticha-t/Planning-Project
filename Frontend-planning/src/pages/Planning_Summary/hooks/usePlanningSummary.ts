@@ -386,7 +386,10 @@ export const usePlanningSummary = () => {
         const msg = axios.isAxiosError(err)
           ? err.response?.data?.message
           : undefined;
-        toast.error(msg || "Error assigning WIP to Due Date", { id: toastId });
+        toast.error(msg || "Error assigning WIP to Due Date", {
+          id: toastId,
+          duration: 5000,
+        });
       }
     },
     [fetchData]
