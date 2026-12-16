@@ -16,7 +16,7 @@ const ts = frontendRequire("typescript");
 const dayjs = frontendRequire("dayjs");
 const { buildGateViewPayload } = require("../routes/10.17.87.244/Planning System/Planning Summary Gate/gateViewCalc");
 const gateUnits = {};
-const unitModule = ts.transpileModule(fs.readFileSync(path.join(frontendRoot, "src/pages/Planning_Summary_Gate/gateUnits.ts"), "utf8"), {
+const unitModule = ts.transpileModule(fs.readFileSync(path.join(frontendRoot, "src/pages/Planning_Summary_Gate/utils/gateUnits.ts"), "utf8"), {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
 });
 vm.runInNewContext(unitModule.outputText, { exports: gateUnits });
@@ -84,7 +84,7 @@ function hookHarness(today = "2026-01-01") {
         requests.push({ url, options, resolve, reject });
       }) };
       if (name === "dayjs") return dayjs;
-      if (name === "../gateUnits") return gateUnits;
+      if (name === "../utils/gateUnits") return gateUnits;
       if (name === "./useGateToday") return { useGateToday: () => today };
       if (name === "../gatePresentation") return {
         formatGateName: gate => gate || "",
