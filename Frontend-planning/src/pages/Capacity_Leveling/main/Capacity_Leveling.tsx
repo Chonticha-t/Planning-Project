@@ -267,14 +267,13 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
     setPendingReorder(null);
     setLoading(true);
     try {
-      const start = dayjs().format("YYYY-MM-DD");
-      const stop = dayjs().add(RANGE_DAYS - 1, "day").format("YYYY-MM-DD");
       if (mode === "saved") setLiveGates(new Set(), new Set(), {});
       const keepDraft = mode === "keep";
       const shouldFetchShared = keepDraft && !readOnly && typeof fetchSharedDrafts === "function";
 
       const fetchBoard = () =>
-        fetchLevelingData(start, stop, controller.signal, refresh, {
+        fetchLevelingData(undefined, undefined, controller.signal, refresh, {
+          days: RANGE_DAYS,
           reset: [...resetGatesRef.current],
           sync: [...syncGatesRef.current],
           syncLots: syncLotsByGateRef.current,
@@ -851,9 +850,10 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
     () => gateLots.filter((lot) => rangeDates.has(lot.plannedDate)),
     [gateLots, rangeDates]
   );
+  const firstRangeDate = data?.days[0]?.date ?? today;
   const pastBoardLots = useMemo(
-    () => gateLots.filter((lot) => !lot.passedGate && lot.plannedDate < today),
-    [gateLots, today]
+    () => gateLots.filter((lot) => !lot.passedGate && lot.plannedDate < firstRangeDate),
+    [gateLots, firstRangeDate]
   );
   const selectedLot = useMemo(
     () => allBoardLots.find((lot) => lot.id === selectedLotId) ?? null,

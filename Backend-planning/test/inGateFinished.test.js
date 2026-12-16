@@ -18,6 +18,8 @@ async function withApi(callback, { fail = false } = {}) {
       source_process: "PROCESS-1",
       scan_type: "SCAN IN",
       scanned_at: `${date}T22:56:00.000`,
+      work_date: date,
+      shift: "N/S",
       process_group: "EFPC_GEN",
       updated_at: `${date} 23:00`,
     }] : [] };
@@ -40,6 +42,8 @@ test("finished endpoint is available without authentication or planner middlewar
     assert.equal(result.body.data.rows.length, 1);
     assert.equal(result.body.data.rows[0].lotNo, "LOT-A");
     assert.equal(result.body.data.rows[0].gate, "GATE-A");
+    assert.equal(result.body.data.rows[0].workDate, date);
+    assert.equal(result.body.data.rows[0].shift, "N/S");
   });
 });
 
@@ -59,7 +63,7 @@ test("API reads all observed lots from gate_output_log in a parameterized read-o
     assert.ok(queries[0][0].includes("REPEATABLE READ READ ONLY"));
     const scan = queries.find(([sql]) => sql.includes("FROM planning.gate_output_log"));
     assert.deepEqual(scan[1], [date]);
-    assert.match(scan[0], /g\.source_in_date >= \(\$1::text\)::date AND g\.source_in_date < \(\$1::text\)::date/);
+    assert.match(scan[0], /g\.work_date = \(\$1::text\)::date/);
     // Planned lots come from each gate's newest revision (v2 tables), never the old plan tables.
     assert.match(scan[0], /SELECT DISTINCT ON \(r\.gate_name\) r\.gate_name, r\.revision_no\s+FROM planning\.capacity_leveling_revision r\s+ORDER BY r\.gate_name, r\.revision_no DESC/);
     assert.doesNotMatch(scan[0], /capacity_leveling_plan\b|plan_version/);

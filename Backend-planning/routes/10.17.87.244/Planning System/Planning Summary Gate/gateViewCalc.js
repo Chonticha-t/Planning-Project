@@ -378,10 +378,18 @@ const toTableDisplayRow = (row, routeSteps) => ({
   route_steps: routeSteps,
 });
 
+const bangkokTodayIso = (now = new Date()) =>
+  new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Bangkok",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(now);
+
 const buildGateViewPayload = (sourceRows, options = {}) => {
   const todayStr = isValidIsoDate(options.today)
     ? options.today
-    : new Date().toISOString().slice(0, 10);
+    : bangkokTodayIso();
   const category = VALID_CATEGORIES.has(options.category) ? options.category : "EFPC_GEN";
   const planWindow = options.planWindow === "1m" ? "1m" : "2w";
   const skipHolidays = options.skipHolidays !== false;

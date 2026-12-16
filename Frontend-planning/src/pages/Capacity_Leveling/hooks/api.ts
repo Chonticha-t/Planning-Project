@@ -139,11 +139,11 @@ const hydrateCardAllocations = (data: LevelingData): LevelingData => {
 };
 
 export const fetchLevelingData = async (
-  startdate: string,
-  stopdate: string,
+  startdate?: string,
+  stopdate?: string,
   signal?: AbortSignal,
   refresh = false,
-  live: LiveGates = {}
+  live: LiveGates & { days?: number } = {}
 ) => {
   const syncLotsEntries = Object.entries(live.syncLots ?? {})
     .map(([gate, lots]) => [gate, [...new Set(lots.map((l) => l.trim()).filter(Boolean))].sort()] as const)
@@ -158,8 +158,9 @@ export const fetchLevelingData = async (
     ? await axios.post<{ data: LevelingData }>(
         `${BASE}/load`,
         {
-          startdate,
-          stopdate,
+          ...(startdate ? { startdate } : {}),
+          ...(stopdate ? { stopdate } : {}),
+          ...(live.days ? { days: live.days } : {}),
           refresh,
           compact: true,
           ...(fullSyncGates.length ? { sync: [...fullSyncGates].sort() } : {}),
@@ -170,8 +171,9 @@ export const fetchLevelingData = async (
       )
     : await axios.get<{ data: LevelingData }>(`${BASE}/load`, {
         params: {
-          startdate,
-          stopdate,
+          ...(startdate ? { startdate } : {}),
+          ...(stopdate ? { stopdate } : {}),
+          ...(live.days ? { days: live.days } : {}),
           refresh,
           compact: true,
           ...(fullSyncGates.length ? { sync: [...fullSyncGates].sort().join(",") } : {}),

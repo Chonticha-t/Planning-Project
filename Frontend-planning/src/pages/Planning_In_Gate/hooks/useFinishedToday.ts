@@ -6,6 +6,7 @@ import { useInGateRead } from "./useInGateRead";
 export interface FinishedEvidence {
   id: string; product: string; lotNo: string; gate: string; nextGate: string;
   currentProcess: string | null; scannedAt: string; scanType: "SCAN IN";
+  workDate?: string; shift?: string;
   processGroup: string | null; sourceUpdatedAt: string | null;
 }
 export interface FinishedState {
@@ -15,7 +16,7 @@ export interface FinishedState {
 
 const errorMessage = () => "Unable to load Finished today. Please retry.";
 
-/** Calendar-day evidence from latest WIP, independent of saved plan dates and pagination. */
+/** Factory-day (08:00–07:59 work_date) evidence from gate_output_log, matching Monthly Summary. */
 export function useFinishedToday(date: string, enabled: boolean): FinishedState {
   const read = useCallback(async (signal: AbortSignal, refresh: boolean) => {
     const response = await axios.get<{ data: { date: string; coverage: string; checkedAt: string; rows: FinishedEvidence[]; unresolved: number } }>(

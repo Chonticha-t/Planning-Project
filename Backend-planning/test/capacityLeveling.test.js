@@ -4,7 +4,7 @@ const express = require("express");
 const {
   LEVELING_GATES, FPC_NON_GATES, GATE_GROUP, CAPACITY_RESOURCE_GROUPS, DEFAULT_SHIFT, SHIFT_FIXED_MIN, MANPOWER_GATES, MANPOWER_ONLY_GATES, ValidationError, shiftMinutesPerMachine, effectiveShift, dayCapacity,
   loadStatus, buildCapacityConfig, capacityGridsByGroup, parseSettingsPayload, occupancyCalendarRange, parsePlanPayload, isDate, arrivalWorkKey, buildArrivalCards, arrivalEndDate,
-  attachRouteRuntimes, routeRuntimeBasis, applyCapacityConfigToSnapshot, carryMovesToNewCards, renameMoveHistory, firstDayOfPreviousMonth, keepPassedLockedRows,
+  attachRouteRuntimes, routeRuntimeBasis, applyCapacityConfigToSnapshot, carryMovesToNewCards, renameMoveHistory, firstDayOfPreviousMonth, keepPassedLockedRows, resolveBoardCardOrder,
 } = require("../routes/10.17.87.244/Planning System/Capacity Leveling/capacityLeveling");
 const { createCapacityLevelingRouter, PLAN_METHOD } = require("../routes/10.17.87.244/Planning System/Capacity Leveling/capacityLevelingRouter");
 const { buildSavedMoveHistory, findReorderedBoardIds, HISTORY_LIMIT } = require("../routes/10.17.87.244/Planning System/Capacity Leveling/capacityLevelingHistory");
@@ -3089,4 +3089,54 @@ test("/source-check fails instead of reporting empty sources when one read fails
     });
     assert.ok(pool.log.some((entry) => entry.sql === "ROLLBACK"), "the snapshot is rolled back");
   }
+});
+
+test("resolveBoardCardOrder keeps past/running-night-shift order when includePast is true, while default still drops date < today", () => {
+  const cards = [
+    { gate: "FVAC", plannedDate: "2026-12-16", kind: "lot", lotNo: "L-A", workKey: "k1" },
+    { gate: "FVAC", plannedDate: "2026-12-16", kind: "lot", lotNo: "L-B", workKey: "k2" },
+    { gate: "FVAC", plannedDate: "2026-12-17", kind: "lot", lotNo: "L-C", workKey: "k3" },
+  ];
+  const groups = [
+    {
+      gate: "FVAC",
+      date: "2026-12-16",
+      cardIds: [
+        JSON.stringify(["FVAC", "2026-12-16", "lot", "L-B"]),
+        JSON.stringify(["FVAC", "2026-12-16", "lot", "L-A"]),
+      ],
+    },
+    {
+      gate: "FVAC",
+      date: "2026-12-17",
+      cardIds: [JSON.stringify(["FVAC", "2026-12-17", "lot", "L-C"])],
+    },
+  ];
+  // Default (used by /load and /save): strips 2026-12-16 once DB today flips to 2026-12-17
+  assert.deepEqual(
+    resolveBoardCardOrder(groups, cards, "2026-12-17").map((g) => g.date),
+    ["2026-12-17"]
+  );
+  // includePast: true (used by /current for Planning In Gate): preserves 2026-12-16 order for Night Shift & Monthly
+  assert.deepEqual(
+    resolveBoardCardOrder(groups, cards, "2026-12-17", false, { includePast: true }),
+    groups
+  );
+});
+
+test("GET /load?days=28 starts on DB CURRENT_DATE and returns 28 days without needing browser startdate", async () => {
+  const pool = fakePool([
+    [/CURRENT_DATE::text/, [{ today: "2026-12-16" }]],
+  ]);
+  await withApi(pool, async (api) => {
+    const res = await api("/load?days=28");
+    assert.equal(res.status, 200);
+    const { data } = await res.json();
+    assert.equal(data.today, "2026-12-16");
+    assert.equal(data.days.length, 28);
+    assert.equal(data.days[0].date, "2026-12-16");
+    assert.equal(data.days[27].date, "2027-01-12");
+    const bad = await api("/load?days=999");
+    assert.equal(bad.status, 400);
+  });
 });

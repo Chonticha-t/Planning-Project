@@ -701,7 +701,8 @@ const createCapacityLevelingRouter = ({ pool, verifyPlanner, loadCalendar, cache
         const revisions = current.map(revisionInfo);
         const view = await buildLevelingView({ sourceRows, moves: consolidatedMoves, config, today,
           start: addDays(today, -CURRENT_PAST_DAYS), end: addDays(today, CURRENT_FUTURE_DAYS), loadCalendar,
-          history: state.moveHistory, order: state.boardCardOrder, revisions, calculationMethod: PLAN_METHOD });
+          history: state.moveHistory, order: state.boardCardOrder, revisions, calculationMethod: PLAN_METHOD,
+          includePastOrder: true });
         // Respect each gate's releasedThroughDate cutoff on Planning In Gate (NULL = show all dates).
         const releaseCutoffByGate = new Map(
           revisions.filter((r) => Boolean(r.releasedThroughDate)).map((r) => [r.gate, r.releasedThroughDate])
@@ -911,8 +912,13 @@ const createCapacityLevelingRouter = ({ pool, verifyPlanner, loadCalendar, cache
       // reads (today, capacity settings/special days, current gate revisions) in parallel.
       const hasStart = typeof input.startdate === "string" && input.startdate.length > 0;
       const hasStop = typeof input.stopdate === "string" && input.stopdate.length > 0;
+      const hasDays = input.days !== undefined && input.days !== null && input.days !== "";
+      const rawRangeDays = hasDays ? Number(input.days) : null;
       if (hasStart && !isDate(input.startdate)) throw new ValidationError("The start date is invalid.");
       if (hasStop && !isDate(input.stopdate)) {
+        throw new ValidationError(`A valid date range of up to ${MAX_RANGE_DAYS} days is required.`);
+      }
+      if (rawRangeDays !== null && (!Number.isInteger(rawRangeDays) || rawRangeDays < 1 || rawRangeDays > MAX_RANGE_DAYS)) {
         throw new ValidationError(`A valid date range of up to ${MAX_RANGE_DAYS} days is required.`);
       }
       const resetGates = new Set(parseLiveGates(input.reset));
@@ -933,10 +939,11 @@ const createCapacityLevelingRouter = ({ pool, verifyPlanner, loadCalendar, cache
       const today = todayResult.rows[0].today;
       const start = hasStart ? input.startdate : today;
       if (!isDate(start)) throw new ValidationError("The start date is invalid.");
-      // Two weeks by default.
+      // Two weeks by default, or `days` (1..MAX_RANGE_DAYS) when stopdate is omitted.
+      const defaultSpan = (rawRangeDays ?? 14) - 1;
       const end = hasStop
         ? input.stopdate
-        : new Date(Date.parse(`${start}T00:00:00Z`) + 13 * 86400000).toISOString().slice(0, 10);
+        : new Date(Date.parse(`${start}T00:00:00Z`) + defaultSpan * 86400000).toISOString().slice(0, 10);
       if (!isDate(end) || end < start ||
         Date.parse(`${end}T00:00:00Z`) - Date.parse(`${start}T00:00:00Z`) > (MAX_RANGE_DAYS - 1) * 86400000) {
         throw new ValidationError(`A valid date range of up to ${MAX_RANGE_DAYS} days is required.`);

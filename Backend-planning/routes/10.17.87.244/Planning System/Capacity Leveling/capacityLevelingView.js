@@ -5,7 +5,7 @@ const {
 
 // Build both the live response and the saved view from server-owned inputs.
 async function buildLevelingView({ sourceRows, moves, config, today, start, end, loadCalendar,
-  history = {}, order = [], revisions = [], legacy = false, calculationMethod }) {
+  history = {}, order = [], revisions = [], legacy = false, calculationMethod, includePastOrder = false }) {
   const { cards, orphanMoves, undated, duplicates } = buildArrivalCards(sourceRows, moves, today, config);
   const range = occupancyCalendarRange(cards, start, end);
   for (const card of cards) {
@@ -47,7 +47,7 @@ async function buildLevelingView({ sourceRows, moves, config, today, start, end,
     undatedArrivalCount: sourceRows.filter((row) => !isDate(row.arrive_by)).length,
     loadBasis: "summary_gate_arrivals_v1", duplicateWorkCount: duplicates, calculationMethod,
     legacyPlanAvailable: Boolean(legacy), revisions,
-    boardCardOrder: resolveBoardCardOrder(order, cards, today),
+    boardCardOrder: resolveBoardCardOrder(order, cards, today, false, { includePast: includePastOrder }),
   };
 }
 

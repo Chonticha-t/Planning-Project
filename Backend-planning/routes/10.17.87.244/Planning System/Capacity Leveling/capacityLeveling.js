@@ -1022,13 +1022,13 @@ const parseGateSavePayload = (body, today) => {
 };
 
 /** Match the frontend's physical-lot buckets; stale saved identities fall back to source priority. */
-const resolveBoardCardOrder = (groups, cards, today, strict = false) => {
+const resolveBoardCardOrder = (groups, cards, today, strict = false, { includePast = false } = {}) => {
   const allowed = new Set(cards.map((card) => JSON.stringify([
     card.gate, card.plannedDate, card.kind, card.kind === "lot" ? card.lotNo.trim() : card.workKey,
   ])));
   if (!Array.isArray(groups)) return [];
   return groups.flatMap((group) => {
-    if (!group || !Array.isArray(group.cardIds) || group.date < today) return [];
+    if (!group || !Array.isArray(group.cardIds) || (!includePast && group.date < today)) return [];
     const cardIds = group.cardIds.filter((id) => {
       let identity;
       try {

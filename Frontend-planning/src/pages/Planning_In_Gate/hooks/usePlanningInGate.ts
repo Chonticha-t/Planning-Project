@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import dayjs from "dayjs";
 import toast from "react-hot-toast";
 import { exportToExcel } from "@/utils/excel/exportToExcel";
 import { buildGateGroupMap, formatGateQuantity, gateInCategory, matchesGateCategory } from "../../Planning_Summary_Gate/utils/gateUnits";
@@ -11,7 +10,7 @@ import type { LotItem } from "../../Capacity_Leveling/types";
 import type { CountUnit, InGateCategory, InGateView, MonthOutputScope, WorkMode } from "../types";
 import { gateRevisionLabel, gateRevisionOf, planStatus, savedPlanGates, savedViewRows } from "../utils/savedPlan";
 import { buildWorkRows } from "../utils/finishedPlan";
-import { followToday } from "../utils/todayRollover";
+import { factoryWorkDate, followToday } from "../utils/todayRollover";
 import {
   buildSaveOrderItems,
   computeOrderDiff,
@@ -46,15 +45,15 @@ export default function usePlanningInGate() {
   const [params, setParams] = useSearchParams();
   const rawCategory = params.get("cat") ?? (params.get("group") === "SMT" ? "SMT" : "EFPC_GEN");
   const category = CATEGORIES.includes(rawCategory as InGateCategory) ? rawCategory as InGateCategory : "EFPC_GEN";
-  const [today, setToday] = useState(() => dayjs().format("YYYY-MM-DD"));
+  const [today, setToday] = useState(() => factoryWorkDate());
   const [date, setDate] = useState(today);
   const [selectedGate, setSelectedGate] = useState("FVAC");
   const [month, setMonth] = useState(today.slice(0, 7));
-  // A page left open past midnight (TV mode) moves to the new day; a date or month the user picked stays.
+  // A page left open past the 08:00 factory-day rollover (TV mode) moves to the new day; a date or month the user picked stays.
   const todayRef = useRef(today);
   useEffect(() => {
     function checkToday() {
-      const next = dayjs().format("YYYY-MM-DD");
+      const next = factoryWorkDate();
       const previous = todayRef.current;
       if (next === previous) return;
       todayRef.current = next;

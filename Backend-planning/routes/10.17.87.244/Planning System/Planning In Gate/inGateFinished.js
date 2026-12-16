@@ -17,12 +17,13 @@ const FINISHED_LOG_SQL = `WITH current_revision AS (
 )
 SELECT g.prd_name, g.lot_no, g.gate_name, g.next_gate, g.source_process, g.scan_type,
   to_char(g.source_in_date, 'YYYY-MM-DD"T"HH24:MI:SS.MS') AS scanned_at,
+  g.work_date::text AS work_date, g.shift,
   g.process_group,
   COALESCE(g.source_updated_at::text, g.recorded_at::text) AS updated_at
   FROM planning.gate_output_log g
   WHERE g.gate_name <> 'PRE_FFPC'
     AND (
-      (g.source_in_date >= ($1::text)::date AND g.source_in_date < ($1::text)::date + INTERVAL '1 day')
+      g.work_date = ($1::text)::date
       OR EXISTS (
         SELECT 1 FROM planned_on_day p
         WHERE p.lot_no = g.lot_no AND p.gate_name = g.gate_name
@@ -48,6 +49,8 @@ function createFinishedHandler({ pool, cache }) {
         nextGate: row.next_gate,
         currentProcess: row.source_process,
         scannedAt: row.scanned_at,
+        ...(row.work_date ? { workDate: row.work_date } : {}),
+        ...(row.shift ? { shift: row.shift } : {}),
         scanType: "SCAN IN",
         processGroup: row.process_group,
         sourceUpdatedAt: row.updated_at,
