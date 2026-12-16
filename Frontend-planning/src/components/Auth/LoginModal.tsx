@@ -1,24 +1,24 @@
 import React, { useState, useEffect, useRef } from "react";
 import { createPortal } from "react-dom";
-import { AnimatePresence, motion } from "motion/react";
+import { AnimatePresence, MotionConfig, motion } from "motion/react";
 import {
-  ShieldCheck,
-  X,
-  User,
-  Lock,
   Eye,
   EyeOff,
-  LogIn,
   RefreshCw,
   AlertCircle,
-  Clock,
 } from "lucide-react";
+import { LoginShowcase } from "./LoginShowcase";
+import { readRemembered, saveRemembered } from "./rememberUsername";
 
 interface LoginModalProps {
   isOpen: boolean;
   onClose: () => void;
   onLogin: (username: string, password: string) => Promise<{ ok: boolean; message?: string }>;
 }
+
+// AppBar's brand blue; light-dark() follows the daisyUI theme's color-scheme
+const BRAND = "#1e40af";
+const THEME_VARS = { "--login-ink": `light-dark(${BRAND}, #60a5fa)` } as React.CSSProperties;
 
 export const LoginModal: React.FC<LoginModalProps> = ({
   isOpen,
@@ -27,22 +27,26 @@ export const LoginModal: React.FC<LoginModalProps> = ({
 }) => {
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
+  const [remember, setRemember] = useState(true);
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const usernameInputRef = useRef<HTMLInputElement>(null);
+  const passwordInputRef = useRef<HTMLInputElement>(null);
 
-  // Reset form when opened
+  // Reset form when opened; a remembered username moves focus to the password
   useEffect(() => {
     if (isOpen) {
-      setUsername("");
+      const { username: remembered, remember: keep } = readRemembered(localStorage);
+      setUsername(remembered);
+      setRemember(keep);
       setPassword("");
       setShowPassword(false);
       setErrorMsg(null);
       setLoading(false);
       setTimeout(() => {
-        usernameInputRef.current?.focus();
+        (remembered ? passwordInputRef : usernameInputRef).current?.focus();
       }, 50);
     }
   }, [isOpen]);
@@ -68,7 +72,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({
 
     const trimmedUser = username.trim();
     if (!trimmedUser || !password) {
-      setErrorMsg("Please enter both username and password.");
+      setErrorMsg("Enter both your username and password.");
       return;
     }
 
@@ -79,190 +83,164 @@ export const LoginModal: React.FC<LoginModalProps> = ({
       const result = await onLogin(trimmedUser, password);
       if (!result.ok) {
         setErrorMsg(result.message || "Invalid username or password.");
+      } else {
+        saveRemembered(localStorage, remember, trimmedUser);
       }
-    } catch (err: any) {
-      setErrorMsg(err?.message || "Login failed. Please try again.");
+    } catch (err) {
+      setErrorMsg((err instanceof Error && err.message) || "Sign-in failed. Try again.");
     } finally {
       setLoading(false);
     }
   };
 
-  return createPortal(
-    <AnimatePresence>
-      {isOpen && (
-        <div className="fixed inset-0 z-[10050] flex items-center justify-center p-3 sm:p-4">
-          {/* Backdrop */}
-          <motion.div
-            className="absolute inset-0 bg-black/45"
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: 0.15 }}
-            onClick={() => {
-              if (!loading) onClose();
-            }}
-          />
+  const clearError = () => {
+    if (errorMsg) setErrorMsg(null);
+  };
 
-          {/* Dialog Card */}
+
+  const inputClass =
+    "w-full h-12 rounded-xl border border-base-300 bg-base-100 hover:border-base-content/25 focus:border-(--login-ink) focus:ring-4 focus:ring-(--login-ink)/15 pl-4 text-[15px] text-base-content focus:outline-none transition-colors disabled:opacity-60";
+
+  return createPortal(
+    <MotionConfig reducedMotion="user">
+      <AnimatePresence>
+        {isOpen && (
           <motion.div
             role="dialog"
             aria-modal="true"
             aria-labelledby="login-modal-title"
-            className="relative bg-base-100 text-base-content rounded-2xl sm:rounded-[22px] shadow-2xl w-full max-w-[400px] p-6 border border-base-300 flex flex-col transform-gpu"
-            initial={{ opacity: 0, scale: 0.96, y: -16 }}
-            animate={{ opacity: 1, scale: 1, y: 0 }}
-            exit={{ opacity: 0, scale: 0.96, y: -16 }}
-            transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
-            style={{ willChange: "transform, opacity" }}
+            className="fixed inset-0 z-[10050] flex bg-base-300 text-base-content"
+            style={THEME_VARS}
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.2 }}
           >
-            {/* Header */}
-            <div className="flex items-start justify-between mb-5">
-              <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-xl bg-primary/10 border border-primary/20 flex items-center justify-center text-primary shrink-0">
-                  <ShieldCheck size={22} strokeWidth={2.2} />
-                </div>
-                <div>
-                  <div className="flex items-center gap-2">
-                    <h2
-                      id="login-modal-title"
-                      className="text-[17px] font-bold text-base-content tracking-tight leading-tight"
-                    >
-                      Planning Login
-                    </h2>
-                    <span className="badge badge-primary badge-sm text-[10.5px] font-semibold">
-                      Required
-                    </span>
-                  </div>
-                  <p className="text-[12px] text-base-content/60 mt-0.5">
-                    Sign in as Planner or Admin to edit planning data.
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                disabled={loading}
-                onClick={onClose}
-                className="btn btn-circle btn-sm btn-ghost hover:bg-base-200 text-base-content/70 hover:text-base-content shrink-0"
-                aria-label="Close"
-              >
-                <X size={16} />
-              </button>
+            {/* Illustration panel (hidden on small screens) */}
+            <div
+              className="hidden lg:flex relative flex-[1.5] min-w-0 items-center justify-center px-12 py-16 overflow-hidden"
+              style={{ background: "color-mix(in oklab, var(--login-ink) 7%, var(--color-base-100))" }}
+            >
+              <LoginShowcase />
             </div>
 
-            {/* Form */}
-            <form onSubmit={handleSubmit} className="flex flex-col gap-4">
-              {errorMsg && (
-                <div className="flex items-center gap-2 px-3.5 py-2.5 rounded-xl bg-error/10 border border-error/30 text-error text-xs font-medium">
-                  <AlertCircle size={15} className="shrink-0" />
-                  <span>{errorMsg}</span>
-                </div>
-              )}
+            {/* Form: a raised sheet overlapping the scene */}
+            <div className="relative z-10 flex-1 min-w-0 lg:max-w-[600px] lg:-ml-8 lg:rounded-l-[32px] bg-base-100 lg:shadow-[-8px_0_32px_-16px_rgba(30,64,175,0.18)] overflow-y-auto flex items-center justify-center px-6 py-12 sm:px-14">
 
-              {/* Username */}
-              <div className="flex flex-col gap-1.5">
-                <label
-                  htmlFor="planning-login-username"
-                  className="text-[11px] font-bold text-base-content/60 tracking-wider uppercase"
-                >
-                  Username
-                </label>
-                <div className="relative flex items-center">
-                  <User
-                    size={16}
-                    className="absolute left-3.5 text-base-content/45 pointer-events-none"
-                  />
-                  <input
-                    id="planning-login-username"
-                    ref={usernameInputRef}
-                    type="text"
-                    autoComplete="username"
-                    value={username}
-                    onChange={(e) => {
-                      setUsername(e.target.value);
-                      if (errorMsg) setErrorMsg(null);
-                    }}
-                    disabled={loading}
-                    placeholder="Enter username"
-                    className="w-full rounded-xl border border-base-300 bg-base-200/50 focus:bg-base-100 focus:border-primary focus:ring-2 focus:ring-primary/20 pl-10 pr-3.5 py-2.5 text-[14px] font-medium text-base-content placeholder:text-base-content/35 focus:outline-none transition-all"
-                  />
+              <motion.div
+                className="relative w-full max-w-[400px] flex flex-col gap-8"
+                initial={{ opacity: 0, y: 14 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.45, delay: 0.08, ease: [0.16, 1, 0.3, 1] }}
+              >
+                <div className="flex flex-col gap-1.5 text-center">
+                  <h2 id="login-modal-title" className="text-[32px] leading-tight font-extrabold tracking-[-0.025em]">
+                    Sign in to Planning
+                  </h2>
+                  <p className="text-[15px] text-base-content/60">Enter your username and password to continue.</p>
                 </div>
-              </div>
 
-              {/* Password */}
-              <div className="flex flex-col gap-1.5">
-                <label
-                  htmlFor="planning-login-password"
-                  className="text-[11px] font-bold text-base-content/60 tracking-wider uppercase"
-                >
-                  Password
-                </label>
-                <div className="relative flex items-center">
-                  <Lock
-                    size={16}
-                    className="absolute left-3.5 text-base-content/45 pointer-events-none"
-                  />
-                  <input
-                    id="planning-login-password"
-                    type={showPassword ? "text" : "password"}
-                    autoComplete="current-password"
-                    value={password}
-                    onChange={(e) => {
-                      setPassword(e.target.value);
-                      if (errorMsg) setErrorMsg(null);
-                    }}
+                <form onSubmit={handleSubmit} className="flex flex-col gap-4">
+                  {errorMsg && (
+                    <div className="flex items-center gap-2 px-3 py-2.5 rounded-xl bg-error/10 border border-error/40 text-base-content text-[13px] font-medium" role="alert">
+                      <AlertCircle size={16} className="shrink-0 text-error" />
+                      <span>{errorMsg}</span>
+                    </div>
+                  )}
+
+                  <div className="flex flex-col gap-2">
+                    <label htmlFor="planning-login-username" className="text-sm font-semibold text-base-content/80">
+                      Username
+                    </label>
+                    <input
+                      id="planning-login-username"
+                      ref={usernameInputRef}
+                      type="text"
+                      autoComplete="username"
+                      value={username}
+                      onChange={(e) => {
+                        setUsername(e.target.value);
+                        clearError();
+                      }}
+                      disabled={loading}
+                      className={`${inputClass} pr-4`}
+                    />
+                  </div>
+
+                  <div className="flex flex-col gap-2">
+                    <label htmlFor="planning-login-password" className="text-sm font-semibold text-base-content/80">
+                      Password
+                    </label>
+                    <div className="relative">
+                      <input
+                        id="planning-login-password"
+                        ref={passwordInputRef}
+                        type={showPassword ? "text" : "password"}
+                        autoComplete="current-password"
+                        value={password}
+                        onChange={(e) => {
+                          setPassword(e.target.value);
+                          clearError();
+                        }}
+                        disabled={loading}
+                        className={`${inputClass} pr-12`}
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowPassword((prev) => !prev)}
+                        className="absolute right-1.5 top-1.5 w-9 h-9 flex items-center justify-center text-base-content/45 hover:text-base-content hover:bg-base-200 cursor-pointer rounded-lg transition-colors"
+                        aria-label={showPassword ? "Hide password" : "Show password"}
+                        aria-pressed={showPassword}
+                      >
+                        {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+                      </button>
+                    </div>
+                  </div>
+
+                  <label className="flex items-center gap-2 text-sm text-base-content/75 cursor-pointer w-fit select-none">
+                    <input
+                      type="checkbox"
+                      checked={remember}
+                      onChange={(e) => setRemember(e.target.checked)}
+                      disabled={loading}
+                      className="w-4 h-4 accent-(--login-ink) cursor-pointer"
+                    />
+                    Remember username
+                  </label>
+
+                  <button
+                    type="submit"
                     disabled={loading}
-                    placeholder="Enter password"
-                    className="w-full rounded-xl border border-base-300 bg-base-200/50 focus:bg-base-100 focus:border-primary focus:ring-2 focus:ring-primary/20 pl-10 pr-10 py-2.5 text-[14px] font-medium text-base-content placeholder:text-base-content/35 focus:outline-none transition-all"
-                  />
+                    className="h-12 mt-1 rounded-full bg-[#1e40af] hover:bg-[#1e3a8a] active:scale-[0.99] text-white text-[15px] font-semibold flex items-center justify-center gap-2 cursor-pointer disabled:opacity-70 transition-all"
+                  >
+                    {loading && <RefreshCw size={16} className="animate-spin" />}
+                    {loading ? "Signing in…" : "Sign in"}
+                  </button>
+                </form>
+
+                <div className="flex flex-col gap-3">
+                  <div className="flex items-center gap-3 text-xs text-base-content/50" aria-hidden="true">
+                    <span className="h-px flex-1 bg-base-300" />
+                    or
+                    <span className="h-px flex-1 bg-base-300" />
+                  </div>
                   <button
                     type="button"
-                    tabIndex={-1}
-                    onClick={() => setShowPassword((prev) => !prev)}
-                    className="absolute right-3 text-base-content/45 hover:text-base-content/80 p-1 cursor-pointer transition-colors"
-                    aria-label={showPassword ? "Hide password" : "Show password"}
+                    disabled={loading}
+                    onClick={onClose}
+                    className="h-12 rounded-xl border border-base-300 bg-base-100 hover:bg-base-200 text-[15px] font-semibold text-base-content cursor-pointer disabled:opacity-60 transition-colors"
                   >
-                    {showPassword ? <EyeOff size={15} /> : <Eye size={15} />}
+                    View without signing in
                   </button>
                 </div>
-              </div>
-
-              {/* Action Buttons */}
-              <div className="flex items-center gap-2.5 mt-2">
-                <button
-                  type="button"
-                  disabled={loading}
-                  onClick={onClose}
-                  className="btn btn-outline border-base-300 hover:bg-base-200 hover:border-base-300 hover:text-base-content text-base-content flex-1 rounded-full text-[13px] font-semibold min-h-[42px] h-[42px] cursor-pointer"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={loading}
-                  className="btn btn-primary flex-1 rounded-full text-primary-content text-[13px] font-semibold min-h-[42px] h-[42px] shadow-sm gap-1.5 cursor-pointer"
-                >
-                  {loading ? (
-                    <RefreshCw size={15} className="animate-spin" />
-                  ) : (
-                    <LogIn size={15} />
-                  )}
-                  <span>{loading ? "Signing in..." : "Login"}</span>
-                </button>
-              </div>
-
-              {/* Session Info Footer */}
-              <div className="flex items-center justify-center gap-1.5 pt-1 text-[11px] text-base-content/50">
-                <Clock size={12} className="shrink-0" />
-                <span>Your session stays active for 1 hour</span>
-              </div>
-            </form>
+              </motion.div>
+            </div>
           </motion.div>
-        </div>
-      )}
-    </AnimatePresence>,
+        )}
+      </AnimatePresence>
+    </MotionConfig>,
     document.body
   );
 };
 
 export default LoginModal;
-

@@ -78,7 +78,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
   const [session, setSession] = useState<StoredSession | null>(() =>
     loadStoredSession()
   );
-  const [loginModalOpen, setLoginModalOpen] = useState(false);
+  // Opens on first load when nobody is signed in; "View without signing in" still skips it
+  const [loginModalOpen, setLoginModalOpen] = useState(() => session === null);
 
   const sessionRef = useRef<StoredSession | null>(session);
   sessionRef.current = session;
@@ -214,8 +215,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
           pendingResolverRef.current = null;
 
           resolver?.(true);
+          // the sign-in already worked: a failing follow-up action must not report it as failed
           if (action) {
-            await action();
+            try {
+              await action();
+            } catch (err) {
+              toast.error((err instanceof Error && err.message) || "Signed in, but the action you started did not finish.");
+            }
           }
 
           return { ok: true };
@@ -225,10 +231,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
           ok: false,
           message: res.data?.message || "Invalid username or password.",
         };
-      } catch (err: any) {
+      } catch (err) {
         const msg =
-          err?.response?.data?.message ||
-          err?.message ||
+          (axios.isAxiosError<{ message?: string }>(err) && err.response?.data?.message) ||
+          (err instanceof Error && err.message) ||
           "Unable to connect to authentication server.";
         return { ok: false, message: msg };
       }
