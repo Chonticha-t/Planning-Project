@@ -192,9 +192,18 @@ export const ProductWipRoutingModal: React.FC<ProductWipRoutingModalProps> = ({
                       <React.Fragment key={row.seq}>
                         <tr
                           ref={row.isCurrentLot ? currentRowRef : undefined}
-                          className="bg-white hover:bg-slate-50 transition-colors"
+                          aria-current={row.isCurrentLot ? "step" : undefined}
+                          className={`transition-colors ${
+                            row.isCurrentLot
+                              ? "bg-[#eef2ff] hover:bg-[#e0e7ff]"
+                              : "bg-white hover:bg-slate-50"
+                          }`}
                         >
-                          <td className="py-2 pl-4 pr-2 text-center font-mono text-xs font-medium text-slate-900">
+                          <td
+                            className={`py-2 pl-4 pr-2 text-center font-mono text-xs font-medium text-slate-900 ${
+                              row.isCurrentLot ? "shadow-[inset_3px_0_0_#4f46e5]" : ""
+                            }`}
+                          >
                             {row.seq}
                           </td>
                           <td className="py-2 px-3">

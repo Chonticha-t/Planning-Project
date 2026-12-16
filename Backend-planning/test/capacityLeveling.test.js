@@ -3063,3 +3063,30 @@ test("the excluded Input WIP table comes from smartfactory: Node never creates i
   });
   assert.equal(pool.log.some((entry) => /CREATE TABLE/i.test(entry.sql)), false);
 });
+
+test("/source-check reads every source in one read-only snapshot", async () => {
+  const pool = fakePool([]);
+  await withApi(pool, async api => {
+    assert.equal((await api("/source-check")).status, 200);
+  });
+  const sqls = pool.log.map((entry) => entry.sql);
+  const begin = sqls.indexOf("BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY");
+  const commit = sqls.lastIndexOf("COMMIT");
+  assert.ok(begin >= 0 && commit > begin, "the reads are wrapped in one snapshot");
+  for (const pattern of [/wip_in_process/, /prd_routing_master r/, /gate_state = .passed./, /capacity_leveling_excluded_need_wip/]) {
+    const index = sqls.findIndex((sql) => pattern.test(sql));
+    assert.ok(index > begin && index < commit, `${pattern} runs inside the snapshot`);
+  }
+});
+
+test("/source-check fails instead of reporting empty sources when one read fails", async () => {
+  for (const pattern of [/wip_in_process/, /gate_state = .passed./, /capacity_leveling_excluded_need_wip/]) {
+    const pool = fakePool([[pattern, new Error("statement timeout")]]);
+    await withApi(pool, async api => {
+      const res = await api("/source-check");
+      assert.ok(res.status >= 500, `${pattern} failing fails the check (got ${res.status})`);
+      assert.equal((await res.json()).status, "ERROR");
+    });
+    assert.ok(pool.log.some((entry) => entry.sql === "ROLLBACK"), "the snapshot is rolled back");
+  }
+});
