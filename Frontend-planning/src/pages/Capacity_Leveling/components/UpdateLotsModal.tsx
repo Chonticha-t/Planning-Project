@@ -631,8 +631,15 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
   }, [scopedItems, view, activeCategory, search, removedDetailsByLot, removedNeedDetailsByKey]);
 
   const visibleDetailItems = useMemo(() => {
-    if (view !== "detail" || activeCategory !== "plan_date" || dateShiftFilter === "all") {
+    if (view !== "detail" || activeCategory !== "plan_date") {
       return searchedDetailItems;
+    }
+    if (dateShiftFilter === "all") {
+      // Earlier first, then Delay, then the rest, so the first rendered page
+      // (and Show more) follows the band order.
+      const rank = (item: PlanUpdateItem) =>
+        item.shiftDirection === "earlier" ? 0 : item.shiftDirection === "later" ? 1 : 2;
+      return [...searchedDetailItems].sort((a, b) => rank(a) - rank(b));
     }
     return searchedDetailItems.filter((item) => item.shiftDirection === dateShiftFilter);
   }, [searchedDetailItems, view, activeCategory, dateShiftFilter]);
@@ -866,7 +873,7 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
     });
   };
 
-  // Split Arrival Date Changed items into Late (Delay) first, then Earlier, then Other.
+  // Split Arrival Date Changed items into Earlier first (most urgent), then Late (Delay), then Other.
   const dateChangedBands = useMemo(() => {
     if (!isDateChangedDetail) return [];
     const gateRank = new Map(gates.map((g, idx) => [g, idx]));
@@ -927,6 +934,18 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
     );
     return [
       {
+        key: "earlier" as const,
+        label: "Earlier",
+        allItems: earlierAll,
+        shownItems: earlierShown,
+        productGroups: buildProductGroups("earlier", earlierAll),
+        bandCls: "bg-rose-50/60 text-rose-700",
+        barCls: "shadow-[inset_4px_0_0_#e11d48] text-rose-700",
+        // Moved closer: red, same as a due date pulled in.
+        newDateCls: "text-rose-600",
+        deltaPrefix: "-",
+      },
+      {
         key: "later" as const,
         label: "Late (Delay)",
         allItems: lateAll,
@@ -936,18 +955,6 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
         barCls: "shadow-[inset_4px_0_0_#d97706] text-amber-800",
         newDateCls: "text-amber-700",
         deltaPrefix: "+",
-      },
-      {
-        key: "earlier" as const,
-        label: "Earlier",
-        allItems: earlierAll,
-        shownItems: earlierShown,
-        productGroups: buildProductGroups("earlier", earlierAll),
-        bandCls: "bg-indigo-50/60 text-[#4f46e5]",
-        barCls: "shadow-[inset_4px_0_0_#4f46e5] text-[#4338ca]",
-        // Moved closer: red, same as a due date pulled in.
-        newDateCls: "text-rose-600",
-        deltaPrefix: "-",
       },
       {
         key: "changed" as const,
@@ -1355,24 +1362,6 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
                               {searchedDetailItems.length}
                             </span>
                           </button>
-                          {delayItems.length > 0 && (
-                            <button
-                              type="button"
-                              disabled={busy}
-                              aria-pressed={isDelayOnly}
-                              onClick={() => applyShiftFilter("later", delayItems)}
-                              className={`inline-flex items-center gap-1 rounded px-2 py-0.5 font-semibold transition-colors cursor-pointer ${
-                                isDelayOnly
-                                  ? "bg-white text-amber-700 shadow-2xs"
-                                  : "text-slate-500 hover:text-amber-700"
-                              }`}
-                            >
-                              <span>Delay</span>
-                              <span className={isDelayOnly ? "text-amber-600" : "text-slate-400"}>
-                                {delayItems.length}
-                              </span>
-                            </button>
-                          )}
                           {earlierItems.length > 0 && (
                             <button
                               type="button"
@@ -1388,6 +1377,24 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
                               <span>Earlier</span>
                               <span className={isEarlierOnly ? "text-rose-500" : "text-slate-400"}>
                                 {earlierItems.length}
+                              </span>
+                            </button>
+                          )}
+                          {delayItems.length > 0 && (
+                            <button
+                              type="button"
+                              disabled={busy}
+                              aria-pressed={isDelayOnly}
+                              onClick={() => applyShiftFilter("later", delayItems)}
+                              className={`inline-flex items-center gap-1 rounded px-2 py-0.5 font-semibold transition-colors cursor-pointer ${
+                                isDelayOnly
+                                  ? "bg-white text-amber-700 shadow-2xs"
+                                  : "text-slate-500 hover:text-amber-700"
+                              }`}
+                            >
+                              <span>Delay</span>
+                              <span className={isDelayOnly ? "text-amber-600" : "text-slate-400"}>
+                                {delayItems.length}
                               </span>
                             </button>
                           )}
@@ -1972,15 +1979,15 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
                                     <div
                                       className={`grid ${
                                         showGateCol
-                                          ? "grid-cols-[18px_minmax(0,1fr)_52px_70px_70px_82px]"
-                                          : "grid-cols-[18px_minmax(0,1fr)_70px_70px_82px]"
+                                          ? "grid-cols-[18px_minmax(0,1fr)_60px_76px_100px_72px]"
+                                          : "grid-cols-[18px_minmax(0,1fr)_76px_100px_72px]"
                                       } items-center gap-x-2 border-b border-slate-100 pl-12 pr-7 py-1 text-[10px] font-semibold uppercase tracking-wide text-slate-500`}
                                     >
                                       <span />
                                       <span>Lot</span>
                                       {showGateCol && <span>Gate</span>}
                                       <span>Due</span>
-                                      <span>Current</span>
+                                      <span>Current plan</span>
                               <span>New plan</span>
                                     </div>
                                     <div className="divide-y divide-slate-100/80">
@@ -1994,8 +2001,8 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
                                             }}
                                             className={`grid ${
                                               showGateCol
-                                                ? "grid-cols-[18px_minmax(0,1fr)_52px_70px_70px_82px]"
-                                                : "grid-cols-[18px_minmax(0,1fr)_70px_70px_82px]"
+                                                ? "grid-cols-[18px_minmax(0,1fr)_60px_76px_100px_72px]"
+                                                : "grid-cols-[18px_minmax(0,1fr)_76px_100px_72px]"
                                             } items-center gap-x-2 pl-12 pr-7 py-1.5 transition-colors cursor-pointer ${
                                               checked
                                                 ? "bg-indigo-50/35 hover:bg-indigo-50/60"
@@ -2015,7 +2022,7 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
                                               {item.lotNo}
                                             </div>
                                             {showGateCol && (
-                                              <span className={`text-[11px] font-semibold ${gateTextClass(item.gate)}`}>
+                                              <span className={`whitespace-nowrap text-[11px] font-semibold ${gateTextClass(item.gate)}`}>
                                                 {item.gate}
                                               </span>
                                             )}
@@ -2048,8 +2055,8 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
                     const showGateCol = selectedGate === "ALL";
                     // Literal class names so Tailwind can see them.
                     const gridCls = showGateCol
-                      ? "grid-cols-[18px_minmax(0,1fr)_52px_70px_70px_82px]"
-                      : "grid-cols-[18px_minmax(0,1fr)_70px_70px_82px]";
+                      ? "grid-cols-[18px_minmax(0,1fr)_60px_76px_100px_72px]"
+                      : "grid-cols-[18px_minmax(0,1fr)_76px_100px_72px]";
                     return dateChangedBands.map((band) => {
                       const selectedInBand = band.allItems.filter((item) => selectedIds.has(item.id)).length;
                       const allInBand = band.allItems.length > 0 && selectedInBand === band.allItems.length;
@@ -2085,7 +2092,7 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
                               <span>Product / Lot</span>
                               {showGateCol && <span>Gate</span>}
                               <span>Due</span>
-                              <span>Current</span>
+                              <span>Current plan</span>
                               <span>New plan</span>
                             </div>
                           </div>
@@ -2123,7 +2130,7 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
                                     </div>
                                   </div>
                                   {showGateCol && (
-                                    <span className={`text-[11px] font-semibold ${gateTextClass(item.gate)}`}>
+                                    <span className={`whitespace-nowrap text-[11px] font-semibold ${gateTextClass(item.gate)}`}>
                                       {item.gate}
                                     </span>
                                   )}
