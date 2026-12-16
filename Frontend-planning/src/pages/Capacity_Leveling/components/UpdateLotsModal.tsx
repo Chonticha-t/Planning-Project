@@ -75,6 +75,15 @@ const UPDATE_GROUP_ORDER: readonly UpdateGroupId[] = [
   "so_due",
 ];
 
+// Band colour of each category when overview search results are grouped (literal for Tailwind).
+const SEARCH_GROUP_BAR_CLASS: Record<UpdateGroupId, string> = {
+  removed_lots: "shadow-[inset_4px_0_0_#e11d48] text-rose-700",
+  new_lots: "shadow-[inset_4px_0_0_#059669] text-emerald-700",
+  input_wip: "shadow-[inset_4px_0_0_#4f46e5] text-[#4338ca]",
+  plan_date: "shadow-[inset_4px_0_0_#d97706] text-amber-800",
+  so_due: "shadow-[inset_4px_0_0_#2563eb] text-blue-700",
+};
+
 const CATEGORY_TO_GROUP: Record<PlanUpdateCategory, UpdateGroupId> = {
   removed_wip: "removed_lots",
   not_in_routing: "removed_lots",
@@ -624,6 +633,11 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
   }, [scopedItems, view, activeCategory, search, removedDetailsByLot, removedNeedDetailsByKey]);
 
   const visibleDetailItems = useMemo(() => {
+    if (view === "overview" && search.trim()) {
+      // Overview search shows one band per category: keep that order so Show more continues it.
+      const rank = (item: PlanUpdateItem) => UPDATE_GROUP_ORDER.indexOf(CATEGORY_TO_GROUP[item.category]);
+      return [...searchedDetailItems].sort((a, b) => rank(a) - rank(b));
+    }
     if (view === "detail" && activeCategory === "so_due") {
       // Pulled-in due dates first, so the first rendered page follows the band order.
       const rank = (item: PlanUpdateItem) => (isDuePulledIn(item.oldDueDate, item.dueDate) ? 0 : 1);
@@ -640,7 +654,7 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
       return [...searchedDetailItems].sort((a, b) => rank(a) - rank(b));
     }
     return searchedDetailItems.filter((item) => item.shiftDirection === dateShiftFilter);
-  }, [searchedDetailItems, view, activeCategory, dateShiftFilter]);
+  }, [searchedDetailItems, view, activeCategory, dateShiftFilter, search]);
 
   const selectedVisibleCount = useMemo(
     () => visibleDetailItems.filter((item) => selectedIds.has(item.id)).length,
@@ -2399,7 +2413,8 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
                 </div>
               ) : (
                 <>
-                  {renderedItems.map((item) => {
+                  {(() => {
+                    const renderGenericItem = (item: PlanUpdateItem) => {
                     const checked = selectedIds.has(item.id);
                     return (
                       <div
@@ -2574,7 +2589,45 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
                         </div>
                       </div>
                     );
-                  })}
+                    };
+                    if (!isOverviewSearching) return renderedItems.map(renderGenericItem);
+                    // Search from the overview: one band per category, in the overview's order.
+                    return UPDATE_GROUP_ORDER.map((groupId) => {
+                      const shown = renderedItems.filter((item) => CATEGORY_TO_GROUP[item.category] === groupId);
+                      if (shown.length === 0) return null;
+                      const all = visibleDetailItems.filter((item) => CATEGORY_TO_GROUP[item.category] === groupId);
+                      const selectedInGroup = all.filter((item) => selectedIds.has(item.id)).length;
+                      const allInGroup = all.length > 0 && selectedInGroup === all.length;
+                      const someInGroup = selectedInGroup > 0 && selectedInGroup < all.length;
+                      return (
+                        <div key={groupId}>
+                          <div
+                            className={`sticky top-0 z-10 flex items-center justify-between border-y border-slate-200 bg-white px-7 py-2 text-[12px] font-bold ${SEARCH_GROUP_BAR_CLASS[groupId]}`}
+                          >
+                            <label className="inline-flex items-center gap-2 cursor-pointer">
+                              <input
+                                type="checkbox"
+                                disabled={busy}
+                                checked={allInGroup}
+                                ref={(el) => {
+                                  if (el) el.indeterminate = someInGroup;
+                                }}
+                                onChange={() => toggleGroupItems(all, !allInGroup)}
+                                className="h-3.5 w-3.5 rounded accent-[#4f46e5] cursor-pointer"
+                              />
+                              <span>
+                                {GROUP_META[groupId].title} · {all.length}
+                              </span>
+                            </label>
+                            <span className="text-[10.5px] font-medium text-slate-500">
+                              {selectedInGroup}/{all.length} selected
+                            </span>
+                          </div>
+                          <div className="divide-y divide-slate-100">{shown.map(renderGenericItem)}</div>
+                        </div>
+                      );
+                    });
+                  })()}
                   {hiddenCount > 0 && (
                     <div className="px-6 py-3 text-center">
                       <button
