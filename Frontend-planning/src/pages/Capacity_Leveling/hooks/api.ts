@@ -595,6 +595,8 @@ export interface RemovedNeedWipDetail {
   reasonCode: RemovedNeedWipReasonCode;
   lotCount: number;
   movedToDates: string[];
+  /** due_moved only: each SO / PO of the old due date and the due date it moved to. */
+  moves?: { soNo: string; poNo?: string; dueDate: string }[];
 }
 
 export const fetchRemovedNeedWipDetails = async (

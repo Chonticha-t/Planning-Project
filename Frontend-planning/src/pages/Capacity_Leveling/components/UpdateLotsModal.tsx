@@ -97,7 +97,7 @@ const GROUP_META: Record<UpdateGroupId, CategoryMeta> = {
   removed_lots: {
     id: "removed_lots",
     title: "Removed Lots",
-    desc: "Left WIP or routing no longer visits this gate",
+    desc: "Not in WIP or routing no longer visits this gate",
     actionLabel: "Remove",
     Icon: Trash2,
   },
@@ -146,6 +146,32 @@ const GATE_GROUP_SECTIONS: { label: string; gates: readonly string[] }[] = [
   { label: "SMT", gates: ["MMOT", "MBLK", "MFIN"] },
 ];
 
+// Text colour per production line, so a gate column can be scanned by line.
+const GATE_LINE_TEXT_CLASS: Record<string, string> = {
+  "FPC-GEN": "text-blue-700",
+  "FPC-AUTO": "text-violet-700",
+  "FPC-NON": "text-amber-700",
+  SMT: "text-teal-700",
+};
+
+const gateTextClass = (gate: string): string => {
+  const section = GATE_GROUP_SECTIONS.find((s) => s.gates.includes(gate));
+  return (section && GATE_LINE_TEXT_CLASS[section.label]) || "text-slate-600";
+};
+
+// "6.1 Scrap" -> "Scrap (6.1)", so the words come first.
+const fmtPendingReason = (raw: string): string => {
+  const text = raw.trim();
+  const m = text.match(/^(\d+(?:\.\d+)*)\s*[-.:]?\s+(.+)$/);
+  return m ? `${m[2]} (${m[1]})` : text;
+};
+
+// "PENDING" -> "Pending"
+const fmtLotStatus = (raw: string): string => {
+  const text = raw.trim();
+  return text ? text.charAt(0).toUpperCase() + text.slice(1).toLowerCase() : text;
+};
+
 const INITIAL_RENDER_LIMIT = 120;
 
 const fmtPlanDate = (iso: string | undefined): string => {
@@ -153,6 +179,32 @@ const fmtPlanDate = (iso: string | undefined): string => {
   const parsed = dayjs(iso);
   return parsed.isValid() ? parsed.format("DD/MM/YY") : iso;
 };
+
+// Comparable YYYY-MM-DD key from an ISO date or a DD/MM/YY(YY) label.
+const toDueDayKey = (value: string | undefined | null): string | null => {
+  if (!value) return null;
+  const text = value.trim();
+  const iso = text.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (iso) return `${iso[1]}-${iso[2]}-${iso[3]}`;
+  const dmy = text.match(/^(\d{1,2})\/(\d{1,2})\/(\d{2}|\d{4})$/);
+  if (dmy) {
+    const year = dmy[3].length === 2 ? `20${dmy[3]}` : dmy[3];
+    return `${year}-${dmy[2].padStart(2, "0")}-${dmy[1].padStart(2, "0")}`;
+  }
+  return null;
+};
+
+// True when the due date moved closer (the new due is before the old one).
+const isDuePulledIn = (
+  fromDue: string | undefined | null,
+  toDue: string | undefined | null
+): boolean => {
+  const from = toDueDayKey(fromDue);
+  const to = toDueDayKey(toDue);
+  return Boolean(from && to && to < from);
+};
+
+const PULLED_IN_DUE_CLASS = "text-rose-600";
 
 const fmtWholePcs = (value: number | undefined): string =>
   Math.round(Number(value) || 0).toLocaleString("en-US");
@@ -162,36 +214,41 @@ const fmtDeltaPcs = (delta: number): string =>
 
 const formatRemovedNeedReason = (
   detail: RemovedNeedWipDetail
-): { label: string; cls: string } => {
+): { label: string; cls: string; dotCls: string } => {
   switch (detail.reasonCode) {
     case "covered_wip":
     case "covered_fg":
       return {
         label: "WIP / FG enough",
         cls: "text-emerald-700",
+        dotCls: "bg-emerald-500",
       };
     case "due_moved": {
       const targets = detail.movedToDates.slice(0, 2).map(fmtPlanDate).join(", ");
       const extra = detail.movedToDates.length > 2 ? ` +${detail.movedToDates.length - 2}` : "";
       return {
         label: targets ? `Due moved to ${targets}${extra}` : "Due moved",
-        cls: "text-[#4f46e5]",
+        cls: "text-blue-700",
+        dotCls: "bg-[#4f46e5]",
       };
     }
     case "not_in_routing":
       return {
         label: "Not in Routing",
         cls: "text-slate-500",
+        dotCls: "bg-slate-400",
       };
     case "so_closed":
       return {
         label: "No PO Balance",
         cls: "text-rose-600",
+        dotCls: "bg-rose-500",
       };
     default:
       return {
         label: "No Shortage",
         cls: "text-slate-500",
+        dotCls: "bg-slate-400",
       };
   }
 };
@@ -280,6 +337,8 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
   const [renderLimit, setRenderLimit] = useState(INITIAL_RENDER_LIMIT);
   const [openRowMenu, setOpenRowMenu] = useState<UpdateGroupId | null>(null);
   const [dateGroupMode, setDateGroupMode] = useState<"product" | "flat">("flat");
+  // Plan Date Updated: show only delayed or only earlier rows.
+  const [dateShiftFilter, setDateShiftFilter] = useState<"all" | "later" | "earlier">("all");
   const [expandedProducts, setExpandedProducts] = useState<ReadonlySet<string>>(new Set());
   const [expandedLotLists, setExpandedLotLists] = useState<ReadonlySet<string>>(new Set());
   const [removedDetailsByLot, setRemovedDetailsByLot] = useState<
@@ -311,6 +370,7 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
     setRenderLimit(INITIAL_RENDER_LIMIT);
     setOpenRowMenu(null);
     setDateGroupMode("flat");
+    setDateShiftFilter("all");
     setExpandedProducts(new Set());
     setExpandedLotLists(new Set());
     setRemovedDetailsByLot({});
@@ -531,7 +591,7 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
     return () => controller.abort();
   }, [removedNeedsInScope, removedNeedDetailsByKey]);
 
-  const visibleDetailItems = useMemo(() => {
+  const searchedDetailItems = useMemo(() => {
     const q = search.trim().toLowerCase();
     return scopedItems.filter((item) => {
       if (
@@ -562,6 +622,25 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
       );
     });
   }, [scopedItems, view, activeCategory, search, removedDetailsByLot, removedNeedDetailsByKey]);
+
+  const visibleDetailItems = useMemo(() => {
+    if (view === "detail" && activeCategory === "so_due") {
+      // Pulled-in due dates first, so the first rendered page follows the band order.
+      const rank = (item: PlanUpdateItem) => (isDuePulledIn(item.oldDueDate, item.dueDate) ? 0 : 1);
+      return [...searchedDetailItems].sort((a, b) => rank(a) - rank(b));
+    }
+    if (view !== "detail" || activeCategory !== "plan_date") {
+      return searchedDetailItems;
+    }
+    if (dateShiftFilter === "all") {
+      // Earlier first, then Delay, then the rest, so the first rendered page
+      // (and Show more) follows the band order.
+      const rank = (item: PlanUpdateItem) =>
+        item.shiftDirection === "earlier" ? 0 : item.shiftDirection === "later" ? 1 : 2;
+      return [...searchedDetailItems].sort((a, b) => rank(a) - rank(b));
+    }
+    return searchedDetailItems.filter((item) => item.shiftDirection === dateShiftFilter);
+  }, [searchedDetailItems, view, activeCategory, dateShiftFilter]);
 
   const selectedVisibleCount = useMemo(
     () => visibleDetailItems.filter((item) => selectedIds.has(item.id)).length,
@@ -594,6 +673,7 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
         ? scopedItems
         : scopedItems.filter((item) => CATEGORY_TO_GROUP[item.category] === cat);
     setActiveCategory(cat);
+    setDateShiftFilter("all");
     setView("detail");
     setSearch("");
     setRenderLimit(INITIAL_RENDER_LIMIT);
@@ -666,15 +746,6 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
     });
   };
 
-  const selectOnlyVisibleItems = (targetItems: readonly PlanUpdateItem[]) => {
-    const visibleIdSet = new Set(visibleDetailItems.map((item) => item.id));
-    setSelectedIds((prev) => {
-      const next = new Set([...prev].filter((id) => !visibleIdSet.has(id)));
-      for (const item of targetItems) next.add(item.id);
-      return next;
-    });
-  };
-
   const handleApplyCategory = (items: readonly PlanUpdateItem[]) => {
     if (busy || items.length === 0) return;
     setOpenRowMenu(null);
@@ -710,6 +781,76 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
   const activeCatMeta = activeCategory !== "ALL" ? GROUP_META[activeCategory] : null;
   const isDateChangedDetail = view === "detail" && activeCategory === "plan_date";
   const isNeedChangedDetail = view === "detail" && activeCategory === "input_wip";
+  const isNewLotsDetail = view === "detail" && activeCategory === "new_lots";
+  const isRemovedLotsDetail = view === "detail" && activeCategory === "removed_lots";
+  const isSoDueDetail = view === "detail" && activeCategory === "so_due";
+
+  // One line for a removed lot: why it left (most important), its status, then the plan.
+  const renderRemovedWipSummary = (item: PlanUpdateItem) => {
+    const planLabel = item.newText.match(/^Plan (\S+)/)?.[1];
+    const hasLoaded = item.lotNo in removedDetailsByLot;
+    const detail = removedDetailsByLot[item.lotNo];
+    const sep = <span className="text-slate-300">·</span>;
+    let lead: React.ReactNode;
+    if (!hasLoaded && loadingRemovedDetails) {
+      lead = <span className="text-slate-400">Checking WIP status...</span>;
+    } else if (!hasLoaded) {
+      lead = null;
+    } else if (!detail) {
+      lead = (
+        <span className="font-semibold text-slate-700">
+          Not in WIP <span className="font-normal text-slate-500">(Finished / Scrapped / Cancelled)</span>
+        </span>
+      );
+    } else {
+      const parts: React.ReactNode[] = [];
+      if (detail.pendingReason) {
+        parts.push(
+          <span key="reason" className="font-bold text-rose-700">
+            {fmtPendingReason(detail.pendingReason)}
+          </span>
+        );
+      }
+      if (detail.lotStatus) {
+        parts.push(
+          <span key="status" className="text-slate-500">
+            Status:{" "}
+            <span
+              className={`font-semibold ${
+                detail.lotStatus.trim().toUpperCase() === "PENDING" ? "text-amber-600" : "text-slate-700"
+              }`}
+            >
+              {fmtLotStatus(detail.lotStatus)}
+            </span>
+          </span>
+        );
+      }
+      if (parts.length === 0) {
+        parts.push(
+          <span key="none" className="text-slate-400">
+            {detail.procDisp ? `Now at ${detail.procDisp} · No reason recorded` : "No reason recorded"}
+          </span>
+        );
+      }
+      lead = parts.map((part, idx) => (
+        <React.Fragment key={idx}>
+          {idx > 0 && sep}
+          {part}
+        </React.Fragment>
+      ));
+    }
+    return (
+      <span className="inline-flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5">
+        {lead}
+        {lead && planLabel && sep}
+        {planLabel && (
+          <span className="text-slate-500">
+            Plan <span className="font-mono font-medium text-slate-700">{planLabel}</span>
+          </span>
+        )}
+      </span>
+    );
+  };
   const renderedItems = visibleDetailItems.slice(0, renderLimit);
   const hiddenCount = Math.max(0, visibleDetailItems.length - renderedItems.length);
 
@@ -731,7 +872,7 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
     });
   };
 
-  // Split Arrival Date Changed items into Late (Delay) first, then Earlier, then Other.
+  // Split Arrival Date Changed items into Earlier first (most urgent), then Late (Delay), then Other.
   const dateChangedBands = useMemo(() => {
     if (!isDateChangedDetail) return [];
     const gateRank = new Map(gates.map((g, idx) => [g, idx]));
@@ -792,24 +933,27 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
     );
     return [
       {
+        key: "earlier" as const,
+        label: "Earlier",
+        allItems: earlierAll,
+        shownItems: earlierShown,
+        productGroups: buildProductGroups("earlier", earlierAll),
+        bandCls: "bg-rose-50/60 text-rose-700",
+        barCls: "shadow-[inset_4px_0_0_#e11d48] text-rose-700",
+        // Moved closer: red, same as a due date pulled in.
+        newDateCls: "text-rose-600",
+        deltaPrefix: "-",
+      },
+      {
         key: "later" as const,
         label: "Late (Delay)",
         allItems: lateAll,
         shownItems: lateShown,
         productGroups: buildProductGroups("later", lateAll),
         bandCls: "bg-amber-50/80 text-amber-800",
+        barCls: "shadow-[inset_4px_0_0_#d97706] text-amber-800",
         newDateCls: "text-amber-700",
         deltaPrefix: "+",
-      },
-      {
-        key: "earlier" as const,
-        label: "Earlier",
-        allItems: earlierAll,
-        shownItems: earlierShown,
-        productGroups: buildProductGroups("earlier", earlierAll),
-        bandCls: "bg-indigo-50/60 text-[#4f46e5]",
-        newDateCls: "text-[#4f46e5]",
-        deltaPrefix: "-",
       },
       {
         key: "changed" as const,
@@ -818,6 +962,7 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
         shownItems: otherShown,
         productGroups: buildProductGroups("changed", otherAll),
         bandCls: "bg-slate-50 text-slate-700",
+        barCls: "shadow-[inset_4px_0_0_#64748b] text-slate-700",
         newDateCls: "text-slate-800",
         deltaPrefix: "",
       },
@@ -849,6 +994,8 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
       label: string;
       bandCls: string;
       accentCls: string;
+      /** Left bar + title colour of the pinned band header (white background). */
+      barCls: string;
       colRightLabel: string;
     }> = [
       {
@@ -856,6 +1003,7 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
         label: "Replaced by Real Lot",
         bandCls: "bg-emerald-50/80 text-emerald-800",
         accentCls: "text-emerald-700",
+        barCls: "shadow-[inset_4px_0_0_#059669] text-emerald-800",
         colRightLabel: "Plan",
       },
       {
@@ -863,6 +1011,7 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
         label: "Removed",
         bandCls: "bg-rose-50/80 text-rose-700",
         accentCls: "text-rose-600",
+        barCls: "shadow-[inset_4px_0_0_#e11d48] text-rose-700",
         colRightLabel: "Reason",
       },
       {
@@ -870,6 +1019,7 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
         label: "Date Updated",
         bandCls: "bg-amber-50/80 text-amber-800",
         accentCls: "text-amber-700",
+        barCls: "shadow-[inset_4px_0_0_#d97706] text-amber-800",
         colRightLabel: "New plan",
       },
       {
@@ -877,6 +1027,7 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
         label: "Qty adjusted",
         bandCls: "bg-orange-50/75 text-orange-800",
         accentCls: "text-amber-700",
+        barCls: "shadow-[inset_4px_0_0_#ea580c] text-orange-800",
         colRightLabel: "Qty change",
       },
       {
@@ -884,6 +1035,7 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
         label: "New Input WIP",
         bandCls: "bg-indigo-50/60 text-[#4f46e5]",
         accentCls: "text-[#4f46e5]",
+        barCls: "shadow-[inset_4px_0_0_#4f46e5] text-[#4338ca]",
         colRightLabel: "Added qty",
       },
     ];
@@ -1165,45 +1317,74 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
               </div>
 
               {showingItemList && (
-                isDateChangedDetail && visibleDetailItems.length > 0 ? (() => {
-                  const delayItems = visibleDetailItems.filter((item) => item.shiftDirection === "later");
-                  const earlierItems = visibleDetailItems.filter((item) => item.shiftDirection === "earlier");
-                  const isDelayOnly =
-                    delayItems.length > 0 &&
-                    selectedVisibleCount === delayItems.length &&
-                    delayItems.every((item) => selectedIds.has(item.id));
-                  const isEarlierOnly =
-                    earlierItems.length > 0 &&
-                    selectedVisibleCount === earlierItems.length &&
-                    earlierItems.every((item) => selectedIds.has(item.id));
+                isDateChangedDetail && searchedDetailItems.length > 0 ? (() => {
+                  const delayItems = searchedDetailItems.filter((item) => item.shiftDirection === "later");
+                  const earlierItems = searchedDetailItems.filter((item) => item.shiftDirection === "earlier");
+                  // Filter the list, and select exactly what is shown so Apply never
+                  // includes rows the planner cannot see.
+                  const applyShiftFilter = (
+                    next: "all" | "later" | "earlier",
+                    items: readonly PlanUpdateItem[]
+                  ) => {
+                    setDateShiftFilter(next);
+                    setRenderLimit(INITIAL_RENDER_LIMIT);
+                    const searchedIds = new Set(searchedDetailItems.map((item) => item.id));
+                    setSelectedIds((prev) => {
+                      const kept = [...prev].filter((id) => !searchedIds.has(id));
+                      return new Set([...kept, ...items.map((item) => item.id)]);
+                    });
+                  };
+                  const isAll = dateShiftFilter === "all";
+                  const isDelayOnly = dateShiftFilter === "later";
+                  const isEarlierOnly = dateShiftFilter === "earlier";
                   return (
                     <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5 text-xs">
                       <div className="inline-flex items-center gap-2">
                         <div
                           role="group"
-                          aria-label="Quick select plan date updates"
+                          aria-label="Filter plan date updates"
                           className="inline-flex items-center rounded-md border border-slate-200 bg-slate-100/80 p-0.5 text-[11px] tabular-nums"
                         >
                           <button
                             type="button"
                             disabled={busy}
-                            onClick={() => selectOnlyVisibleItems(visibleDetailItems)}
+                            aria-pressed={isAll}
+                            onClick={() => applyShiftFilter("all", searchedDetailItems)}
                             className={`inline-flex items-center gap-1 rounded px-2 py-0.5 font-semibold transition-colors cursor-pointer ${
-                              allVisibleSelected
+                              isAll
                                 ? "bg-white text-slate-900 shadow-2xs"
                                 : "text-slate-500 hover:text-slate-800"
                             }`}
                           >
                             <span>All</span>
-                            <span className={allVisibleSelected ? "text-slate-500" : "text-slate-400"}>
-                              {visibleDetailItems.length}
+                            <span className={isAll ? "text-slate-500" : "text-slate-400"}>
+                              {searchedDetailItems.length}
                             </span>
                           </button>
+                          {earlierItems.length > 0 && (
+                            <button
+                              type="button"
+                              disabled={busy}
+                              aria-pressed={isEarlierOnly}
+                              onClick={() => applyShiftFilter("earlier", earlierItems)}
+                              className={`inline-flex items-center gap-1 rounded px-2 py-0.5 font-semibold transition-colors cursor-pointer ${
+                                isEarlierOnly
+                                  ? "bg-white text-rose-600 shadow-2xs"
+                                  : "text-slate-500 hover:text-rose-600"
+                              }`}
+                            >
+                              <span>Earlier</span>
+                              <span className={isEarlierOnly ? "text-rose-500" : "text-slate-400"}>
+                                {earlierItems.length}
+                              </span>
+                            </button>
+                          )}
                           {delayItems.length > 0 && (
                             <button
                               type="button"
                               disabled={busy}
-                              onClick={() => selectOnlyVisibleItems(delayItems)}
+                              aria-pressed={isDelayOnly}
+                              onClick={() => applyShiftFilter("later", delayItems)}
                               className={`inline-flex items-center gap-1 rounded px-2 py-0.5 font-semibold transition-colors cursor-pointer ${
                                 isDelayOnly
                                   ? "bg-white text-amber-700 shadow-2xs"
@@ -1213,23 +1394,6 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
                               <span>Delay</span>
                               <span className={isDelayOnly ? "text-amber-600" : "text-slate-400"}>
                                 {delayItems.length}
-                              </span>
-                            </button>
-                          )}
-                          {earlierItems.length > 0 && (
-                            <button
-                              type="button"
-                              disabled={busy}
-                              onClick={() => selectOnlyVisibleItems(earlierItems)}
-                              className={`inline-flex items-center gap-1 rounded px-2 py-0.5 font-semibold transition-colors cursor-pointer ${
-                                isEarlierOnly
-                                  ? "bg-white text-[#4f46e5] shadow-2xs"
-                                  : "text-slate-500 hover:text-[#4f46e5]"
-                              }`}
-                            >
-                              <span>Earlier</span>
-                              <span className={isEarlierOnly ? "text-[#4f46e5]" : "text-slate-400"}>
-                                {earlierItems.length}
                               </span>
                             </button>
                           )}
@@ -1355,8 +1519,9 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
                             <span className="text-[14px] font-semibold text-slate-900">
                               {meta.title}
                             </span>
-                            <span className="text-[12.5px] text-slate-400">
-                              · {items.length}
+                            <span className="text-[12.5px] text-slate-300">·</span>
+                            <span className="text-[13px] font-bold tabular-nums text-[#4f46e5]">
+                              {items.length.toLocaleString("en-US")}
                             </span>
                           </div>
                           <p className="mt-0.5 text-[12.5px] leading-snug text-slate-500">
@@ -1453,261 +1618,255 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
                     const allInBand = band.allItems.length > 0 && selectedInBand === band.allItems.length;
                     const someInBand = selectedInBand > 0 && selectedInBand < band.allItems.length;
                     const showGateCol = selectedGate === "ALL";
-                    const renderNeedDetailCells = (item: PlanUpdateItem) => {
+                    const hasRightCol = band.key !== "replaced" && band.key !== "removed";
+                    // Literal class names so Tailwind can see them.
+                    const gridCls = hasRightCol
+                      ? showGateCol
+                        ? "grid-cols-[18px_minmax(0,1fr)_52px_76px_92px]"
+                        : "grid-cols-[18px_minmax(0,1fr)_76px_92px]"
+                      : showGateCol
+                        ? "grid-cols-[18px_minmax(0,1fr)_52px_76px]"
+                        : "grid-cols-[18px_minmax(0,1fr)_76px]";
+                    const planDateOf = (item: PlanUpdateItem): string | undefined => {
+                      switch (band.key) {
+                        case "date":
+                          return item.currentPlanDate;
+                        case "new":
+                          return item.newPlanDate ?? item.arriveBy;
+                        case "replaced":
+                          return item.arriveBy;
+                        default:
+                          return item.currentPlanDate ?? item.arriveBy;
+                      }
+                    };
+                    const renderRightCell = (item: PlanUpdateItem) => {
                       const delta = (item.newQty ?? 0) - (item.oldQty ?? 0);
                       if (band.key === "date") {
                         return (
-                          <>
-                            <span className="font-mono text-[12px] font-medium text-slate-700">
-                              {fmtPlanDate(item.currentPlanDate)}
-                            </span>
-                            <div className="text-right leading-tight">
-                              <div className={`font-mono text-[12px] font-semibold ${band.accentCls}`}>
-                                {fmtPlanDate(item.newPlanDate ?? item.arriveBy)}
-                              </div>
-                              {delta !== 0 && (
-                                <div className="font-mono text-[10.5px] text-slate-400">
-                                  {fmtDeltaPcs(delta)}
-                                </div>
-                              )}
+                          <div className="text-right leading-tight">
+                            <div className={`font-mono text-[12px] font-semibold ${band.accentCls}`}>
+                              {fmtPlanDate(item.newPlanDate ?? item.arriveBy)}
                             </div>
-                          </>
+                            {delta !== 0 && (
+                              <div className="font-mono text-[10.5px] text-slate-400">
+                                {fmtDeltaPcs(delta)}
+                              </div>
+                            )}
+                          </div>
                         );
                       }
                       if (band.key === "qty") {
                         return (
-                          <>
-                            <span className="font-mono text-[12px] font-medium text-slate-700">
-                              {fmtPlanDate(item.currentPlanDate ?? item.arriveBy)}
-                            </span>
-                            <div className="text-right leading-tight">
-                              <div className={`font-mono text-[12px] font-semibold ${delta < 0 ? "text-rose-600" : "text-emerald-700"}`}>
-                                {fmtDeltaPcs(delta)}
-                              </div>
-                              <div className="font-mono text-[10.5px] text-slate-400">
-                                {fmtWholePcs(item.oldQty)} → {fmtWholePcs(item.newQty)}
-                              </div>
+                          <div className="text-right leading-tight">
+                            <div className={`font-mono text-[12px] font-semibold ${delta < 0 ? "text-rose-600" : "text-emerald-700"}`}>
+                              {fmtDeltaPcs(delta)}
                             </div>
-                          </>
-                        );
-                      }
-                      if (band.key === "removed") {
-                        const k = `${item.gate}|${item.prdName.trim()}|${item.dueDate}`;
-                        const hasLoaded = k in removedNeedDetailsByKey;
-                        const d = removedNeedDetailsByKey[k];
-                        return (
-                          <>
-                            <span className="font-mono text-[12px] font-medium text-slate-700">
-                              {fmtPlanDate(item.currentPlanDate ?? item.arriveBy)}
-                            </span>
-                            <div className="flex justify-end">
-                              {!hasLoaded && loadingRemovedNeedDetails ? (
-                                <span className="text-[11px] text-slate-400">Checking...</span>
-                              ) : d ? (() => {
-                                const info = formatRemovedNeedReason(d);
-                                return (
-                                  <span className={`text-[11.5px] font-semibold whitespace-nowrap ${info.cls}`}>
-                                    {info.label}
-                                  </span>
-                                );
-                              })() : (
-                                <span className="text-[11px] text-slate-400">—</span>
-                              )}
+                            <div className="font-mono text-[10.5px] text-slate-400">
+                              {fmtWholePcs(item.oldQty)} → {fmtWholePcs(item.newQty)}
                             </div>
-                          </>
+                          </div>
                         );
                       }
                       return (
-                        <>
-                          <span className="font-mono text-[12px] font-medium text-slate-700">
-                            {fmtPlanDate(item.newPlanDate ?? item.arriveBy)}
-                          </span>
-                          <span className="text-right font-mono text-[12px] font-semibold text-[#4f46e5]">
-                            +{fmtWholePcs(item.newQty)} pcs
-                          </span>
-                        </>
+                        <span className="text-right font-mono text-[12px] font-semibold text-[#4f46e5]">
+                          +{fmtWholePcs(item.newQty)} pcs
+                        </span>
+                      );
+                    };
+                    const renderRemovedReason = (item: PlanUpdateItem) => {
+                      const k = `${item.gate}|${item.prdName.trim()}|${item.dueDate}`;
+                      const hasLoaded = k in removedNeedDetailsByKey;
+                      const d = removedNeedDetailsByKey[k];
+                      if (!hasLoaded && loadingRemovedNeedDetails) {
+                        return <span className="text-[11px] text-slate-400">Checking reason...</span>;
+                      }
+                      if (!d) {
+                        return <span className="text-[11px] text-slate-400">Reason not available</span>;
+                      }
+                      const info = formatRemovedNeedReason(d);
+                      const label = <span className="font-normal text-slate-500">Reason:</span>;
+                      if (d.reasonCode === "due_moved" && d.movedToDates.length > 0) {
+                        // Where the due was, then each SO and the due it moved to
+                        // (a date that moved closer is red).
+                        // One row per SO / PO and its new due date, so every row reads on its own.
+                        const moveRows =
+                          d.moves && d.moves.length > 0
+                            ? d.moves
+                            : d.movedToDates.map((dueDate) => ({ soNo: "", poNo: "", dueDate }));
+                        return (
+                          <div className="text-[11.5px] leading-snug">
+                            <div className={`font-semibold ${info.cls}`}>
+                              {label} Due moved{" "}
+                              <span className="font-normal text-slate-500">from</span>{" "}
+                              <span className="font-mono font-medium text-slate-600">{fmtPlanDate(item.dueDate)}</span>
+                            </div>
+                            <div className="mt-1 grid w-fit grid-cols-[auto_auto_auto] items-center gap-x-2 gap-y-0.5 border-l-2 border-slate-200 pl-2">
+                              {moveRows.map((row, idx) => (
+                                <React.Fragment key={`${row.soNo}-${row.poNo}-${row.dueDate}-${idx}`}>
+                                  <span className="font-mono text-slate-700">
+                                    {row.soNo ? (
+                                      <>
+                                        SO {row.soNo}
+                                        {row.poNo && <span className="text-slate-500"> · PO {row.poNo}</span>}
+                                      </>
+                                    ) : (
+                                      "To"
+                                    )}
+                                  </span>
+                                  <span className="text-slate-400" aria-hidden>→</span>
+                                  <span
+                                    className={`font-mono font-bold ${
+                                      isDuePulledIn(item.dueDate, row.dueDate) ? PULLED_IN_DUE_CLASS : "text-blue-700"
+                                    }`}
+                                  >
+                                    {fmtPlanDate(row.dueDate)}
+                                  </span>
+                                </React.Fragment>
+                              ))}
+                            </div>
+                          </div>
+                        );
+                      }
+                      return (
+                        <span className={`inline-flex items-center gap-1 text-[11.5px] font-semibold ${info.cls}`}>
+                          {label}
+                          {info.label}
+                        </span>
                       );
                     };
 
                     return (
                       <div key={band.key}>
-                        {/* Band Header */}
-                        <div className={`sticky top-0 z-10 flex items-center justify-between border-y border-slate-100 px-7 py-1.5 text-[11px] font-semibold backdrop-blur-xs ${band.bandCls}`}>
-                          <label className="inline-flex items-center gap-2 cursor-pointer">
-                            <input
-                              type="checkbox"
-                              disabled={busy}
-                              checked={allInBand}
-                              ref={(el) => {
-                                if (el) el.indeterminate = someInBand;
-                              }}
-                              onChange={() => toggleGroupItems(band.allItems, !allInBand)}
-                              className="h-3.5 w-3.5 rounded accent-[#4f46e5] cursor-pointer"
-                            />
-                            <span>
-                              {band.label} · {band.allItems.length}
+                        {/* Band Header + column header stay pinned together while scrolling */}
+                        <div className="sticky top-0 z-10 bg-white">
+                          <div className={`flex items-center justify-between border-y border-slate-200 bg-white px-7 py-2 text-[12px] font-bold ${band.barCls}`}>
+                            <label className="inline-flex items-center gap-2 cursor-pointer">
+                              <input
+                                type="checkbox"
+                                disabled={busy}
+                                checked={allInBand}
+                                ref={(el) => {
+                                  if (el) el.indeterminate = someInBand;
+                                }}
+                                onChange={() => toggleGroupItems(band.allItems, !allInBand)}
+                                className="h-3.5 w-3.5 rounded accent-[#4f46e5] cursor-pointer"
+                              />
+                              <span>
+                                {band.label} · {band.allItems.length}
+                              </span>
+                            </label>
+                            <span className="text-[10.5px] font-medium text-slate-500">
+                              {selectedInBand}/{band.allItems.length} selected
                             </span>
-                          </label>
-                          <span className="text-[10.5px] font-medium opacity-75">
-                            {selectedInBand}/{band.allItems.length} selected
-                          </span>
+                          </div>
+                          <div
+                            className={`grid ${gridCls} items-center gap-x-2 border-b border-slate-100 bg-slate-50 px-7 py-1 text-[10px] font-semibold uppercase tracking-wide text-slate-500`}
+                          >
+                            <span />
+                            <span>Product / Plan</span>
+                            {showGateCol && <span>Gate</span>}
+                            <span>Due</span>
+                            {hasRightCol && <span className="text-right">{band.colRightLabel}</span>}
+                          </div>
                         </div>
 
-                        <div>
-                            <div
-                              className={`grid ${
-                                band.key === "replaced"
-                                  ? showGateCol
-                                    ? "grid-cols-[18px_1fr_54px_74px]"
-                                    : "grid-cols-[18px_1fr_78px]"
-                                  : showGateCol
-                                    ? "grid-cols-[18px_1fr_54px_74px_156px]"
-                                    : "grid-cols-[18px_1fr_78px_162px]"
-                              } items-center gap-2 border-b border-slate-100 bg-slate-50/80 px-7 py-1 text-[10px] font-semibold uppercase tracking-wide text-slate-400`}
-                            >
-                              <span />
-                              <span>{band.key === "replaced" ? "Product / Real Lots" : "Product / Due"}</span>
-                              {showGateCol && <span>Gate</span>}
-                              {band.key !== "replaced" && (
-                                <span>{band.key === "date" ? "Current" : "Plan"}</span>
-                              )}
-                              <span className="text-right">{band.colRightLabel}</span>
-                            </div>
-                            <div className="divide-y divide-slate-100">
-                              {band.shownItems.map((item) => {
-                                const checked = selectedIds.has(item.id);
-                                if (band.key === "replaced") {
-                                  const lotNos = item.lotNos && item.lotNos.length > 0 ? item.lotNos : [item.lotNo];
-                                  const isExpanded = expandedLotLists.has(item.id);
-                                  const visibleLots = isExpanded ? lotNos : lotNos.slice(0, 4);
-                                  const hiddenLots = Math.max(0, lotNos.length - 4);
-                                  return (
-                                    <div
-                                      key={item.id}
-                                      onClick={() => {
-                                        if (!busy) toggleItem(item.id);
+                        <div className="divide-y divide-slate-100">
+                          {band.shownItems.map((item) => {
+                            const checked = selectedIds.has(item.id);
+                            const lotNos = item.lotNos && item.lotNos.length > 0 ? item.lotNos : [item.lotNo];
+                            const isLotsExpanded = expandedLotLists.has(item.id);
+                            const visibleLots = isLotsExpanded ? lotNos : lotNos.slice(0, 4);
+                            const hiddenLots = Math.max(0, lotNos.length - 4);
+                            return (
+                              <div
+                                key={item.id}
+                                onClick={() => {
+                                  if (!busy) toggleItem(item.id);
+                                }}
+                                className={`grid ${gridCls} items-center gap-x-2 gap-y-1 px-7 py-2.5 transition-colors cursor-pointer ${
+                                  checked
+                                    ? "bg-slate-50/90 hover:bg-slate-100/70"
+                                    : "bg-white hover:bg-slate-50/70"
+                                }`}
+                              >
+                                <input
+                                  type="checkbox"
+                                  disabled={busy}
+                                  checked={checked}
+                                  onChange={() => toggleItem(item.id)}
+                                  onClick={(e) => e.stopPropagation()}
+                                  aria-label={`Select ${item.prdName} Due ${item.dueDate} on ${item.gate}`}
+                                  className="h-3.5 w-3.5 rounded accent-[#4f46e5] cursor-pointer"
+                                />
+                                <div className="flex min-w-0 items-baseline gap-1.5">
+                                  {band.key === "removed" && onJumpToBoardLot ? (
+                                    <button
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        onJumpToBoardLot(item);
                                       }}
-                                      className={`grid ${
-                                        showGateCol
-                                          ? "grid-cols-[18px_1fr_54px_74px]"
-                                          : "grid-cols-[18px_1fr_78px]"
-                                      } items-start gap-2 px-7 py-2 transition-colors cursor-pointer ${
-                                        checked
-                                          ? "bg-slate-50/90 hover:bg-slate-100/70"
-                                          : "bg-white hover:bg-slate-50/70"
-                                      }`}
+                                      title="View this Input WIP card on Gate Arrival Board"
+                                      className="group/link inline-flex min-w-0 items-center gap-0.5 text-[12.5px] font-semibold text-[#4f46e5] hover:text-[#3730a3] hover:underline cursor-pointer"
                                     >
-                                      <input
-                                        type="checkbox"
-                                        disabled={busy}
-                                        checked={checked}
-                                        onChange={() => toggleItem(item.id)}
-                                        onClick={(e) => e.stopPropagation()}
-                                        aria-label={`Select ${item.prdName} Due ${item.dueDate} on ${item.gate}`}
-                                        className="mt-0.5 h-3.5 w-3.5 rounded accent-[#4f46e5] cursor-pointer"
+                                      <span className="truncate">{item.prdName || "—"}</span>
+                                      <ArrowUpRight
+                                        size={11}
+                                        className="shrink-0 opacity-75 transition-transform group-hover/link:translate-x-0.5 group-hover/link:-translate-y-0.5"
                                       />
-                                      <div className="min-w-0 leading-tight">
-                                        <div className="flex items-baseline gap-1.5 min-w-0">
-                                          <span className="truncate text-[12px] font-semibold text-slate-900">
-                                            {item.prdName || "—"}
-                                          </span>
-                                          {item.dueDate && (
-                                            <span className="shrink-0 text-[10.5px] text-slate-400">
-                                              · Due {fmtPlanDate(item.dueDate)}
-                                            </span>
-                                          )}
-                                        </div>
-                                        <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 font-mono text-[11px] text-emerald-700 leading-snug">
-                                          <span>{visibleLots.join(", ")}</span>
-                                          {hiddenLots > 0 && (
-                                            <button
-                                              type="button"
-                                              onClick={(e) => {
-                                                e.stopPropagation();
-                                                toggleLotListExpanded(item.id);
-                                              }}
-                                              className="font-sans text-[10.5px] font-semibold text-[#4f46e5] hover:text-[#3730a3] hover:underline cursor-pointer"
-                                            >
-                                              {isExpanded
-                                                ? "Show less"
-                                                : `+${hiddenLots} more ${hiddenLots === 1 ? "lot" : "lots"}`}
-                                            </button>
-                                          )}
-                                        </div>
-                                      </div>
-                                      {showGateCol && (
-                                        <span className="pt-0.5 text-[11px] font-medium text-slate-600">
-                                          {item.gate}
-                                        </span>
-                                      )}
-                                      <span className="pt-0.5 text-right font-mono text-[12px] font-medium text-slate-700">
-                                        {fmtPlanDate(item.arriveBy)}
-                                      </span>
+                                    </button>
+                                  ) : (
+                                    <div className="min-w-0 truncate text-[12.5px] font-semibold text-slate-900" title={item.prdName}>
+                                      {item.prdName || "—"}
                                     </div>
-                                  );
-                                }
-                                return (
-                                  <div
-                                    key={item.id}
-                                    onClick={() => {
-                                      if (!busy) toggleItem(item.id);
-                                    }}
-                                    className={`grid ${
-                                      showGateCol
-                                        ? "grid-cols-[18px_1fr_54px_74px_156px]"
-                                        : "grid-cols-[18px_1fr_78px_162px]"
-                                    } items-center gap-2 px-7 py-2 transition-colors cursor-pointer ${
-                                      checked
-                                        ? "bg-slate-50/90 hover:bg-slate-100/70"
-                                        : "bg-white hover:bg-slate-50/70"
-                                    }`}
-                                  >
-                                    <input
-                                      type="checkbox"
-                                      disabled={busy}
-                                      checked={checked}
-                                      onChange={() => toggleItem(item.id)}
-                                      onClick={(e) => e.stopPropagation()}
-                                      aria-label={`Select ${item.prdName} Due ${item.dueDate} on ${item.gate}`}
-                                      className="h-3.5 w-3.5 rounded accent-[#4f46e5] cursor-pointer"
-                                    />
-                                    <div className="min-w-0 leading-tight">
-                                      {band.key === "removed" && onJumpToBoardLot ? (
+                                  )}
+                                  <span className="shrink-0 whitespace-nowrap text-[11.5px] text-slate-500">
+                                    · {band.key === "date" ? "Current plan" : "Plan"}{" "}
+                                    <span className="font-mono font-medium text-slate-700">{fmtPlanDate(planDateOf(item))}</span>
+                                  </span>
+                                </div>
+                                {showGateCol && (
+                                  <span className={`text-[11px] font-semibold ${gateTextClass(item.gate)}`}>
+                                    {item.gate}
+                                  </span>
+                                )}
+                                <span
+                                  className="font-mono text-[12.5px] font-bold text-slate-900"
+                                >
+                                  {fmtPlanDate(item.dueDate)}
+                                </span>
+                                {hasRightCol && renderRightCell(item)}
+
+                                {band.key === "removed" && (
+                                  <div className="col-[2/-1] flex min-w-0 items-start gap-1 leading-snug">
+                                    {renderRemovedReason(item)}
+                                  </div>
+                                )}
+                                {band.key === "replaced" && (
+                                  <div className="col-[2/-1] flex min-w-0 items-start gap-1 leading-snug">
+                                    <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 font-mono text-[12px] font-medium text-[#4338ca]">
+                                      <span>{visibleLots.join(", ")}</span>
+                                      {hiddenLots > 0 && (
                                         <button
                                           type="button"
                                           onClick={(e) => {
                                             e.stopPropagation();
-                                            onJumpToBoardLot(item);
+                                            toggleLotListExpanded(item.id);
                                           }}
-                                          title="View this Input WIP card on Gate Arrival Board"
-                                          className="group/link inline-flex max-w-full items-center gap-0.5 text-[12px] font-semibold text-[#4f46e5] hover:text-[#3730a3] hover:underline cursor-pointer"
+                                          className="font-sans text-[10.5px] font-semibold text-[#4f46e5] hover:text-[#3730a3] hover:underline cursor-pointer"
                                         >
-                                          <span className="truncate">{item.prdName || "—"}</span>
-                                          <ArrowUpRight
-                                            size={11}
-                                            className="shrink-0 opacity-75 transition-transform group-hover/link:translate-x-0.5 group-hover/link:-translate-y-0.5"
-                                          />
+                                          {isLotsExpanded
+                                            ? "Show less"
+                                            : `+${hiddenLots} more ${hiddenLots === 1 ? "lot" : "lots"}`}
                                         </button>
-                                      ) : (
-                                        <div className="truncate text-[12px] font-semibold text-slate-900">
-                                          {item.prdName || "—"}
-                                        </div>
                                       )}
-                                      <div className="truncate text-[10.5px] text-slate-400">
-                                        Due {fmtPlanDate(item.dueDate)}
-                                      </div>
                                     </div>
-                                    {showGateCol && (
-                                      <span className="text-[11px] font-medium text-slate-600">
-                                        {item.gate}
-                                      </span>
-                                    )}
-                                    {renderNeedDetailCells(item)}
                                   </div>
-                                );
-                              })}
-                            </div>
-                          </div>
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
                       </div>
                     );
                   })}
@@ -1735,7 +1894,7 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
                     return (
                       <div key={band.key}>
                         {/* Band Header (Late first, then Earlier) */}
-                        <div className={`sticky top-0 z-10 flex items-center justify-between border-y border-slate-100 px-7 py-1.5 text-[11px] font-semibold backdrop-blur-xs ${band.bandCls}`}>
+                        <div className={`sticky top-0 z-10 flex items-center justify-between border-y border-slate-200 bg-white px-7 py-2 text-[12px] font-bold ${band.barCls}`}>
                           <label className="inline-flex items-center gap-2 cursor-pointer">
                             <input
                               type="checkbox"
@@ -1836,15 +1995,16 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
                                     <div
                                       className={`grid ${
                                         showGateCol
-                                          ? "grid-cols-[18px_1fr_64px_76px_76px]"
-                                          : "grid-cols-[18px_1fr_84px_84px]"
-                                      } items-center gap-2 border-b border-slate-100 pl-12 pr-7 py-1 text-[10px] font-semibold uppercase tracking-wide text-slate-400`}
+                                          ? "grid-cols-[18px_minmax(0,1fr)_60px_76px_100px_72px]"
+                                          : "grid-cols-[18px_minmax(0,1fr)_76px_100px_72px]"
+                                      } items-center gap-x-2 border-b border-slate-100 pl-12 pr-7 py-1 text-[10px] font-semibold uppercase tracking-wide text-slate-500`}
                                     >
                                       <span />
-                                      <span>Lot / Due</span>
+                                      <span>Lot</span>
                                       {showGateCol && <span>Gate</span>}
-                                      <span>Current</span>
-                                      <span>New plan</span>
+                                      <span>Due</span>
+                                      <span>Current plan</span>
+                              <span>New plan</span>
                                     </div>
                                     <div className="divide-y divide-slate-100/80">
                                       {group.items.map((item) => {
@@ -1857,9 +2017,9 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
                                             }}
                                             className={`grid ${
                                               showGateCol
-                                                ? "grid-cols-[18px_1fr_64px_76px_76px]"
-                                                : "grid-cols-[18px_1fr_84px_84px]"
-                                            } items-center gap-2 pl-12 pr-7 py-1.5 transition-colors cursor-pointer ${
+                                                ? "grid-cols-[18px_minmax(0,1fr)_60px_76px_100px_72px]"
+                                                : "grid-cols-[18px_minmax(0,1fr)_76px_100px_72px]"
+                                            } items-center gap-x-2 pl-12 pr-7 py-1.5 transition-colors cursor-pointer ${
                                               checked
                                                 ? "bg-indigo-50/35 hover:bg-indigo-50/60"
                                                 : "bg-slate-50/30 hover:bg-slate-100/60"
@@ -1874,23 +2034,21 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
                                               aria-label={`Select ${item.prdName} ${item.lotNo} on ${item.gate}`}
                                               className="h-3.5 w-3.5 rounded accent-[#4f46e5] cursor-pointer"
                                             />
-                                            <div className="min-w-0 truncate font-mono text-[11px] text-slate-700">
+                                            <div className="min-w-0 truncate font-mono text-[11.5px] font-medium text-[#4338ca]">
                                               {item.lotNo}
-                                              {item.dueDate ? (
-                                                <span className="font-sans text-[10.5px] text-slate-400">
-                                                  {" "}· Due {fmtPlanDate(item.dueDate)}
-                                                </span>
-                                              ) : null}
                                             </div>
                                             {showGateCol && (
-                                              <span className="text-[11px] font-medium text-slate-600">
+                                              <span className={`whitespace-nowrap text-[11px] font-semibold ${gateTextClass(item.gate)}`}>
                                                 {item.gate}
                                               </span>
                                             )}
-                                            <span className="font-mono text-[11px] text-slate-500">
+                                            <span className="font-mono text-[12px] font-bold text-slate-900">
+                                              {fmtPlanDate(item.dueDate)}
+                                            </span>
+                                            <span className="font-mono text-[11.5px] text-slate-500">
                                               {fmtPlanDate(item.currentPlanDate)}
                                             </span>
-                                            <span className={`font-mono text-[11px] font-semibold ${band.newDateCls}`}>
+                                            <span className={`font-mono text-[11.5px] font-bold ${band.newDateCls}`}>
                                               {fmtPlanDate(item.newPlanDate ?? item.arriveBy)}
                                             </span>
                                           </div>
@@ -1909,45 +2067,140 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
                 </div>
               ) : isDateChangedDetail ? (
                 <div>
-                  {/* Sticky Column Header: Current plan vs New plan */}
-                  <div className="sticky top-0 z-10 grid grid-cols-[18px_1fr_70px_96px_84px] items-center gap-2 border-b border-slate-200 bg-slate-50 px-7 py-1.5 text-[10.5px] font-semibold uppercase tracking-wide text-slate-500 whitespace-nowrap">
-                    <span />
-                    <span>Product / Lot</span>
-                    <span>Gate</span>
-                    <span>Current plan</span>
-                    <span>New plan</span>
-                  </div>
+                  {(() => {
+                    const showGateCol = selectedGate === "ALL";
+                    // Literal class names so Tailwind can see them.
+                    const gridCls = showGateCol
+                      ? "grid-cols-[18px_minmax(0,1fr)_60px_76px_100px_72px]"
+                      : "grid-cols-[18px_minmax(0,1fr)_76px_100px_72px]";
+                    return dateChangedBands.map((band) => {
+                      const selectedInBand = band.allItems.filter((item) => selectedIds.has(item.id)).length;
+                      const allInBand = band.allItems.length > 0 && selectedInBand === band.allItems.length;
+                      const someInBand = selectedInBand > 0 && selectedInBand < band.allItems.length;
+                      return (
+                        <div key={band.key}>
+                          {/* Band header + column header stay pinned together while scrolling */}
+                          <div className="sticky top-0 z-10 bg-white">
+                            <div className={`flex items-center justify-between border-y border-slate-200 bg-white px-7 py-2 text-[12px] font-bold ${band.barCls}`}>
+                              <label className="inline-flex items-center gap-2 cursor-pointer">
+                                <input
+                                  type="checkbox"
+                                  disabled={busy}
+                                  checked={allInBand}
+                                  ref={(el) => {
+                                    if (el) el.indeterminate = someInBand;
+                                  }}
+                                  onChange={() => toggleGroupItems(band.allItems, !allInBand)}
+                                  className="h-3.5 w-3.5 rounded accent-[#4f46e5] cursor-pointer"
+                                />
+                                <span>
+                                  {band.label} · {band.allItems.length}
+                                </span>
+                              </label>
+                              <span className="text-[10.5px] font-medium text-slate-500">
+                                {selectedInBand}/{band.allItems.length} selected
+                              </span>
+                            </div>
+                            <div
+                              className={`grid ${gridCls} items-center gap-x-2 border-b border-slate-100 bg-slate-50 px-7 py-1 text-[10px] font-semibold uppercase tracking-wide text-slate-500`}
+                            >
+                              <span />
+                              <span>Product / Lot</span>
+                              {showGateCol && <span>Gate</span>}
+                              <span>Due</span>
+                              <span>Current plan</span>
+                              <span>New plan</span>
+                            </div>
+                          </div>
 
-                  {dateChangedBands.map((band) => {
-                    const selectedInBand = band.allItems.filter((item) => selectedIds.has(item.id)).length;
-                    const allInBand = band.allItems.length > 0 && selectedInBand === band.allItems.length;
-                    const someInBand = selectedInBand > 0 && selectedInBand < band.allItems.length;
-                    return (
-                      <div key={band.key}>
-                        {/* Band Header (Late first, then Earlier) */}
-                        <div className={`flex items-center justify-between border-y border-slate-100 px-7 py-1 text-[11px] font-semibold ${band.bandCls}`}>
-                          <label className="inline-flex items-center gap-2 cursor-pointer">
-                            <input
-                              type="checkbox"
-                              disabled={busy}
-                              checked={allInBand}
-                              ref={(el) => {
-                                if (el) el.indeterminate = someInBand;
-                              }}
-                              onChange={() => toggleGroupItems(band.allItems, !allInBand)}
-                              className="h-3.5 w-3.5 rounded accent-[#4f46e5] cursor-pointer"
-                            />
-                            <span>
-                              {band.label} · {band.allItems.length}
-                            </span>
-                          </label>
-                          <span className="text-[10.5px] font-medium opacity-75">
-                            {selectedInBand}/{band.allItems.length} selected
-                          </span>
+                          <div className="divide-y divide-slate-100">
+                            {band.shownItems.map((item) => {
+                              const checked = selectedIds.has(item.id);
+                              return (
+                                <div
+                                  key={item.id}
+                                  onClick={() => {
+                                    if (!busy) toggleItem(item.id);
+                                  }}
+                                  className={`grid ${gridCls} items-center gap-x-2 px-7 py-2 transition-colors cursor-pointer ${
+                                    checked
+                                      ? "bg-slate-50/90 hover:bg-slate-100/70"
+                                      : "bg-white hover:bg-slate-50/70"
+                                  }`}
+                                >
+                                  <input
+                                    type="checkbox"
+                                    disabled={busy}
+                                    checked={checked}
+                                    onChange={() => toggleItem(item.id)}
+                                    onClick={(e) => e.stopPropagation()}
+                                    aria-label={`Select ${item.prdName} ${item.lotNo} on ${item.gate}`}
+                                    className="h-3.5 w-3.5 rounded accent-[#4f46e5] cursor-pointer"
+                                  />
+                                  <div className="min-w-0 leading-tight">
+                                    <div className="truncate text-[12.5px] font-semibold text-slate-900" title={item.prdName}>
+                                      {item.prdName || "—"}
+                                    </div>
+                                    <div className="mt-0.5 truncate font-mono text-[11.5px] font-medium text-[#4338ca]">
+                                      {item.lotNo}
+                                    </div>
+                                  </div>
+                                  {showGateCol && (
+                                    <span className={`whitespace-nowrap text-[11px] font-semibold ${gateTextClass(item.gate)}`}>
+                                      {item.gate}
+                                    </span>
+                                  )}
+                                  <span className="font-mono text-[12.5px] font-bold text-slate-900">
+                                    {fmtPlanDate(item.dueDate)}
+                                  </span>
+                                  <span className="font-mono text-[12px] text-slate-500">
+                                    {fmtPlanDate(item.currentPlanDate)}
+                                  </span>
+                                  <span className={`font-mono text-[12px] font-bold ${band.newDateCls}`}>
+                                    {fmtPlanDate(item.newPlanDate ?? item.arriveBy)}
+                                  </span>
+                                </div>
+                              );
+                            })}
+                          </div>
                         </div>
+                      );
+                    });
+                  })()}
 
+                  {hiddenCount > 0 && (
+                    <div className="border-t border-slate-100 px-6 py-3 text-center">
+                      <button
+                        type="button"
+                        onClick={() => setRenderLimit((prev) => prev + 150)}
+                        className="text-xs font-medium text-slate-600 hover:text-[#4f46e5] cursor-pointer"
+                      >
+                        Show more ({hiddenCount} remaining)
+                      </button>
+                    </div>
+                  )}
+                </div>
+              ) : isNewLotsDetail ? (
+                <div>
+                  {(() => {
+                    const showGateCol = selectedGate === "ALL";
+                    // Literal class names so Tailwind can see them.
+                    const gridCls = showGateCol
+                      ? "grid-cols-[18px_minmax(0,1fr)_88px_52px_76px]"
+                      : "grid-cols-[18px_minmax(0,1fr)_88px_76px]";
+                    return (
+                      <>
+                        <div
+                          className={`sticky top-0 z-10 grid ${gridCls} items-center gap-x-2 border-b border-slate-200 bg-slate-50 px-7 py-1.5 text-[10px] font-semibold uppercase tracking-wide text-slate-500`}
+                        >
+                          <span />
+                          <span>Product / Plan</span>
+                          <span>Lot</span>
+                          {showGateCol && <span>Gate</span>}
+                          <span className="text-right">Due</span>
+                        </div>
                         <div className="divide-y divide-slate-100">
-                          {band.shownItems.map((item) => {
+                          {renderedItems.map((item) => {
                             const checked = selectedIds.has(item.id);
                             return (
                               <div
@@ -1955,7 +2208,7 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
                                 onClick={() => {
                                   if (!busy) toggleItem(item.id);
                                 }}
-                                className={`grid grid-cols-[18px_1fr_70px_96px_84px] items-center gap-2 px-7 py-1.5 transition-colors cursor-pointer ${
+                                className={`grid ${gridCls} items-center gap-x-2 px-7 py-2 transition-colors cursor-pointer ${
                                   checked
                                     ? "bg-slate-50/90 hover:bg-slate-100/70"
                                     : "bg-white hover:bg-slate-50/70"
@@ -1971,32 +2224,166 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
                                   className="h-3.5 w-3.5 rounded accent-[#4f46e5] cursor-pointer"
                                 />
                                 <div className="min-w-0 leading-tight">
-                                  <div className="truncate text-[12px] font-semibold text-slate-900">
+                                  <div className="truncate text-[12.5px] font-semibold text-slate-900" title={item.prdName}>
                                     {item.prdName || "—"}
                                   </div>
-                                  <div className="truncate font-mono text-[10.5px] text-slate-500">
-                                    {item.lotNo}
-                                    {item.dueDate ? (
-                                      <span className="font-sans text-slate-400"> · Due {fmtPlanDate(item.dueDate)}</span>
-                                    ) : null}
+                                  <div className="mt-0.5 text-[11.5px] text-slate-500">
+                                    Plan <span className="font-mono font-medium text-slate-700">{fmtPlanDate(item.arriveBy)}</span>
                                   </div>
                                 </div>
-                                <span className="text-[11px] font-medium text-slate-600">
-                                  {item.gate}
+                                <span className="truncate font-mono text-[12.5px] font-medium text-[#4338ca]" title={item.lotNo}>
+                                  {item.lotNo}
                                 </span>
-                                <span className="font-mono text-[11.5px] text-slate-500">
-                                  {fmtPlanDate(item.currentPlanDate)}
-                                </span>
-                                <span className={`font-mono text-[11.5px] font-semibold ${band.newDateCls}`}>
-                                  {fmtPlanDate(item.newPlanDate ?? item.arriveBy)}
+                                {showGateCol && (
+                                  <span className={`text-[11px] font-semibold ${gateTextClass(item.gate)}`}>
+                                    {item.gate}
+                                  </span>
+                                )}
+                                <span
+                                  className="text-right font-mono text-[12.5px] font-bold text-slate-900"
+                                >
+                                  {fmtPlanDate(item.dueDate)}
                                 </span>
                               </div>
                             );
                           })}
                         </div>
-                      </div>
+                      </>
                     );
-                  })}
+                  })()}
+                  {hiddenCount > 0 && (
+                    <div className="border-t border-slate-100 px-6 py-3 text-center">
+                      <button
+                        type="button"
+                        onClick={() => setRenderLimit((prev) => prev + 150)}
+                        className="text-xs font-medium text-slate-600 hover:text-[#4f46e5] cursor-pointer"
+                      >
+                        Show more ({hiddenCount} remaining)
+                      </button>
+                    </div>
+                  )}
+                </div>
+              ) : isSoDueDetail ? (
+                <div>
+                  {(() => {
+                    const showGateCol = selectedGate === "ALL";
+                    // Literal class names so Tailwind can see them.
+                    const gridCls = showGateCol
+                      ? "grid-cols-[18px_minmax(0,1fr)_60px_76px_100px_72px]"
+                      : "grid-cols-[18px_minmax(0,1fr)_76px_100px_72px]";
+                    const pulledIn = (item: PlanUpdateItem) => isDuePulledIn(item.oldDueDate, item.dueDate);
+                    const bands = [
+                      {
+                        key: "earlier",
+                        label: "Earlier",
+                        allItems: visibleDetailItems.filter(pulledIn),
+                        shownItems: renderedItems.filter(pulledIn),
+                        barCls: "shadow-[inset_4px_0_0_#e11d48] text-rose-700",
+                        newDueCls: PULLED_IN_DUE_CLASS,
+                      },
+                      {
+                        key: "later",
+                        label: "Later",
+                        allItems: visibleDetailItems.filter((item) => !pulledIn(item)),
+                        shownItems: renderedItems.filter((item) => !pulledIn(item)),
+                        barCls: "shadow-[inset_4px_0_0_#2563eb] text-blue-700",
+                        newDueCls: "text-[#2563eb]",
+                      },
+                    ].filter((band) => band.shownItems.length > 0);
+                    return bands.map((band) => {
+                      const selectedInBand = band.allItems.filter((item) => selectedIds.has(item.id)).length;
+                      const allInBand = band.allItems.length > 0 && selectedInBand === band.allItems.length;
+                      const someInBand = selectedInBand > 0 && selectedInBand < band.allItems.length;
+                      return (
+                        <div key={band.key}>
+                          {/* Band header + column header stay pinned together while scrolling */}
+                          <div className="sticky top-0 z-10 bg-white">
+                            <div className={`flex items-center justify-between border-y border-slate-200 bg-white px-7 py-2 text-[12px] font-bold ${band.barCls}`}>
+                              <label className="inline-flex items-center gap-2 cursor-pointer">
+                                <input
+                                  type="checkbox"
+                                  disabled={busy}
+                                  checked={allInBand}
+                                  ref={(el) => {
+                                    if (el) el.indeterminate = someInBand;
+                                  }}
+                                  onChange={() => toggleGroupItems(band.allItems, !allInBand)}
+                                  className="h-3.5 w-3.5 rounded accent-[#4f46e5] cursor-pointer"
+                                />
+                                <span>
+                                  {band.label} · {band.allItems.length}
+                                </span>
+                              </label>
+                              <span className="text-[10.5px] font-medium text-slate-500">
+                                {selectedInBand}/{band.allItems.length} selected
+                              </span>
+                            </div>
+                            <div
+                              className={`grid ${gridCls} items-center gap-x-2 border-b border-slate-100 bg-slate-50 px-7 py-1 text-[10px] font-semibold uppercase tracking-wide text-slate-500`}
+                            >
+                              <span />
+                              <span>Product / Lot</span>
+                              {showGateCol && <span>Gate</span>}
+                              <span>Plan</span>
+                              <span>Current due</span>
+                              <span>New due</span>
+                            </div>
+                          </div>
+
+                          <div className="divide-y divide-slate-100">
+                            {band.shownItems.map((item) => {
+                              const checked = selectedIds.has(item.id);
+                              return (
+                                <div
+                                  key={item.id}
+                                  onClick={() => {
+                                    if (!busy) toggleItem(item.id);
+                                  }}
+                                  className={`grid ${gridCls} items-center gap-x-2 px-7 py-2 transition-colors cursor-pointer ${
+                                    checked
+                                      ? "bg-slate-50/90 hover:bg-slate-100/70"
+                                      : "bg-white hover:bg-slate-50/70"
+                                  }`}
+                                >
+                                  <input
+                                    type="checkbox"
+                                    disabled={busy}
+                                    checked={checked}
+                                    onChange={() => toggleItem(item.id)}
+                                    onClick={(e) => e.stopPropagation()}
+                                    aria-label={`Select ${item.prdName} ${item.lotNo} on ${item.gate}`}
+                                    className="h-3.5 w-3.5 rounded accent-[#4f46e5] cursor-pointer"
+                                  />
+                                  <div className="min-w-0 leading-tight">
+                                    <div className="truncate text-[12.5px] font-semibold text-slate-900" title={item.prdName}>
+                                      {item.prdName || "—"}
+                                    </div>
+                                    <div className="mt-0.5 truncate font-mono text-[11.5px] font-medium text-[#4338ca]">
+                                      {item.lotNo}
+                                    </div>
+                                  </div>
+                                  {showGateCol && (
+                                    <span className={`whitespace-nowrap text-[11px] font-semibold ${gateTextClass(item.gate)}`}>
+                                      {item.gate}
+                                    </span>
+                                  )}
+                                  <span className="font-mono text-[12px] text-slate-500">
+                                    {fmtPlanDate(item.arriveBy)}
+                                  </span>
+                                  <span className="font-mono text-[12px] text-slate-500">
+                                    {fmtPlanDate(item.oldDueDate)}
+                                  </span>
+                                  <span className={`font-mono text-[12.5px] font-bold ${band.newDueCls}`}>
+                                    {fmtPlanDate(item.dueDate)}
+                                  </span>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      );
+                    });
+                  })()}
 
                   {hiddenCount > 0 && (
                     <div className="border-t border-slate-100 px-6 py-3 text-center">
@@ -2079,11 +2466,19 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
                                       )
                                     )}
                                   </div>
-                                  <span
-                                    className={`shrink-0 text-[11.5px] font-semibold ${BADGE_TEXT_CLASS[item.badgeTone]}`}
-                                  >
-                                    {item.badge}
-                                  </span>
+                                  {isRemovedLotsDetail ? (
+                                    selectedGate === "ALL" && (
+                                      <span className={`shrink-0 text-[11px] font-semibold ${gateTextClass(item.gate)}`}>
+                                        {item.gate}
+                                      </span>
+                                    )
+                                  ) : (
+                                    <span
+                                      className={`shrink-0 text-[11.5px] font-semibold ${BADGE_TEXT_CLASS[item.badgeTone]}`}
+                                    >
+                                      {item.badge}
+                                    </span>
+                                  )}
                                 </div>
                                 {multiLotNos && visibleLotNos && (
                                   <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 font-mono text-[11.5px] text-slate-600 leading-snug">
@@ -2108,8 +2503,10 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
                             );
                           })()}
                           <div className="mt-0.5 flex items-center justify-between gap-2 text-[11px]">
-                            <div className="truncate text-slate-500">
-                              {item.category === "due_changed" ? (() => {
+                            <div className={item.category === "removed_wip" ? "min-w-0 text-[11.5px]" : "truncate text-slate-500"}>
+                              {item.category === "removed_wip" ? (
+                                renderRemovedWipSummary(item)
+                              ) : item.category === "due_changed" ? (() => {
                                 const parsed = !item.oldDueDate
                                   ? item.newText.match(/^Due (?:updated|changed) from (.+?) to (.+)$/)
                                   : null;
@@ -2120,12 +2517,17 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
                                   ? fmtPlanDate(item.dueDate)
                                   : parsed?.[2];
                                 if (fromLabel && toLabel) {
+                                  const pulledIn = item.oldDueDate && item.dueDate
+                                    ? isDuePulledIn(item.oldDueDate, item.dueDate)
+                                    : isDuePulledIn(parsed?.[1], parsed?.[2]);
                                   return (
                                     <span className="font-normal text-slate-600">
                                       Due updated from{" "}
                                       <span className="text-slate-500">{fromLabel}</span>{" "}
                                       to{" "}
-                                      <strong className="font-bold text-[#2563eb]">
+                                      <strong
+                                        className={`font-bold ${pulledIn ? PULLED_IN_DUE_CLASS : "text-[#2563eb]"}`}
+                                      >
                                         {toLabel}
                                       </strong>
                                     </span>
@@ -2152,59 +2554,20 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
                                 </>
                               )}
                             </div>
-                            {selectedGate === "ALL" && (
+                            {selectedGate === "ALL" && !isRemovedLotsDetail && (
                               <span className="shrink-0 text-[10.5px] font-medium text-slate-400">
                                 {item.gate}
                               </span>
                             )}
                           </div>
                           {item.category === "removed_wip" && (() => {
-                            const hasLoaded = item.lotNo in removedDetailsByLot;
-                            const detail = removedDetailsByLot[item.lotNo];
-                            if (!hasLoaded && loadingRemovedDetails) {
-                              return (
-                                <div className="mt-1 text-[10.5px] text-slate-400">
-                                  Loading WIP status...
-                                </div>
-                              );
-                            }
-                            if (!hasLoaded) return null;
-                            if (!detail) {
-                              return (
-                                <div className="mt-1 text-[10.5px] text-slate-400">
-                                  Not found in WIP (Finished / Scrapped / Cancelled)
-                                </div>
-                              );
-                            }
-                            const hasReasonFields = Boolean(
-                              detail.lotStatus || detail.pendingReason || detail.lotProblem
-                            );
-                            if (!hasReasonFields) {
-                              return (
-                                <div className="mt-1 text-[10.5px] text-slate-400">
-                                  {detail.procDisp
-                                    ? `Now at ${detail.procDisp} · No reason recorded`
-                                    : "No status / reason recorded"}
-                                </div>
-                              );
-                            }
+                            const problem = removedDetailsByLot[item.lotNo]?.lotProblem?.trim();
+                            if (!problem) return null;
                             return (
-                              <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[10.5px] leading-snug">
-                                {detail.lotStatus && (
-                                  <span className="inline-flex items-center rounded bg-rose-50 px-1.5 py-0.5 font-semibold text-rose-700 ring-1 ring-inset ring-rose-200/80">
-                                    Status: {detail.lotStatus}
-                                  </span>
-                                )}
-                                {detail.pendingReason && (
-                                  <span className="inline-flex items-center rounded bg-amber-50 px-1.5 py-0.5 font-medium text-amber-800 ring-1 ring-inset ring-amber-200/80">
-                                    Reason: {detail.pendingReason}
-                                  </span>
-                                )}
-                                {detail.lotProblem && (
-                                  <span className="inline-flex items-center rounded bg-slate-100 px-1.5 py-0.5 font-medium text-slate-700 ring-1 ring-inset ring-slate-200/80">
-                                    Problem: {detail.lotProblem}
-                                  </span>
-                                )}
+                              <div className="mt-1.5 border-l-2 border-slate-200 pl-2 text-[11px] leading-snug text-slate-500">
+                                <p>
+                                  <span className="font-semibold text-slate-600">Problem:</span> {problem}
+                                </p>
                               </div>
                             );
                           })()}
