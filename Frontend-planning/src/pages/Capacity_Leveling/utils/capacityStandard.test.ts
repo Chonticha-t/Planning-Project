@@ -31,11 +31,11 @@ const gate = (name: string, day: Partial<ShiftConfig> = {}, night: Partial<Shift
 });
 
 test("standard machines per gate, the same on Day and Night", () => {
-  // Manpower is 4 on FPC-GEN FADL and 1 on every other gate.
+  // Manpower is 4 on every gate but the FIN gates, which keep the default 1.
   const expected: Record<string, [number, number]> = {
-    FVAC: [6, 1], FADL: [5, 4], FIN: [9, 1],
-    "AT-FVAC": [13, 1], "AT-FADL": [4, 1], "AT-FIN": [2, 1],
-    "NON-FADL": [1, 1], "NON-FBLK": [1, 1], "NON-FIN": [1, 1],
+    FVAC: [6, 4], FADL: [5, 4], FIN: [9, 1],
+    "AT-FVAC": [13, 4], "AT-FADL": [4, 4], "AT-FIN": [2, 1],
+    "NON-FADL": [1, 4], "NON-FBLK": [1, 4], "NON-FIN": [1, 1],
   };
   for (const [name, [mc, manpower]] of Object.entries(expected)) {
     const reset = resetGateToStandard(gate(name, { mcLines: 99, manpower: 7 }));
@@ -81,7 +81,7 @@ test("SMT gates have no standard and are left as they are", () => {
 });
 
 test("standardChanges lists only the fields that differ, Day before Night", () => {
-  assert.deepEqual(standardChanges(gate("FVAC", { mcLines: 6, manpower: 1 })), []);
+  assert.deepEqual(standardChanges(gate("FVAC", { mcLines: 6, manpower: 4 })), []);
   assert.deepEqual(standardChanges(gate("FIN", { mcLines: 9, manpower: null }, { mcLines: 9, manpower: 1 })), [
     { shift: "day", label: "Manpower", from: "-", to: "1" },
   ]);
@@ -93,18 +93,19 @@ test("standardChanges lists only the fields that differ, Day before Night", () =
     { shift: "night", label: "Efficiency", from: "90%", to: "100%" },
   ]);
   // A shift still at the old 180 OT minutes goes back to 150.
-  assert.deepEqual(standardChanges(gate("FVAC", { mcLines: 6, manpower: 1, otMinutes: 180 }))[0], {
+  assert.deepEqual(standardChanges(gate("FVAC", { mcLines: 6, manpower: 4, otMinutes: 180 }))[0], {
     shift: "day", label: "OT", from: "Closed (180 min)", to: "Closed (150 min)",
   });
   // Type counts compare in type order, whatever the stored key order.
-  assert.deepEqual(standardChanges(gate("AT-FVAC", { mcLines: 13, mcTypes: { P: 9, Q: 4 }, manpower: 1 })), []);
-  assert.deepEqual(standardChanges(gate("AT-FVAC", { mcLines: 16, mcTypes: { Q: 8, P: 8 }, manpower: 1 }))[0], {
+  assert.deepEqual(standardChanges(gate("AT-FVAC", { mcLines: 13, mcTypes: { P: 9, Q: 4 }, manpower: 4 })), []);
+  assert.deepEqual(standardChanges(gate("AT-FVAC", { mcLines: 16, mcTypes: { Q: 8, P: 8 }, manpower: 4 }))[0], {
     shift: "day", label: "MC", from: "16 (Q 8 · P 8)", to: "13 (Q 4 · P 9)",
   });
 });
 
 test("standardLabel summarises a gate's standard", () => {
-  assert.equal(standardLabel("FVAC"), "6 MC");
+  assert.equal(standardLabel("FVAC"), "6 MC × 4 man");
   assert.equal(standardLabel("FADL"), "5 MC × 4 man");
-  assert.equal(standardLabel("AT-FVAC"), "13 MC (Q 4 · P 9)");
+  assert.equal(standardLabel("FIN"), "9 MC");
+  assert.equal(standardLabel("AT-FVAC"), "13 MC (Q 4 · P 9) × 4 man");
 });

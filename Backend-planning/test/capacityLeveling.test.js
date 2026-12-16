@@ -2,7 +2,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const express = require("express");
 const {
-  LEVELING_GATES, FPC_NON_GATES, GATE_GROUP, CAPACITY_RESOURCE_GROUPS, DEFAULT_SHIFT, SHIFT_FIXED_MIN, MANPOWER_GATES, ValidationError, shiftMinutesPerMachine, effectiveShift, dayCapacity,
+  LEVELING_GATES, FPC_NON_GATES, GATE_GROUP, CAPACITY_RESOURCE_GROUPS, DEFAULT_SHIFT, SHIFT_FIXED_MIN, MANPOWER_GATES, MANPOWER_ONLY_GATES, ValidationError, shiftMinutesPerMachine, effectiveShift, dayCapacity,
   loadStatus, buildCapacityConfig, capacityGridsByGroup, parseSettingsPayload, occupancyCalendarRange, parsePlanPayload, isDate, arrivalWorkKey, buildArrivalCards, arrivalEndDate,
   attachRouteRuntimes, routeRuntimeBasis, applyCapacityConfigToSnapshot, carryMovesToNewCards, renameMoveHistory, firstDayOfPreviousMonth, keepPassedLockedRows,
 } = require("../routes/10.17.87.244/Planning System/Capacity Leveling/capacityLeveling");
@@ -58,13 +58,27 @@ test("FPC-GEN FADL multiplies MC by manpower; other gates and a shift without ma
   assert.equal(dayCapacity(at("FADL", { mcLines: 5, manpower: null }, { enabled: false }), "2026-12-14", true).capacityMin, 5 * 465);
   assert.equal(dayCapacity(at("FADL", { mcLines: 5, manpower: 0 }, { enabled: false }), "2026-12-14", true).capacityMin, 0);
   // AT-FADL, NON-FADL and every other gate ignore manpower.
-  for (const name of ["AT-FADL", "NON-FADL", "FVAC", "FIN", "MFIN"]) {
+  for (const name of ["AT-FADL", "NON-FADL", "FVAC", "MMOT"]) {
     assert.equal(dayCapacity(at(name, { mcLines: 5, manpower: 4 }), "2026-12-14", true).capacityMin, 5 * 930, name);
   }
   // From the saved rows too.
   const rows = [row({ mc: 5, manpower: 4 }), row({ shift_code: "night", mc: 5, manpower: 4 })];
   const grids = capacityGridsByGroup(buildCapacityConfig(rows), [{ date: "2026-12-14", isWorking: true }]);
   assert.equal(grids.combined.FADL["2026-12-14"].capacityMin, 18600);
+});
+
+test("the FIN gates count manpower instead of MC; MC and Daily MC do not change their capacity", () => {
+  assert.deepEqual([...MANPOWER_ONLY_GATES], ["FIN", "AT-FIN", "NON-FIN", "MFIN"]);
+  const at = (name, day, night = day) => ({ ...gate(day, night), gate: name });
+  for (const name of MANPOWER_ONLY_GATES) {
+    const cap = dayCapacity(at(name, { mcLines: 9, manpower: 3, specialMc: { "2026-12-14": 2 } }), "2026-12-14", true);
+    assert.equal(cap.capacityMin, 3 * 930, name);
+    assert.equal(cap.isDefaultMc, false, name);
+  }
+  // No manpower entered counts 1, also with no MC; efficiency and OT still apply.
+  const blank = dayCapacity(at("FIN", { mcLines: null, manpower: null }), "2026-12-14", true);
+  assert.deepEqual([blank.capacityMin, blank.isDefaultMc], [930, false]);
+  assert.equal(dayCapacity(at("MFIN", { manpower: 2, efficiency: 0.5, otEnabled: true }, { enabled: false }), "2026-12-14", true).capacityMin, 2 * 0.5 * 615);
 });
 
 test("missing MC defaults to 1 machine and marks isDefaultMc instead of null capacity", () => {

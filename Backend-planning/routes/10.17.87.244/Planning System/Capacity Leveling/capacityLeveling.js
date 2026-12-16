@@ -31,6 +31,10 @@ const MC_TYPE_GATES = Object.freeze({ "AT-FVAC": Object.freeze(["Q", "P"]) });
 // for FPC-GEN FADL, 2026-12-09). A shift with no manpower entered uses MC alone. On every other gate
 // manpower is for information only. Frontend levelingCalculations.ts lists the same gates.
 const MANPOWER_GATES = new Set(["FADL"]);
+// Gates whose capacity counts manpower instead of MC: manpower × minutes × efficiency (the user's
+// choice, 2026-12-16). MC and Daily MC are for information only there; no manpower entered counts 1.
+// Frontend levelingCalculations.ts lists the same gates.
+const MANPOWER_ONLY_GATES = new Set(["FIN", "AT-FIN", "NON-FIN", "MFIN"]);
 const SPECIAL_ACTIONS = ["ot", "work", "off"];
 
 // 540 regular minutes + 150 OT (180 until 2026-12-11, the user's change). Default baseline: 1 MC,
@@ -183,10 +187,12 @@ const effectiveShift = (shift, { isWorkingDay, special, mcOverride, code, gate }
   if (special === "work") { open = true; otOn = false; }
   if (!open) return { open: false, otOn: false, capacityMin: 0, isDefaultMc: false };
   const hasMcOverride = mcOverride !== undefined && mcOverride !== null;
+  const manpowerOnly = MANPOWER_ONLY_GATES.has(gate);
   // Unconfigured machine count defaults to 1 MC for calculation without persisting 1 to DB.
-  const isDefaultMc = !hasMcOverride && shift.mcLines === null;
+  const isDefaultMc = !manpowerOnly && !hasMcOverride && shift.mcLines === null;
   const mc = hasMcOverride ? mcOverride : isDefaultMc ? 1 : shift.mcLines;
-  const capacityMin = round2(mc * manpowerFactor(gate, shift) * shift.efficiency * shiftMinutesPerMachine(shift, code, otOn));
+  const units = manpowerOnly ? (shift.manpower ?? 1) : mc * manpowerFactor(gate, shift);
+  const capacityMin = round2(units * shift.efficiency * shiftMinutesPerMachine(shift, code, otOn));
   return { open: true, otOn, capacityMin, isDefaultMc };
 };
 
@@ -1057,7 +1063,7 @@ const resolveBoardCardOrder = (groups, cards, today, strict = false) => {
 };
 
 module.exports = {
-  LEVELING_GATES, FPC_NON_GATES, GATE_GROUP, CAPACITY_RESOURCE_GROUPS, SHIFTS, SHIFT_FIXED_MIN, MC_TYPE_GATES, MANPOWER_GATES, SPECIAL_ACTIONS, DEFAULT_SHIFT,
+  LEVELING_GATES, FPC_NON_GATES, GATE_GROUP, CAPACITY_RESOURCE_GROUPS, SHIFTS, SHIFT_FIXED_MIN, MC_TYPE_GATES, MANPOWER_GATES, MANPOWER_ONLY_GATES, SPECIAL_ACTIONS, DEFAULT_SHIFT,
   ValidationError, isDate, dateRange, shiftMinutesPerMachine, manpowerFactor, effectiveShift, dayCapacity, capacityGrid, capacityGridsByGroup,
   loadStatus, buildCapacityConfig, parseSettingsPayload, sameShift,
   workKey, occupancyCalendarRange, parsePlanPayload, parseGateSavePayload, arrivalWorkKey, buildArrivalCards, arrivalEndDate, resolveBoardCardOrder,

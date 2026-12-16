@@ -27,7 +27,7 @@ import type {
 } from "../types";
 import { fetchCapacity, fetchFactoryCalendar, saveCapacity, toApiFailure } from "../hooks/api";
 import { calendarShiftOpen, monthRange, shiftRuns, type FactoryCalendar } from "../utils/capacityCalendar";
-import { SHIFT_FIXED_MIN, MANPOWER_GATES, formatMinutes, shiftCapacityMin } from "../utils/levelingCalculations";
+import { SHIFT_FIXED_MIN, MANPOWER_GATES, MANPOWER_ONLY_GATES, formatMinutes, shiftCapacityMin } from "../utils/levelingCalculations";
 import { mcTypesLabel, mcTypesOf, sameMcTypes, withMcType } from "../utils/mcTypes";
 import { hasStandard, resetGateToStandard, standardChanges, standardLabel } from "../utils/capacityStandard";
 import type { EditingScope } from "../utils/editingPresence";
@@ -384,7 +384,9 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
   const activeCapMin = calcGateDayMin(gateCfg);
   const activeMcTypes = mcTypesOf(activeGate);
   const usesManpower = MANPOWER_GATES.has(activeGate);
+  const manpowerOnly = MANPOWER_ONLY_GATES.has(activeGate);
   const mcText = (shift: ShiftConfig) => {
+    if (manpowerOnly) return `${shift.manpower ?? 1} man`;
     const types = mcTypesLabel(activeGate, shift.mcTypes);
     const man = usesManpower && shift.manpower !== null ? ` × ${shift.manpower} man` : "";
     return `${shift.mcLines ?? 1} MC${types ? ` (${types})` : ""}${man}`;
@@ -864,7 +866,7 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
                     />
                     <CleanField
                       label="Manpower"
-                      hint={usesManpower ? "× MC in capacity" : "ref only"}
+                      hint={manpowerOnly ? "capacity (MC ref only)" : usesManpower ? "× MC in capacity" : "ref only"}
                       value={cfg.manpower}
                       placeholder="-"
                       focusBorder={stdTheme.focusBorder}
@@ -1588,12 +1590,12 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
                         <th rowSpan={2} className="py-2 pl-4 pr-3 text-left w-[135px]">
                           Gate
                         </th>
-                        <th colSpan={3} className="py-1.5 px-3 text-center border-l border-slate-200 text-slate-700">
+                        <th colSpan={4} className="py-1.5 px-3 text-center border-l border-slate-200 text-slate-700">
                           <span className="inline-flex items-center gap-1">
                             <Sun size={11} className="text-amber-500" /> Day Shift
                           </span>
                         </th>
-                        <th colSpan={3} className="py-1.5 px-3 text-center border-l border-slate-200 text-slate-700">
+                        <th colSpan={4} className="py-1.5 px-3 text-center border-l border-slate-200 text-slate-700">
                           <span className="inline-flex items-center gap-1">
                             <Moon size={11} className="text-[#4f46e5]" /> Night Shift
                           </span>
@@ -1607,9 +1609,11 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
                       </tr>
                       <tr className="border-b border-slate-200 text-[10.5px] font-semibold text-slate-400 bg-slate-50/80">
                         <th className="py-1.5 px-2.5 text-right border-l border-slate-200 w-[56px]">MC</th>
+                        <th className="py-1.5 px-2 text-right w-[44px]" title="Manpower">MP</th>
                         <th className="py-1.5 px-2 text-center w-[54px]">OT</th>
                         <th className="py-1.5 px-2.5 text-right w-[96px]">Cap</th>
                         <th className="py-1.5 px-2.5 text-right border-l border-slate-200 w-[56px]">MC</th>
+                        <th className="py-1.5 px-2 text-right w-[44px]" title="Manpower">MP</th>
                         <th className="py-1.5 px-2 text-center w-[54px]">OT</th>
                         <th className="py-1.5 px-2.5 text-right w-[96px]">Cap</th>
                       </tr>
@@ -1622,7 +1626,7 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
                         return (
                           <React.Fragment key={opt.id}>
                             <tr className="bg-slate-50/80 border-b border-slate-100">
-                              <td colSpan={9} className="py-1.5 px-4 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                              <td colSpan={11} className="py-1.5 px-4 text-[10px] font-bold uppercase tracking-wider text-slate-400">
                                 {opt.label}
                               </td>
                             </tr>
@@ -1650,6 +1654,9 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
                                   <td className="py-2.5 px-2.5 text-right font-bold text-slate-800 border-l border-slate-100 whitespace-nowrap">
                                     {d.enabled ? <McCount gate={gateName} shift={d} /> : <span className="font-normal text-slate-300">Off</span>}
                                   </td>
+                                  <td className="py-2.5 px-2 text-right text-slate-700 whitespace-nowrap">
+                                    <Manpower gate={gateName} shift={d} />
+                                  </td>
                                   <td className="py-2.5 px-2 text-center whitespace-nowrap">
                                     {d.enabled && d.otEnabled ? (
                                       <span className="inline-block rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-800 leading-none">
@@ -1666,6 +1673,9 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
                                   {/* Night Shift: MC | OT | Cap */}
                                   <td className="py-2.5 px-2.5 text-right font-bold text-slate-800 border-l border-slate-100 whitespace-nowrap">
                                     {n.enabled ? <McCount gate={gateName} shift={n} /> : <span className="font-normal text-slate-300">Off</span>}
+                                  </td>
+                                  <td className="py-2.5 px-2 text-right text-slate-700 whitespace-nowrap">
+                                    <Manpower gate={gateName} shift={n} />
                                   </td>
                                   <td className="py-2.5 px-2 text-center whitespace-nowrap">
                                     {n.enabled && n.otEnabled ? (
@@ -2007,18 +2017,22 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
   );
 };
 
-/** MC of a shift in the All Gates table, with the count per machine type where the gate has types,
- *  and the manpower it is multiplied by on a gate in MANPOWER_GATES. */
+/** MC of a shift in the All Gates table, with the count per machine type where the gate has types. */
 const McCount: React.FC<{ gate: string; shift: ShiftConfig }> = ({ gate, shift }) => {
   const types = mcTypesLabel(gate, shift.mcTypes);
-  const man = MANPOWER_GATES.has(gate) && shift.manpower !== null ? shift.manpower : null;
   return (
     <>
       {shift.mcLines ?? 1}
       {types && <span className="ml-1 text-[10px] font-medium text-slate-400">({types})</span>}
-      {man !== null && <span className="ml-1 text-[10px] font-medium text-slate-400">× {man} man</span>}
     </>
   );
+};
+
+/** Manpower of a shift in the All Gates table: bold where capacity counts it (MANPOWER_GATES, MANPOWER_ONLY_GATES), muted
+ *  where it is for information only. */
+const Manpower: React.FC<{ gate: string; shift: ShiftConfig }> = ({ gate, shift }) => {
+  if (!shift.enabled || shift.manpower === null) return <span className="text-slate-300">—</span>;
+  return MANPOWER_GATES.has(gate) || MANPOWER_ONLY_GATES.has(gate) ? <span className="font-bold text-slate-800">{shift.manpower}</span> : <>{shift.manpower}</>;
 };
 
 /** Clean flat numeric input field with label and unit suffix */
