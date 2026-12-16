@@ -355,24 +355,15 @@ const reallocateProductWithSkips = async (client, prdName, options = {}) => {
     String(a.due_date).localeCompare(String(b.due_date))
   );
 
-  // ปลด Assign อัตโนมัติสำหรับ Lot ที่ target_due_date หายไปจากแผนแล้ว (เช่น Ready, PO Return, ปิด SO)
-  // เพื่อไม่ให้ Lot หายไปจาก planning_summary และกลับเข้าคิว FIFO ปกติ
+  // An Assign Due whose target needs no WIP now (Ready, PO Return, SO closed or moved) is ignored, not
+  // deleted: the lot goes back to FIFO, and the Assign applies again if the target needs WIP again.
+  // Django planning_summary.py applies the same rule; change both together.
   const orphanedAssignLotNos = new Set();
   for (const [lotNo, assign] of assignMap.entries()) {
     if (!poMap.has(assign.target_due_date)) {
       orphanedAssignLotNos.add(lotNo);
       assignMap.delete(lotNo);
     }
-  }
-  if (orphanedAssignLotNos.size > 0) {
-    await client.query(
-      `
-        DELETE FROM planning.planning_lot_assign
-        WHERE prd_name = $1
-          AND lot_no = ANY($2::text[])
-      `,
-      [prdName, Array.from(orphanedAssignLotNos)]
-    );
   }
 
   await refreshPoCalendarFields(client, poList);
@@ -818,20 +809,13 @@ setInterval(async () => {
       INNER JOIN planning.planning_lot_assign la ON la.lot_no = ps.lot_no
       WHERE ps.due_date != la.target_due_date
         AND (ps.status IS NULL OR LOWER(ps.status) != 'ready')
-      UNION
-      SELECT DISTINCT la.prd_name
-      FROM planning.planning_lot_assign la
-      WHERE EXISTS (
-        SELECT 1 FROM planning.planning_summary ps2
-        WHERE ps2.prd_name = la.prd_name
-          AND (ps2.status IS NULL OR LOWER(ps2.status) != 'ready')
-      )
-      AND NOT EXISTS (
-        SELECT 1 FROM planning.planning_summary ps3
-        WHERE ps3.prd_name = la.prd_name
-          AND ps3.due_date = la.target_due_date
-          AND (ps3.status IS NULL OR LOWER(ps3.status) != 'ready')
-      )
+        -- An Assign whose target needs no WIP is ignored (the lot is in FIFO on purpose), not a conflict.
+        AND EXISTS (
+          SELECT 1 FROM planning.planning_summary t
+          WHERE t.prd_name = la.prd_name
+            AND t.due_date = la.target_due_date
+            AND (t.status IS NULL OR LOWER(t.status) != 'ready')
+        )
     `);
 
     if (conflictCheck.rows.length > 0) {

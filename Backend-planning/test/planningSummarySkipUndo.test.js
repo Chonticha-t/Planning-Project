@@ -190,14 +190,6 @@ function createMockDb(initial = {}) {
       );
       return { rows: found ? [{ "?column?": 1 }] : [] };
     }
-    if (/^DELETE FROM planning\.planning_lot_assign WHERE prd_name = \$1 AND lot_no = ANY\(\$2::text\[\]\)/i.test(normalized)) {
-      const [prd_name, lotNos] = params;
-      for (const lotNo of lotNos || []) {
-        const existing = assignRows.get(lotNo);
-        if (existing && existing.prd_name === prd_name) assignRows.delete(lotNo);
-      }
-      return { rows: [] };
-    }
     if (/^DELETE FROM planning\.planning_lot_assign WHERE lot_no = \$1/i.test(normalized)) {
       const existing = assignRows.get(params[0]);
       assignRows.delete(params[0]);
@@ -1072,13 +1064,15 @@ test("a Skip that waits too long for the rebuild answers 503 SUMMARY_BUSY", asyn
 });
 
 const runConflictPoll = async (db) => {
+  // Each app load adds its own timers; run the change poll of the module loaded here.
+  const first = db.intervals.length;
   await withPlanningSummaryApp(db, async (api) => {
     // The poll runs only while a page listens on /stream
     const controller = new AbortController();
     const stream = await fetch(`${api.baseUrl}/stream`, { signal: controller.signal });
     try {
       // The first interval is the module's change poll; /stream adds its own heartbeat after it
-      await db.intervals[0]();
+      await db.intervals[first]();
     } finally {
       controller.abort();
       await stream.body?.cancel().catch(() => {});
@@ -1230,7 +1224,7 @@ test("assign_wip_due rolls back with 409 ASSIGN_NOT_APPLIED instead of fake 200 
   assert.equal(db.state.queries.includes("ROLLBACK"), true);
 });
 
-test("orphaned planning_lot_assign is auto-released back to FIFO and pulls the lot from wip_in_process", async () => {
+test("an Assign whose target needs no WIP is ignored, not deleted, and applies again when the target returns", async () => {
   const db = createMockDb({
     conflictProducts: ["OPR-054S-0B"],
     summaryRows: [
@@ -1269,8 +1263,22 @@ test("orphaned planning_lot_assign is auto-released back to FIFO and pulls the l
     ],
   });
   await runConflictPoll(db);
-  // Orphaned assign row is deleted and LOT-999 is restored into FIFO on 2027-02-01 (no fake need wip)
-  assert.equal(db.state.assignRows.has("LOT-999"), false);
+  // The Assign is kept, and LOT-999 goes back into FIFO on 2027-02-01 (no fake need wip)
+  assert.equal(db.state.assignRows.get("LOT-999")?.target_due_date, "2027-02-03");
   assert.deepEqual(lotsByDue(db), { "LOT-999": "2027-02-01" });
   assert.equal(db.state.summaryRows.some((r) => r.status === "need wip"), false);
+
+  // The target needs WIP again (e.g. stock moved to another order): the kept Assign applies again
+  db.state.summaryRows.push(summaryRow({
+    prd_name: "OPR-054S-0B",
+    due_date: "2027-02-03",
+    due_datetime: "2027-02-03 00:00:00",
+    status: "need wip",
+    lot_no: null,
+    net_required_pcs: -100,
+    cal_net_required: -100,
+    net_wip_qty: null,
+  }));
+  await runConflictPoll(db);
+  assert.deepEqual(lotsByDue(db), { "LOT-999": "2027-02-03" });
 });
