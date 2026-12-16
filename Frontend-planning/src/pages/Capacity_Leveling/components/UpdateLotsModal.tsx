@@ -97,7 +97,7 @@ const GROUP_META: Record<UpdateGroupId, CategoryMeta> = {
   removed_lots: {
     id: "removed_lots",
     title: "Removed Lots",
-    desc: "Left WIP or routing no longer visits this gate",
+    desc: "Not in WIP or routing no longer visits this gate",
     actionLabel: "Remove",
     Icon: Trash2,
   },
@@ -793,7 +793,7 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
     } else if (!detail) {
       lead = (
         <span className="font-semibold text-slate-700">
-          Left WIP <span className="font-normal text-slate-500">(Finished / Scrapped / Cancelled)</span>
+          Not in WIP <span className="font-normal text-slate-500">(Finished / Scrapped / Cancelled)</span>
         </span>
       );
     } else {
