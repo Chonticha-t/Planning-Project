@@ -816,17 +816,22 @@ const createCapacityLevelingRouter = ({ pool, verifyPlanner, loadCalendar, cache
   });
 
   // Lightweight live lot check so the editor can notify when Summary Gate, WIP, or Routing drifts from the saved plan.
+  // Every read runs in one read-only snapshot, so a Django rebuild between two reads cannot mix old and new
+  // tables, and any failed read fails the whole check: an empty result would read as "every lot / Need WIP
+  // removed". The client keeps its last list when the check fails.
   router.get("/source-check", async (_req, res) => {
     res.set("Cache-Control", "no-store");
+    let client;
     try {
-      const [lotsRes, needRes, wipRes, routedRes, passedRes, excludedNeedWips] = await Promise.all([
-        pool.query(SOURCE_CHECK_SQL, [LEVELING_GATES]),
-        pool.query(SOURCE_CHECK_NEED_WIP_SQL, [LEVELING_GATES]).catch(() => ({ rows: [] })),
-        pool.query(SOURCE_CHECK_WIP_LOTS_SQL).catch(() => ({ rows: [] })),
-        pool.query(SOURCE_CHECK_ROUTED_GATES_SQL).catch(() => ({ rows: [] })),
-        pool.query(SOURCE_CHECK_PASSED_KEYS_SQL, [LEVELING_GATES]).catch(() => ({ rows: [] })),
-        excludedNeedWipStore.list(pool).catch(() => []),
-      ]);
+      client = await pool.connect();
+      await client.query("BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY");
+      const lotsRes = await client.query(SOURCE_CHECK_SQL, [LEVELING_GATES]);
+      const needRes = await client.query(SOURCE_CHECK_NEED_WIP_SQL, [LEVELING_GATES]);
+      const wipRes = await client.query(SOURCE_CHECK_WIP_LOTS_SQL);
+      const routedRes = await client.query(SOURCE_CHECK_ROUTED_GATES_SQL);
+      const passedRes = await client.query(SOURCE_CHECK_PASSED_KEYS_SQL, [LEVELING_GATES]);
+      const excludedNeedWips = await excludedNeedWipStore.list(client);
+      await client.query("COMMIT");
       const excludedNeedWipKeys = excludedNeedWips.map((item) =>
         excludedNeedKey(item.gate, item.prdName, item.dueDate)
       );
@@ -883,7 +888,10 @@ const createCapacityLevelingRouter = ({ pool, verifyPlanner, loadCalendar, cache
         },
       });
     } catch (error) {
+      if (client) await client.query("ROLLBACK").catch(() => {});
       return fail(res, error, "Unable to check Summary Gate for new lots.");
+    } finally {
+      client?.release();
     }
   });
 
