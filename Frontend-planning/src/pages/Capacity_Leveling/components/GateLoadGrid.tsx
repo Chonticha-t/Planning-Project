@@ -2,10 +2,11 @@ import React, { useState } from "react";
 import { createPortal } from "react-dom";
 import dayjs from "dayjs";
 import { X } from "lucide-react";
-import type { DayGateLoad, GateInfo, PlanMode, LevelingKpiData, ProcessCategory } from "../types";
+import type { DayGateLoad, GateInfo, GateMcTypeCell, PlanMode, LevelingKpiData, ProcessCategory } from "../types";
 import { formatGateQuantity } from "../../Planning_Summary_Gate/utils/gateUnits";
 import { cellPct, loadStatus, pctPillClass } from "../utils/levelingCalculations";
 import { dailyGateTotals } from "../utils/dailyGateTotals";
+import { mcTypesOf } from "../utils/mcTypes";
 
 interface HoverBreakdownTooltip {
   top: number;
@@ -25,6 +26,9 @@ interface HoverBreakdownTooltip {
   totalPcs: number | null;
   totalSheets: number | null;
   totalLots: number | null;
+  mcTypeDefs?: readonly { key: string; label: string }[] | null;
+  mcTypeBreakdown?: Record<string, GateMcTypeCell>;
+  unassignedMcType?: { loadMin: number; lotCount: number };
 }
 
 export type GridUnitMode = "pct" | "piece" | "sheet" | "lot";
@@ -209,6 +213,7 @@ const GateLoadGridView: React.FC<GateLoadGridProps> = ({
               const isGateSelected =
                 selectedGate === gate.id && !selectedDate;
               const isGateDefaultMc = data.some((col) => Boolean(col.gates[gate.id]?.isDefaultMc));
+              const typeDefs = mcTypesOf(gate.id);
               return (
                 <tr key={gate.id} className={isNewGroup ? "border-t border-slate-200/90" : undefined}>
                   <td className="text-left text-xs px-2.5 py-1.5 sticky left-0 bg-base-100 z-10">
@@ -233,6 +238,11 @@ const GateLoadGridView: React.FC<GateLoadGridProps> = ({
                   {data.map((col) => {
                     const gInfo = col.gates[gate.id];
 
+                    const displayBreakdown =
+                      allowPreview && gInfo?.previewMcTypeBreakdown
+                        ? gInfo.previewMcTypeBreakdown
+                        : gInfo?.mcTypeBreakdown;
+
                     const showCellBreakdown = (el: HTMLElement, pctLabel: string | null) => {
                       openHoverTooltip(el, {
                         title: `${gate.name} · ${dayjs(col.date).format("DD/MM/YYYY")}`,
@@ -249,6 +259,9 @@ const GateLoadGridView: React.FC<GateLoadGridProps> = ({
                         totalPcs: gInfo?.totalPcs ?? 0,
                         totalSheets: gInfo?.totalSheets ?? 0,
                         totalLots: gInfo?.lotCount ?? 0,
+                        mcTypeDefs: typeDefs,
+                        mcTypeBreakdown: displayBreakdown,
+                        unassignedMcType: gInfo?.unassignedMcType,
                       });
                     };
 
@@ -744,6 +757,42 @@ const GateLoadGridView: React.FC<GateLoadGridProps> = ({
                       {formatTotalVal(hoverTooltip.totalPcs, hoverTooltip.totalSheets, hoverTooltip.totalLots)}
                     </span>
                   </div>
+                  {hoverTooltip.mcTypeDefs && hoverTooltip.mcTypeBreakdown && (
+                    <div className="pt-1 mt-0.5 border-t border-base-200 flex flex-col gap-0.5">
+                      {hoverTooltip.mcTypeDefs.map(({ key, label }) => {
+                        const info = hoverTooltip.mcTypeBreakdown?.[key];
+                        if (!info) return null;
+                        const noCapOver = info.capacityMin === 0 && info.loadMin > 0;
+                        const st = noCapOver ? "red" : info.pct !== null ? loadStatus(info.pct) : null;
+                        const textCls =
+                          st === "red"
+                            ? "text-rose-600"
+                            : st === "yellow"
+                            ? "text-amber-700"
+                            : "text-slate-700";
+                        return (
+                          <div key={key} className={`flex items-center justify-between gap-2 whitespace-nowrap ${textCls}`}>
+                            <span className="font-semibold">{label}:</span>
+                            <span className="font-bold tabular-nums">
+                              {noCapOver ? "No cap" : info.pct !== null ? `${info.pct}%` : "—"}
+                              <span className="font-normal text-slate-500 ml-1">
+                                ({Math.round(info.loadMin).toLocaleString()}
+                                {info.capacityMin !== null ? `/${Math.round(info.capacityMin).toLocaleString()}` : ""}m · {info.lotCount})
+                              </span>
+                            </span>
+                          </div>
+                        );
+                      })}
+                      {hoverTooltip.unassignedMcType && hoverTooltip.unassignedMcType.lotCount > 0 && (
+                        <div className="flex items-center justify-between gap-2 whitespace-nowrap text-amber-700">
+                          <span>Unassigned type:</span>
+                          <span className="font-semibold tabular-nums">
+                            {Math.round(hoverTooltip.unassignedMcType.loadMin).toLocaleString()}m ({hoverTooltip.unassignedMcType.lotCount} lots)
+                          </span>
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </>
               );
             })()}

@@ -4,7 +4,7 @@ const express = require("express");
 const {
   LEVELING_GATES, FPC_NON_GATES, GATE_GROUP, CAPACITY_RESOURCE_GROUPS, DEFAULT_SHIFT, SHIFT_FIXED_MIN, MANPOWER_GATES, MANPOWER_ONLY_GATES, ValidationError, shiftMinutesPerMachine, effectiveShift, dayCapacity,
   loadStatus, buildCapacityConfig, capacityGridsByGroup, parseSettingsPayload, occupancyCalendarRange, parsePlanPayload, isDate, arrivalWorkKey, buildArrivalCards, arrivalEndDate,
-  attachRouteRuntimes, routeRuntimeBasis, applyCapacityConfigToSnapshot, carryMovesToNewCards, renameMoveHistory, firstDayOfPreviousMonth, keepPassedLockedRows, resolveBoardCardOrder,
+  attachRouteRuntimes, normalizeMcTypeKey, attachProductMachineMeta, routeRuntimeBasis, applyCapacityConfigToSnapshot, carryMovesToNewCards, renameMoveHistory, firstDayOfPreviousMonth, keepPassedLockedRows, resolveBoardCardOrder,
 } = require("../routes/10.17.87.244/Planning System/Capacity Leveling/capacityLeveling");
 const { createCapacityLevelingRouter, PLAN_METHOD } = require("../routes/10.17.87.244/Planning System/Capacity Leveling/capacityLevelingRouter");
 const { buildSavedMoveHistory, findReorderedBoardIds, HISTORY_LIMIT } = require("../routes/10.17.87.244/Planning System/Capacity Leveling/capacityLevelingHistory");
@@ -3198,5 +3198,56 @@ test("GET /load?days=28 starts on DB CURRENT_DATE and returns 28 days without ne
     assert.equal(data.days[27].date, "2027-01-12");
     const bad = await api("/load?days=999");
     assert.equal(bad.status, 400);
+  });
+});
+
+test("AT-FVAC dayCapacity includes per-type Q/P capacity and shift mcNos, omitting them on Daily MC override", () => {
+  const atFvac = {
+    gate: "AT-FVAC",
+    group: "FPC",
+    shifts: {
+      day: shift({ mcLines: 9, mcTypes: { Q: 4, P: 5 }, mcNos: ["D-13-64", "F-49-35"], specialMc: { "2026-12-18": 6 } }),
+      night: shift({ mcLines: 13, mcTypes: { Q: 4, P: 9 }, mcNos: null }),
+    },
+  };
+  const normal = dayCapacity(atFvac, "2026-12-17", true);
+  assert.deepEqual(normal.mcTypeCapacityMin, { Q: 8 * 465, P: 14 * 465 });
+  assert.deepEqual(normal.shifts.day.mcTypeCapacityMin, { Q: 4 * 465, P: 5 * 465 });
+  assert.deepEqual(normal.shifts.day.mcNos, ["D-13-64", "F-49-35"]);
+  assert.equal(normal.shifts.night.mcNos, undefined);
+
+  const overrideDay = dayCapacity(atFvac, "2026-12-18", true);
+  assert.equal(overrideDay.mcTypeCapacityMin, undefined);
+  assert.equal(overrideDay.shifts.day.mcNos, undefined);
+});
+
+test("attachProductMachineMeta normalizes Q-CURE/P-TYPE and attaches fixed machines on /load", async () => {
+  assert.equal(normalizeMcTypeKey("AT-FVAC", "Q-CURE"), "Q");
+  assert.equal(normalizeMcTypeKey("AT-FVAC", "p-type"), "P");
+  assert.equal(normalizeMcTypeKey("AT-FVAC", "Hot roller"), null);
+  assert.equal(normalizeMcTypeKey("FADL", "Q-CURE"), null);
+
+  const enriched = attachProductMachineMeta(
+    [{ prd_name: "OPR-046W-0B", gate_name: "AT-FVAC" }, { prd_name: "OTHER", gate_name: "AT-FVAC" }],
+    [{ prd_name: "OPR-046W-0B", gate_name: "AT-FVAC", mc_type: "Q-CURE" }],
+    [{ prd_name: "OPR-046W-0B", gate_name: "AT-FVAC", mc_nos: ["D-13-65", "D-13-64"] }]
+  );
+  assert.equal(enriched[0].route_mc_type, "Q");
+  assert.deepEqual(enriched[0].fixed_mc_nos, ["D-13-64", "D-13-65"]);
+  assert.equal(enriched[1].route_mc_type, undefined);
+
+  const pool = fakePool([
+    [/CURRENT_DATE::text/, [{ today: "2026-11-16" }]],
+    [/planning_summary_gate/, [work({ gate_name: "AT-FVAC", prd_name: "OPR-046W-0B", lot_no: "L-1" })]],
+    [/prd_routing_master/, [{ prd_name: "OPR-046W-0B", gate_name: "AT-FVAC", runtime_per_hr: 5 }]],
+    [/prd_process_resource/, [{ prd_name: "OPR-046W-0B", gate_name: "AT-FVAC", mc_type: "Q-CURE" }]],
+    [/prd_process_machine/, [{ prd_name: "OPR-046W-0B", gate_name: "AT-FVAC", mc_nos: ["D-13-64", "D-13-65"] }]],
+  ]);
+  await withApi(pool, async (api) => {
+    const res = await api("/load?startdate=2026-11-16&stopdate=2026-11-18");
+    assert.equal(res.status, 200);
+    const { data } = await res.json();
+    assert.equal(data.cards[0].mcType, "Q");
+    assert.deepEqual(data.cards[0].fixedMcNos, ["D-13-64", "D-13-65"]);
   });
 });

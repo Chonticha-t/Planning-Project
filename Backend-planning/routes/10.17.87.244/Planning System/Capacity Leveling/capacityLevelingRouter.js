@@ -23,10 +23,10 @@ const {
   cardRowsById, buildRevisionCards, cardsSignature, newChanges, restoreChanges, gateView, baselineRowsFor,
 } = require("./capacityLevelingPlanMerge");
 const {
-  LEVELING_GATES, SHIFTS, ValidationError,
+  LEVELING_GATES, SHIFTS, MC_TYPE_GATES, ValidationError,
   isDate, dayCapacity, buildCapacityConfig, parseSettingsPayload, sameShift, fitMcNos,
   arrivalWorkKey, buildArrivalCards, arrivalEndDate, parseGateSavePayload, resolveBoardCardOrder,
-  mergeLiveStatusIntoLockedRows, keepPassedLockedRows, firstDayOfPreviousMonth, attachRouteRuntimes, dropUnroutedFromSnapshot,
+  mergeLiveStatusIntoLockedRows, keepPassedLockedRows, firstDayOfPreviousMonth, attachRouteRuntimes, attachProductMachineMeta, dropUnroutedFromSnapshot,
   consolidateLotArrivals, consolidateLotMoves, carryMovesToNewCards, renameMoveHistory,
 } = require("./capacityLeveling");
 const { ROUTED_SUMMARY_GATE_SQL } = require("../Planning Summary Gate/routedGates");
@@ -198,6 +198,55 @@ const ROUTE_RUNTIME_SQL = `
 const readRouteRows = async (db, prdNames) => {
   const products = [...new Set(prdNames.filter((name) => typeof name === "string" && name))];
   return products.length ? (await db.query(ROUTE_RUNTIME_SQL, [products])).rows : [];
+};
+
+// Per-product machine type (planning.prd_process_resource, e.g. AT-FVAC Q-CURE / P-TYPE) and
+// fixed machines (planning.prd_process_machine). Both tables are optional master data added in
+// DBeaver; missing tables degrade gracefully to empty rows.
+const PRODUCT_MC_TYPE_SQL = `
+  SELECT DISTINCT TRIM(product) AS prd_name, TRIM(gate) AS gate_name, NULLIF(TRIM(mc_type), '') AS mc_type
+  FROM planning.prd_process_resource
+  WHERE TRIM(gate) = ANY($1::text[])
+    AND TRIM(product) = ANY($2::text[])
+    AND NULLIF(TRIM(mc_type), '') IS NOT NULL`;
+
+const PRODUCT_FIXED_MACHINES_SQL = `
+  SELECT TRIM(product) AS prd_name, TRIM(process) AS gate_name,
+         array_agg(DISTINCT TRIM(mc_no)) AS mc_nos
+  FROM planning.prd_process_machine
+  WHERE TRIM(process) = ANY($1::text[])
+    AND TRIM(product) = ANY($2::text[])
+    AND NULLIF(TRIM(mc_no), '') IS NOT NULL
+  GROUP BY TRIM(product), TRIM(process)`;
+
+const readProductMachineMeta = async (db, rows) => {
+  if (!Array.isArray(rows) || rows.length === 0) return { resourceRows: [], fixedMachineRows: [] };
+  const mcTypeGates = Object.keys(MC_TYPE_GATES);
+  const typeProducts = [...new Set(
+    rows.filter((row) => mcTypeGates.includes(row.gate_name) && typeof row.prd_name === "string" && row.prd_name.trim())
+      .map((row) => row.prd_name.trim())
+  )];
+  const gatesPresent = [...new Set(rows.map((row) => row.gate_name).filter((g) => typeof g === "string" && g))];
+  const allProducts = [...new Set(
+    rows.map((row) => (typeof row.prd_name === "string" ? row.prd_name.trim() : "")).filter(Boolean)
+  )];
+  const [resourceRes, fixedRes] = await Promise.all([
+    typeProducts.length
+      ? db.query(PRODUCT_MC_TYPE_SQL, [mcTypeGates, typeProducts]).catch(() => ({ rows: [] }))
+      : Promise.resolve({ rows: [] }),
+    gatesPresent.length && allProducts.length
+      ? db.query(PRODUCT_FIXED_MACHINES_SQL, [gatesPresent, allProducts]).catch(() => ({ rows: [] }))
+      : Promise.resolve({ rows: [] }),
+  ]);
+  return {
+    resourceRows: Array.isArray(resourceRes?.rows) ? resourceRes.rows : [],
+    fixedMachineRows: Array.isArray(fixedRes?.rows) ? fixedRes.rows : [],
+  };
+};
+
+const withProductMachineMeta = async (db, rows) => {
+  const { resourceRows, fixedMachineRows } = await readProductMachineMeta(db, rows);
+  return attachProductMachineMeta(rows, resourceRows, fixedMachineRows);
 };
 
 const withRouteRuntimes = async (db, rows) => attachRouteRuntimes(rows, await readRouteRows(db, rows.map((row) => row.prd_name)));
@@ -710,9 +759,8 @@ const createCapacityLevelingRouter = ({ pool, verifyPlanner, loadCalendar, cache
         const composed = filterExcludedNeedWipRows(
           composeSourceRows(state, works.rows, undefined, undefined, passedRows), excludedNeedSet);
         const routes = await readRouteRows(pool, composed.map((row) => row.prd_name));
-        const sourceRows = consolidateLotArrivals(
-          attachRouteRuntimes(dropUnroutedFromSnapshot({ arrivalRows: composed, cards: [] }, routes).arrivalRows, routes)
-        );
+        const routedRows = attachRouteRuntimes(dropUnroutedFromSnapshot({ arrivalRows: composed, cards: [] }, routes).arrivalRows, routes);
+        const sourceRows = consolidateLotArrivals(await withProductMachineMeta(pool, routedRows));
         const consolidatedMoves = consolidateLotMoves(state.moves, sourceRows);
         const revisions = current.map(revisionInfo);
         const view = await buildLevelingView({ sourceRows, moves: consolidatedMoves, config, today,
@@ -1025,8 +1073,11 @@ const createCapacityLevelingRouter = ({ pool, verifyPlanner, loadCalendar, cache
         }
         const sourceRows = filterExcludedNeedWipRows(
           consolidateLotArrivals(
-            await withRouteRuntimes(queryDb, composeSourceRows(state, works.rows, liveGates, syncLotsByGate, passedRows,
-              firstDayOfPreviousMonth(today)))
+            await withProductMachineMeta(
+              queryDb,
+              await withRouteRuntimes(queryDb, composeSourceRows(state, works.rows, liveGates, syncLotsByGate, passedRows,
+                firstDayOfPreviousMonth(today)))
+            )
           ),
           excludedNeedSet
         );

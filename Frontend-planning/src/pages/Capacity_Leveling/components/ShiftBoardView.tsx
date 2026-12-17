@@ -21,6 +21,8 @@ import {
   lotKind,
 } from "../utils/levelingCalculations";
 import { shiftOff, type ShiftOff } from "../utils/shiftCalendar";
+import { mcTypesOf } from "../utils/mcTypes";
+import { checkFixedMachineStatus } from "../utils/fixedMachines";
 import { shiftNoteKey } from "../hooks/api";
 import {
   cardPresenceKey,
@@ -329,6 +331,10 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
       lotKind(lot) === "lot" &&
       Boolean(pendingLots && Object.prototype.hasOwnProperty.call(pendingLots, lot.label.trim()));
     const pendingReason = isPendingLot ? pendingLots?.[lot.label.trim()] ?? null : null;
+    const gateTypeDefs = mcTypesOf(lot.gate);
+    const mcTypeDef = gateTypeDefs?.find((t) => t.key === lot.mcType) ?? null;
+    const lotDayCap = data.capacity?.[lot.gate]?.[lot.plannedDate];
+    const fixedStatus = !passed ? checkFixedMachineStatus(lot.fixedMcNos, lotDayCap, alloc?.status) : null;
 
     const isNeedCard = !passed && lotKind(lot) === "need";
 
@@ -434,6 +440,12 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
             .join(" · ")
         : null,
       passedText,
+      gateTypeDefs
+        ? mcTypeDef
+          ? `Type: ${mcTypeDef.label}`
+          : "Type: Unassigned (not in prd_process_resource)"
+        : null,
+      fixedStatus ? fixedStatus.detail : null,
       lot.hasTf2 ? "TF-2" : null,
       isPendingLot ? (pendingReason ? `PENDING (${pendingReason})` : "PENDING") : null,
       isNew ? "NEW (Just pulled from Summary Gate)" : null,
@@ -1004,6 +1016,74 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
               <div className="text-[11px] text-base-content/55 tabular-nums mt-1.5 truncate">
                 {actualLotCount} Lot · {loadMinText} / {capMinText} min
               </div>
+
+              {/* Per-machine-type breakdown (e.g. AT-FVAC: Q-Cure / P Type) */}
+              {(() => {
+                const typeDefs = mcTypesOf(boardGate);
+                const breakdown = cell?.mcTypeBreakdown;
+                if (!typeDefs || !breakdown) return null;
+                return (
+                  <div className="mt-2 pt-1.5 border-t border-slate-200/80 tabular-nums">
+                    <div className="grid grid-cols-2 gap-2.5">
+                      {typeDefs.map(({ key, label }) => {
+                        const info = breakdown[key];
+                        if (!info) return null;
+                        const noCapOver = info.capacityMin === 0 && info.loadMin > 0;
+                        const st = noCapOver ? "red" : info.pct !== null ? loadStatus(info.pct) : null;
+                        const pctTextCls =
+                          st === "red"
+                            ? "text-rose-600"
+                            : st === "yellow"
+                            ? "text-amber-600"
+                            : info.loadMin > 0
+                            ? "text-emerald-600"
+                            : "text-base-content/40";
+                        const barCls =
+                          st === "red"
+                            ? "bg-rose-500"
+                            : st === "yellow"
+                            ? "bg-amber-500"
+                            : info.loadMin > 0
+                            ? "bg-emerald-500"
+                            : "bg-base-300";
+                        const fillPct = noCapOver ? 100 : info.pct === null ? 0 : Math.min(100, Math.max(0, info.pct));
+                        return (
+                          <div
+                            key={key}
+                            title={`${label}: ${Math.round(info.loadMin).toLocaleString()} / ${
+                              info.capacityMin !== null ? Math.round(info.capacityMin).toLocaleString() : "—"
+                            } min · ${info.lotCount} lot`}
+                            className="min-w-0"
+                          >
+                            <div className="flex items-baseline justify-between gap-1 text-[10.5px] leading-none">
+                              <span className="font-semibold text-base-content/70 truncate">
+                                {label}
+                              </span>
+                              <span className={`font-bold shrink-0 ${pctTextCls}`}>
+                                {noCapOver ? "No cap" : info.pct !== null ? `${info.pct}%` : "—"}
+                              </span>
+                            </div>
+                            <div className="mt-1 h-[2px] w-full rounded-full bg-base-200 overflow-hidden">
+                              <div
+                                className={`h-full rounded-full transition-all duration-300 ${barCls}`}
+                                style={{ width: `${fillPct}%` }}
+                              />
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                    {cell?.unassignedMcType && cell.unassignedMcType.lotCount > 0 && (
+                      <div
+                        title={`Not mapped in prd_process_resource: ${Math.round(cell.unassignedMcType.loadMin).toLocaleString()} min`}
+                        className="mt-1 text-[10px] text-base-content/45 leading-none"
+                      >
+                        Unmapped · {cell.unassignedMcType.lotCount} lot
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
 
               {colTargetPeers.length > 0 && (
                 <div className="mt-1.5 flex flex-wrap gap-1">

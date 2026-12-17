@@ -132,6 +132,53 @@ const attachRouteRuntimes = (rows, routeRows) => {
   });
 };
 
+// Match a raw mc_type string (e.g. "Q-CURE", "P-TYPE") to its key in MC_TYPE_GATES (e.g. "Q", "P").
+// Same prefix rule as frontend utils/mcNos.ts machineTypeKey.
+const normalizeMcTypeKey = (gate, rawMcType) => {
+  const keys = MC_TYPE_GATES[gate];
+  if (!keys || typeof rawMcType !== "string") return null;
+  const upper = rawMcType.trim().toUpperCase();
+  if (!upper) return null;
+  return keys.find((key) => upper.startsWith(key.toUpperCase())) ?? null;
+};
+
+// Attach per-product machine type (from planning.prd_process_resource, for gates in MC_TYPE_GATES)
+// and fixed machine numbers (from planning.prd_process_machine) onto arrival rows.
+const attachProductMachineMeta = (rows, resourceRows = [], fixedMachineRows = []) => {
+  if (!Array.isArray(rows) || rows.length === 0) return Array.isArray(rows) ? rows : [];
+  const mcTypeByPrdGate = new Map();
+  for (const item of Array.isArray(resourceRows) ? resourceRows : []) {
+    if (!item || typeof item.prd_name !== "string" || typeof item.gate_name !== "string") continue;
+    const prd = item.prd_name.trim();
+    const gate = item.gate_name.trim();
+    const key = normalizeMcTypeKey(gate, item.mc_type);
+    if (prd && gate && key) mcTypeByPrdGate.set(`${prd}\u0000${gate}`, key);
+  }
+  const fixedByPrdGate = new Map();
+  for (const item of Array.isArray(fixedMachineRows) ? fixedMachineRows : []) {
+    if (!item || typeof item.prd_name !== "string" || typeof item.gate_name !== "string") continue;
+    const prd = item.prd_name.trim();
+    const gate = item.gate_name.trim();
+    const rawList = Array.isArray(item.mc_nos) ? item.mc_nos : [];
+    const list = [...new Set(rawList.filter((v) => typeof v === "string" && v.trim()).map((v) => v.trim()))].sort();
+    if (prd && gate && list.length) fixedByPrdGate.set(`${prd}\u0000${gate}`, list);
+  }
+  if (mcTypeByPrdGate.size === 0 && fixedByPrdGate.size === 0) return rows;
+  return rows.map((row) => {
+    const prd = typeof row.prd_name === "string" ? row.prd_name.trim() : "";
+    const gate = typeof row.gate_name === "string" ? row.gate_name.trim() : "";
+    const lookup = `${prd}\u0000${gate}`;
+    const mcType = mcTypeByPrdGate.get(lookup) ?? null;
+    const fixed = fixedByPrdGate.get(lookup) ?? null;
+    if (!mcType && !fixed) return row;
+    return {
+      ...row,
+      ...(mcType ? { route_mc_type: mcType } : {}),
+      ...(fixed ? { fixed_mc_nos: fixed } : {}),
+    };
+  });
+};
+
 // The same rule for a saved plan opened with live status: never-visited gates leave the view.
 const dropUnroutedFromSnapshot = (snapshotData, routeRows) => {
   if (!snapshotData || !Array.isArray(snapshotData.arrivalRows) || !Array.isArray(snapshotData.cards)) return snapshotData;
@@ -193,8 +240,21 @@ const effectiveShift = (shift, { isWorkingDay, special, mcOverride, code, gate }
   const isDefaultMc = !manpowerOnly && !hasMcOverride && shift.mcLines === null;
   const mc = hasMcOverride ? mcOverride : isDefaultMc ? 1 : shift.mcLines;
   const units = manpowerOnly ? (shift.manpower ?? 1) : mc * manpowerFactor(gate, shift);
-  const capacityMin = round2(units * shift.efficiency * shiftMinutesPerMachine(shift, code, otOn));
-  return { open: true, otOn, capacityMin, isDefaultMc };
+  const minPerMc = shiftMinutesPerMachine(shift, code, otOn);
+  const capacityMin = round2(units * shift.efficiency * minPerMc);
+  const typeKeys = !manpowerOnly && !hasMcOverride && shift.mcTypes ? MC_TYPE_GATES[gate] : null;
+  const mcTypeCapacityMin = typeKeys
+    ? Object.fromEntries(typeKeys.map((type) => [type, round2((shift.mcTypes[type] ?? 0) * shift.efficiency * minPerMc)]))
+    : null;
+  const mcNos = !hasMcOverride && Array.isArray(shift.mcNos) && shift.mcNos.length > 0 ? shift.mcNos : null;
+  return {
+    open: true,
+    otOn,
+    capacityMin,
+    isDefaultMc,
+    ...(mcTypeCapacityMin ? { mcTypeCapacityMin } : {}),
+    ...(mcNos ? { mcNos } : {}),
+  };
 };
 
 // `working` is the calendar for this date: one boolean for both shifts, or tbl_date's own
@@ -212,12 +272,20 @@ const dayCapacity = (gateConfig, date, working, options) => {
   }
   const open = SHIFTS.map((code) => shifts[code]).filter((shift) => shift.open);
   const configured = open.every((shift) => shift.capacityMin !== null);
+  const typeKeys = MC_TYPE_GATES[gateConfig.gate];
+  const mcTypeCapacityMin = typeKeys && open.length > 0 && open.every((shift) => shift.mcTypeCapacityMin)
+    ? Object.fromEntries(typeKeys.map((type) => [
+      type,
+      round2(open.reduce((sum, shift) => sum + (shift.mcTypeCapacityMin[type] ?? 0), 0)),
+    ]))
+    : null;
   return {
     off: open.length === 0,
     hasOt: open.some((shift) => shift.otOn),
     isDefaultMc: open.some((shift) => shift.isDefaultMc),
     capacityMin: open.length === 0 ? 0 : configured
       ? round2(open.reduce((sum, shift) => sum + shift.capacityMin, 0)) : null,
+    ...(mcTypeCapacityMin ? { mcTypeCapacityMin } : {}),
     shifts,
   };
 };
@@ -624,6 +692,8 @@ const buildArrivalCards = (rows, moves, today, config = buildCapacityConfig([]))
     const savedGateState = allocations.some((item) => (item.saved_gate_state ?? item.gate_state) === "in_gate")
       ? "in_gate"
       : (row.saved_gate_state ?? row.gate_state);
+    const mcType = allocations.find((item) => typeof item.route_mc_type === "string" && item.route_mc_type)?.route_mc_type ?? null;
+    const fixedMcNos = allocations.find((item) => Array.isArray(item.fixed_mc_nos) && item.fixed_mc_nos.length)?.fixed_mc_nos ?? null;
     return {
       id, workKey: key, gate: row.gate_name, prdName: row.prd_name, item: row.item, lotNo: row.lot_no,
       qty: Number(row.qty) || 0, sheets: row.sheets == null ? null : Number(row.sheets),
@@ -638,6 +708,8 @@ const buildArrivalCards = (rows, moves, today, config = buildCapacityConfig([]))
       loadReason: route?.reason ?? null,
       routeRuntimeMin: route?.reason === "runtime" ? route.runtimeMin : null,
       hasTf2: allocations.some((item) => item.route_has_tf2 === true),
+      ...(mcType ? { mcType } : {}),
+      ...(fixedMcNos ? { fixedMcNos } : {}),
       kind, allocations, sourceIds: [id],
     };
   });
@@ -1115,5 +1187,5 @@ module.exports = {
   workKey, occupancyCalendarRange, parsePlanPayload, parseGateSavePayload, arrivalWorkKey, buildArrivalCards, arrivalEndDate, resolveBoardCardOrder,
   carryMovesToNewCards, renameMoveHistory, consolidateLotArrivals, consolidateLotMoves,
   mergeLiveStatusIntoLockedRows, firstDayOfPreviousMonth, keepPassedLockedRows, enrichSnapshotWithLiveStatus, applyCapacityConfigToSnapshot,
-  ROUTE_GATE_ALIASES, attachRouteRuntimes, routeRuntimeBasis, dropUnroutedFromSnapshot,
+  ROUTE_GATE_ALIASES, attachRouteRuntimes, normalizeMcTypeKey, attachProductMachineMeta, routeRuntimeBasis, dropUnroutedFromSnapshot,
 };
