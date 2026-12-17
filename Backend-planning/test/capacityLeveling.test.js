@@ -57,8 +57,8 @@ test("FPC-GEN FADL multiplies MC by manpower; other gates and a shift without ma
   // No manpower entered: MC alone. Manpower 0 leaves the open shift with no capacity.
   assert.equal(dayCapacity(at("FADL", { mcLines: 5, manpower: null }, { enabled: false }), "2026-12-14", true).capacityMin, 5 * 465);
   assert.equal(dayCapacity(at("FADL", { mcLines: 5, manpower: 0 }, { enabled: false }), "2026-12-14", true).capacityMin, 0);
-  // AT-FADL, NON-FADL and every other gate ignore manpower.
-  for (const name of ["AT-FADL", "NON-FADL", "FVAC", "MMOT"]) {
+  // NON-FADL and every other gate ignore manpower (AT-FADL counts manpower alone, below).
+  for (const name of ["NON-FADL", "FVAC", "MMOT"]) {
     assert.equal(dayCapacity(at(name, { mcLines: 5, manpower: 4 }), "2026-12-14", true).capacityMin, 5 * 930, name);
   }
   // From the saved rows too.
@@ -67,8 +67,8 @@ test("FPC-GEN FADL multiplies MC by manpower; other gates and a shift without ma
   assert.equal(grids.combined.FADL["2026-12-14"].capacityMin, 18600);
 });
 
-test("the FIN gates count manpower instead of MC; MC and Daily MC do not change their capacity", () => {
-  assert.deepEqual([...MANPOWER_ONLY_GATES], ["FIN", "AT-FIN", "NON-FIN", "MFIN"]);
+test("AT-FADL and the FIN gates count manpower instead of MC; MC and Daily MC do not change their capacity", () => {
+  assert.deepEqual([...MANPOWER_ONLY_GATES], ["AT-FADL", "FIN", "AT-FIN", "NON-FIN", "MFIN"]);
   const at = (name, day, night = day) => ({ ...gate(day, night), gate: name });
   for (const name of MANPOWER_ONLY_GATES) {
     const cap = dayCapacity(at(name, { mcLines: 9, manpower: 3, specialMc: { "2026-12-14": 2 } }), "2026-12-14", true);

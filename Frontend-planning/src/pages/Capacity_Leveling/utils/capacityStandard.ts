@@ -5,7 +5,7 @@ import { fitMcNos } from "./mcNos.ts";
 /**
  * Standard Machines: what "Reset to Standard" in Capacity Configuration puts back on a gate (values
  * from the planning team, 2026-12-09). Day and Night take the same values.
- * - Manpower is 4 on every gate but the FIN gates (FIN, AT-FIN, NON-FIN; MFIN has no standard; 2026-12-16). FADL capacity counts it with MC (MANPOWER_GATES):
+ * - Manpower is 4 on every gate but the FIN gates (FIN, AT-FIN, NON-FIN; MFIN has no standard; 2026-12-16); AT-FADL counts its 4 man instead of MC (2026-12-17). FADL capacity counts it with MC (MANPOWER_GATES):
  *   5 MC × 4 man; the FIN gates count manpower instead of MC (MANPOWER_ONLY_GATES), so at the default
  *   1 man they get one person's minutes; elsewhere manpower is for information only.
  * - AT-FVAC MC is the sum of its machine types (Q 4 + P 9), as it is when typed in by hand.

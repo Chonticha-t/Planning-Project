@@ -32,9 +32,10 @@ const MC_TYPE_GATES = Object.freeze({ "AT-FVAC": Object.freeze(["Q", "P"]) });
 // manpower is for information only. Frontend levelingCalculations.ts lists the same gates.
 const MANPOWER_GATES = new Set(["FADL"]);
 // Gates whose capacity counts manpower instead of MC: manpower × minutes × efficiency (the user's
-// choice, 2026-12-16). MC and Daily MC are for information only there; no manpower entered counts 1.
+// choice: the FIN gates 2026-12-16, AT-FADL 2026-12-17). MC and Daily MC are for information only there;
+// no manpower entered counts 1.
 // Frontend levelingCalculations.ts lists the same gates.
-const MANPOWER_ONLY_GATES = new Set(["FIN", "AT-FIN", "NON-FIN", "MFIN"]);
+const MANPOWER_ONLY_GATES = new Set(["AT-FADL", "FIN", "AT-FIN", "NON-FIN", "MFIN"]);
 const SPECIAL_ACTIONS = ["ot", "work", "off"];
 
 // 540 regular minutes + 150 OT (180 until 2026-12-11, the user's change). Default baseline: 1 MC,

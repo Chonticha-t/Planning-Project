@@ -1931,7 +1931,7 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
               <div>
                 <div className="text-[15px] font-semibold text-slate-900">Reset {activeGate} to Standard Machines?</div>
                 <div className="mt-1 text-[12.5px] text-slate-500">
-                  Day and Night: {activeStandard}, 540 min shift, breaks 10 + 10 + lunch 45 min, OT closed, efficiency 100%.
+                  Day and Night: {activeStandard}, 540 min shift, breaks 10 + 10 + lunch 45 min, OT closed.
                 </div>
               </div>
             </div>

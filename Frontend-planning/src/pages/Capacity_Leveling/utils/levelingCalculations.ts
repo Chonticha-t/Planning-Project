@@ -739,9 +739,9 @@ export const shiftMinutesPerMachine = (cfg: ShiftConfig, code: Shift, otOn = cfg
  *  A shift with no manpower entered uses MC alone. Backend capacityLeveling.js has the same list. */
 export const MANPOWER_GATES: ReadonlySet<string> = new Set(["FADL"]);
 
-/** Gates whose capacity counts manpower instead of MC: manpower × minutes × efficiency. MC and Daily
+/** Gates whose capacity counts manpower instead of MC (AT-FADL and the FIN gates): manpower × minutes × efficiency. MC and Daily
  *  MC are for information only there; no manpower entered counts 1. Backend has the same list. */
-export const MANPOWER_ONLY_GATES: ReadonlySet<string> = new Set(["FIN", "AT-FIN", "NON-FIN", "MFIN"]);
+export const MANPOWER_ONLY_GATES: ReadonlySet<string> = new Set(["AT-FADL", "FIN", "AT-FIN", "NON-FIN", "MFIN"]);
 
 /** What a shift's MC is multiplied by: its manpower on a gate in MANPOWER_GATES, else 1. */
 export const manpowerFactor = (gate: string, cfg: ShiftConfig) =>
