@@ -16,6 +16,7 @@ import {
   RotateCcw,
   Copy,
   Info,
+  Pencil,
   AlertTriangle,
   Loader2,
 } from "lucide-react";
@@ -30,7 +31,18 @@ import type {
   SpecialDay,
 } from "../types";
 import { fetchCapacity, fetchCapacityMachines, fetchFactoryCalendar, saveCapacity, toApiFailure } from "../hooks/api";
-import { fitMcNos, machinesOfGate, mcSlotCount, sameMcNos, toggleMcNo, type CapacityMachine } from "../utils/mcNos";
+import {
+  fitMcNos,
+  fitMcNosByType,
+  machinesOfGate,
+  machineTypeKey,
+  mcSlotCount,
+  sameMcNos,
+  machineFieldLabel,
+  pickMcNo,
+  toggleMcNoInGroup,
+  type CapacityMachine,
+} from "../utils/mcNos";
 import { calendarShiftOpen, monthRange, shiftRuns, type FactoryCalendar } from "../utils/capacityCalendar";
 import { SHIFT_FIXED_MIN, MANPOWER_GATES, MANPOWER_ONLY_GATES, formatMinutes, shiftCapacityMin } from "../utils/levelingCalculations";
 import { mcTypesLabel, mcTypesOf, sameMcTypes, withMcType } from "../utils/mcTypes";
@@ -71,6 +83,13 @@ type GateScope = "gate" | CapacityResourceGroup | "all";
 type GateEntry = { resourceGroup: CapacityResourceGroup; gate: string };
 type ConfigsByGroup = Record<CapacityResourceGroup, Record<string, GateShiftConfig>>;
 type TabId = "standard" | "special" | "table";
+type BreakFlag = "break1" | "break2" | "lunch";
+type BreakMinKey = "break1Min" | "break2Min" | "lunchMin";
+const BREAKS: readonly { label: string; flag: BreakFlag; minKey: BreakMinKey }[] = [
+  { label: "Break 1", flag: "break1", minKey: "break1Min" },
+  { label: "Break 2", flag: "break2", minKey: "break2Min" },
+  { label: "Lunch", flag: "lunch", minKey: "lunchMin" },
+];
 
 /** Length of the close animation in capacityModal.css (cap-dialog-out / cap-backdrop-out). */
 const CLOSE_ANIMATION_MS = 220;
@@ -173,6 +192,30 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
   const [resourceGroup, setResourceGroup] = useState<CapacityResourceGroup>(() => toResourceGroup(initialCategory, initialGate));
   const [selectedGate, setSelectedGate] = useState(initialGate || "FVAC");
   const [resetOpen, setResetOpen] = useState(false);
+  // "Shift time" note on the Working time heading: shift length, fixed deduction, net time per MC.
+  const [shiftInfoOpen, setShiftInfoOpen] = useState(false);
+  const shiftInfoRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!shiftInfoOpen) return;
+    // The note opens below its button, near the bottom of the scrolling area: bring all of it into view.
+    shiftInfoRef.current?.querySelector('[role="dialog"]')?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    const onPointerDown = (e: MouseEvent) => {
+      if (shiftInfoRef.current && !shiftInfoRef.current.contains(e.target as Node)) setShiftInfoOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        // Closes only the note, not the dialog around it.
+        e.preventDefault();
+        setShiftInfoOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", onPointerDown);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onPointerDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [shiftInfoOpen]);
   // Plays the close animation (capacityModal.css), then tells the page to close. `afterClose` (the
   // page reload after a save) waits until the dialog is gone, so it cannot stutter the animation.
   const [closing, setClosing] = useState(false);
@@ -359,7 +402,7 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
             <div className="flex h-8 w-8 items-center justify-center rounded-md border border-slate-200 bg-slate-50 text-slate-600">
               <Sliders size={15} />
             </div>
-            <div className="text-[15px] font-semibold text-slate-900">Capacity Configuration</div>
+            <div className="text-[18px] font-semibold text-slate-900">Capacity Configuration</div>
           </div>
           <div
             className={`flex items-center gap-2 text-[13px] ${loadError ? "text-rose-700" : "text-slate-500"}`}
@@ -423,6 +466,15 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
   const activeCapMin = calcGateDayMin(gateCfg);
   const activeMcTypes = mcTypesOf(activeGate);
   const activeMachines = machinesOfGate(machines, activeGate);
+  // A gate with machine types lists each type's machines in its own row; machines whose mc_type
+  // names no type go to an "Other" row.
+  const typeKeys = activeMcTypes?.map((type) => type.key) ?? [];
+  const machinesOfType = (key: string | null) =>
+    activeMachines.filter((machine) => machineTypeKey(machine.mcType, typeKeys) === key);
+  const otherMachines = activeMcTypes ? machinesOfType(null) : [];
+  /** Chosen machines that belong to no type: of no type, or no longer listed for the gate. */
+  const otherChosen = (list: readonly string[] | null | undefined) =>
+    (list ?? []).filter((mcNo) => !typeKeys.some((key) => machinesOfType(key).some((m) => m.mcNo === mcNo)));
 
   const selectGate = (rg: CapacityResourceGroup, gate: string) => {
     setResourceGroup(rg);
@@ -434,8 +486,11 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
       if (!prev) return prev;
       const cur = prev[resourceGroup][activeGate];
       const next = { ...cur.shifts[code], ...patch };
-      // Chosen machines never outnumber MC: lowering MC drops the last ones.
-      const fitted = { ...next, mcNos: fitMcNos(next.mcNos, next.mcLines) };
+      // Chosen machines never outnumber MC, nor a type its count: lowering one drops the last ones.
+      const mcNos = activeMcTypes
+        ? fitMcNosByType(next.mcNos, next.mcLines, activeMachines, next.mcTypes ?? Object.fromEntries(typeKeys.map((key) => [key, 0])))
+        : fitMcNos(next.mcNos, next.mcLines);
+      const fitted = { ...next, mcNos };
       return {
         ...prev,
         [resourceGroup]: {
@@ -661,7 +716,7 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
         return (
           <td
             key={code}
-            className={`border-l border-slate-100 px-4 py-2.5 align-middle transition-opacity ${dim ? "pointer-events-none opacity-40" : ""}`}
+            className={`border-l ${code === "night" ? "border-slate-300" : "border-slate-100"} px-4 py-2.5 align-middle transition-opacity ${dim ? "pointer-events-none opacity-40" : ""}`}
           >
             {cell(code, shift)}
           </td>
@@ -670,15 +725,146 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
     </tr>
   );
 
-  const sectionRow = (title: string) => (
+  const sectionRow = (title: string, extra?: React.ReactNode) => (
     <tr key={`section-${title}`} className="border-t border-slate-200 bg-slate-50/70">
-      <th colSpan={3} scope="colgroup" className="px-5 py-2 text-left text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+      <th scope="colgroup" className="px-5 py-2 text-left text-[11px] font-semibold uppercase tracking-wider text-slate-500">
         {title}
       </th>
+      <td className="border-l border-slate-100" />
+      <td className="border-l border-slate-300 px-4 py-1.5 text-right">{extra}</td>
     </tr>
   );
 
-  const breakRow = (label: string, flag: "break1" | "break2" | "lunch", minKey: "break1Min" | "break2Min" | "lunchMin") =>
+  // The note behind the Working time heading. Shift length stays editable here.
+  const shiftInfoNote = (
+    <div ref={shiftInfoRef} className="relative normal-case tracking-normal">
+      <button
+        type="button"
+        aria-expanded={shiftInfoOpen}
+        aria-haspopup="dialog"
+        onClick={() => setShiftInfoOpen((o) => !o)}
+        className={`inline-flex h-6 items-center gap-1 rounded-md px-2 text-[12px] font-medium transition-colors cursor-pointer ${
+          shiftInfoOpen ? "bg-indigo-50 text-indigo-700" : "text-slate-500 hover:bg-slate-200/70 hover:text-slate-800"
+        }`}
+      >
+        <Pencil size={12} />
+        Shift time
+      </button>
+      {shiftInfoOpen && (
+        <div
+          role="dialog"
+          aria-label="Shift time"
+          className="absolute right-0 top-full z-30 mt-1.5 w-[360px] rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-left font-normal shadow-lg"
+        >
+          <table className="w-full text-[12px] tabular-nums">
+            <thead>
+              <tr className="text-[11.5px] text-slate-500">
+                <th className="pb-1 text-left font-medium" />
+                {SHIFTS.map((code) => (
+                  <th key={code} className="pb-1 text-left font-medium">
+                    {SHIFT_NAME[code]}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              <tr>
+                <td className="py-1 pr-3 font-medium text-slate-700 whitespace-nowrap">Shift length</td>
+                {SHIFTS.map((code) => (
+                  <td key={code} className="py-1 pr-1.5">
+                    <NumberInput
+                      ariaLabel={`${SHIFT_NAME[code]} minutes per shift`}
+                      value={gateCfg.shifts[code].minPerShift}
+                      suffix="min"
+                          compact
+                      max={1440}
+                      disabled={!gateCfg.shifts[code].enabled}
+                      onChange={(raw) => {
+                        const n = nonNegMin(raw);
+                        if (n !== null) updateShift(code, { minPerShift: n });
+                      }}
+                    />
+                  </td>
+                ))}
+              </tr>
+              {BREAKS.map(({ label, flag, minKey }) => (
+                <tr key={flag}>
+                  <td className="py-1 pr-3 font-medium text-slate-700 whitespace-nowrap">{label}</td>
+                  {SHIFTS.map((code) => {
+                    const shift = gateCfg.shifts[code];
+                    return (
+                      <td key={code} className="py-1 pr-1.5">
+                        <div className={shift.enabled ? "" : "pointer-events-none opacity-40"}>
+                          <NumberInput
+                            ariaLabel={`${SHIFT_NAME[code]} ${label} minutes`}
+                            value={shift[minKey]}
+                            suffix="min"
+                          compact
+                            disabled={!shift[flag]}
+                            max={1440}
+                            onChange={(raw) => {
+                              const n = nonNegMin(raw);
+                              if (n !== null) updateShift(code, { [minKey]: n } as Partial<ShiftConfig>);
+                            }}
+                          />
+                        </div>
+                      </td>
+                    );
+                  })}
+                </tr>
+              ))}
+              <tr>
+                <td className="py-1 pr-3 font-medium text-slate-700 whitespace-nowrap">Default OT</td>
+                {SHIFTS.map((code) => {
+                  const shift = gateCfg.shifts[code];
+                  return (
+                    <td key={code} className="py-1 pr-1.5">
+                      <div className={shift.enabled ? "" : "pointer-events-none opacity-40"}>
+                        <NumberInput
+                          ariaLabel={`${SHIFT_NAME[code]} OT minutes`}
+                          value={shift.otMinutes}
+                          suffix="min"
+                          compact
+                          disabled={!shift.otEnabled}
+                          max={1440}
+                          onChange={(raw) => {
+                            const n = nonNegMin(raw);
+                            if (n !== null) updateShift(code, { otMinutes: n });
+                          }}
+                        />
+                      </div>
+                    </td>
+                  );
+                })}
+              </tr>
+              <tr>
+                <td className="py-1 pr-3 font-medium text-slate-700 whitespace-nowrap">Fixed deduction</td>
+                {SHIFTS.map((code) => (
+                  <td key={code} className="py-1 pr-1.5 text-slate-500">
+                    − {SHIFT_FIXED_MIN[code]} min
+                  </td>
+                ))}
+              </tr>
+              <tr>
+                <td className="py-1 pr-3 font-medium text-slate-700 whitespace-nowrap">Net time per MC</td>
+                {SHIFTS.map((code) => {
+                  const shift = gateCfg.shifts[code];
+                  return (
+                    <td key={code} className="py-1 pr-1.5 font-semibold text-slate-900">
+                      {Math.max(0, shift.minPerShift - breaksOf(shift) - SHIFT_FIXED_MIN[code])} min
+                    </td>
+                  );
+                })}
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      )}
+    </div>
+  );
+
+  // A break is switched on/off in the table; its minutes are edited in the Shift time note.
+  const breakRow = (label: string, flag: BreakFlag, minKey: BreakMinKey) =>
     settingRow(label, (code, shift) => (
       <div className="flex items-center gap-3">
         <input
@@ -688,17 +874,7 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
           onChange={(e) => updateShift(code, { [flag]: e.target.checked } as Partial<ShiftConfig>)}
           className="toggle toggle-sm toggle-primary"
         />
-        <NumberInput
-          ariaLabel={`${SHIFT_NAME[code]} ${label} minutes`}
-          value={shift[minKey]}
-          suffix="min"
-          disabled={!shift[flag]}
-          max={1440}
-          onChange={(raw) => {
-            const n = nonNegMin(raw);
-            if (n !== null) updateShift(code, { [minKey]: n } as Partial<ShiftConfig>);
-          }}
-        />
+        <span className={shift[flag] ? "font-medium text-slate-900" : "text-slate-400"}>{shift[minKey]} min</span>
       </div>
     ));
 
@@ -711,7 +887,7 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
           if (gatesInGroup.length === 0) return null;
           return (
             <div key={opt.id} className="mb-3 last:mb-0">
-              <div className="px-4 pb-1 text-[11px] font-semibold uppercase tracking-wider text-slate-400">{opt.label}</div>
+              <div className="px-4 pb-1 text-[11px] font-semibold uppercase tracking-wider text-slate-600">{opt.label}</div>
               <ul className="space-y-px px-2">
                 {gatesInGroup.map((g) => {
                   const isActive = resourceGroup === opt.id && activeGate === g;
@@ -723,7 +899,7 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
                         aria-current={isActive ? "page" : undefined}
                         onClick={() => selectGate(opt.id, g)}
                         className={`group relative flex w-full items-center justify-between rounded-md px-2.5 py-1.5 text-[13px] transition-colors cursor-pointer ${
-                          isActive ? "bg-indigo-600 font-semibold text-white shadow-sm" : "text-slate-600 hover:bg-slate-100 hover:text-slate-900"
+                          isActive ? "bg-indigo-600 font-semibold text-white shadow-sm" : "font-medium text-slate-900 hover:bg-slate-200/70"
                         }`}
                       >
                         <span className="flex items-center gap-1.5">
@@ -732,7 +908,7 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
                             <span title="Unsaved changes" className={`h-1.5 w-1.5 rounded-full ${isActive ? "bg-amber-300" : "bg-amber-500"}`} />
                           )}
                         </span>
-                        <span className={`text-[11.5px] ${isActive ? "font-medium text-white/80" : "text-slate-400"}`}>
+                        <span className={`text-[11.5px] ${isActive ? "font-medium text-white/80" : "font-medium text-slate-600"}`}>
                           {shortCap(calcGateDayMin(configsByGroup[opt.id][g]))}
                         </span>
                       </button>
@@ -757,7 +933,7 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
                   {RESOURCE_GROUP_LABEL[resourceGroup]}
                 </span>
                 {changedKeys.has(`${resourceGroup}|${activeGate}`) && (
-                  <span className="rounded-md bg-amber-50 px-1.5 py-0.5 text-[11px] font-medium text-amber-700 ring-1 ring-inset ring-amber-200">
+                  <span className="text-[12px] text-slate-500">
                     Edited
                   </span>
                 )}
@@ -772,17 +948,7 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
                 className={BTN_SECONDARY}
               >
                 <Copy size={14} />
-                Copy Day → Night
-              </button>
-              <button
-                type="button"
-                onClick={() => setResetOpen(true)}
-                disabled={!activeStandard}
-                title={activeStandard ? `${activeGate} standard: ${activeStandard}, Day and Night` : "No Standard Machines are set for this gate yet"}
-                className={BTN_SECONDARY}
-              >
-                <RotateCcw size={14} />
-                Reset to Standard
+                Copy Day to Night
               </button>
             </div>
           </div>
@@ -818,7 +984,7 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
                     const shift = gateCfg.shifts[code];
                     const Icon = code === "day" ? Sun : Moon;
                     return (
-                      <th key={code} scope="col" className="border-l border-slate-200 px-4 py-2 text-left font-normal last:rounded-tr-lg">
+                      <th key={code} scope="col" className={`border-l ${code === "night" ? "border-slate-300" : "border-slate-200"} px-4 py-2 text-left font-normal last:rounded-tr-lg`}>
                         <div className="flex items-center justify-between gap-2">
                           <span className="inline-flex items-center gap-1.5 text-[13px] font-semibold text-slate-800">
                             <Icon size={14} className={code === "day" ? "text-amber-500" : "text-indigo-500"} />
@@ -842,31 +1008,81 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
               </thead>
               <tbody>
                 {sectionRow("Machines & manpower")}
-                {/* A gate with machine types (AT-FVAC: Q, P) takes a count per type; MC is their sum. */}
-                {activeMcTypes?.map((type) =>
-                  settingRow(type.label, (code, shift) => (
-                    <NumberInput
-                      ariaLabel={`${SHIFT_NAME[code]} ${type.label}`}
-                      value={shift.mcTypes?.[type.key] ?? null}
-                      placeholder="0"
-                      suffix="MC"
-                      onChange={(raw) => updateShift(code, withMcType(activeGate, shift.mcTypes, type.key, optionalInt(raw)))}
+                {/* A gate with machine types (AT-FVAC: Q, P) takes a count per type, and MC is their sum.
+                    A type with machines in machines_classify takes its count from the machines chosen;
+                    a type without any takes a typed count. */}
+                {activeMcTypes?.map((type) => {
+                  const typeMachines = machinesOfType(type.key);
+                  const group = typeMachines.map((m) => m.mcNo);
+                  if (typeMachines.length === 0) {
+                    return settingRow(type.label, (code, shift) => (
+                      <NumberInput
+                        ariaLabel={`${SHIFT_NAME[code]} ${type.label}`}
+                        value={shift.mcTypes?.[type.key] ?? null}
+                        placeholder="0"
+                        suffix="MC"
+                        onChange={(raw) => updateShift(code, withMcType(activeGate, shift.mcTypes, type.key, optionalInt(raw)))}
+                      />
+                    ));
+                  }
+                  // Sets the type's count to the machines of that type in the new list.
+                  const pickType = (code: Shift, shift: ShiftConfig, mcNos: string[] | null) => {
+                    const count = (mcNos ?? []).filter((mcNo) => group.includes(mcNo)).length;
+                    const typed = withMcType(activeGate, shift.mcTypes, type.key, count);
+                    updateShift(code, { ...typed, mcNos });
+                  };
+                  return settingRow(type.label, (code, shift) => (
+                    <MachinePicker
+                      machines={typeMachines}
+                      value={(shift.mcNos ?? []).filter((mcNo) => group.includes(mcNo))}
+                      mc={shift.mcTypes?.[type.key] ?? null}
+                      onToggle={(mcNo) => pickType(code, shift, pickMcNo(shift.mcNos, mcNo))}
+                      onClear={() => pickType(code, shift, (shift.mcNos ?? []).filter((mcNo) => !group.includes(mcNo)))}
                     />
-                  ))
-                )}
-                {settingRow(
-                  "Machines (MC)",
-                  (code, shift) => (
-                    <NumberInput
-                      ariaLabel={`${SHIFT_NAME[code]} MC`}
-                      value={shift.mcLines}
-                      placeholder="1"
-                      suffix="MC"
-                      readOnly={Boolean(activeMcTypes)}
-                      onChange={(raw) => updateShift(code, { mcLines: optionalInt(raw) })}
-                    />
-                  )
-                )}
+                  ));
+                })}
+                {/* Machines whose type is neither, or chosen ones no longer listed: they take what is left of MC. */}
+                {activeMcTypes &&
+                  (otherMachines.length > 0 || SHIFTS.some((code) => otherChosen(gateCfg.shifts[code].mcNos).length > 0)) &&
+                  settingRow("Other machines", (code, shift) => {
+                    const chosen = otherChosen(shift.mcNos);
+                    const room = mcSlotCount(shift.mcLines) - (shift.mcNos ?? []).length;
+                    return (
+                      <MachinePicker
+                        machines={otherMachines}
+                        value={chosen}
+                        limit={chosen.length + Math.max(0, room)}
+                        onToggle={(mcNo) =>
+                          updateShift(code, { mcNos: toggleMcNoInGroup(shift.mcNos, mcNo, shift.mcLines, chosen, Infinity) })
+                        }
+                        onClear={() => updateShift(code, { mcNos: (shift.mcNos ?? []).filter((mcNo) => !chosen.includes(mcNo)) })}
+                      />
+                    );
+                  })}
+                {/* A gate without types: MC is the machines chosen, or a typed count when the gate has no machines. */}
+                {!activeMcTypes &&
+                  settingRow("Machines (MC)", (code, shift) =>
+                    activeMachines.length > 0 ? (
+                      <MachinePicker
+                        machines={activeMachines}
+                        value={shift.mcNos ?? []}
+                        mc={shift.mcLines}
+                        onToggle={(mcNo) => {
+                          const mcNos = pickMcNo(shift.mcNos, mcNo);
+                          updateShift(code, { mcNos, mcLines: (mcNos ?? []).length });
+                        }}
+                        onClear={() => updateShift(code, { mcNos: null, mcLines: 0 })}
+                      />
+                    ) : (
+                      <NumberInput
+                        ariaLabel={`${SHIFT_NAME[code]} MC`}
+                        value={shift.mcLines}
+                        placeholder="1"
+                        suffix="MC"
+                        onChange={(raw) => updateShift(code, { mcLines: optionalInt(raw) })}
+                      />
+                    )
+                  )}
                 {settingRow(
                   "Manpower",
                   (code, shift) => (
@@ -879,43 +1095,11 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
                     />
                   )
                 )}
-                {/* Machines of this gate in machines_classify, at most one per MC. A gate without any
-                    shows only its MC count. For information only: capacity still counts MC. */}
-                {activeMachines.length > 0 &&
-                  settingRow("Machine numbers", (code, shift) => (
-                    <MachinePicker
-                      machines={activeMachines}
-                      value={shift.mcNos ?? []}
-                      limit={mcSlotCount(shift.mcLines)}
-                      onToggle={(mcNo) => updateShift(code, { mcNos: toggleMcNo(shift.mcNos, mcNo, shift.mcLines) })}
-                      onClear={() => updateShift(code, { mcNos: null })}
-                    />
-                  ))}
 
-                {sectionRow("Working time")}
-                {settingRow("Shift length", (code, shift) => (
-                  <NumberInput
-                    ariaLabel={`${SHIFT_NAME[code]} minutes per shift`}
-                    value={shift.minPerShift}
-                    suffix="min"
-                    max={1440}
-                    onChange={(raw) => {
-                      const n = nonNegMin(raw);
-                      if (n !== null) updateShift(code, { minPerShift: n });
-                    }}
-                  />
-                ))}
+                {sectionRow("Working time", shiftInfoNote)}
                 {breakRow("Break 1", "break1", "break1Min")}
                 {breakRow("Break 2", "break2", "break2Min")}
                 {breakRow("Lunch", "lunch", "lunchMin")}
-                {settingRow("Fixed deduction", (code) => (
-                  <span className="text-slate-500">− {SHIFT_FIXED_MIN[code]} min</span>
-                ))}
-                {settingRow("Net time per MC", (code, shift) => (
-                  <span className="font-semibold text-slate-900">
-                    {Math.max(0, shift.minPerShift - breaksOf(shift) - SHIFT_FIXED_MIN[code])} min
-                  </span>
-                ))}
 
                 {sectionRow("Overtime")}
                 {settingRow("Default OT", (code, shift) => (
@@ -927,32 +1111,11 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
                       onChange={(e) => updateShift(code, { otEnabled: e.target.checked })}
                       className="toggle toggle-sm toggle-primary"
                     />
-                    <NumberInput
-                      ariaLabel={`${SHIFT_NAME[code]} OT minutes`}
-                      value={shift.otMinutes}
-                      suffix="min"
-                      disabled={!shift.otEnabled}
-                      max={1440}
-                      onChange={(raw) => {
-                        const n = nonNegMin(raw);
-                        if (n !== null) updateShift(code, { otMinutes: n });
-                      }}
-                    />
+                    {/* OT minutes are edited in the Shift time note. */}
+                    <span className={shift.otEnabled ? "font-medium text-slate-900" : "text-slate-400"}>{shift.otMinutes} min</span>
                   </div>
                 ))}
               </tbody>
-              <tfoot>
-                <tr className="border-t border-slate-200 bg-slate-50/70">
-                  <th scope="row" className="rounded-bl-lg py-3 pl-5 pr-4 text-left text-[13px] font-semibold text-slate-900">
-                    Capacity per shift
-                  </th>
-                  {SHIFTS.map((code) => (
-                    <td key={code} className="border-l border-slate-200 px-4 py-3 text-[15px] font-semibold text-slate-900 last:rounded-br-lg">
-                      {gateCfg.shifts[code].enabled ? formatMinutes(shiftCap(code)) : <span className="text-slate-400">Off</span>}
-                    </td>
-                  ))}
-                </tr>
-              </tfoot>
             </table>
           </div>
         </div>
@@ -1659,7 +1822,7 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
               <div className="flex h-9 w-9 items-center justify-center rounded-lg border border-slate-200 bg-slate-50 text-slate-600">
                 <Sliders size={16} />
               </div>
-              <h1 className="min-w-0 text-[15px] font-semibold leading-tight text-slate-900">Capacity Configuration</h1>
+              <h1 className="min-w-0 text-[18px] font-semibold leading-tight text-slate-900">Capacity Configuration</h1>
             </div>
             <button
               type="button"
@@ -1714,22 +1877,26 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
 
         {/* Footer */}
         <footer className="flex shrink-0 items-center justify-between gap-3 border-t border-slate-200 bg-slate-50/70 px-5 py-3">
-          <div className="flex items-center gap-2 text-[12.5px]">
-            {isDirty ? (
-              <>
-                <span className="h-2 w-2 rounded-full bg-amber-500" />
-                <span className="font-medium text-slate-700">Unsaved changes</span>
-                {changedKeys.size > 0 && (
-                  <span className="text-slate-500">
-                    · {changedKeys.size} gate{changedKeys.size === 1 ? "" : "s"} edited
-                  </span>
-                )}
-              </>
-            ) : (
-              <>
-                <Check size={14} className="text-emerald-600" />
-                <span className="text-slate-500">No unsaved changes</span>
-              </>
+          <div className="flex items-center gap-3">
+            {/* Resets the gate chosen in the Standard tab, so it shows there only. */}
+            {activeTab === "standard" && (
+              <button
+                type="button"
+                onClick={() => setResetOpen(true)}
+                disabled={!activeStandard}
+                title={activeStandard ? `${activeGate} standard: ${activeStandard}, Day and Night` : "No Standard Machines are set for this gate yet"}
+                className={BTN_SECONDARY}
+              >
+                <RotateCcw size={14} />
+                Reset to Standard
+              </button>
+            )}
+            {/* Shown only when there is something to save. */}
+            {isDirty && (
+              <span className="text-[12.5px] text-slate-500">
+                Unsaved changes
+                {changedKeys.size > 0 && ` · ${changedKeys.size} gate${changedKeys.size === 1 ? "" : "s"}`}
+              </span>
             )}
           </div>
           <div className="flex items-center gap-2">
@@ -1867,10 +2034,12 @@ const NumberInput: React.FC<{
   /** Shown but computed elsewhere, e.g. MC as the sum of machine types. */
   readOnly?: boolean;
   disabled?: boolean;
+  /** Smaller field, for the Shift time note. */
+  compact?: boolean;
   onChange: (value: string) => void;
-}> = ({ ariaLabel, value, placeholder, suffix, max, readOnly = false, disabled = false, onChange }) => (
+}> = ({ ariaLabel, value, placeholder, suffix, max, readOnly = false, disabled = false, compact = false, onChange }) => (
   <div
-    className={`inline-flex h-8 w-[112px] items-center rounded-md border px-2.5 transition-colors ${
+    className={`inline-flex shrink-0 items-center rounded-md border transition-colors ${compact ? "h-7 w-[96px] px-2" : "h-8 w-[112px] px-2.5"} ${
       readOnly || disabled
         ? "border-slate-200 bg-slate-50"
         : "border-slate-300 bg-white shadow-xs focus-within:border-indigo-500 focus-within:ring-2 focus-within:ring-indigo-500/20 hover:border-slate-400"
@@ -2037,10 +2206,18 @@ const Dropdown: React.FC<{
 const MachinePicker: React.FC<{
   machines: CapacityMachine[];
   value: string[];
-  limit: number;
+  /** At most this many machines; leave out where the choice sets MC. */
+  limit?: number;
   onToggle: (mcNo: string) => void;
   onClear: () => void;
-}> = ({ machines, value, limit, onToggle, onClear }) => {
+  /**
+   * Given when the machines chosen set MC (then there is no limit): the shift's current MC, shown
+   * in the field when it differs from the machines chosen.
+   */
+  mc?: number | null;
+}> = ({ machines, value, limit: maxChosen = Infinity, onToggle, onClear, mc }) => {
+  const setsMc = mc !== undefined;
+  const limit = setsMc ? Infinity : maxChosen;
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
 
@@ -2087,18 +2264,23 @@ const MachinePicker: React.FC<{
           }
         }}
         title={value.map((mcNo) => `${mcNo}${typeOf(mcNo)?.mcType ? ` · ${typeOf(mcNo)?.mcType}` : ""}`).join("\n") || undefined}
-        // Always one line: the machine numbers are cut with "…" when they do not fit, and the list
-        // below shows them in full with their type.
+        // The field shows only how many machines are chosen; the list (and the tooltip) names them.
         className={`flex h-8 w-full items-center gap-2 rounded-md border px-2.5 outline-none transition-colors ${
           open ? "border-indigo-500 ring-2 ring-indigo-500/20" : "border-slate-300"
         } ${disabled ? "cursor-not-allowed border-slate-200 bg-slate-50" : "cursor-pointer bg-white shadow-xs hover:border-slate-400 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20"}`}
       >
-        <span className={`min-w-0 flex-1 truncate text-[13px] ${value.length ? "font-medium text-slate-900" : "text-slate-400"}`}>
-          {value.length === 0 ? (disabled ? "Enter MC first" : "Choose machines…") : value.join(", ")}
+        <span className={`min-w-0 flex-1 truncate text-[13px] ${value.length ? "font-medium text-slate-900" : setsMc && mc ? "text-slate-600" : "text-slate-400"}`}>
+          {setsMc
+            ? machineFieldLabel(value.length, mc)
+            : value.length === 0
+              ? (disabled ? "Enter MC first" : "Choose machines…")
+              : `${value.length} machine${value.length === 1 ? "" : "s"}`}
         </span>
-        <span className="shrink-0 text-[11.5px] text-slate-400">
-          {value.length}/{limit}
-        </span>
+        {!setsMc && (
+          <span className="shrink-0 text-[11.5px] text-slate-400">
+            {value.length}/{limit}
+          </span>
+        )}
         {unknown.length > 0 && (
           <span className="shrink-0 rounded bg-amber-50 px-1.5 py-0.5 text-[11px] font-medium text-amber-700" title="Not in machines_classify for this gate">
             {unknown.length} not in list
@@ -2111,7 +2293,7 @@ const MachinePicker: React.FC<{
         <div role="listbox" aria-multiselectable="true" className="absolute left-0 right-0 z-30 mt-1 overflow-hidden rounded-lg border border-slate-200 bg-white shadow-lg ring-1 ring-black/5">
           <div className="flex items-center justify-between border-b border-slate-100 bg-slate-50 px-3 py-1.5 text-[11.5px]">
             <span className="font-medium text-slate-500">
-              {value.length} of {limit} MC chosen
+              {setsMc ? `${value.length} chosen = ${value.length} MC` : `${value.length} of ${limit} MC chosen`}
             </span>
             {value.length > 0 && (
               <button type="button" onClick={onClear} className="font-medium text-slate-500 hover:text-slate-900 cursor-pointer">

@@ -43,3 +43,90 @@ export const toggleMcNo = (
 
 export const machinesOfGate = (machines: readonly CapacityMachine[], gate: string) =>
   machines.filter((machine) => machine.gate === gate);
+
+/*
+ * Gates with machine types (mcTypes.ts, e.g. AT-FVAC Q / P) choose machines per type: a type's
+ * machines are at most its count, and all chosen machines together at most MC. Machines whose
+ * mc_type names no type of the gate (or that are no longer listed) share what is left of MC.
+ */
+
+/**
+ * The type key a machine's mc_type belongs to, ignoring case: equal to the key or starting with it
+ * (Q, Q-Cure and Q TYPE are all Q). Longer keys are tried first. Null when no key matches.
+ */
+export const machineTypeKey = (mcType: string | null | undefined, keys: readonly string[]): string | null => {
+  const value = (mcType ?? "").trim().toUpperCase();
+  if (!value) return null;
+  const sorted = [...keys].sort((a, b) => b.length - a.length);
+  return sorted.find((key) => value.startsWith(key.trim().toUpperCase())) ?? null;
+};
+
+/** The type key of a chosen machine number, through the gate's machine list. */
+const keyOfMcNo = (mcNo: string, machines: readonly CapacityMachine[], keys: readonly string[]) =>
+  machineTypeKey(machines.find((machine) => machine.mcNo === mcNo)?.mcType, keys);
+
+/**
+ * A list cut to the type counts and to MC, in its order: a type keeps its first `counts[key]`
+ * machines; machines of no type are kept while MC has room. Null when nothing is left.
+ */
+export const fitMcNosByType = (
+  list: readonly string[] | null | undefined,
+  mcLines: number | null | undefined,
+  machines: readonly CapacityMachine[],
+  counts: Readonly<Record<string, number | null>> | null | undefined
+): string[] | null => {
+  const keys = Object.keys(counts ?? {});
+  const used: Record<string, number> = {};
+  const kept: string[] = [];
+  for (const mcNo of list ?? []) {
+    if (kept.length >= mcSlotCount(mcLines)) break;
+    const key = keyOfMcNo(mcNo, machines, keys);
+    if (key !== null) {
+      if ((used[key] ?? 0) >= Math.max(0, counts?.[key] ?? 0)) continue;
+      used[key] = (used[key] ?? 0) + 1;
+    }
+    kept.push(mcNo);
+  }
+  return kept.length ? kept : null;
+};
+
+/**
+ * The list after `mcNo` is clicked in one group's picker: a chosen machine is removed; another is
+ * added while the group has fewer than `groupLimit` machines and MC has room.
+ */
+export const toggleMcNoInGroup = (
+  list: readonly string[] | null | undefined,
+  mcNo: string,
+  mcLines: number | null | undefined,
+  group: readonly string[],
+  groupLimit: number
+): string[] | null => {
+  const current = [...(list ?? [])];
+  if (current.includes(mcNo)) {
+    const next = current.filter((value) => value !== mcNo);
+    return next.length ? next : null;
+  }
+  const inGroup = current.filter((value) => group.includes(value)).length;
+  if (inGroup >= groupLimit || current.length >= mcSlotCount(mcLines)) return current.length ? current : null;
+  return [...current, mcNo];
+};
+
+/*
+ * A gate with machines in machines_classify takes its MC from the machines chosen: clicking a machine
+ * sets MC (or the machine type's count) to the number chosen. A shift saved with an MC but without
+ * machines (older settings, Reset to Standard) keeps that MC until a machine is clicked.
+ */
+
+/** The list after `mcNo` is clicked where the choice sets MC: added or removed, with no limit. */
+export const pickMcNo = (list: readonly string[] | null | undefined, mcNo: string): string[] | null => {
+  const current = list ?? [];
+  const next = current.includes(mcNo) ? current.filter((value) => value !== mcNo) : [...current, mcNo];
+  return next.length ? next : null;
+};
+
+/** The machine field's text: "4 machines"; with the MC when it differs from the machines chosen. */
+export const machineFieldLabel = (chosen: number, mc: number | null | undefined): string => {
+  const machines = `${chosen} machine${chosen === 1 ? "" : "s"}`;
+  if (mc === null || mc === undefined || mc === chosen) return chosen === 0 ? "Choose machines…" : machines;
+  return chosen === 0 ? `${mc} MC · no machines chosen` : `${machines} · ${mc} MC`;
+};
