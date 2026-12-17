@@ -5,8 +5,11 @@ const router = express.Router();
 const { pool_smart } = require("../../config");
 const query = (text, params) => pool_smart.query(text, params);
 
-// อายุ Session 1 ชั่วโมง (3,600 วินาที) ตามที่กำหนด
-const TOKEN_TTL_SECONDS = 60 * 60;
+// Sliding session: a token lives 2 hours; the frontend renews it through POST /refresh while the
+// planner is active, so 2 hours without activity ends the session. No renewal goes past
+// 12 hours after the sign-in (one shift): then the planner signs in again.
+const TOKEN_TTL_SECONDS = 2 * 60 * 60;
+const SESSION_MAX_SECONDS = 12 * 60 * 60;
 const JWT_SECRET =
   process.env.PLANNING_JWT_SECRET ||
   process.env.JWT_SECRET ||
@@ -57,14 +60,16 @@ const verifyPassword = (password, storedPassword) => {
 };
 
 // ── JWT Helpers (HS256) ──────────────────────────────────────────────
-const signToken = (payload) => {
+// loginAt (seconds) is the original sign-in; a refreshed token keeps it, and exp never passes loginAt + 12 h
+const signToken = (payload, loginAt = Math.floor(Date.now() / 1000)) => {
   const headerB64 = Buffer.from(
     JSON.stringify({ alg: "HS256", typ: "JWT" })
   ).toString("base64url");
 
   const now = Math.floor(Date.now() / 1000);
-  const exp = now + TOKEN_TTL_SECONDS;
-  const fullPayload = { ...payload, iat: now, exp };
+  const sessionEnd = loginAt + SESSION_MAX_SECONDS;
+  const exp = Math.min(now + TOKEN_TTL_SECONDS, sessionEnd);
+  const fullPayload = { ...payload, login_at: loginAt, iat: now, exp };
 
   const payloadB64 = Buffer.from(JSON.stringify(fullPayload)).toString(
     "base64url"
@@ -78,7 +83,8 @@ const signToken = (payload) => {
   return {
     token: `${data}.${signatureB64}`,
     expiresAt: exp * 1000,
-    expiresIn: TOKEN_TTL_SECONDS,
+    expiresIn: exp - now,
+    sessionExpiresAt: sessionEnd * 1000,
   };
 };
 
@@ -329,7 +335,7 @@ router.post("/login", async (req, res) => {
       role: user.role,
     };
 
-    const { token, expiresAt, expiresIn } = signToken(userPayload);
+    const { token, expiresAt, expiresIn, sessionExpiresAt } = signToken(userPayload);
 
     return res.json({
       status: "OK",
@@ -337,6 +343,7 @@ router.post("/login", async (req, res) => {
         token,
         expiresAt,
         expiresIn,
+        sessionExpiresAt,
         user: userPayload,
       },
       message: "Login successful.",
@@ -346,6 +353,74 @@ router.post("/login", async (req, res) => {
     return res.status(500).json({
       status: "ERROR",
       message: "Internal server error during login.",
+    });
+  }
+});
+
+// ── POST /api_p1/planning/auth/refresh ───────────────────────────────
+// Renews a still-valid token (the frontend calls it while the planner is active). The user is read
+// again, so a deactivated account or a role taken away ends the session at the next renewal.
+router.post("/refresh", async (req, res) => {
+  setNoCache(res);
+  const authHeader = req.headers.authorization || "";
+  const token = authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : "";
+  const payload = verifyToken(token);
+  if (!payload) {
+    return res.status(401).json({
+      status: "ERROR",
+      code: "UNAUTHORIZED",
+      message: "Session expired or not logged in. Please sign in again.",
+    });
+  }
+
+  // Tokens issued before login_at existed count from their own issue time
+  const loginAt = Number.isFinite(payload.login_at) ? payload.login_at : payload.iat;
+  const now = Math.floor(Date.now() / 1000);
+  if (!Number.isFinite(loginAt) || loginAt + SESSION_MAX_SECONDS <= now) {
+    return res.status(401).json({
+      status: "ERROR",
+      code: "SESSION_MAX_REACHED",
+      message: "Your 12-hour session has ended. Please sign in again.",
+    });
+  }
+
+  try {
+    await initAuthDb();
+    const { rows } = await query(
+      `
+        SELECT user_id, username, full_name, role, is_active
+        FROM planning.planning_users
+        WHERE user_id = $1
+        LIMIT 1
+      `,
+      [payload.user_id]
+    );
+    const user = rows[0];
+    if (!user || !user.is_active || !["planner", "admin"].includes(user.role)) {
+      return res.status(401).json({
+        status: "ERROR",
+        code: "SESSION_REVOKED",
+        message: "This account can no longer edit planning. Please sign in again.",
+      });
+    }
+
+    const userPayload = {
+      user_id: user.user_id,
+      username: user.username,
+      full_name: user.full_name,
+      role: user.role,
+    };
+    return res.json({
+      status: "OK",
+      data: { ...signToken(userPayload, loginAt), user: userPayload },
+      message: "Session renewed.",
+    });
+  } catch (err) {
+    console.error("Error in POST /auth/refresh:", err.message);
+    return res.status(500).json({
+      status: "ERROR",
+      code: "REFRESH_FAILED",
+      message: "Unable to renew the session.",
     });
   }
 });
