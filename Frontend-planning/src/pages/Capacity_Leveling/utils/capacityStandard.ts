@@ -1,5 +1,6 @@
 import type { GateShiftConfig, Shift, ShiftConfig } from "../types";
 import { mcTypesLabel, sumMcTypes } from "./mcTypes.ts";
+import { fitMcNos } from "./mcNos.ts";
 
 /**
  * Standard Machines: what "Reset to Standard" in Capacity Configuration puts back on a gate (values
@@ -53,11 +54,14 @@ export const standardShift = (gate: string, current: ShiftConfig): ShiftConfig |
   if (!hasStandard(gate)) return null;
   const std = STANDARD_MACHINES[gate];
   const mcTypes = std.mcTypes ? { ...std.mcTypes } : null;
+  const mcLines = mcTypes ? sumMcTypes(mcTypes) : (std.mc ?? null);
   return {
     ...current,
     ...DEFAULT_SHIFT_FIELDS,
-    mcLines: mcTypes ? sumMcTypes(mcTypes) : (std.mc ?? null),
+    mcLines,
     mcTypes,
+    // Chosen machines stay, but no more than the standard MC.
+    mcNos: fitMcNos(current.mcNos, mcLines),
     manpower: std.manpower ?? DEFAULT_MANPOWER,
   };
 };

@@ -325,6 +325,8 @@ export interface ShiftConfig {
   mcLines: number | null;
   /** MC per machine type for a gate in utils/mcTypes.ts (AT-FVAC: Q, P); mcLines is their sum. */
   mcTypes?: Record<string, number | null> | null;
+  /** Machines chosen for this shift (machines_classify.mc_no), at most mcLines; see utils/mcNos.ts. */
+  mcNos?: string[] | null;
   manpower: number | null;
   minPerShift: number;
   otEnabled: boolean;

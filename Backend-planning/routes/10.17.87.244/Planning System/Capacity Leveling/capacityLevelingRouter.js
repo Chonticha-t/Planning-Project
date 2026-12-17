@@ -24,7 +24,7 @@ const {
 } = require("./capacityLevelingPlanMerge");
 const {
   LEVELING_GATES, SHIFTS, ValidationError,
-  isDate, dayCapacity, buildCapacityConfig, parseSettingsPayload, sameShift,
+  isDate, dayCapacity, buildCapacityConfig, parseSettingsPayload, sameShift, fitMcNos,
   arrivalWorkKey, buildArrivalCards, arrivalEndDate, parseGateSavePayload, resolveBoardCardOrder,
   mergeLiveStatusIntoLockedRows, keepPassedLockedRows, firstDayOfPreviousMonth, attachRouteRuntimes, dropUnroutedFromSnapshot,
   consolidateLotArrivals, consolidateLotMoves, carryMovesToNewCards, renameMoveHistory,
@@ -41,7 +41,7 @@ const SPECIAL_WINDOW_DAYS = 62;
 // One row per gate and shift (planning.capacity_setting) and one row per special date
 // (planning.capacity_special_day). Both are changed in place; no history is kept.
 const SETTINGS_SQL = `
-  SELECT gate_name, shift_code, is_open, mc, mc_types, manpower, shift_minutes::float8, ot_on, ot_minutes::float8,
+  SELECT gate_name, shift_code, is_open, mc, mc_types, mc_nos, manpower, shift_minutes::float8, ot_on, ot_minutes::float8,
          break1_on, break1_minutes::float8, break2_on, break2_minutes::float8, lunch_on, lunch_minutes::float8,
          efficiency::float8
   FROM planning.capacity_setting
@@ -56,10 +56,11 @@ const UPSERT_SETTING_SQL = `
   INSERT INTO planning.capacity_setting (
     gate_name, shift_code, is_open, mc, mc_types, manpower, shift_minutes, ot_on, ot_minutes,
     break1_on, break1_minutes, break2_on, break2_minutes, lunch_on, lunch_minutes, efficiency,
-    updated_by, updated_by_name, updated_at
-  ) VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, CURRENT_TIMESTAMP)
+    updated_by, updated_by_name, mc_nos, updated_at
+  ) VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19::jsonb, CURRENT_TIMESTAMP)
   ON CONFLICT (gate_name, shift_code) DO UPDATE SET
-    is_open = EXCLUDED.is_open, mc = EXCLUDED.mc, mc_types = EXCLUDED.mc_types, manpower = EXCLUDED.manpower,
+    is_open = EXCLUDED.is_open, mc = EXCLUDED.mc, mc_types = EXCLUDED.mc_types, mc_nos = EXCLUDED.mc_nos,
+    manpower = EXCLUDED.manpower,
     shift_minutes = EXCLUDED.shift_minutes, ot_on = EXCLUDED.ot_on, ot_minutes = EXCLUDED.ot_minutes,
     break1_on = EXCLUDED.break1_on, break1_minutes = EXCLUDED.break1_minutes,
     break2_on = EXCLUDED.break2_on, break2_minutes = EXCLUDED.break2_minutes,
@@ -70,7 +71,22 @@ const settingParams = (gate, code, shift, actor, actorName) => [
   gate, code, shift.enabled, shift.mcLines, shift.mcTypes ? JSON.stringify(shift.mcTypes) : null, shift.manpower,
   shift.minPerShift, shift.otEnabled, shift.otMinutes, shift.break1, shift.break1Min, shift.break2, shift.break2Min,
   shift.lunch, shift.lunchMin, shift.efficiency, actor, actorName,
+  shift.mcNos?.length ? JSON.stringify(shift.mcNos) : null,
 ];
+
+// The machines a gate can choose from in Capacity Configuration. A gate with none here shows
+// only its MC count. Display order only, so no COLLATE is needed.
+const MACHINES_SQL = `
+  SELECT DISTINCT TRIM(mc_no) AS mc_no, NULLIF(TRIM(mc_type), '') AS mc_type, TRIM(gate) AS gate
+  FROM planning.machines_classify
+  WHERE TRIM(gate) = ANY($1) AND NULLIF(TRIM(mc_no), '') IS NOT NULL
+  ORDER BY gate, mc_no`;
+
+// Which of the given machines belong to which gate, to check a save.
+const MACHINE_GATES_SQL = `
+  SELECT DISTINCT TRIM(mc_no) AS mc_no, TRIM(gate) AS gate
+  FROM planning.machines_classify
+  WHERE TRIM(mc_no) = ANY($1)`;
 
 // The dates of one gate and shift set in one statement: a day type (off / ot / work) and/or a
 // machine count for that date. A date with neither is deleted instead.
@@ -761,6 +777,19 @@ const createCapacityLevelingRouter = ({ pool, verifyPlanner, loadCalendar, cache
     }
   });
 
+  // The machines of every leveled gate (planning.machines_classify), for choosing which machines a
+  // shift runs. Gates without machines are left out; the page then shows only their MC count.
+  router.get("/capacity/machines", async (_req, res) => {
+    res.set("Cache-Control", "no-store");
+    try {
+      const { rows } = await pool.query(MACHINES_SQL, [LEVELING_GATES]);
+      const machines = rows.map((row) => ({ mcNo: row.mc_no, mcType: row.mc_type ?? null, gate: row.gate }));
+      return res.json({ status: "OK", data: { machines } });
+    } catch (error) {
+      return fail(res, error, "Unable to load the machine list. Please try again.");
+    }
+  });
+
   // Each gate and shift is one capacity_setting row, changed in place when it differs. Special days
   // are one capacity_special_day row per date: changed dates are written, cleared dates deleted;
   // dates the client did not send (older than the editable window) are left as they are.
@@ -776,6 +805,27 @@ const createCapacityLevelingRouter = ({ pool, verifyPlanner, loadCalendar, cache
           const error = new Error("Someone updated capacity settings. Reopen Capacity Configuration to load the latest settings before saving again.");
           error.code = "CAPACITY_VERSION_CONFLICT";
           throw error;
+        }
+        // Machines: a client that did not send them keeps the stored list (cut to the MC count);
+        // a machine newly chosen must be listed for that gate in machines_classify.
+        const added = [];
+        for (const gate of gates) {
+          const existing = current.find((item) => item.gate === gate.gate);
+          for (const code of SHIFTS) {
+            const shift = gate.shifts[code];
+            const stored = existing.shifts[code].mcNos ?? [];
+            if (shift.mcNos === undefined) shift.mcNos = fitMcNos(stored, shift.mcLines);
+            for (const mcNo of shift.mcNos ?? []) {
+              if (!stored.includes(mcNo)) added.push({ gate: gate.gate, code, mcNo });
+            }
+          }
+        }
+        if (added.length) {
+          const { rows } = await client.query(MACHINE_GATES_SQL, [[...new Set(added.map((item) => item.mcNo))]]);
+          const unknown = added.find((item) => !rows.some((row) => row.mc_no === item.mcNo && row.gate === item.gate));
+          if (unknown) {
+            throw new ValidationError(`${unknown.mcNo} is not a machine of ${unknown.gate} in machines_classify.`);
+          }
         }
         for (const gate of gates) {
           const existing = current.find((item) => item.gate === gate.gate);

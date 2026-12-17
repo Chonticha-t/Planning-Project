@@ -57,10 +57,16 @@ test("a reset also returns the shift to the default time, breaks, OT and efficie
   const day = resetGateToStandard(edited).shifts.day;
   assert.deepEqual(day, shift({
     mcLines: 9,
+    mcNos: null,
     manpower: 1,
     specialDays: { "2026-12-10": "ot" },
     specialMc: { "2026-12-10": 3 },
   }));
+});
+
+test("a reset keeps the chosen machines, but no more than the standard MC", () => {
+  const edited = gate("AT-FIN", { mcLines: 3, mcNos: ["F-01", "F-02", "F-03"] });
+  assert.deepEqual(resetGateToStandard(edited).shifts.day.mcNos, ["F-01", "F-02"]);
 });
 
 test("FADL standard capacity counts manpower: 5 MC × 4 man", () => {

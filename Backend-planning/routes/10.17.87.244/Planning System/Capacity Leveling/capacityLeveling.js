@@ -42,7 +42,7 @@ const SPECIAL_ACTIONS = ["ot", "work", "off"];
 // with OT open). Frontend capacityStandard.ts and smartfactory capacity_leveling_v2.py hold the
 // same defaults.
 const DEFAULT_SHIFT = Object.freeze({
-  enabled: true, mcLines: 1, mcTypes: null, manpower: 1, minPerShift: 540,
+  enabled: true, mcLines: 1, mcTypes: null, mcNos: null, manpower: 1, minPerShift: 540,
   otEnabled: false, otMinutes: 150, break1: true, break1Min: 10, break2: true, break2Min: 10,
   lunch: true, lunchMin: 45, efficiency: 1,
 });
@@ -248,11 +248,22 @@ const mcTypesFromRow = (row) => {
 
 const countOrNull = (value) => (value === null || value === undefined ? null : Number(value));
 
+// The machines chosen for a gate and shift (capacity_setting.mc_nos, a JSON array of
+// machines_classify.mc_no), or null when none is chosen. For information only: capacity still
+// counts MC (mcLines), and a gate with no machine in machines_classify never has any.
+const mcNosFromRow = (row) => {
+  const stored = row.mc_nos;
+  if (!Array.isArray(stored)) return null;
+  const list = stored.filter((value) => typeof value === "string" && value.trim()).map((value) => value.trim());
+  return list.length ? list : null;
+};
+
 // One planning.capacity_setting row as the shift settings the board and the modal use.
 const shiftFromRow = (row) => ({
   enabled: row.is_open,
   mcLines: countOrNull(row.mc),
   mcTypes: mcTypesFromRow(row),
+  mcNos: mcNosFromRow(row),
   manpower: countOrNull(row.manpower),
   minPerShift: Number(row.shift_minutes),
   otEnabled: row.ot_on,
@@ -320,16 +331,49 @@ const parseMcTypes = (input, label, gate) => {
   return types.some((type) => counts[type] !== null) ? counts : null;
 };
 
+// The machines chosen for a shift: distinct machine numbers, at most one per MC. Undefined (a
+// client that does not send them) keeps the stored list; null or [] clears it. Whether each
+// machine belongs to the gate is checked against machines_classify by the router.
+const MAX_MC_NO_LENGTH = 100;
+const parseMcNos = (input, label, mcLines) => {
+  if (input === undefined) return undefined;
+  if (input === null) return null;
+  if (!Array.isArray(input) || input.some((value) => typeof value !== "string" || !value.trim() ||
+    value.trim().length > MAX_MC_NO_LENGTH)) {
+    throw new ValidationError(`${label} machines must be a list of machine numbers.`);
+  }
+  const list = input.map((value) => value.trim());
+  if (new Set(list).size !== list.length) throw new ValidationError(`${label} machines repeat a machine.`);
+  if (list.length > (mcLines ?? 0)) {
+    throw new ValidationError(`${label} has ${list.length} machines chosen but only ${mcLines ?? 0} MC.`);
+  }
+  return list.length ? list : null;
+};
+
+// A stored machine list cut to the MC count, for a save that did not send the machines.
+const fitMcNos = (list, mcLines) => {
+  const kept = (list ?? []).slice(0, Math.max(0, mcLines ?? 0));
+  return kept.length ? kept : null;
+};
+
+const sameMcNos = (a, b) => {
+  const left = a ?? [];
+  const right = b ?? [];
+  return left.length === right.length && left.every((value, index) => value === right[index]);
+};
+
 const parseShift = (input, label, gate, code) => {
   if (!input || typeof input !== "object") throw new ValidationError(`${label} settings are missing.`);
   const mcTypes = parseMcTypes(input.mcTypes, label, gate);
+  // With machine types, MC is their sum whatever the client sent.
+  const mcLines = mcTypes
+    ? Object.values(mcTypes).reduce((sum, count) => sum + (count ?? 0), 0)
+    : optionalCount(input.mcLines, `${label} MC`);
   const shift = {
     enabled: flag(input.enabled, `${label} shift active`),
-    // With machine types, MC is their sum whatever the client sent.
-    mcLines: mcTypes
-      ? Object.values(mcTypes).reduce((sum, count) => sum + (count ?? 0), 0)
-      : optionalCount(input.mcLines, `${label} MC`),
+    mcLines,
     mcTypes,
+    mcNos: parseMcNos(input.mcNos, label, mcLines),
     manpower: optionalCount(input.manpower, `${label} manpower`),
     minPerShift: minutes(input.minPerShift, `${label} minutes per shift`),
     otEnabled: flag(input.otEnabled, `${label} OT`),
@@ -395,7 +439,8 @@ const SHIFT_FIELDS = ["enabled", "mcLines", "manpower", "minPerShift", "otEnable
   "break1", "break1Min", "break2", "break2Min", "lunch", "lunchMin", "efficiency"];
 const sameMcTypes = (a, b) => [...new Set([...Object.keys(a ?? {}), ...Object.keys(b ?? {})])]
   .every((type) => (a?.[type] ?? null) === (b?.[type] ?? null));
-const sameShift = (a, b) => SHIFT_FIELDS.every((field) => a[field] === b[field]) && sameMcTypes(a.mcTypes, b.mcTypes);
+const sameShift = (a, b) => SHIFT_FIELDS.every((field) => a[field] === b[field]) && sameMcTypes(a.mcTypes, b.mcTypes) &&
+  sameMcNos(a.mcNos, b.mcNos);
 
 // Stable identity that survives the hourly rebuild; PRI and row order are never used.
 const workKey = (row) => {
@@ -1065,7 +1110,7 @@ const resolveBoardCardOrder = (groups, cards, today, strict = false, { includePa
 module.exports = {
   LEVELING_GATES, FPC_NON_GATES, GATE_GROUP, CAPACITY_RESOURCE_GROUPS, SHIFTS, SHIFT_FIXED_MIN, MC_TYPE_GATES, MANPOWER_GATES, MANPOWER_ONLY_GATES, SPECIAL_ACTIONS, DEFAULT_SHIFT,
   ValidationError, isDate, dateRange, shiftMinutesPerMachine, manpowerFactor, effectiveShift, dayCapacity, capacityGrid, capacityGridsByGroup,
-  loadStatus, buildCapacityConfig, parseSettingsPayload, sameShift,
+  loadStatus, buildCapacityConfig, parseSettingsPayload, sameShift, fitMcNos,
   workKey, occupancyCalendarRange, parsePlanPayload, parseGateSavePayload, arrivalWorkKey, buildArrivalCards, arrivalEndDate, resolveBoardCardOrder,
   carryMovesToNewCards, renameMoveHistory, consolidateLotArrivals, consolidateLotMoves,
   mergeLiveStatusIntoLockedRows, firstDayOfPreviousMonth, keepPassedLockedRows, enrichSnapshotWithLiveStatus, applyCapacityConfigToSnapshot,

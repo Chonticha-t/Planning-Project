@@ -25,7 +25,8 @@ import type {
   ShiftConfig,
   SpecialDay,
 } from "../types";
-import { fetchCapacity, fetchFactoryCalendar, saveCapacity, toApiFailure } from "../hooks/api";
+import { fetchCapacity, fetchCapacityMachines, fetchFactoryCalendar, saveCapacity, toApiFailure } from "../hooks/api";
+import { fitMcNos, machinesOfGate, mcSlotCount, sameMcNos, toggleMcNo, type CapacityMachine } from "../utils/mcNos";
 import { calendarShiftOpen, monthRange, shiftRuns, type FactoryCalendar } from "../utils/capacityCalendar";
 import { SHIFT_FIXED_MIN, MANPOWER_GATES, MANPOWER_ONLY_GATES, formatMinutes, shiftCapacityMin } from "../utils/levelingCalculations";
 import { mcTypesLabel, mcTypesOf, sameMcTypes, withMcType } from "../utils/mcTypes";
@@ -186,6 +187,8 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
   // The factory calendar (tbl_date) of the month shown; null while loading or when it failed.
   const [factoryCalendar, setFactoryCalendar] = useState<FactoryCalendar | null>(null);
   const [calendarFailed, setCalendarFailed] = useState(false);
+  // Machines per gate (machines_classify). Empty while loading or when it failed: gates then show only MC.
+  const [machines, setMachines] = useState<CapacityMachine[]>([]);
 
   // Config & save state
   const [configsByGroup, setConfigsByGroup] = useState<ConfigsByGroup | null>(null);
@@ -297,6 +300,17 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
     return () => controller.abort();
   }, [isOpen, initialGate, initialCategory, initialTab, initialDate, loadAllConfigs]);
 
+  useEffect(() => {
+    if (!isOpen) return;
+    const controller = new AbortController();
+    fetchCapacityMachines(controller.signal)
+      .then((list) => setMachines(list))
+      .catch(() => {
+        if (!controller.signal.aborted) setMachines([]);
+      });
+    return () => controller.abort();
+  }, [isOpen]);
+
   // Load the factory calendar of the month shown, so holidays match what the board uses.
   useEffect(() => {
     if (!isOpen || activeTab !== "special") return;
@@ -370,6 +384,7 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
     gateCfg.shifts.day.enabled !== gateCfg.shifts.night.enabled ||
     gateCfg.shifts.day.mcLines !== gateCfg.shifts.night.mcLines ||
     !sameMcTypes(gateCfg.shifts.day.mcTypes, gateCfg.shifts.night.mcTypes) ||
+    !sameMcNos(gateCfg.shifts.day.mcNos, gateCfg.shifts.night.mcNos) ||
     gateCfg.shifts.day.manpower !== gateCfg.shifts.night.manpower ||
     gateCfg.shifts.day.minPerShift !== gateCfg.shifts.night.minPerShift ||
     gateCfg.shifts.day.otEnabled !== gateCfg.shifts.night.otEnabled ||
@@ -392,19 +407,27 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
     return `${shift.mcLines ?? 1} MC${types ? ` (${types})` : ""}${man}`;
   };
 
+  const activeMachines = machinesOfGate(machines, activeGate);
+  const chosenMcNos = cfg.mcNos ?? [];
+
   const updateCurrentShift = (patch: Partial<ShiftConfig>) => {
     setConfigsByGroup((prev) => {
       if (!prev) return prev;
       const curShifts = prev[resourceGroup][activeGate].shifts;
+      // Chosen machines never outnumber MC: lowering MC drops the last ones.
+      const apply = (shift: ShiftConfig): ShiftConfig => {
+        const next = { ...shift, ...patch };
+        return { ...next, mcNos: fitMcNos(next.mcNos, next.mcLines) };
+      };
       const nextShifts =
         selectedShift === "both"
           ? {
-              day: { ...curShifts.day, ...patch },
-              night: { ...curShifts.night, ...patch },
+              day: apply(curShifts.day),
+              night: apply(curShifts.night),
             }
           : {
               ...curShifts,
-              [selectedShift]: { ...curShifts[selectedShift], ...patch },
+              [selectedShift]: apply(curShifts[selectedShift]),
             };
       return {
         ...prev,
@@ -786,9 +809,10 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
               </div>
 
               {/* Unified Clean Settings Card (no nested box-in-box clutter) */}
-              <div className="rounded-xl border border-slate-200 bg-white overflow-hidden divide-y divide-slate-100">
+              {/* No overflow-hidden: the machine dropdown opens over the rows below. */}
+              <div className="rounded-xl border border-slate-200 bg-white divide-y divide-slate-100">
                 {selectedShift === "both" && dayNightDiffer && (
-                  <div className="flex flex-wrap items-center justify-between gap-2 bg-slate-50/90 px-5 py-2.5 text-[11px]">
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-t-xl bg-slate-50/90 px-5 py-2.5 text-[11px]">
                     <div className="flex flex-wrap items-center gap-2 text-slate-600">
                       <span className={`h-1.5 w-1.5 rounded-full ${stdTheme.accentDot}`} />
                       <span className="font-semibold text-slate-700">
@@ -808,6 +832,7 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
                           enabled: d.enabled,
                           mcLines: d.mcLines,
                           mcTypes: d.mcTypes ?? null,
+                          mcNos: d.mcNos ?? null,
                           manpower: d.manpower,
                           minPerShift: d.minPerShift,
                           otEnabled: d.otEnabled,
@@ -842,7 +867,13 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
                     </label>
                   </div>
 
-                  <div className={`grid grid-cols-1 sm:grid-cols-2 gap-4 ${cfg.enabled ? "" : "opacity-45 pointer-events-none"}`}>
+                  {/* With machines, MC · Manpower · Machines share one line (Machines takes two columns);
+                      AT-FVAC's Q/P fields fill the first line, so its Machines take the whole next one. */}
+                  <div
+                    className={`grid grid-cols-1 gap-4 ${activeMachines.length > 0 ? "sm:grid-cols-4" : "sm:grid-cols-2"} ${
+                      cfg.enabled ? "" : "opacity-45 pointer-events-none"
+                    }`}
+                  >
                     {/* A gate with machine types (AT-FVAC: Q, P) takes a count per type; MC is their sum. */}
                     {activeMcTypes?.map((type) => (
                       <CleanField
@@ -873,6 +904,30 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
                       onChange={(v) => updateCurrentShift({ manpower: optionalInt(v) })}
                       suffix="ppl"
                     />
+
+                    {/* Machines of this gate in machines_classify, at most one per MC. A gate without any
+                        shows only its MC count. For information only: capacity still counts MC. */}
+                    {activeMachines.length > 0 && (
+                      <div className={`space-y-1.5 ${activeMcTypes ? "sm:col-span-4" : "sm:col-span-2"}`}>
+                        <div className="flex items-baseline justify-between text-[11.5px]">
+                          <span className="font-semibold text-slate-600">Machines</span>
+                          <span className="text-[10.5px] text-slate-400">
+                            {mcSlotCount(cfg.mcLines) === 0
+                              ? "enter MC first"
+                              : `${chosenMcNos.length} / ${mcSlotCount(cfg.mcLines)} · ref only`}
+                          </span>
+                        </div>
+                        <MachinePicker
+                          machines={activeMachines}
+                          value={chosenMcNos}
+                          limit={mcSlotCount(cfg.mcLines)}
+                          focusBorder={stdTheme.focusBorder}
+                          checkedClass={`${stdTheme.solidBg} ${stdTheme.solidText} border-transparent`}
+                          onToggle={(mcNo) => updateCurrentShift({ mcNos: toggleMcNo(cfg.mcNos, mcNo, cfg.mcLines) })}
+                          onClear={() => updateCurrentShift({ mcNos: null })}
+                        />
+                      </div>
+                    )}
                   </div>
                 </div>
 
@@ -2068,6 +2123,154 @@ const CleanField: React.FC<{
     </div>
   </label>
 );
+
+/**
+ * One dropdown for the machines of a shift: a one-line field naming the chosen machines, and a list
+ * that ticks machines on and off with their MC type on the right. At most `limit` (MC) machines.
+ */
+const MachinePicker: React.FC<{
+  machines: CapacityMachine[];
+  value: string[];
+  limit: number;
+  focusBorder: string;
+  /** Classes of a ticked box, in the shift's colour. */
+  checkedClass: string;
+  onToggle: (mcNo: string) => void;
+  onClear: () => void;
+}> = ({ machines, value, limit, focusBorder, checkedClass, onToggle, onClear }) => {
+  const [open, setOpen] = useState(false);
+  const rootRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (rootRef.current && !rootRef.current.contains(e.target as Node)) setOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpen(false);
+    };
+    document.addEventListener("mousedown", onPointerDown);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onPointerDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [open]);
+
+  const typeOf = (mcNo: string) => machines.find((m) => m.mcNo === mcNo);
+  const unknown = value.filter((mcNo) => !typeOf(mcNo));
+  const full = value.length >= limit;
+  const disabled = limit === 0;
+
+  return (
+    <div ref={rootRef} className="relative">
+      <div
+        role="button"
+        tabIndex={disabled ? -1 : 0}
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        aria-disabled={disabled}
+        aria-label="Choose machines"
+        onClick={() => !disabled && setOpen((o) => !o)}
+        onKeyDown={(e) => {
+          if (!disabled && (e.key === "Enter" || e.key === " ")) {
+            e.preventDefault();
+            setOpen((o) => !o);
+          }
+        }}
+        title={value.map((mcNo) => `${mcNo}${typeOf(mcNo)?.mcType ? ` · ${typeOf(mcNo)?.mcType}` : ""}`).join("\n") || undefined}
+        // Always one line, the height of the MC and Manpower fields beside it: the machine numbers
+        // are cut with "…" when they do not fit, and the list below shows them in full with their type.
+        className={`flex h-[38px] w-full items-center gap-2 rounded-lg border bg-white px-3 outline-none transition-colors ${
+          open ? "border-slate-400" : "border-slate-200"
+        } ${disabled ? "cursor-not-allowed bg-slate-50" : `cursor-pointer hover:border-slate-300 ${focusBorder} focus:border-slate-400`}`}
+      >
+        <span className={`min-w-0 flex-1 truncate text-sm ${value.length ? "font-bold text-slate-900" : "text-slate-400"}`}>
+          {value.length === 0 ? (disabled ? "Enter MC first" : "Choose machines…") : value.join(", ")}
+        </span>
+        {unknown.length > 0 && (
+          <span
+            className="shrink-0 rounded bg-amber-50 px-1.5 py-0.5 text-[10.5px] font-semibold text-amber-700"
+            title="Not in machines_classify for this gate"
+          >
+            {unknown.length} not in list
+          </span>
+        )}
+        <ChevronDown size={16} className={`shrink-0 text-slate-400 transition-transform ${open ? "rotate-180" : ""}`} />
+      </div>
+
+      {open && (
+        <div
+          role="listbox"
+          aria-multiselectable="true"
+          className="absolute left-0 right-0 z-30 mt-1 overflow-hidden rounded-lg border border-slate-200 bg-white shadow-lg"
+        >
+          <div className="flex items-center justify-between border-b border-slate-100 bg-slate-50/80 px-3 py-1.5 text-[11px]">
+            <span className="font-semibold text-slate-500">
+              {value.length} of {limit} MC chosen
+            </span>
+            {value.length > 0 && (
+              <button type="button" onClick={onClear} className="font-semibold text-slate-500 hover:text-slate-900 hover:underline cursor-pointer">
+                Clear
+              </button>
+            )}
+          </div>
+          <div className="max-h-60 overflow-auto p-1">
+            {/* Chosen machines no longer listed for the gate, so they can still be taken off. */}
+            {unknown.map((mcNo) => (
+              <button
+                key={mcNo}
+                type="button"
+                role="option"
+                aria-selected
+                onClick={() => onToggle(mcNo)}
+                className="flex w-full items-center gap-2.5 rounded-md px-2 py-1.5 text-left text-[13px] cursor-pointer hover:bg-slate-100"
+              >
+                <span className={`flex h-4 w-4 shrink-0 items-center justify-center rounded border ${checkedClass}`}>
+                  <Check size={11} strokeWidth={3} />
+                </span>
+                <span className="font-semibold text-slate-900">{mcNo}</span>
+                <span className="ml-auto text-[11.5px] text-amber-700">not in list</span>
+              </button>
+            ))}
+            {machines.map((m) => {
+              const selected = value.includes(m.mcNo);
+              const blocked = !selected && full;
+              return (
+                <button
+                  key={m.mcNo}
+                  type="button"
+                  role="option"
+                  aria-selected={selected}
+                  disabled={blocked}
+                  onClick={() => onToggle(m.mcNo)}
+                  className={`flex w-full items-center gap-2.5 rounded-md px-2 py-1.5 text-left text-[13px] ${
+                    blocked ? "cursor-not-allowed opacity-40" : "cursor-pointer hover:bg-slate-100"
+                  }`}
+                >
+                  <span
+                    className={`flex h-4 w-4 shrink-0 items-center justify-center rounded border ${
+                      selected ? checkedClass : "border-slate-300 bg-white"
+                    }`}
+                  >
+                    {selected && <Check size={11} strokeWidth={3} />}
+                  </span>
+                  <span className={`font-semibold ${selected ? "text-slate-900" : "text-slate-700"}`}>{m.mcNo}</span>
+                  <span className="ml-auto text-[11.5px] text-slate-500">{m.mcType ?? "-"}</span>
+                </button>
+              );
+            })}
+          </div>
+          {full && (
+            <div className="border-t border-slate-100 px-3 py-1.5 text-[11px] text-slate-400">
+              All {limit} MC have a machine. Remove one or raise MC to choose another.
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+};
 
 /** Sleek inline break tile: toggle + label on left, compact minute input on right */
 const BreakField: React.FC<{
