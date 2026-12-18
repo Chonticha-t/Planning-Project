@@ -23,7 +23,7 @@ export interface CapacityFieldLabels {
   mcSuffix: string;
   manpower: string;
   manpowerSuffix: string;
-  /** False where manpower does not enter the formula at all (AT-FIN: each product's MP is in its load). */
+  /** False where the manpower field is hidden: AT-FIN (each product's MP is in its load) and AT-FVAC (machines only). */
   showManpower: boolean;
   /** The Working time note's last row: the minutes one unit of the formula works. */
   netTime: string;
@@ -36,7 +36,11 @@ const LABELS: Record<CapacityBasis, CapacityFieldLabels> = {
   machines: { mc: "Machines (MC)", mcSuffix: "MC", manpower: "Manpower · info only", manpowerSuffix: "PPL", showManpower: true, netTime: "Net time per MC" },
 };
 
-export const capacityFieldLabels = (gate: string): CapacityFieldLabels => LABELS[capacityBasis(gate)];
+/** Machine gates whose manpower field is hidden rather than kept "info only": AT-FVAC counts machines alone. */
+const NO_MANPOWER_FIELD_GATES = new Set(["AT-FVAC"]);
+
+export const capacityFieldLabels = (gate: string): CapacityFieldLabels =>
+  NO_MANPOWER_FIELD_GATES.has(gate) ? { ...LABELS.machines, showManpower: false } : LABELS[capacityBasis(gate)];
 
 const num = (value: number) => (Math.round(value * 100) / 100).toLocaleString("en-US");
 
