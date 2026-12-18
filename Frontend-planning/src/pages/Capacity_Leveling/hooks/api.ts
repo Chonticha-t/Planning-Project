@@ -6,6 +6,7 @@ import type {
 } from "../types";
 import type { SharedGateDraft } from "../utils/sharedDraft";
 import { parseFactoryCalendar } from "../utils/capacityCalendar";
+import type { CapacityMachine } from "../utils/mcNos";
 
 const BASE = `${getApiBaseUrl()}/capacity_leveling`;
 
@@ -200,6 +201,12 @@ export const fetchCapacity = async (signal?: AbortSignal, resourceGroup?: Capaci
     signal,
   });
   return data.data;
+};
+
+/** The machines of each leveled gate (planning.machines_classify); gates without any are left out. */
+export const fetchCapacityMachines = async (signal?: AbortSignal) => {
+  const { data } = await axios.get<{ data: { machines: CapacityMachine[] } }>(`${BASE}/capacity/machines`, { signal });
+  return Array.isArray(data?.data?.machines) ? data.data.machines : [];
 };
 
 /** The factory calendar (tbl_date) per shift for up to 32 days, read through Summary Gate's calendar route. */

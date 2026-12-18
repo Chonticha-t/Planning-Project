@@ -31,10 +31,10 @@ const gate = (name: string, day: Partial<ShiftConfig> = {}, night: Partial<Shift
 });
 
 test("standard machines per gate, the same on Day and Night", () => {
-  // Manpower is 4 on every gate but the FIN gates, which keep the default 1.
+  // Manpower is 4 on every gate except AT-FADL (3, Man / Line) and the FIN gates, which keep the default 1.
   const expected: Record<string, [number, number]> = {
     FVAC: [6, 4], FADL: [5, 4], FIN: [9, 1],
-    "AT-FVAC": [13, 4], "AT-FADL": [4, 4], "AT-FIN": [2, 1],
+    "AT-FVAC": [13, 4], "AT-FADL": [4, 3], "AT-FIN": [2, 1],
     "NON-FADL": [1, 4], "NON-FBLK": [1, 4], "NON-FIN": [1, 1],
   };
   for (const [name, [mc, manpower]] of Object.entries(expected)) {
@@ -57,16 +57,28 @@ test("a reset also returns the shift to the default time, breaks, OT and efficie
   const day = resetGateToStandard(edited).shifts.day;
   assert.deepEqual(day, shift({
     mcLines: 9,
+    mcNos: null,
     manpower: 1,
     specialDays: { "2026-12-10": "ot" },
     specialMc: { "2026-12-10": 3 },
   }));
 });
 
+test("a reset keeps the chosen machines, but no more than the standard MC", () => {
+  const edited = gate("AT-FIN", { mcLines: 3, mcNos: ["F-01", "F-02", "F-03"] });
+  assert.deepEqual(resetGateToStandard(edited).shifts.day.mcNos, ["F-01", "F-02"]);
+});
+
 test("FADL standard capacity counts manpower: 5 MC × 4 man", () => {
   const day = resetGateToStandard(gate("FADL")).shifts.day;
   // (540 - 65 breaks - 10 fixed) × 5 MC × 4 man.
   assert.equal(shiftCapacityMin(day, "day", "FADL"), 465 * 5 * 4);
+});
+
+test("AT-FADL standard capacity counts manpower only: 3 man (Man / Line)", () => {
+  const day = resetGateToStandard(gate("AT-FADL")).shifts.day;
+  // (540 - 65 breaks - 10 fixed) × 3 man; MC (4) is for information only.
+  assert.equal(shiftCapacityMin(day, "day", "AT-FADL"), 465 * 3);
 });
 
 test("SMT gates have no standard and are left as they are", () => {
@@ -108,4 +120,5 @@ test("standardLabel summarises a gate's standard", () => {
   assert.equal(standardLabel("FADL"), "5 MC × 4 man");
   assert.equal(standardLabel("FIN"), "9 MC");
   assert.equal(standardLabel("AT-FVAC"), "13 MC (Q 4 · P 9) × 4 man");
+  assert.equal(standardLabel("AT-FADL"), "4 MC × 3 man");
 });

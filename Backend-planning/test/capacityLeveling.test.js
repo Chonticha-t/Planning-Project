@@ -4,7 +4,7 @@ const express = require("express");
 const {
   LEVELING_GATES, FPC_NON_GATES, GATE_GROUP, CAPACITY_RESOURCE_GROUPS, DEFAULT_SHIFT, SHIFT_FIXED_MIN, MANPOWER_GATES, MANPOWER_ONLY_GATES, ValidationError, shiftMinutesPerMachine, effectiveShift, dayCapacity,
   loadStatus, buildCapacityConfig, capacityGridsByGroup, parseSettingsPayload, occupancyCalendarRange, parsePlanPayload, isDate, arrivalWorkKey, buildArrivalCards, arrivalEndDate,
-  attachRouteRuntimes, routeRuntimeBasis, applyCapacityConfigToSnapshot, carryMovesToNewCards, renameMoveHistory, firstDayOfPreviousMonth, keepPassedLockedRows, resolveBoardCardOrder,
+  attachRouteRuntimes, normalizeMcTypeKey, attachProductMachineMeta, routeRuntimeBasis, applyCapacityConfigToSnapshot, carryMovesToNewCards, renameMoveHistory, firstDayOfPreviousMonth, keepPassedLockedRows, resolveBoardCardOrder,
 } = require("../routes/10.17.87.244/Planning System/Capacity Leveling/capacityLeveling");
 const { createCapacityLevelingRouter, PLAN_METHOD } = require("../routes/10.17.87.244/Planning System/Capacity Leveling/capacityLevelingRouter");
 const { buildSavedMoveHistory, findReorderedBoardIds, HISTORY_LIMIT } = require("../routes/10.17.87.244/Planning System/Capacity Leveling/capacityLevelingHistory");
@@ -57,8 +57,8 @@ test("FPC-GEN FADL multiplies MC by manpower; other gates and a shift without ma
   // No manpower entered: MC alone. Manpower 0 leaves the open shift with no capacity.
   assert.equal(dayCapacity(at("FADL", { mcLines: 5, manpower: null }, { enabled: false }), "2026-12-14", true).capacityMin, 5 * 465);
   assert.equal(dayCapacity(at("FADL", { mcLines: 5, manpower: 0 }, { enabled: false }), "2026-12-14", true).capacityMin, 0);
-  // AT-FADL, NON-FADL and every other gate ignore manpower.
-  for (const name of ["AT-FADL", "NON-FADL", "FVAC", "MMOT"]) {
+  // NON-FADL and every other gate ignore manpower (AT-FADL counts manpower alone, below).
+  for (const name of ["NON-FADL", "FVAC", "MMOT"]) {
     assert.equal(dayCapacity(at(name, { mcLines: 5, manpower: 4 }), "2026-12-14", true).capacityMin, 5 * 930, name);
   }
   // From the saved rows too.
@@ -67,8 +67,8 @@ test("FPC-GEN FADL multiplies MC by manpower; other gates and a shift without ma
   assert.equal(grids.combined.FADL["2026-12-14"].capacityMin, 18600);
 });
 
-test("the FIN gates count manpower instead of MC; MC and Daily MC do not change their capacity", () => {
-  assert.deepEqual([...MANPOWER_ONLY_GATES], ["FIN", "AT-FIN", "NON-FIN", "MFIN"]);
+test("AT-FADL and the FIN gates count manpower instead of MC; MC and Daily MC do not change their capacity", () => {
+  assert.deepEqual([...MANPOWER_ONLY_GATES], ["AT-FADL", "FIN", "AT-FIN", "NON-FIN", "MFIN"]);
   const at = (name, day, night = day) => ({ ...gate(day, night), gate: name });
   for (const name of MANPOWER_ONLY_GATES) {
     const cap = dayCapacity(at(name, { mcLines: 9, manpower: 3, specialMc: { "2026-12-14": 2 } }), "2026-12-14", true);
@@ -823,7 +823,8 @@ test("saving capacity updates only the changed shift, in place", async () => {
   assert.match(upserts[0].sql, /ON CONFLICT \(gate_name, shift_code\) DO UPDATE/);
   // gate, shift, open, MC, MC types, manpower, minutes, OT on, OT minutes ... saved by.
   assert.deepEqual(upserts[0].params.slice(0, 9), ["FADL", "night", true, 3, null, 1, 540, true, 150]);
-  assert.deepEqual(upserts[0].params.slice(16), ["planner", "planner"]);
+  // ... saved by, and the chosen machines (none).
+  assert.deepEqual(upserts[0].params.slice(16), ["planner", "planner", null]);
   assert.ok(!sql.some((text) => /^(UPDATE|DELETE)/.test(text)));
   assert.deepEqual([sql[0], sql.at(-1)], ["BEGIN", "COMMIT"]);
 });
@@ -920,6 +921,65 @@ test("AT-FVAC MC is entered per machine type (Q and P) and saved as their sum", 
   assert.equal(config.find((item) => item.gate === "FADL").shifts.day.mcTypes, null);
   assert.equal(config.find((item) => item.gate === "AT-FVAC").shifts.night.mcTypes, null);
   assert.equal(dayCapacity(config.find((item) => item.gate === "AT-FVAC"), "2026-12-14", { day: true, night: false }).capacityMin, 13 * 465);
+});
+
+test("a shift saves the machines chosen for it: at most one per MC, each a machine of that gate", async () => {
+  const pool = fakePool([
+    [/FROM planning\.capacity_setting/, [
+      row({ gate_name: "FVAC", mc: 2, mc_nos: ["V-01"] }), row({ gate_name: "FVAC", shift_code: "night", mc: 2 }),
+    ]],
+    [/FROM planning\.machines_classify/, [
+      { mc_no: "V-01", gate: "FVAC" }, { mc_no: "V-02", gate: "FVAC" }, { mc_no: "A-01", gate: "FADL" },
+    ]],
+  ]);
+  await withApi(pool, async (api) => {
+    const send = (day, night = shiftInput) => api("/capacity", { method: "PUT", body: { gates: [{ gate: "FVAC", shifts: { day, night } }] } });
+    // More machines than MC, a repeated machine, or a machine of another gate is refused.
+    assert.equal((await send({ ...shiftInput, mcNos: ["V-01", "V-02", "V-03"] })).status, 400);
+    assert.equal((await send({ ...shiftInput, mcNos: ["V-01", "V-01"] })).status, 400);
+    const wrongGate = await send({ ...shiftInput, mcNos: ["A-01"] });
+    assert.equal(wrongGate.status, 400);
+    assert.match((await wrongGate.json()).message, /A-01 is not a machine of FVAC/);
+    assert.ok(!pool.log.some((entry) => entry.sql.startsWith("INSERT")));
+    // Two machines on day; night sends no list, so its stored (empty) list is kept.
+    assert.equal((await send({ ...shiftInput, mcNos: [" V-01", "V-02"] })).status, 200);
+  });
+  const upserts = pool.log.filter((entry) => entry.sql.startsWith("INSERT INTO planning.capacity_setting"));
+  assert.equal(upserts.length, 1);
+  assert.deepEqual([upserts[0].params[1], JSON.parse(upserts[0].params[18])], ["day", ["V-01", "V-02"]]);
+
+  const config = buildCapacityConfig([row({ gate_name: "FVAC", mc: 2, mc_nos: ["V-01", " ", 7] })]);
+  assert.deepEqual(config.find((item) => item.gate === "FVAC").shifts.day.mcNos, ["V-01"]);
+  assert.equal(config.find((item) => item.gate === "FVAC").shifts.night.mcNos, null);
+});
+
+test("a save without machines keeps the stored ones, cut to the MC count", async () => {
+  const pool = fakePool([[/FROM planning\.capacity_setting/, [
+    row({ gate_name: "FVAC", mc: 3, mc_nos: ["V-01", "V-02", "V-03"] }), row({ gate_name: "FVAC", shift_code: "night", mc: 2 }),
+  ]]]);
+  await withApi(pool, async (api) => {
+    const body = { gates: [{ gate: "FVAC", shifts: { day: { ...shiftInput, mcLines: 1 }, night: shiftInput } }] };
+    assert.equal((await api("/capacity", { method: "PUT", body })).status, 200);
+  });
+  const upserts = pool.log.filter((entry) => entry.sql.startsWith("INSERT INTO planning.capacity_setting"));
+  assert.equal(upserts.length, 1);
+  assert.deepEqual([upserts[0].params[3], JSON.parse(upserts[0].params[18])], [1, ["V-01"]]);
+  // Keeping machines never asks machines_classify.
+  assert.ok(!pool.log.some((entry) => /machines_classify/.test(entry.sql)));
+});
+
+test("the machine list names each leveled gate's machines", async () => {
+  const pool = fakePool([[/FROM planning\.machines_classify/, [
+    { mc_no: "V-01", mc_type: "Q", gate: "AT-FVAC" }, { mc_no: "F-01", mc_type: null, gate: "FIN" },
+  ]]]);
+  await withApi(pool, async (api) => {
+    const response = await api("/capacity/machines");
+    assert.equal(response.status, 200);
+    assert.deepEqual((await response.json()).data.machines, [
+      { mcNo: "V-01", mcType: "Q", gate: "AT-FVAC" }, { mcNo: "F-01", mcType: null, gate: "FIN" },
+    ]);
+  });
+  assert.deepEqual(pool.log.find((entry) => /machines_classify/.test(entry.sql)).params, [LEVELING_GATES]);
 });
 
 test("saving a gate creates its next revision with who saved it and only the moved cards", async () => {
@@ -3138,5 +3198,56 @@ test("GET /load?days=28 starts on DB CURRENT_DATE and returns 28 days without ne
     assert.equal(data.days[27].date, "2027-01-12");
     const bad = await api("/load?days=999");
     assert.equal(bad.status, 400);
+  });
+});
+
+test("AT-FVAC dayCapacity includes per-type Q/P capacity and shift mcNos, omitting them on Daily MC override", () => {
+  const atFvac = {
+    gate: "AT-FVAC",
+    group: "FPC",
+    shifts: {
+      day: shift({ mcLines: 9, mcTypes: { Q: 4, P: 5 }, mcNos: ["D-13-64", "F-49-35"], specialMc: { "2026-12-18": 6 } }),
+      night: shift({ mcLines: 13, mcTypes: { Q: 4, P: 9 }, mcNos: null }),
+    },
+  };
+  const normal = dayCapacity(atFvac, "2026-12-17", true);
+  assert.deepEqual(normal.mcTypeCapacityMin, { Q: 8 * 465, P: 14 * 465 });
+  assert.deepEqual(normal.shifts.day.mcTypeCapacityMin, { Q: 4 * 465, P: 5 * 465 });
+  assert.deepEqual(normal.shifts.day.mcNos, ["D-13-64", "F-49-35"]);
+  assert.equal(normal.shifts.night.mcNos, undefined);
+
+  const overrideDay = dayCapacity(atFvac, "2026-12-18", true);
+  assert.equal(overrideDay.mcTypeCapacityMin, undefined);
+  assert.equal(overrideDay.shifts.day.mcNos, undefined);
+});
+
+test("attachProductMachineMeta normalizes Q-CURE/P-TYPE and attaches fixed machines on /load", async () => {
+  assert.equal(normalizeMcTypeKey("AT-FVAC", "Q-CURE"), "Q");
+  assert.equal(normalizeMcTypeKey("AT-FVAC", "p-type"), "P");
+  assert.equal(normalizeMcTypeKey("AT-FVAC", "Hot roller"), null);
+  assert.equal(normalizeMcTypeKey("FADL", "Q-CURE"), null);
+
+  const enriched = attachProductMachineMeta(
+    [{ prd_name: "OPR-046W-0B", gate_name: "AT-FVAC" }, { prd_name: "OTHER", gate_name: "AT-FVAC" }],
+    [{ prd_name: "OPR-046W-0B", gate_name: "AT-FVAC", mc_type: "Q-CURE" }],
+    [{ prd_name: "OPR-046W-0B", gate_name: "AT-FVAC", mc_nos: ["D-13-65", "D-13-64"] }]
+  );
+  assert.equal(enriched[0].route_mc_type, "Q");
+  assert.deepEqual(enriched[0].fixed_mc_nos, ["D-13-64", "D-13-65"]);
+  assert.equal(enriched[1].route_mc_type, undefined);
+
+  const pool = fakePool([
+    [/CURRENT_DATE::text/, [{ today: "2026-11-16" }]],
+    [/planning_summary_gate/, [work({ gate_name: "AT-FVAC", prd_name: "OPR-046W-0B", lot_no: "L-1" })]],
+    [/prd_routing_master/, [{ prd_name: "OPR-046W-0B", gate_name: "AT-FVAC", runtime_per_hr: 5 }]],
+    [/prd_process_resource/, [{ prd_name: "OPR-046W-0B", gate_name: "AT-FVAC", mc_type: "Q-CURE" }]],
+    [/prd_process_machine/, [{ prd_name: "OPR-046W-0B", gate_name: "AT-FVAC", mc_nos: ["D-13-64", "D-13-65"] }]],
+  ]);
+  await withApi(pool, async (api) => {
+    const res = await api("/load?startdate=2026-11-16&stopdate=2026-11-18");
+    assert.equal(res.status, 200);
+    const { data } = await res.json();
+    assert.equal(data.cards[0].mcType, "Q");
+    assert.deepEqual(data.cards[0].fixedMcNos, ["D-13-64", "D-13-65"]);
   });
 });

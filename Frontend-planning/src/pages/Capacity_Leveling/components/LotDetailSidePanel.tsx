@@ -11,7 +11,9 @@ import {
   ArrowRight,
 } from "lucide-react";
 import type { CapacityDay, LotItem, LotNoteEntry, DayGateLoad, MoveHistoryEntry, LevelingData, ProcessCategory } from "../types";
-import { adjacentGateDates, expandBoardLots, occupancyWindow, buildGrid, cellPct, formatMinutes, isNeedWipLabel, lotKind, moveWarning, plannedArrivalDate, WARNING_TEXT, ZERO_LOAD_TEXT, zeroLoadReason } from "../utils/levelingCalculations";
+import { adjacentGateDates, expandBoardLots, occupancyWindow, buildGrid, cellPct, formatMinutes, isNeedWipLabel, loadStatus, lotKind, moveWarning, plannedArrivalDate, WARNING_TEXT, ZERO_LOAD_TEXT, zeroLoadReason } from "../utils/levelingCalculations";
+import { mcTypesOf } from "../utils/mcTypes";
+import { checkFixedMachineStatus } from "../utils/fixedMachines";
 import { DatePickerPopover } from "./DatePickerPopover";
 import { LotNoteBox } from "./LotNoteBox";
 import { ProductWipRoutingModal } from "./ProductWipRoutingModal";
@@ -360,6 +362,16 @@ const LotDetailSidePanelView: React.FC<LotDetailSidePanelProps> = ({
               {activeLot.overdue && (
                 <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-rose-600 text-white">Overdue</span>
               )}
+              {(() => {
+                const types = mcTypesOf(activeLot.gate);
+                if (!types) return null;
+                const matched = types.find((t) => t.key === activeLot.mcType);
+                return (
+                  <span className="px-2 py-0.5 rounded text-[10.5px] font-semibold bg-slate-200/80 text-slate-700">
+                    {matched ? matched.label : "Unmapped type"}
+                  </span>
+                );
+              })()}
             </div>
             <button
               type="button"
@@ -730,6 +742,87 @@ const LotDetailSidePanelView: React.FC<LotDetailSidePanelProps> = ({
                     </div>
                   </div>
                 )}
+
+                {(() => {
+                  const types = mcTypesOf(activeLot.gate);
+                  const breakdown = cell?.mcTypeBreakdown;
+                  if (!types || !breakdown) return null;
+                  return types.map(({ key, label }) => {
+                    const info = breakdown[key];
+                    if (!info) return null;
+                    const isThisType = activeLot.mcType === key;
+                    const noCapOver = info.capacityMin === 0 && info.loadMin > 0;
+                    const st = noCapOver ? "red" : info.pct !== null ? loadStatus(info.pct) : null;
+                    const pctCls =
+                      st === "red"
+                        ? "text-rose-600"
+                        : st === "yellow"
+                        ? "text-amber-600"
+                        : "text-slate-900";
+                    return (
+                      <div key={key} className="flex items-center justify-between gap-3 py-0.5">
+                        <span
+                          className={`inline-flex items-center gap-1.5 shrink-0 ${
+                            isThisType ? "font-semibold text-slate-900" : "font-normal text-slate-500"
+                          }`}
+                        >
+                          {isThisType && (
+                            <span
+                              aria-label="This lot's machine type"
+                              className="h-1.5 w-1.5 rounded-full bg-[#4f46e5] shrink-0"
+                            />
+                          )}
+                          <span>{label}</span>
+                        </span>
+                        <div className="flex items-baseline gap-2 tabular-nums">
+                          <span className="text-[12px] text-slate-500 font-normal">
+                            {Math.round(info.loadMin).toLocaleString()} /{" "}
+                            {info.capacityMin !== null ? Math.round(info.capacityMin).toLocaleString() : "—"} min · {info.lotCount} lots
+                          </span>
+                          <span className={`font-bold text-[12.5px] min-w-[38px] text-right ${pctCls}`}>
+                            {noCapOver ? "No cap" : info.pct !== null ? `${info.pct}%` : "—"}
+                          </span>
+                        </div>
+                      </div>
+                    );
+                  });
+                })()}
+
+                {(() => {
+                  const fixedStatus = checkFixedMachineStatus(activeLot.fixedMcNos, dayCapacity);
+                  if (!fixedStatus) return null;
+                  const isClosed = fixedStatus.status === "closed" || fixedStatus.status === "shift_closed";
+                  const isPartial = fixedStatus.status === "partial";
+                  const anyExplicit = fixedStatus.shifts.day.explicit || fixedStatus.shifts.night.explicit;
+                  return (
+                    <>
+                      <div className="flex items-baseline justify-between gap-3 py-0.5">
+                        <span className="text-slate-600 font-normal shrink-0">Fixed M/C</span>
+                        <div className="flex flex-wrap justify-end gap-x-1.5 gap-y-0.5 font-mono text-[12px] font-semibold">
+                          {fixedStatus.fixedMcNos.map((mcNo, idx) => {
+                            const closedMc = anyExplicit && !fixedStatus.openMcNos.includes(mcNo);
+                            return (
+                              <React.Fragment key={mcNo}>
+                                {idx > 0 && <span className="text-slate-300 font-sans">·</span>}
+                                <span
+                                  className={closedMc ? "text-rose-600 line-through" : "text-slate-900"}
+                                  title={closedMc ? `${mcNo} is not open on this date` : undefined}
+                                >
+                                  {mcNo}
+                                </span>
+                              </React.Fragment>
+                            );
+                          })}
+                        </div>
+                      </div>
+                      {(isClosed || isPartial) && (
+                        <div className={`text-[12px] font-medium leading-snug ${isClosed ? "text-rose-600" : "text-amber-700"}`}>
+                          {fixedStatus.detail}
+                        </div>
+                      )}
+                    </>
+                  );
+                })()}
               </>
             )}
           </div>

@@ -109,6 +109,10 @@ export interface LotItem {
   routeRuntimeMin?: number | null;
   /** True when the product's routing in prd_routing_master includes process TF-2. */
   hasTf2?: boolean;
+  /** Normalized machine type key (e.g. "Q" or "P" on AT-FVAC) from planning.prd_process_resource. */
+  mcType?: string | null;
+  /** Fixed machine numbers for this product & gate from planning.prd_process_machine. */
+  fixedMcNos?: string[] | null;
   standardShiftMin: Record<Shift, number>;
   moveHistory?: MoveHistoryEntry[];
 }
@@ -118,6 +122,10 @@ export interface ShiftCapacity {
   otOn: boolean;
   capacityMin: number | null;
   isDefaultMc?: boolean;
+  /** Per-machine-type shift capacity in minutes (e.g. AT-FVAC: { Q, P }) when mc_types is set without Daily MC override. */
+  mcTypeCapacityMin?: Record<string, number> | null;
+  /** Explicitly chosen machines for this shift (machines_classify.mc_no), when configured without Daily MC override. */
+  mcNos?: string[] | null;
 }
 
 export interface CapacityDay {
@@ -126,6 +134,8 @@ export interface CapacityDay {
   isDefaultMc?: boolean;
   /** null = MC is not configured for an open shift */
   capacityMin: number | null;
+  /** Summed per-machine-type day capacity (e.g. AT-FVAC: { Q, P }) across open shifts. */
+  mcTypeCapacityMin?: Record<string, number> | null;
   shifts: Record<Shift, ShiftCapacity>;
 }
 
@@ -155,6 +165,10 @@ export interface GateArrivalRow extends PlanningSummaryGateRow {
   route_pcs_lot?: number | null;
   route_load_reason?: LoadReason | null;
   route_has_tf2?: boolean;
+  /** Normalized machine type key (e.g. "Q" or "P" on AT-FVAC) from planning.prd_process_resource. */
+  route_mc_type?: string | null;
+  /** Fixed machine numbers for this product & gate from planning.prd_process_machine. */
+  fixed_mc_nos?: string[] | null;
 }
 
 /** How a gate revision was saved. */
@@ -271,6 +285,13 @@ export interface ApiCard extends Omit<LotItem, "label" | "product" | "savedDate"
   moved: boolean;
 }
 
+export interface GateMcTypeCell {
+  loadMin: number;
+  capacityMin: number | null;
+  pct: number | null;
+  lotCount: number;
+}
+
 export interface GateCell {
   loadMin: number;
   capacityMin: number | null;
@@ -290,6 +311,12 @@ export interface GateCell {
   /** Actual arrivals with missing normal shift minutes. */
   missingPlanning: number;
   shiftLoadMin: Record<Shift, number>;
+  /** Per-machine-type load & capacity breakdown for gates in MC_TYPE_GATES (e.g. AT-FVAC: Q, P). */
+  mcTypeBreakdown?: Record<string, GateMcTypeCell>;
+  /** Preview per-machine-type breakdown while dragging cards. */
+  previewMcTypeBreakdown?: Record<string, GateMcTypeCell>;
+  /** Actual lots on a typed gate whose product has no mc_type in prd_process_resource. */
+  unassignedMcType?: { loadMin: number; lotCount: number };
 }
 
 export interface DayGateLoad {
@@ -325,6 +352,8 @@ export interface ShiftConfig {
   mcLines: number | null;
   /** MC per machine type for a gate in utils/mcTypes.ts (AT-FVAC: Q, P); mcLines is their sum. */
   mcTypes?: Record<string, number | null> | null;
+  /** Machines chosen for this shift (machines_classify.mc_no), at most mcLines; see utils/mcNos.ts. */
+  mcNos?: string[] | null;
   manpower: number | null;
   minPerShift: number;
   otEnabled: boolean;

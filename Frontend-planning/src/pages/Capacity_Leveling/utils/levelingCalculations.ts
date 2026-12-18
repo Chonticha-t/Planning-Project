@@ -1,11 +1,14 @@
 import dayjs from "dayjs";
 import { mergeMoveHistory } from "./moveHistory.ts";
+import { mcTypesOf } from "./mcTypes.ts";
 import { buildGateGroupMap, isGateNeedWip, matchesGateCategory, summarizeGateQuantities } from "../../Planning_Summary_Gate/utils/gateUnits.ts";
 import type {
   ApiCard,
+  CapacityDay,
   DayGateLoad,
   GateCell,
   GateArrivalRow,
+  GateMcTypeCell,
   LevelingData,
   LevelingKpiData,
   LoadStatus,
@@ -202,22 +205,43 @@ export const ZERO_LOAD_TEXT: Record<"missing_uph" | "not_in_routing", { short: s
   },
 };
 
-const emptyCell = (capacity: LevelingData["capacity"][string][string] | undefined): GateCell => ({
-  loadMin: 0,
-  capacityMin: capacity ? capacity.capacityMin : null,
-  pct: 0,
-  configured: Boolean(capacity) && capacity!.capacityMin !== null,
-  off: !capacity || capacity.off,
-  hasOt: Boolean(capacity?.hasOt),
-  isDefaultMc: Boolean(capacity?.isDefaultMc),
-  lotCount: 0,
-  needCount: 0,
-  unidentifiedCount: 0,
-  totalPcs: 0,
-  totalSheets: 0,
-  missingPlanning: 0,
-  shiftLoadMin: { day: 0, night: 0 },
-});
+const emptyMcTypeBreakdown = (
+  capacity: CapacityDay | undefined,
+  gate?: string
+): Record<string, GateMcTypeCell> | undefined => {
+  if (!gate) return undefined;
+  const types = mcTypesOf(gate);
+  if (!types) return undefined;
+  const typeCap = capacity?.mcTypeCapacityMin ?? null;
+  if (!typeCap) return undefined;
+  return Object.fromEntries(
+    types.map(({ key }) => {
+      const cap = typeof typeCap[key] === "number" && Number.isFinite(typeCap[key]) ? typeCap[key] : null;
+      return [key, { loadMin: 0, capacityMin: cap, pct: cap !== null && cap > 0 ? 0 : null, lotCount: 0 }];
+    })
+  );
+};
+
+const emptyCell = (capacity: CapacityDay | undefined, gate?: string): GateCell => {
+  const mcTypeBreakdown = emptyMcTypeBreakdown(capacity, gate);
+  return {
+    loadMin: 0,
+    capacityMin: capacity ? capacity.capacityMin : null,
+    pct: 0,
+    configured: Boolean(capacity) && capacity!.capacityMin !== null,
+    off: !capacity || capacity.off,
+    hasOt: Boolean(capacity?.hasOt),
+    isDefaultMc: Boolean(capacity?.isDefaultMc),
+    lotCount: 0,
+    needCount: 0,
+    unidentifiedCount: 0,
+    totalPcs: 0,
+    totalSheets: 0,
+    missingPlanning: 0,
+    shiftLoadMin: { day: 0, night: 0 },
+    ...(mcTypeBreakdown ? { mcTypeBreakdown } : {}),
+  };
+};
 
 const calendarCache = new WeakMap<LevelingData, { working: string[]; all: string[] }>();
 
@@ -393,6 +417,14 @@ export const buildBoardLots = (data: LevelingData, lots: LotItem[], category: Pr
         : sources.every((item) => item.passedGate === true),
       sourceChanged: sources.some((lot) => lot.sourceChanged),
       hasTf2: rows.some((row) => row.route_has_tf2 === true) || sources.some((lot) => lot.hasTf2 === true),
+      mcType:
+        rows.find((row) => typeof row.route_mc_type === "string" && row.route_mc_type)?.route_mc_type ??
+        sources.find((lot) => typeof lot.mcType === "string" && lot.mcType)?.mcType ??
+        null,
+      fixedMcNos:
+        rows.find((row) => Array.isArray(row.fixed_mc_nos) && row.fixed_mc_nos.length)?.fixed_mc_nos ??
+        sources.find((lot) => Array.isArray(lot.fixedMcNos) && lot.fixedMcNos.length)?.fixedMcNos ??
+        null,
       mustOut: deadlines[0] || "", leadDays: durations.every((value) => value && value > 0) ? Math.max(...durations as number[]) : null,
       ...(totalProcInGate !== undefined ? { totalProcInGate } : {}),
     };
@@ -430,7 +462,7 @@ export const buildGrid = (
   const capacityByGate = resolveCapacityForCategory(data, category, useBaseDates);
   const grid: DayGateLoad[] = data.days.map((day) => {
     const gates: DayGateLoad["gates"] = {};
-    for (const { gate } of data.gates) gates[gate] = emptyCell(capacityByGate[gate]?.[day.date]);
+    for (const { gate } of data.gates) gates[gate] = emptyCell(capacityByGate[gate]?.[day.date], gate);
     const d = dayjs(day.date);
     return {
       date: day.date,
@@ -458,7 +490,7 @@ export const buildGrid = (
   }
   const standardByGate = standardShiftByGate(data);
   for (const { date, gate, rows } of buckets.values()) {
-    fillCellLoad(byDate.get(date)!.gates[gate], rows, cards, standardByGate);
+    fillCellLoad(byDate.get(date)!.gates[gate], rows, cards, standardByGate, capacityByGate[gate]?.[date]);
   }
 
   for (const day of grid) {
@@ -491,7 +523,8 @@ const fillCellLoad = (
   cell: GateCell,
   rows: GateArrivalRow[],
   cards: Map<string, LotItem>,
-  standardByGate: ReturnType<typeof standardShiftByGate>
+  standardByGate: ReturnType<typeof standardShiftByGate>,
+  capacity?: CapacityDay
 ) => {
   const summary = summarizeGateQuantities(rows);
   cell.quantities = summary;
@@ -500,7 +533,8 @@ const fillCellLoad = (
   cell.unidentifiedCount = summary.unidentifiedCount;
   cell.totalPcs = summary.total.piece;
   cell.totalSheets = summary.total.sheet;
-  const standard = standardByGate.get(rows[0].gate_name);
+  const gateName = rows[0].gate_name;
+  const standard = standardByGate.get(gateName);
   const totalMin = totalBucketRuntimeMin(rows, cards);
   const totalShift = standard && Number.isFinite(standard.day) && Number.isFinite(standard.night) && standard.day + standard.night > 0
     ? standard.day + standard.night
@@ -508,6 +542,67 @@ const fillCellLoad = (
   const dayShare = totalShift > 0 ? standard!.day / totalShift : 0.5;
   cell.loadMin = totalMin;
   cell.shiftLoadMin = { day: round2(totalMin * dayShare), night: round2(totalMin * (1 - dayShare)) };
+
+  // Per-machine-type load breakdown for gates with machine types (e.g. AT-FVAC: Q, P).
+  const types = mcTypesOf(gateName);
+  if (types) {
+    const lots = new Map<string, { min: number; mcType: string | null }>();
+    for (const row of rows) {
+      if (isPassedRow(row) || isGateNeedWip(row) || isNeedWipLabel(row.lot_no)) continue;
+      const lotNo = row.lot_no?.trim() ?? "";
+      if (!lotNo) continue;
+      const card = cards.get(siblingKey(row.workKey, row.gate_name));
+      const rowRt = typeof row.route_runtime_min === "number" && Number.isFinite(row.route_runtime_min) && row.route_runtime_min > 0
+        ? row.route_runtime_min
+        : null;
+      const cardRt = typeof card?.loadMin === "number" && Number.isFinite(card.loadMin) && card.loadMin > 0
+        ? card.loadMin
+        : null;
+      const runtimeMin = rowRt ?? cardRt ?? 0;
+      const rowType = (typeof row.route_mc_type === "string" && row.route_mc_type)
+        ? row.route_mc_type
+        : (typeof card?.mcType === "string" && card.mcType ? card.mcType : null);
+      const prev = lots.get(lotNo);
+      if (!prev) {
+        lots.set(lotNo, { min: runtimeMin, mcType: rowType });
+      } else {
+        lots.set(lotNo, {
+          min: Math.max(prev.min, runtimeMin),
+          mcType: prev.mcType ?? rowType,
+        });
+      }
+    }
+    const typeCap = capacity?.mcTypeCapacityMin ?? null;
+    const sums = new Map<string, { loadMin: number; lotCount: number }>(
+      types.map(({ key }) => [key, { loadMin: 0, lotCount: 0 }])
+    );
+    let unassignedMin = 0;
+    let unassignedCount = 0;
+    for (const entry of lots.values()) {
+      const bucket = entry.mcType ? sums.get(entry.mcType) : undefined;
+      if (bucket) {
+        bucket.loadMin += entry.min;
+        bucket.lotCount += 1;
+      } else {
+        unassignedMin += entry.min;
+        unassignedCount += 1;
+      }
+    }
+    if (typeCap || [...sums.values()].some((b) => b.lotCount > 0)) {
+      const breakdown: Record<string, GateMcTypeCell> = {};
+      for (const { key } of types) {
+        const b = sums.get(key)!;
+        const loadMin = round2(b.loadMin);
+        const cap = typeCap && typeof typeCap[key] === "number" && Number.isFinite(typeCap[key]) ? typeCap[key] : null;
+        const pct = cap !== null && cap > 0 ? Math.round((loadMin / cap) * 100) : null;
+        breakdown[key] = { loadMin, capacityMin: cap, pct, lotCount: b.lotCount };
+      }
+      cell.mcTypeBreakdown = breakdown;
+    }
+    if (unassignedCount > 0) {
+      cell.unassignedMcType = { loadMin: round2(unassignedMin), lotCount: unassignedCount };
+    }
+  }
 };
 
 /** Sets the cell % and returns its status dot. */
@@ -589,9 +684,9 @@ const projectGrid = (
   for (const [key, { date, gate, removed, added }] of changes) {
     const rows = (source.buckets.get(key)?.rows ?? []).filter((row) => !removed.has(row)).concat(added);
     if (added.length) rows.sort((a, b) => index.get(a)! - index.get(b)!);
-    const cell = emptyCell(capacityByGate[gate]?.[date]);
+    const cell = emptyCell(capacityByGate[gate]?.[date], gate);
     // Lead days are unchanged by a move, so the current cards give the same lot-days.
-    if (rows.length) fillCellLoad(cell, rows, source.cards, standardByGate);
+    if (rows.length) fillCellLoad(cell, rows, source.cards, standardByGate, capacityByGate[gate]?.[date]);
     const base = byDate.get(date)!;
     const day = changedDays.get(date) ?? { ...base, gates: { ...base.gates }, gateStatusDots: { ...base.gateStatusDots } };
     day.gates[gate] = cell;
@@ -628,7 +723,21 @@ export const computeMovePreview = (
     gates: Object.fromEntries(
       Object.entries(day.gates).map(([gate, cell]) => {
         const next = projectedByDate.get(day.date)?.gates[gate] ?? cell;
-        return [gate, { ...next, pct: cell.pct, previewPct: next.pct !== cell.pct ? next.pct : undefined }];
+        const previewMcTypeBreakdown =
+          next.mcTypeBreakdown &&
+          JSON.stringify(next.mcTypeBreakdown) !== JSON.stringify(cell.mcTypeBreakdown)
+            ? next.mcTypeBreakdown
+            : undefined;
+        return [
+          gate,
+          {
+            ...next,
+            pct: cell.pct,
+            previewPct: next.pct !== cell.pct ? next.pct : undefined,
+            ...(cell.mcTypeBreakdown ? { mcTypeBreakdown: cell.mcTypeBreakdown } : {}),
+            ...(previewMcTypeBreakdown ? { previewMcTypeBreakdown } : {}),
+          },
+        ];
       })
     ),
   }));
@@ -739,9 +848,9 @@ export const shiftMinutesPerMachine = (cfg: ShiftConfig, code: Shift, otOn = cfg
  *  A shift with no manpower entered uses MC alone. Backend capacityLeveling.js has the same list. */
 export const MANPOWER_GATES: ReadonlySet<string> = new Set(["FADL"]);
 
-/** Gates whose capacity counts manpower instead of MC: manpower × minutes × efficiency. MC and Daily
+/** Gates whose capacity counts manpower instead of MC (AT-FADL and the FIN gates): manpower × minutes × efficiency. MC and Daily
  *  MC are for information only there; no manpower entered counts 1. Backend has the same list. */
-export const MANPOWER_ONLY_GATES: ReadonlySet<string> = new Set(["FIN", "AT-FIN", "NON-FIN", "MFIN"]);
+export const MANPOWER_ONLY_GATES: ReadonlySet<string> = new Set(["AT-FADL", "FIN", "AT-FIN", "NON-FIN", "MFIN"]);
 
 /** What a shift's MC is multiplied by: its manpower on a gate in MANPOWER_GATES, else 1. */
 export const manpowerFactor = (gate: string, cfg: ShiftConfig) =>

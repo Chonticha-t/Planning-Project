@@ -4,7 +4,7 @@
  */
 export const MC_TYPE_GATES: Record<string, readonly { key: string; label: string }[]> = {
   "AT-FVAC": [
-    { key: "Q", label: "Q Type" },
+    { key: "Q", label: "Q-Cure" },
     { key: "P", label: "P Type" },
   ],
 };

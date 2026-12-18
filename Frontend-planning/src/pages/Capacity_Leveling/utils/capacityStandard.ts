@@ -1,10 +1,11 @@
 import type { GateShiftConfig, Shift, ShiftConfig } from "../types";
 import { mcTypesLabel, sumMcTypes } from "./mcTypes.ts";
+import { fitMcNos } from "./mcNos.ts";
 
 /**
  * Standard Machines: what "Reset to Standard" in Capacity Configuration puts back on a gate (values
  * from the planning team, 2026-12-09). Day and Night take the same values.
- * - Manpower is 4 on every gate but the FIN gates (FIN, AT-FIN, NON-FIN; MFIN has no standard; 2026-12-16). FADL capacity counts it with MC (MANPOWER_GATES):
+ * - Manpower is 4 on every gate except AT-FADL (3, Man / Line = 3) and the FIN gates (FIN, AT-FIN, NON-FIN; MFIN has no standard; 2026-12-16); AT-FADL counts its 3 man instead of MC (2026-12-17). FADL capacity counts it with MC (MANPOWER_GATES):
  *   5 MC × 4 man; the FIN gates count manpower instead of MC (MANPOWER_ONLY_GATES), so at the default
  *   1 man they get one person's minutes; elsewhere manpower is for information only.
  * - AT-FVAC MC is the sum of its machine types (Q 4 + P 9), as it is when typed in by hand.
@@ -15,7 +16,7 @@ export const STANDARD_MACHINES: Readonly<Record<string, { mc?: number; mcTypes?:
   FADL: { mc: 5, manpower: 4 },
   FIN: { mc: 9 },
   "AT-FVAC": { mcTypes: { Q: 4, P: 9 }, manpower: 4 },
-  "AT-FADL": { mc: 4, manpower: 4 },
+  "AT-FADL": { mc: 4, manpower: 3 },
   "AT-FIN": { mc: 2 },
   "NON-FADL": { mc: 1, manpower: 4 },
   "NON-FBLK": { mc: 1, manpower: 4 },
@@ -53,11 +54,14 @@ export const standardShift = (gate: string, current: ShiftConfig): ShiftConfig |
   if (!hasStandard(gate)) return null;
   const std = STANDARD_MACHINES[gate];
   const mcTypes = std.mcTypes ? { ...std.mcTypes } : null;
+  const mcLines = mcTypes ? sumMcTypes(mcTypes) : (std.mc ?? null);
   return {
     ...current,
     ...DEFAULT_SHIFT_FIELDS,
-    mcLines: mcTypes ? sumMcTypes(mcTypes) : (std.mc ?? null),
+    mcLines,
     mcTypes,
+    // Chosen machines stay, but no more than the standard MC.
+    mcNos: fitMcNos(current.mcNos, mcLines),
     manpower: std.manpower ?? DEFAULT_MANPOWER,
   };
 };

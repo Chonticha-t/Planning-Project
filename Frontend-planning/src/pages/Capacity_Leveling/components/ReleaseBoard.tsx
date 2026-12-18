@@ -32,6 +32,7 @@ import type {
   BoardGateStateFilter,
 } from "../types";
 import { boardCountLabel, isNeedWipLabel, lotKind, moveWarning } from "../utils/levelingCalculations";
+import { mcTypesOf } from "../utils/mcTypes";
 import { exportGateBoardExcel } from "../utils/exportGateBoardExcel";
 import { shiftNoteKey } from "../hooks/api";
 import { useDragAutoScroll } from "../hooks/useDragAutoScroll";
@@ -214,6 +215,8 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
   const searchDropdownRef = useRef<HTMLDivElement>(null);
   const [gateStateFilter, setGateStateFilter] = useState<BoardGateStateFilter>("ALL");
   const [shiftFilter, setShiftFilter] = useState<"ALL" | BoardShiftAllocation["status"]>("ALL");
+  const [mcTypeFilter, setMcTypeFilter] = useState<string>("ALL");
+  const [fixedMcOnlyFilter, setFixedMcOnlyFilter] = useState(false);
   const [notesOnlyFilter, setNotesOnlyFilter] = useState(false);
   const [tf2OnlyFilter, setTf2OnlyFilter] = useState(false);
   const [pendingOnlyFilter, setPendingOnlyFilter] = useState(false);
@@ -221,9 +224,18 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
   const [newOnlyFilter, setNewOnlyFilter] = useState(false);
   const [showPastDays, setShowPastDays] = useState(false);
 
+  const boardMcTypes = useMemo(() => mcTypesOf(boardGate), [boardGate]);
+
   useEffect(() => {
     setShowPastDays(false);
+    setMcTypeFilter("ALL");
+    setFixedMcOnlyFilter(false);
   }, [boardGate]);
+
+  const fixedMcInGateCount = useMemo(
+    () => lots.filter((lot) => !lot.passedGate && Boolean(lot.fixedMcNos?.length)).length,
+    [lots]
+  );
 
   const tf2InGateCount = useMemo(
     () => lots.filter((lot) => lot.hasTf2 === true).length,
@@ -376,6 +388,18 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
         if (shiftStatus !== shiftFilter) return false;
       }
 
+      if (boardMcTypes && mcTypeFilter !== "ALL") {
+        if (mcTypeFilter === "UNASSIGNED") {
+          if (lot.mcType) return false;
+        } else if (lot.mcType !== mcTypeFilter) {
+          return false;
+        }
+      }
+
+      if (fixedMcOnlyFilter && !lot.fixedMcNos?.length) {
+        return false;
+      }
+
       if (notesOnlyFilter && !hasLotNote(lot)) {
         return false;
       }
@@ -398,7 +422,7 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
 
       return true;
     });
-  }, [lots, searchQuery, gateStateFilter, shiftFilter, shiftAllocations, notesOnlyFilter, hasLotNote, tf2OnlyFilter, pendingOnlyFilter, isPendingLot, removedOnlyFilter, isRemovedWipLot, newOnlyFilter, isNewLot]);
+  }, [lots, searchQuery, gateStateFilter, shiftFilter, shiftAllocations, boardMcTypes, mcTypeFilter, fixedMcOnlyFilter, notesOnlyFilter, hasLotNote, tf2OnlyFilter, pendingOnlyFilter, isPendingLot, removedOnlyFilter, isRemovedWipLot, newOnlyFilter, isNewLot]);
 
   const filteredPastLots = useMemo(() => {
     if (pastLots.length === 0) return [];
@@ -420,6 +444,14 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
           lotKind(lot) === "need";
         if (!isNeed) return false;
       }
+      if (boardMcTypes && mcTypeFilter !== "ALL") {
+        if (mcTypeFilter === "UNASSIGNED") {
+          if (lot.mcType) return false;
+        } else if (lot.mcType !== mcTypeFilter) {
+          return false;
+        }
+      }
+      if (fixedMcOnlyFilter && !lot.fixedMcNos?.length) return false;
       if (notesOnlyFilter && !hasLotNote(lot)) return false;
       if (tf2OnlyFilter && !lot.hasTf2) return false;
       if (pendingOnlyFilter && !isPendingLot(lot)) return false;
@@ -427,18 +459,20 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
       if (newOnlyFilter && !isNewLot(lot)) return false;
       return true;
     });
-  }, [pastLots, searchQuery, gateStateFilter, notesOnlyFilter, hasLotNote, tf2OnlyFilter, pendingOnlyFilter, isPendingLot, removedOnlyFilter, isRemovedWipLot, newOnlyFilter, isNewLot]);
+  }, [pastLots, searchQuery, gateStateFilter, boardMcTypes, mcTypeFilter, fixedMcOnlyFilter, notesOnlyFilter, hasLotNote, tf2OnlyFilter, pendingOnlyFilter, isPendingLot, removedOnlyFilter, isRemovedWipLot, newOnlyFilter, isNewLot]);
 
   useEffect(() => {
     if (filteredPastLots.length === 0) setShowPastDays(false);
     else if (removedOnlyFilter || pendingOnlyFilter) setShowPastDays(true);
   }, [filteredPastLots.length, removedOnlyFilter, pendingOnlyFilter]);
 
-  const isFiltered = searchQuery.trim() !== "" || gateStateFilter !== "ALL" || shiftFilter !== "ALL" || notesOnlyFilter || tf2OnlyFilter || pendingOnlyFilter || removedOnlyFilter || newOnlyFilter;
+  const isFiltered = searchQuery.trim() !== "" || gateStateFilter !== "ALL" || shiftFilter !== "ALL" || (Boolean(boardMcTypes) && mcTypeFilter !== "ALL") || fixedMcOnlyFilter || notesOnlyFilter || tf2OnlyFilter || pendingOnlyFilter || removedOnlyFilter || newOnlyFilter;
   const clearAllFilters = useCallback(() => {
     setSearchQuery("");
     setGateStateFilter("ALL");
     setShiftFilter("ALL");
+    setMcTypeFilter("ALL");
+    setFixedMcOnlyFilter(false);
     setNotesOnlyFilter(false);
     setTf2OnlyFilter(false);
     setPendingOnlyFilter(false);
@@ -542,6 +576,8 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
     if (!jumpTarget || jumpTarget.gate !== boardGate) return;
     setGateStateFilter(jumpTarget.gateStateFilter ?? "ALL");
     setShiftFilter("ALL");
+    setMcTypeFilter("ALL");
+    setFixedMcOnlyFilter(false);
     setNotesOnlyFilter(false);
     setTf2OnlyFilter(false);
     setPendingOnlyFilter(false);
@@ -1146,6 +1182,58 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
         <option value="night">N/S (Night)</option>
         <option value="over">Over</option>
       </select>
+
+      {/* Machine Type Filter (only on typed gates such as AT-FVAC: Q-Cure / P Type) */}
+      {boardMcTypes && (
+        <select
+          aria-label="Filter by machine type"
+          value={mcTypeFilter}
+          onChange={(e) => setMcTypeFilter(e.target.value)}
+          className={`select select-xs h-7 min-h-0 w-30 shrink-0 pl-2.5 pr-6 text-xs font-semibold rounded-lg border focus:outline-none cursor-pointer ${
+            mcTypeFilter !== "ALL"
+              ? "bg-[#eef2ff] border-primary text-primary"
+              : "bg-base-200/40 border-base-content/9 text-base-content/75"
+          }`}
+        >
+          <option value="ALL">All Type</option>
+          {boardMcTypes.map((type) => (
+            <option key={type.key} value={type.key}>
+              {type.label}
+            </option>
+          ))}
+          <option value="UNASSIGNED">Unassigned</option>
+        </select>
+      )}
+
+      {/* Fixed Machine Filter Toggle (shown when this gate has fixed-machine products) */}
+      {fixedMcInGateCount > 0 && (
+        <button
+          type="button"
+          aria-pressed={fixedMcOnlyFilter}
+          onClick={() => setFixedMcOnlyFilter((prev) => !prev)}
+          title={
+            fixedMcOnlyFilter
+              ? "Showing only Fixed M/C products (click to show all)"
+              : `Filter board to Fixed M/C products at ${boardGate} (${fixedMcInGateCount})`
+          }
+          className={`inline-flex h-7 shrink-0 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-semibold transition-colors cursor-pointer tabular-nums ${
+            fixedMcOnlyFilter
+              ? "bg-teal-600 border-teal-600 text-white"
+              : "bg-base-200/40 border-base-content/9 text-base-content/75 hover:bg-base-200"
+          }`}
+        >
+          <span>Fix M/C</span>
+          <span
+            className={`inline-flex items-center rounded px-1.5 py-0.5 text-[10px] font-bold leading-none ${
+              fixedMcOnlyFilter
+                ? "bg-white/20 text-white"
+                : "bg-teal-100 text-teal-800"
+            }`}
+          >
+            {fixedMcInGateCount}
+          </span>
+        </button>
+      )}
 
       {/* Notes Filter Toggle (shows days with Shift Notes or pinned Lot Notes) */}
       <button

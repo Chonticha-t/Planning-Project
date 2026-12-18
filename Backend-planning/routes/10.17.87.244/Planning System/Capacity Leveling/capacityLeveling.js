@@ -32,9 +32,10 @@ const MC_TYPE_GATES = Object.freeze({ "AT-FVAC": Object.freeze(["Q", "P"]) });
 // manpower is for information only. Frontend levelingCalculations.ts lists the same gates.
 const MANPOWER_GATES = new Set(["FADL"]);
 // Gates whose capacity counts manpower instead of MC: manpower × minutes × efficiency (the user's
-// choice, 2026-12-16). MC and Daily MC are for information only there; no manpower entered counts 1.
+// choice: the FIN gates 2026-12-16, AT-FADL 2026-12-17). MC and Daily MC are for information only there;
+// no manpower entered counts 1.
 // Frontend levelingCalculations.ts lists the same gates.
-const MANPOWER_ONLY_GATES = new Set(["FIN", "AT-FIN", "NON-FIN", "MFIN"]);
+const MANPOWER_ONLY_GATES = new Set(["AT-FADL", "FIN", "AT-FIN", "NON-FIN", "MFIN"]);
 const SPECIAL_ACTIONS = ["ot", "work", "off"];
 
 // 540 regular minutes + 150 OT (180 until 2026-12-11, the user's change). Default baseline: 1 MC,
@@ -42,7 +43,7 @@ const SPECIAL_ACTIONS = ["ot", "work", "off"];
 // with OT open). Frontend capacityStandard.ts and smartfactory capacity_leveling_v2.py hold the
 // same defaults.
 const DEFAULT_SHIFT = Object.freeze({
-  enabled: true, mcLines: 1, mcTypes: null, manpower: 1, minPerShift: 540,
+  enabled: true, mcLines: 1, mcTypes: null, mcNos: null, manpower: 1, minPerShift: 540,
   otEnabled: false, otMinutes: 150, break1: true, break1Min: 10, break2: true, break2Min: 10,
   lunch: true, lunchMin: 45, efficiency: 1,
 });
@@ -131,6 +132,53 @@ const attachRouteRuntimes = (rows, routeRows) => {
   });
 };
 
+// Match a raw mc_type string (e.g. "Q-CURE", "P-TYPE") to its key in MC_TYPE_GATES (e.g. "Q", "P").
+// Same prefix rule as frontend utils/mcNos.ts machineTypeKey.
+const normalizeMcTypeKey = (gate, rawMcType) => {
+  const keys = MC_TYPE_GATES[gate];
+  if (!keys || typeof rawMcType !== "string") return null;
+  const upper = rawMcType.trim().toUpperCase();
+  if (!upper) return null;
+  return keys.find((key) => upper.startsWith(key.toUpperCase())) ?? null;
+};
+
+// Attach per-product machine type (from planning.prd_process_resource, for gates in MC_TYPE_GATES)
+// and fixed machine numbers (from planning.prd_process_machine) onto arrival rows.
+const attachProductMachineMeta = (rows, resourceRows = [], fixedMachineRows = []) => {
+  if (!Array.isArray(rows) || rows.length === 0) return Array.isArray(rows) ? rows : [];
+  const mcTypeByPrdGate = new Map();
+  for (const item of Array.isArray(resourceRows) ? resourceRows : []) {
+    if (!item || typeof item.prd_name !== "string" || typeof item.gate_name !== "string") continue;
+    const prd = item.prd_name.trim();
+    const gate = item.gate_name.trim();
+    const key = normalizeMcTypeKey(gate, item.mc_type);
+    if (prd && gate && key) mcTypeByPrdGate.set(`${prd}\u0000${gate}`, key);
+  }
+  const fixedByPrdGate = new Map();
+  for (const item of Array.isArray(fixedMachineRows) ? fixedMachineRows : []) {
+    if (!item || typeof item.prd_name !== "string" || typeof item.gate_name !== "string") continue;
+    const prd = item.prd_name.trim();
+    const gate = item.gate_name.trim();
+    const rawList = Array.isArray(item.mc_nos) ? item.mc_nos : [];
+    const list = [...new Set(rawList.filter((v) => typeof v === "string" && v.trim()).map((v) => v.trim()))].sort();
+    if (prd && gate && list.length) fixedByPrdGate.set(`${prd}\u0000${gate}`, list);
+  }
+  if (mcTypeByPrdGate.size === 0 && fixedByPrdGate.size === 0) return rows;
+  return rows.map((row) => {
+    const prd = typeof row.prd_name === "string" ? row.prd_name.trim() : "";
+    const gate = typeof row.gate_name === "string" ? row.gate_name.trim() : "";
+    const lookup = `${prd}\u0000${gate}`;
+    const mcType = mcTypeByPrdGate.get(lookup) ?? null;
+    const fixed = fixedByPrdGate.get(lookup) ?? null;
+    if (!mcType && !fixed) return row;
+    return {
+      ...row,
+      ...(mcType ? { route_mc_type: mcType } : {}),
+      ...(fixed ? { fixed_mc_nos: fixed } : {}),
+    };
+  });
+};
+
 // The same rule for a saved plan opened with live status: never-visited gates leave the view.
 const dropUnroutedFromSnapshot = (snapshotData, routeRows) => {
   if (!snapshotData || !Array.isArray(snapshotData.arrivalRows) || !Array.isArray(snapshotData.cards)) return snapshotData;
@@ -192,8 +240,21 @@ const effectiveShift = (shift, { isWorkingDay, special, mcOverride, code, gate }
   const isDefaultMc = !manpowerOnly && !hasMcOverride && shift.mcLines === null;
   const mc = hasMcOverride ? mcOverride : isDefaultMc ? 1 : shift.mcLines;
   const units = manpowerOnly ? (shift.manpower ?? 1) : mc * manpowerFactor(gate, shift);
-  const capacityMin = round2(units * shift.efficiency * shiftMinutesPerMachine(shift, code, otOn));
-  return { open: true, otOn, capacityMin, isDefaultMc };
+  const minPerMc = shiftMinutesPerMachine(shift, code, otOn);
+  const capacityMin = round2(units * shift.efficiency * minPerMc);
+  const typeKeys = !manpowerOnly && !hasMcOverride && shift.mcTypes ? MC_TYPE_GATES[gate] : null;
+  const mcTypeCapacityMin = typeKeys
+    ? Object.fromEntries(typeKeys.map((type) => [type, round2((shift.mcTypes[type] ?? 0) * shift.efficiency * minPerMc)]))
+    : null;
+  const mcNos = !hasMcOverride && Array.isArray(shift.mcNos) && shift.mcNos.length > 0 ? shift.mcNos : null;
+  return {
+    open: true,
+    otOn,
+    capacityMin,
+    isDefaultMc,
+    ...(mcTypeCapacityMin ? { mcTypeCapacityMin } : {}),
+    ...(mcNos ? { mcNos } : {}),
+  };
 };
 
 // `working` is the calendar for this date: one boolean for both shifts, or tbl_date's own
@@ -211,12 +272,20 @@ const dayCapacity = (gateConfig, date, working, options) => {
   }
   const open = SHIFTS.map((code) => shifts[code]).filter((shift) => shift.open);
   const configured = open.every((shift) => shift.capacityMin !== null);
+  const typeKeys = MC_TYPE_GATES[gateConfig.gate];
+  const mcTypeCapacityMin = typeKeys && open.length > 0 && open.every((shift) => shift.mcTypeCapacityMin)
+    ? Object.fromEntries(typeKeys.map((type) => [
+      type,
+      round2(open.reduce((sum, shift) => sum + (shift.mcTypeCapacityMin[type] ?? 0), 0)),
+    ]))
+    : null;
   return {
     off: open.length === 0,
     hasOt: open.some((shift) => shift.otOn),
     isDefaultMc: open.some((shift) => shift.isDefaultMc),
     capacityMin: open.length === 0 ? 0 : configured
       ? round2(open.reduce((sum, shift) => sum + shift.capacityMin, 0)) : null,
+    ...(mcTypeCapacityMin ? { mcTypeCapacityMin } : {}),
     shifts,
   };
 };
@@ -248,11 +317,22 @@ const mcTypesFromRow = (row) => {
 
 const countOrNull = (value) => (value === null || value === undefined ? null : Number(value));
 
+// The machines chosen for a gate and shift (capacity_setting.mc_nos, a JSON array of
+// machines_classify.mc_no), or null when none is chosen. For information only: capacity still
+// counts MC (mcLines), and a gate with no machine in machines_classify never has any.
+const mcNosFromRow = (row) => {
+  const stored = row.mc_nos;
+  if (!Array.isArray(stored)) return null;
+  const list = stored.filter((value) => typeof value === "string" && value.trim()).map((value) => value.trim());
+  return list.length ? list : null;
+};
+
 // One planning.capacity_setting row as the shift settings the board and the modal use.
 const shiftFromRow = (row) => ({
   enabled: row.is_open,
   mcLines: countOrNull(row.mc),
   mcTypes: mcTypesFromRow(row),
+  mcNos: mcNosFromRow(row),
   manpower: countOrNull(row.manpower),
   minPerShift: Number(row.shift_minutes),
   otEnabled: row.ot_on,
@@ -320,16 +400,49 @@ const parseMcTypes = (input, label, gate) => {
   return types.some((type) => counts[type] !== null) ? counts : null;
 };
 
+// The machines chosen for a shift: distinct machine numbers, at most one per MC. Undefined (a
+// client that does not send them) keeps the stored list; null or [] clears it. Whether each
+// machine belongs to the gate is checked against machines_classify by the router.
+const MAX_MC_NO_LENGTH = 100;
+const parseMcNos = (input, label, mcLines) => {
+  if (input === undefined) return undefined;
+  if (input === null) return null;
+  if (!Array.isArray(input) || input.some((value) => typeof value !== "string" || !value.trim() ||
+    value.trim().length > MAX_MC_NO_LENGTH)) {
+    throw new ValidationError(`${label} machines must be a list of machine numbers.`);
+  }
+  const list = input.map((value) => value.trim());
+  if (new Set(list).size !== list.length) throw new ValidationError(`${label} machines repeat a machine.`);
+  if (list.length > (mcLines ?? 0)) {
+    throw new ValidationError(`${label} has ${list.length} machines chosen but only ${mcLines ?? 0} MC.`);
+  }
+  return list.length ? list : null;
+};
+
+// A stored machine list cut to the MC count, for a save that did not send the machines.
+const fitMcNos = (list, mcLines) => {
+  const kept = (list ?? []).slice(0, Math.max(0, mcLines ?? 0));
+  return kept.length ? kept : null;
+};
+
+const sameMcNos = (a, b) => {
+  const left = a ?? [];
+  const right = b ?? [];
+  return left.length === right.length && left.every((value, index) => value === right[index]);
+};
+
 const parseShift = (input, label, gate, code) => {
   if (!input || typeof input !== "object") throw new ValidationError(`${label} settings are missing.`);
   const mcTypes = parseMcTypes(input.mcTypes, label, gate);
+  // With machine types, MC is their sum whatever the client sent.
+  const mcLines = mcTypes
+    ? Object.values(mcTypes).reduce((sum, count) => sum + (count ?? 0), 0)
+    : optionalCount(input.mcLines, `${label} MC`);
   const shift = {
     enabled: flag(input.enabled, `${label} shift active`),
-    // With machine types, MC is their sum whatever the client sent.
-    mcLines: mcTypes
-      ? Object.values(mcTypes).reduce((sum, count) => sum + (count ?? 0), 0)
-      : optionalCount(input.mcLines, `${label} MC`),
+    mcLines,
     mcTypes,
+    mcNos: parseMcNos(input.mcNos, label, mcLines),
     manpower: optionalCount(input.manpower, `${label} manpower`),
     minPerShift: minutes(input.minPerShift, `${label} minutes per shift`),
     otEnabled: flag(input.otEnabled, `${label} OT`),
@@ -395,7 +508,8 @@ const SHIFT_FIELDS = ["enabled", "mcLines", "manpower", "minPerShift", "otEnable
   "break1", "break1Min", "break2", "break2Min", "lunch", "lunchMin", "efficiency"];
 const sameMcTypes = (a, b) => [...new Set([...Object.keys(a ?? {}), ...Object.keys(b ?? {})])]
   .every((type) => (a?.[type] ?? null) === (b?.[type] ?? null));
-const sameShift = (a, b) => SHIFT_FIELDS.every((field) => a[field] === b[field]) && sameMcTypes(a.mcTypes, b.mcTypes);
+const sameShift = (a, b) => SHIFT_FIELDS.every((field) => a[field] === b[field]) && sameMcTypes(a.mcTypes, b.mcTypes) &&
+  sameMcNos(a.mcNos, b.mcNos);
 
 // Stable identity that survives the hourly rebuild; PRI and row order are never used.
 const workKey = (row) => {
@@ -578,6 +692,8 @@ const buildArrivalCards = (rows, moves, today, config = buildCapacityConfig([]))
     const savedGateState = allocations.some((item) => (item.saved_gate_state ?? item.gate_state) === "in_gate")
       ? "in_gate"
       : (row.saved_gate_state ?? row.gate_state);
+    const mcType = allocations.find((item) => typeof item.route_mc_type === "string" && item.route_mc_type)?.route_mc_type ?? null;
+    const fixedMcNos = allocations.find((item) => Array.isArray(item.fixed_mc_nos) && item.fixed_mc_nos.length)?.fixed_mc_nos ?? null;
     return {
       id, workKey: key, gate: row.gate_name, prdName: row.prd_name, item: row.item, lotNo: row.lot_no,
       qty: Number(row.qty) || 0, sheets: row.sheets == null ? null : Number(row.sheets),
@@ -592,6 +708,8 @@ const buildArrivalCards = (rows, moves, today, config = buildCapacityConfig([]))
       loadReason: route?.reason ?? null,
       routeRuntimeMin: route?.reason === "runtime" ? route.runtimeMin : null,
       hasTf2: allocations.some((item) => item.route_has_tf2 === true),
+      ...(mcType ? { mcType } : {}),
+      ...(fixedMcNos ? { fixedMcNos } : {}),
       kind, allocations, sourceIds: [id],
     };
   });
@@ -1065,9 +1183,9 @@ const resolveBoardCardOrder = (groups, cards, today, strict = false, { includePa
 module.exports = {
   LEVELING_GATES, FPC_NON_GATES, GATE_GROUP, CAPACITY_RESOURCE_GROUPS, SHIFTS, SHIFT_FIXED_MIN, MC_TYPE_GATES, MANPOWER_GATES, MANPOWER_ONLY_GATES, SPECIAL_ACTIONS, DEFAULT_SHIFT,
   ValidationError, isDate, dateRange, shiftMinutesPerMachine, manpowerFactor, effectiveShift, dayCapacity, capacityGrid, capacityGridsByGroup,
-  loadStatus, buildCapacityConfig, parseSettingsPayload, sameShift,
+  loadStatus, buildCapacityConfig, parseSettingsPayload, sameShift, fitMcNos,
   workKey, occupancyCalendarRange, parsePlanPayload, parseGateSavePayload, arrivalWorkKey, buildArrivalCards, arrivalEndDate, resolveBoardCardOrder,
   carryMovesToNewCards, renameMoveHistory, consolidateLotArrivals, consolidateLotMoves,
   mergeLiveStatusIntoLockedRows, firstDayOfPreviousMonth, keepPassedLockedRows, enrichSnapshotWithLiveStatus, applyCapacityConfigToSnapshot,
-  ROUTE_GATE_ALIASES, attachRouteRuntimes, routeRuntimeBasis, dropUnroutedFromSnapshot,
+  ROUTE_GATE_ALIASES, attachRouteRuntimes, normalizeMcTypeKey, attachProductMachineMeta, routeRuntimeBasis, dropUnroutedFromSnapshot,
 };

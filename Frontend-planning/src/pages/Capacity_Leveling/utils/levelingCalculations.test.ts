@@ -728,7 +728,7 @@ test("FPC-GEN FADL multiplies MC by manpower, as the backend does; other gates i
   // A Daily MC replaces MC, not manpower.
   assert.equal(shiftCapacityMin(shift, "day", "FADL", false, 2), 2 * 4 * 465);
   assert.equal(shiftCapacityMin({ ...shift, manpower: null }, "day", "FADL"), 2325);
-  for (const gate of ["AT-FADL", "NON-FADL", "FVAC", "MMOT"]) assert.equal(shiftCapacityMin(shift, "day", gate), 2325, gate);
+  for (const gate of ["NON-FADL", "FVAC", "MMOT"]) assert.equal(shiftCapacityMin(shift, "day", gate), 2325, gate);
 });
 
 test("the FIN gates count manpower instead of MC, as the backend does", () => {
@@ -736,7 +736,7 @@ test("the FIN gates count manpower instead of MC, as the backend does", () => {
     enabled: true, mcLines: 9, manpower: 3, minPerShift: 540, otEnabled: false, otMinutes: 150,
     break1: true, break1Min: 10, break2: true, break2Min: 10, lunch: true, lunchMin: 45, efficiency: 1, specialDays: {},
   };
-  assert.deepEqual([...MANPOWER_ONLY_GATES], ["FIN", "AT-FIN", "NON-FIN", "MFIN"]);
+  assert.deepEqual([...MANPOWER_ONLY_GATES], ["AT-FADL", "FIN", "AT-FIN", "NON-FIN", "MFIN"]);
   for (const gate of MANPOWER_ONLY_GATES) {
     assert.equal(shiftCapacityMin(shift, "day", gate), 3 * 465, gate);
     // A Daily MC does not change it.
@@ -1370,4 +1370,61 @@ test("Input WIP cards normalize to zero load across toCapacityLotItem, buildBoar
     impactRows.map((row) => [row.date, row.beforePct, row.afterPct]),
     [["2026-11-16", 50, 50], ["2026-11-17", 0, 0]]
   );
+});
+
+test("AT-FVAC grid separates Q and P load %, tracks unassigned products, carries fixedMcNos, and previews Q/P moves", () => {
+  const qCard = card({
+    id: "q1", workKey: "q1", gate: "AT-FVAC", prdName: "OPR-046W-0B", lotNo: "L-Q1",
+    loadMin: 1860, loadReason: "runtime", routeRuntimeMin: 1860,
+    mcType: "Q", fixedMcNos: ["D-13-64", "D-13-65"],
+  });
+  const pCard = card({
+    id: "p1", workKey: "p1", gate: "AT-FVAC", prdName: "ICI-076S-1B", lotNo: "L-P1",
+    loadMin: 1627.5, loadReason: "runtime", routeRuntimeMin: 1627.5,
+    mcType: "P",
+  });
+  const unmappedCard = card({
+    id: "u1", workKey: "u1", gate: "AT-FVAC", prdName: "NEW-PRD-1", lotNo: "L-U1",
+    loadMin: 465, loadReason: "runtime", routeRuntimeMin: 465,
+  });
+
+  const source = data([qCard, pCard, unmappedCard]);
+  source.gates = [{ gate: "AT-FVAC", group: "FPC", standardShiftMin: { day: 465, night: 465 } }];
+  const dayCap = {
+    off: false,
+    hasOt: false,
+    capacityMin: 10230, // Day (Q4+P5=9) + Night (Q4+P9=13) = 22 * 465
+    mcTypeCapacityMin: { Q: 3720, P: 6510 },
+    shifts: {
+      day: { open: true, otOn: false, capacityMin: 4185, mcTypeCapacityMin: { Q: 1860, P: 2325 }, mcNos: ["D-13-64", "F-49-35"] },
+      night: { open: true, otOn: false, capacityMin: 6045, mcTypeCapacityMin: { Q: 1860, P: 4185 } },
+    },
+  };
+  source.capacity = { "AT-FVAC": { "2026-11-16": dayCap, "2026-11-17": dayCap } };
+  source.capacityByGroup = undefined;
+  source.arrivalRows[0].route_mc_type = "Q";
+  source.arrivalRows[0].fixed_mc_nos = ["D-13-64", "D-13-65"];
+  source.arrivalRows[1].route_mc_type = "P";
+
+  const lots = source.cards.map(toCapacityLotItem);
+  const board = buildBoardLots(source, lots);
+  const qBoard = board.find((lot) => lot.label === "L-Q1")!;
+  assert.equal(qBoard.mcType, "Q");
+  assert.deepEqual(qBoard.fixedMcNos, ["D-13-64", "D-13-65"]);
+
+  const grid = buildGrid(source, lots);
+  const mon = cellOf(grid, "2026-11-16", "AT-FVAC");
+  assert.equal(mon.mcTypeBreakdown?.Q.loadMin, 1860);
+  assert.equal(mon.mcTypeBreakdown?.Q.capacityMin, 3720);
+  assert.equal(mon.mcTypeBreakdown?.Q.pct, 50);
+  assert.equal(mon.mcTypeBreakdown?.Q.lotCount, 1);
+  assert.equal(mon.mcTypeBreakdown?.P.loadMin, 1627.5);
+  assert.equal(mon.mcTypeBreakdown?.P.capacityMin, 6510);
+  assert.equal(mon.mcTypeBreakdown?.P.pct, 25);
+  assert.equal(mon.unassignedMcType?.lotCount, 1);
+  assert.equal(mon.unassignedMcType?.loadMin, 465);
+
+  const { previewGrid } = computeMovePreview(source, grid, lots, [lots[0]], "2026-11-17");
+  assert.equal(cellOf(previewGrid, "2026-11-16", "AT-FVAC").previewMcTypeBreakdown?.Q.pct, 0);
+  assert.equal(cellOf(previewGrid, "2026-11-17", "AT-FVAC").previewMcTypeBreakdown?.Q.pct, 50);
 });
