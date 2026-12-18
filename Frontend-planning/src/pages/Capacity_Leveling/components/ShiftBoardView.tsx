@@ -443,7 +443,7 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
       gateTypeDefs
         ? mcTypeDef
           ? `Type: ${mcTypeDef.label}`
-          : "Type: Unassigned (not in prd_process_resource)"
+          : "No type (not in prd_process_resource)"
         : null,
       fixedStatus ? fixedStatus.detail : null,
       lot.hasTf2 ? "TF-2" : null,
@@ -591,7 +591,9 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
           title={tooltipParts.join(" | ")}
           style={peerInlineStyle}
           className={`relative group flex items-center justify-between gap-2 ${
-            isNeedCard ? "pl-2.5 pr-2 py-[7px]" : "pl-2.5 pr-3 py-[7px]"
+            gateTypeDefs
+              ? "pl-2.5 pr-[22px] py-[7px]"
+              : isNeedCard ? "pl-2.5 pr-2 py-[7px]" : "pl-2.5 pr-3 py-[7px]"
           } text-xs transition-colors select-none ${
             readOnly || passed ? "cursor-pointer" : "cursor-grab active:cursor-grabbing"
           } ${isDragging ? "opacity-45 border-dashed" : ""} ${cardStyle}`}
@@ -800,6 +802,21 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
                 </span>
               </div>
             </>
+          )}
+          {gateTypeDefs && (
+            // Machine type tab on the card's tail (AT-FVAC: Q / P); grey "–" when the product has no type.
+            <span
+              aria-label={mcTypeDef ? `Type: ${mcTypeDef.label}` : "No type"}
+              className={`pointer-events-none absolute inset-y-0 right-0 flex w-[14px] items-center justify-center text-[9px] font-extrabold leading-none ${
+                !mcTypeDef
+                  ? "bg-slate-300 text-slate-600"
+                  : mcTypeDef.key === "Q"
+                  ? "bg-[#8b80c4] text-white"
+                  : "bg-[#5e9e96] text-white"
+              } ${passed ? "opacity-50" : ""}`}
+            >
+              {mcTypeDef ? mcTypeDef.key : "–"}
+            </span>
           )}
         </div>
       </div>
@@ -1082,7 +1099,7 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
                         <div className="flex items-baseline justify-between gap-1 text-[10.5px] leading-none">
                           <span className="flex items-center gap-1 font-semibold text-amber-700 truncate">
                             <span aria-hidden className="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-500" />
-                            Unmapped
+                            No type
                           </span>
                           <span className="font-bold shrink-0 text-amber-700">
                             {cell.unassignedMcType.lotCount} lot
@@ -1091,8 +1108,6 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
                             </span>
                           </span>
                         </div>
-                        {/* Dashed: this load is in neither type's bar. */}
-                        <div className="mt-1 h-0 w-full border-t-2 border-dashed border-amber-300" />
                       </div>
                     )}
                   </div>

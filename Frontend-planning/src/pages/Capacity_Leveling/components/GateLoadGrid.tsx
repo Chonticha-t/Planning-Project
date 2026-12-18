@@ -350,7 +350,7 @@ const GateLoadGridView: React.FC<GateLoadGridProps> = ({
                     // A gate with machine types (AT-FVAC): one tile per type, because a lot runs only on its own type.
                     const typedPct = unitMode === "pct" && typeDefs && displayBreakdown ? typeDefs : null;
                     const cellStyle = typedPct
-                      ? `bg-white text-slate-600 border ${status === "red" ? "border-rose-300" : status === "yellow" ? "border-amber-300" : "border-emerald-300/70"}`
+                      ? `text-slate-600 border ${status === "red" ? "bg-[#fee2e2] border-rose-300/45" : status === "yellow" ? "bg-[#fef3c7] border-amber-300/45" : "bg-[#d1fae5] border-emerald-300/45"}`
                       : pillStyle;
 
                     return (
@@ -361,7 +361,7 @@ const GateLoadGridView: React.FC<GateLoadGridProps> = ({
                           onClick={() => handleCellClick(gate.id, col.date)}
                           onMouseEnter={(e) => showCellBreakdown(e.currentTarget, `${displayPct}%`)}
                           onMouseLeave={() => setHoverTooltip(null)}
-                          className={`w-full h-[54px] min-h-[54px] rounded-[8px] flex flex-col items-center justify-center ${typedPct ? "relative gap-[3px] p-[3px]" : "gap-1 py-1 px-1.5"} transition-all cursor-pointer tabular-nums hover:brightness-95 focus-visible:outline-2 focus-visible:outline-primary ${cellStyle} ${
+                          className={`w-full h-[54px] min-h-[54px] rounded-[8px] flex flex-col items-center justify-center ${typedPct ? "gap-[5px] py-1 px-2" : "gap-1 py-1 px-1.5"} transition-all cursor-pointer tabular-nums hover:brightness-95 focus-visible:outline-2 focus-visible:outline-primary ${cellStyle} ${
                             isCellSelected
                               ? "ring-2 ring-[#4f46e5] shadow-xs"
                               : hasPreview
@@ -371,31 +371,16 @@ const GateLoadGridView: React.FC<GateLoadGridProps> = ({
                         >
                           {typedPct ? (
                             <>
-                              {gInfo.unassignedMcType && gInfo.unassignedMcType.lotCount > 0 && (
-                                // Lots with no machine type: their load is in neither tile, so flag them.
-                                <span
-                                  title={`Unmapped type: ${gInfo.unassignedMcType.lotCount} lot · ${Math.round(gInfo.unassignedMcType.loadMin).toLocaleString()} min (in neither Q nor P)`}
-                                  className="absolute -top-1.5 -right-1.5 z-[1] min-w-[16px] h-[16px] px-1 rounded-full bg-amber-500 text-white text-[9px] font-extrabold leading-[16px] text-center shadow-sm ring-2 ring-white"
-                                >
-                                  {gInfo.unassignedMcType.lotCount}
-                                </span>
-                              )}
-                              <div className="flex w-full flex-1 gap-[3px]">
+                              <div className="flex flex-col items-stretch gap-[4px]">
                                 {typedPct.map(({ key, label }) => {
                                   const info = displayBreakdown![key];
                                   const noCapOver = !!info && info.capacityMin === 0 && info.loadMin > 0;
                                   const st = noCapOver ? "red" : info && info.pct !== null ? loadStatus(info.pct) : null;
-                                  const tile = st === "red"
-                                    ? "bg-[#fee2e2] text-[#991b1b]"
-                                    : st === "yellow"
-                                    ? "bg-[#fef3c7] text-[#92400e]"
-                                    : st === "green"
-                                    ? "bg-[#d1fae5] text-[#065f46]"
-                                    : "bg-slate-100 text-slate-400";
+                                  const num = st === "red" ? "text-rose-700" : st === "yellow" ? "text-amber-700" : st === "green" ? "text-emerald-700" : "text-slate-400";
                                   return (
-                                    <div key={key} title={label} className={`flex min-w-0 flex-1 flex-col items-center justify-center gap-[2px] rounded-[5px] ${tile}`}>
-                                      <span className="text-[8.5px] font-bold leading-none opacity-70">{key}</span>
-                                      <span className="text-[11.5px] font-extrabold leading-none whitespace-nowrap">
+                                    <div key={key} title={label} className="flex items-baseline justify-between gap-2 leading-none">
+                                      <span className="text-[9.5px] font-bold text-slate-600">{key}</span>
+                                      <span className={`text-[12px] font-extrabold whitespace-nowrap ${num}`}>
                                         {noCapOver ? "No cap" : info && info.pct !== null ? `${info.pct}%` : "—"}
                                       </span>
                                     </div>
@@ -849,7 +834,7 @@ const GateLoadGridView: React.FC<GateLoadGridProps> = ({
                       )}
                       {hoverTooltip.unassignedMcType && hoverTooltip.unassignedMcType.lotCount > 0 && (
                         <div className="flex items-center justify-between gap-2 whitespace-nowrap text-amber-700">
-                          <span>Unassigned type:</span>
+                          <span>No type:</span>
                           <span className="font-semibold tabular-nums">
                             {Math.round(hoverTooltip.unassignedMcType.loadMin).toLocaleString()}m ({hoverTooltip.unassignedMcType.lotCount} lots)
                           </span>

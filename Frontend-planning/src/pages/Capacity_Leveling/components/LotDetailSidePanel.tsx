@@ -368,7 +368,7 @@ const LotDetailSidePanelView: React.FC<LotDetailSidePanelProps> = ({
                 const matched = types.find((t) => t.key === activeLot.mcType);
                 return (
                   <span className="px-2 py-0.5 rounded text-[10.5px] font-semibold bg-slate-200/80 text-slate-700">
-                    {matched ? matched.label : "Unmapped type"}
+                    {matched ? matched.label : "No type"}
                   </span>
                 );
               })()}
