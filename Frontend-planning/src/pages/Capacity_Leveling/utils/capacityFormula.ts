@@ -31,7 +31,7 @@ export interface CapacityFieldLabels {
 
 const LABELS: Record<CapacityBasis, CapacityFieldLabels> = {
   lines: { mc: "Lines (MC)", mcSuffix: "lines", manpower: "Man / Line", manpowerSuffix: "PPL/line", showManpower: true, netTime: "Net time per person" },
-  lineMp: { mc: "Lines (MC)", mcSuffix: "lines", manpower: "Manpower", manpowerSuffix: "PPL", showManpower: false, netTime: "Net time per line" },
+  lineMp: { mc: "Lines", mcSuffix: "lines", manpower: "Manpower", manpowerSuffix: "PPL", showManpower: false, netTime: "Net time per line" },
   people: { mc: "Machines (MC) · info only", mcSuffix: "MC", manpower: "Manpower (total)", manpowerSuffix: "PPL", showManpower: true, netTime: "Net time per person" },
   machines: { mc: "Machines (MC)", mcSuffix: "MC", manpower: "Manpower · info only", manpowerSuffix: "PPL", showManpower: true, netTime: "Net time per MC" },
 };

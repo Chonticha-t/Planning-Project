@@ -19,6 +19,7 @@ test("each AT-FPC gate names its fields after the formula it uses", () => {
     ["Lines (MC)", "Man / Line", "PPL/line"]
   );
   assert.equal(capacityFieldLabels("AT-FVAC").manpower, "Manpower · info only");
+  assert.equal(capacityFieldLabels("AT-FIN").mc, "Lines");
   // AT-FIN hides manpower: each product's MP is in its load.
   assert.deepEqual([capacityFieldLabels("AT-FIN").showManpower, capacityFieldLabels("AT-FADL").showManpower], [false, true]);
   assert.deepEqual([capacityFieldLabels("AT-FVAC").showManpower, capacityFieldLabels("FVAC").showManpower], [false, true]);
