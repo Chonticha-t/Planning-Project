@@ -47,6 +47,7 @@ import { calendarShiftOpen, monthRange, shiftRuns, type FactoryCalendar } from "
 import { SHIFT_FIXED_MIN, MANPOWER_GATES, MANPOWER_ONLY_GATES, formatMinutes, shiftCapacityMin } from "../utils/levelingCalculations";
 import { mcTypesLabel, mcTypesOf, sameMcTypes, withMcType } from "../utils/mcTypes";
 import { hasStandard, resetGateToStandard, standardChanges, standardLabel } from "../utils/capacityStandard";
+import { capacityFieldLabels, capacityFormula } from "../utils/capacityFormula";
 import type { EditingScope } from "../utils/editingPresence";
 import { fpcLineOf, gateInCategory, SMT_GATES } from "../../Planning_Summary_Gate/utils/gateUnits";
 import "./capacityModal.css";
@@ -464,6 +465,7 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
     dayCfg.lunchMin !== nightCfg.lunchMin;
   const shiftCap = (code: Shift) => shiftCapacityMin(gateCfg.shifts[code], code, activeGate, gateCfg.shifts[code].otEnabled);
   const activeCapMin = calcGateDayMin(gateCfg);
+  const fieldLabels = capacityFieldLabels(activeGate);
   const activeMcTypes = mcTypesOf(activeGate);
   const activeMachines = machinesOfGate(machines, activeGate);
   // A gate with machine types lists each type's machines in its own row; machines whose mc_type
@@ -846,7 +848,7 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
                 ))}
               </tr>
               <tr>
-                <td className="py-1 pr-3 font-medium text-slate-700 whitespace-nowrap">Net time per MC</td>
+                <td className="py-1 pr-3 font-medium text-slate-700 whitespace-nowrap">{fieldLabels.netTime}</td>
                 {SHIFTS.map((code) => {
                   const shift = gateCfg.shifts[code];
                   return (
@@ -1061,7 +1063,7 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
                   })}
                 {/* A gate without types: MC is the machines chosen, or a typed count when the gate has no machines. */}
                 {!activeMcTypes &&
-                  settingRow("Machines (MC)", (code, shift) =>
+                  settingRow(fieldLabels.mc, (code, shift) =>
                     activeMachines.length > 0 ? (
                       <MachinePicker
                         machines={activeMachines}
@@ -1078,23 +1080,27 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
                         ariaLabel={`${SHIFT_NAME[code]} MC`}
                         value={shift.mcLines}
                         placeholder="1"
-                        suffix="MC"
+                        suffix={fieldLabels.mcSuffix}
                         onChange={(raw) => updateShift(code, { mcLines: optionalInt(raw) })}
                       />
                     )
                   )}
-                {settingRow(
-                  "Manpower",
+                {fieldLabels.showManpower && settingRow(
+                  fieldLabels.manpower,
                   (code, shift) => (
                     <NumberInput
                       ariaLabel={`${SHIFT_NAME[code]} manpower`}
                       value={shift.manpower}
                       placeholder="–"
-                      suffix="PPL"
+                      suffix={fieldLabels.manpowerSuffix}
                       onChange={(raw) => updateShift(code, { manpower: optionalInt(raw) })}
                     />
                   )
                 )}
+                {/* The shift's capacity written out as the formula this gate uses (utils/capacityFormula.ts). */}
+                {settingRow("Capacity per shift", (code, shift) => (
+                  <span className="text-[12.5px] font-medium text-slate-700">{capacityFormula(activeGate, shift, code)}</span>
+                ))}
 
                 {sectionRow("Working time", shiftInfoNote)}
                 {breakRow("Break 1", "break1", "break1Min")}

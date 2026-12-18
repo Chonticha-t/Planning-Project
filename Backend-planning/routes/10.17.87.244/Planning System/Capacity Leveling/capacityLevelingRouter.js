@@ -23,7 +23,7 @@ const {
   cardRowsById, buildRevisionCards, cardsSignature, newChanges, restoreChanges, gateView, baselineRowsFor,
 } = require("./capacityLevelingPlanMerge");
 const {
-  LEVELING_GATES, SHIFTS, MC_TYPE_GATES, ValidationError,
+  LEVELING_GATES, SHIFTS, MC_TYPE_GATES, LINE_MP_GATES, ValidationError,
   isDate, dayCapacity, buildCapacityConfig, parseSettingsPayload, sameShift, fitMcNos,
   arrivalWorkKey, buildArrivalCards, arrivalEndDate, parseGateSavePayload, resolveBoardCardOrder,
   mergeLiveStatusIntoLockedRows, keepPassedLockedRows, firstDayOfPreviousMonth, attachRouteRuntimes, attachProductMachineMeta, dropUnroutedFromSnapshot,
@@ -195,9 +195,36 @@ const ROUTE_RUNTIME_SQL = `
   WHERE prd_name = ANY($1::text[])
   GROUP BY prd_name, gate_name`;
 
+// The IE sheet's MP (people working one lot) per product at the LINE_MP_GATES gates. A row names its
+// gate in `gate`, or failing that in `process`; when a product has several rows, the one whose process
+// is the gate itself wins, then the largest mp. DISTINCT ON only picks one row, so no COLLATE is needed.
+const PRODUCT_MP_SQL = `
+  SELECT DISTINCT ON (prd_name, gate_name) prd_name, gate_name, mp
+  FROM (
+    SELECT TRIM(product) AS prd_name, COALESCE(NULLIF(TRIM(gate), ''), TRIM(process)) AS gate_name,
+           TRIM(process) AS process, mp::float8 AS mp
+    FROM planning.prd_process_resource
+    WHERE TRIM(product) = ANY($2::text[])
+  ) resource
+  WHERE gate_name = ANY($1::text[])
+  ORDER BY prd_name, gate_name, (process = gate_name) DESC, mp DESC NULLS LAST`;
+
 const readRouteRows = async (db, prdNames) => {
   const products = [...new Set(prdNames.filter((name) => typeof name === "string" && name))];
-  return products.length ? (await db.query(ROUTE_RUNTIME_SQL, [products])).rows : [];
+  if (!products.length) return [];
+  const rows = (await db.query(ROUTE_RUNTIME_SQL, [products])).rows;
+  const mpGates = Object.keys(LINE_MP_GATES);
+  const mpProducts = [...new Set(rows.filter((row) => mpGates.includes(row.gate_name)).map((row) => row.prd_name))];
+  if (!mpProducts.length) return rows;
+  // Without the table every product counts its gate's default mp (LINE_MP_GATES).
+  const mpRows = await db.query(PRODUCT_MP_SQL, [mpGates, mpProducts]).then((res) => res?.rows ?? [], (error) => {
+    console.warn(`[capacity-leveling] prd_process_resource mp unreadable, using default mp: ${error.message}`);
+    return [];
+  });
+  const mpByKey = new Map(mpRows.map((row) => [`${row.prd_name}\u0000${row.gate_name}`, row.mp]));
+  return rows.map((row) => (mpGates.includes(row.gate_name)
+    ? { ...row, mp: mpByKey.get(`${row.prd_name}\u0000${row.gate_name}`) ?? null }
+    : row));
 };
 
 // Per-product machine type (planning.prd_process_resource, e.g. AT-FVAC Q-CURE / P-TYPE) and

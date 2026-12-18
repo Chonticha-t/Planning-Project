@@ -31,10 +31,10 @@ const gate = (name: string, day: Partial<ShiftConfig> = {}, night: Partial<Shift
 });
 
 test("standard machines per gate, the same on Day and Night", () => {
-  // Manpower is 4 on every gate except AT-FADL (3, Man / Line) and the FIN gates, which keep the default 1.
+  // Manpower is 4 on every gate except AT-FADL (3, Man / Line), AT-FIN (2, MP) and FIN, NON-FIN, which keep the default 1.
   const expected: Record<string, [number, number]> = {
     FVAC: [6, 4], FADL: [5, 4], FIN: [9, 1],
-    "AT-FVAC": [13, 4], "AT-FADL": [4, 3], "AT-FIN": [2, 1],
+    "AT-FVAC": [13, 4], "AT-FADL": [4, 3], "AT-FIN": [2, 2],
     "NON-FADL": [1, 4], "NON-FBLK": [1, 4], "NON-FIN": [1, 1],
   };
   for (const [name, [mc, manpower]] of Object.entries(expected)) {
@@ -75,10 +75,15 @@ test("FADL standard capacity counts manpower: 5 MC × 4 man", () => {
   assert.equal(shiftCapacityMin(day, "day", "FADL"), 465 * 5 * 4);
 });
 
-test("AT-FADL standard capacity counts manpower only: 3 man (Man / Line)", () => {
+test("AT-FADL standard capacity counts manpower with MC: 4 lines × 3 man (Man / Line)", () => {
   const day = resetGateToStandard(gate("AT-FADL")).shifts.day;
-  // (540 - 65 breaks - 10 fixed) × 3 man; MC (4) is for information only.
-  assert.equal(shiftCapacityMin(day, "day", "AT-FADL"), 465 * 3);
+  // (540 - 65 breaks - 10 fixed) × 4 lines × 3 man.
+  assert.equal(shiftCapacityMin(day, "day", "AT-FADL"), 465 * 4 * 3);
+});
+
+test("AT-FIN standard capacity counts its 2 lines only; each product's MP is in its load", () => {
+  const day = resetGateToStandard(gate("AT-FIN")).shifts.day;
+  assert.equal(shiftCapacityMin(day, "day", "AT-FIN"), 465 * 2);
 });
 
 test("SMT gates have no standard and are left as they are", () => {

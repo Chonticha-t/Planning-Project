@@ -717,13 +717,17 @@ test("shift capacity: 465 min per machine on both shifts after the fixed 10 minu
   assert.equal(shiftCapacityMin({ ...shift, enabled: false }, "day", "FVAC"), 0);
 });
 
-test("FPC-GEN FADL multiplies MC by manpower, as the backend does; other gates ignore manpower", () => {
+test("FADL and AT-FADL multiply MC by manpower, as the backend does; other gates ignore manpower", () => {
   const shift: ShiftConfig = {
     enabled: true, mcLines: 5, manpower: 4, minPerShift: 540, otEnabled: false, otMinutes: 150,
     break1: true, break1Min: 10, break2: true, break2Min: 10, lunch: true, lunchMin: 45, efficiency: 1, specialDays: {},
   };
-  assert.deepEqual([...MANPOWER_GATES], ["FADL"]);
+  assert.deepEqual([...MANPOWER_GATES], ["FADL", "AT-FADL"]);
   assert.equal(shiftCapacityMin(shift, "day", "FADL"), 9300);
+  // AT-FADL: 4 lines × 3 man (Man / Line) × 465.
+  assert.equal(shiftCapacityMin({ ...shift, mcLines: 4, manpower: 3 }, "day", "AT-FADL"), 5580);
+  // AT-FIN: 2 lines × 465; manpower is for information only (each product's MP is in its load).
+  assert.equal(shiftCapacityMin({ ...shift, mcLines: 2, manpower: 2 }, "day", "AT-FIN"), 930);
   assert.equal(shiftCapacityMin(shift, "night", "FADL"), 9300);
   // A Daily MC replaces MC, not manpower.
   assert.equal(shiftCapacityMin(shift, "day", "FADL", false, 2), 2 * 4 * 465);
@@ -736,7 +740,7 @@ test("the FIN gates count manpower instead of MC, as the backend does", () => {
     enabled: true, mcLines: 9, manpower: 3, minPerShift: 540, otEnabled: false, otMinutes: 150,
     break1: true, break1Min: 10, break2: true, break2Min: 10, lunch: true, lunchMin: 45, efficiency: 1, specialDays: {},
   };
-  assert.deepEqual([...MANPOWER_ONLY_GATES], ["AT-FADL", "FIN", "AT-FIN", "NON-FIN", "MFIN"]);
+  assert.deepEqual([...MANPOWER_ONLY_GATES], ["FIN", "NON-FIN", "MFIN"]);
   for (const gate of MANPOWER_ONLY_GATES) {
     assert.equal(shiftCapacityMin(shift, "day", gate), 3 * 465, gate);
     // A Daily MC does not change it.

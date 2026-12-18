@@ -844,13 +844,18 @@ export const shiftMinutesPerMachine = (cfg: ShiftConfig, code: Shift, otOn = cfg
   return Math.max(0, cfg.minPerShift - breaks - SHIFT_FIXED_MIN[code] + (otOn ? cfg.otMinutes : 0));
 };
 
-/** Gates whose capacity also counts manpower: MC × manpower × minutes × efficiency (FPC-GEN FADL).
- *  A shift with no manpower entered uses MC alone. Backend capacityLeveling.js has the same list. */
-export const MANPOWER_GATES: ReadonlySet<string> = new Set(["FADL"]);
+/** Gates whose capacity also counts manpower: MC (lines) × manpower (people per line) × minutes × efficiency
+ *  (FPC-GEN FADL and AT-FADL). A shift with no manpower entered uses MC alone. Backend capacityLeveling.js has the same list. */
+export const MANPOWER_GATES: ReadonlySet<string> = new Set(["FADL", "AT-FADL"]);
 
-/** Gates whose capacity counts manpower instead of MC (AT-FADL and the FIN gates): manpower × minutes × efficiency. MC and Daily
+/** Gates whose people per line differ by product (AT-FIN): capacity is lines (MC) × minutes and manpower is for
+ *  information only; the backend counts each product's own people (prd_process_resource.mp, this default when
+ *  blank) in the lot's load: pcs_lot / (uph × mp) × 60. Backend capacityLeveling.js has the same list. */
+export const LINE_MP_GATES: Readonly<Record<string, number>> = Object.freeze({ "AT-FIN": 4 });
+
+/** Gates whose capacity counts manpower instead of MC (FIN, NON-FIN, MFIN): manpower × minutes × efficiency. MC and Daily
  *  MC are for information only there; no manpower entered counts 1. Backend has the same list. */
-export const MANPOWER_ONLY_GATES: ReadonlySet<string> = new Set(["AT-FADL", "FIN", "AT-FIN", "NON-FIN", "MFIN"]);
+export const MANPOWER_ONLY_GATES: ReadonlySet<string> = new Set(["FIN", "NON-FIN", "MFIN"]);
 
 /** What a shift's MC is multiplied by: its manpower on a gate in MANPOWER_GATES, else 1. */
 export const manpowerFactor = (gate: string, cfg: ShiftConfig) =>
