@@ -1427,6 +1427,21 @@ test("AT-FVAC grid separates Q and P load %, tracks unassigned products, carries
   assert.equal(mon.mcTypeBreakdown?.P.pct, 25);
   assert.equal(mon.unassignedMcType?.lotCount, 1);
   assert.equal(mon.unassignedMcType?.loadMin, 465);
+  // The cell shows its fullest type (Q 50%), not every machine together (3,952.5 / 10,230 = 39%).
+  assert.deepEqual([mon.pct, mon.totalPct], [50, 39]);
+
+  // Q full while P is free: the cell is red, though all machines together are only 55%.
+  const busy = data([{ ...qCard, loadMin: 3500, routeRuntimeMin: 3500 }, pCard, unmappedCard]);
+  busy.gates = source.gates;
+  busy.capacity = source.capacity;
+  busy.capacityByGroup = undefined;
+  busy.arrivalRows[0].route_mc_type = "Q";
+  busy.arrivalRows[0].route_runtime_min = 3500;
+  busy.arrivalRows[1].route_mc_type = "P";
+  const busyGrid = buildGrid(busy, busy.cards.map(toCapacityLotItem));
+  const busyMon = cellOf(busyGrid, "2026-11-16", "AT-FVAC");
+  assert.deepEqual([busyMon.mcTypeBreakdown?.Q.pct, busyMon.pct, busyMon.totalPct], [94, 94, 55]);
+  assert.equal(busyGrid.find((day) => day.date === "2026-11-16")!.gateStatusDots["AT-FVAC"], "red");
 
   const { previewGrid } = computeMovePreview(source, grid, lots, [lots[0]], "2026-11-17");
   assert.equal(cellOf(previewGrid, "2026-11-16", "AT-FVAC").previewMcTypeBreakdown?.Q.pct, 0);

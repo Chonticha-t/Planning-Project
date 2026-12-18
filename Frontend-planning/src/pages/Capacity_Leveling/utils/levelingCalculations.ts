@@ -605,13 +605,26 @@ const fillCellLoad = (
   }
 };
 
-/** Sets the cell % and returns its status dot. */
+/**
+ * Sets the cell % and returns its status dot. On a gate with machine types (AT-FVAC: Q, P) a lot runs only
+ * on machines of its own type, so free machines of one type cannot take another type's load: the cell's %
+ * is its fullest type's (never below the gate's overall %, which also counts lots of no type), the overall
+ * % is kept in totalPct, and a type with load but no machines makes the cell red.
+ */
 const finishCell = (cell: GateCell): DayGateLoad["gateStatusDots"][string] => {
+  let typeOverNoCap = false;
   if (cell.configured && cell.capacityMin! > 0) {
     cell.pct = Math.round((cell.loadMin / cell.capacityMin!) * 100);
+    if (cell.mcTypeBreakdown) {
+      cell.totalPct = cell.pct;
+      for (const type of Object.values(cell.mcTypeBreakdown)) {
+        if (type.pct !== null && type.pct > cell.pct) cell.pct = type.pct;
+        if (type.capacityMin === 0 && type.loadMin > 0) typeOverNoCap = true;
+      }
+    }
   }
   return cell.off ? "off" : !cell.configured || cell.missingPlanning > 0 ? "unset"
-    : cell.capacityMin === 0 && cell.loadMin > 0 ? "red" : loadStatus(cell.pct);
+    : (cell.capacityMin === 0 && cell.loadMin > 0) || typeOverNoCap ? "red" : loadStatus(cell.pct);
 };
 
 const rowIndexCache = new WeakMap<GateArrivalRow[], { index: Map<GateArrivalRow, number>; bySibling: Map<string, GateArrivalRow[]> }>();

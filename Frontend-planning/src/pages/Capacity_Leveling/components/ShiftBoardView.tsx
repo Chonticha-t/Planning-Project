@@ -995,22 +995,23 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
                     </span>
                   )}
                 </div>
-                {!(today && col.date < today && colPct === null) && (
+                {/* A gate with machine types (AT-FVAC) shows only each type's %, below. */}
+                {!(mcTypesOf(boardGate) && cell?.mcTypeBreakdown) && !(today && col.date < today && colPct === null) && (
                   <span className={`text-xs font-bold tabular-nums ${pctColorClass}`}>
                     {colPct === null ? "—" : `${colPct}%`}
                   </span>
                 )}
               </div>
 
-              {/* Capacity Progress Bar */}
-              <div className="h-[3px] w-full rounded-full bg-base-200 overflow-hidden mt-1.5">
+              {/* Capacity Progress Bar (none on a gate with machine types: each type has its own) */}
+              {!(mcTypesOf(boardGate) && cell?.mcTypeBreakdown) && <div className="h-[3px] w-full rounded-full bg-base-200 overflow-hidden mt-1.5">
                 <div
                   className={`h-full rounded-full transition-all duration-300 ${barColorClass}`}
                   style={{
                     width: `${colPct === null ? 0 : Math.min(100, Math.max(0, colPct))}%`,
                   }}
                 />
-              </div>
+              </div>}
 
               {/* Lot Count & Minutes Summary */}
               <div className="text-[11px] text-base-content/55 tabular-nums mt-1.5 truncate">
@@ -1075,10 +1076,23 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
                     </div>
                     {cell?.unassignedMcType && cell.unassignedMcType.lotCount > 0 && (
                       <div
-                        title={`Not mapped in prd_process_resource: ${Math.round(cell.unassignedMcType.loadMin).toLocaleString()} min`}
-                        className="mt-1 text-[10px] text-base-content/45 leading-none"
+                        title="These lots have no machine type (mc_type) in prd_process_resource, so their load is in neither type's %. Fill mc_type to place them."
+                        className="mt-2 min-w-0"
                       >
-                        Unmapped · {cell.unassignedMcType.lotCount} lot
+                        <div className="flex items-baseline justify-between gap-1 text-[10.5px] leading-none">
+                          <span className="flex items-center gap-1 font-semibold text-amber-700 truncate">
+                            <span aria-hidden className="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-500" />
+                            Unmapped
+                          </span>
+                          <span className="font-bold shrink-0 text-amber-700">
+                            {cell.unassignedMcType.lotCount} lot
+                            <span className="ml-1 font-medium text-amber-700/70">
+                              {Math.round(cell.unassignedMcType.loadMin).toLocaleString()}m
+                            </span>
+                          </span>
+                        </div>
+                        {/* Dashed: this load is in neither type's bar. */}
+                        <div className="mt-1 h-0 w-full border-t-2 border-dashed border-amber-300" />
                       </div>
                     )}
                   </div>

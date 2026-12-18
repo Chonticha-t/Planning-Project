@@ -295,8 +295,11 @@ export interface GateMcTypeCell {
 export interface GateCell {
   loadMin: number;
   capacityMin: number | null;
-  /** 0 when capacity is not configured; check `configured` before reading */
+  /** 0 when capacity is not configured; check `configured` before reading. On a gate with machine
+   *  types (AT-FVAC) it is the fullest type's %, never below the gate's overall % (totalPct). */
   pct: number;
+  /** A gate with machine types only: load ÷ the capacity of every machine, all types together. */
+  totalPct?: number;
   configured: boolean;
   off: boolean;
   hasOt: boolean;
