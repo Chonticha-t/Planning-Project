@@ -29,8 +29,7 @@ interface Props {
 /**
  * The day per line, the way the production plan sheet reads: a column per line open in the capacity
  * setting, and for each shift its lots in run order with sheets, minutes and the shift's % MC run.
- * Lots whose SO is Urgent, High or Top (Planning Summary's priority) come first. D/S fills up to the
- * line's minutes, the lot that does not fit carries on in N/S, and anything past N/S runs the next day.
+ * Lots keep the List's shift and queue order; SO priority (Planning Summary's) is a tag only.
  * A gate with machine types (AT-FVAC Q-CURE, P-TYPE) gets one table per type. Read only.
  */
 export function LineBoard({ board, search }: Props) {

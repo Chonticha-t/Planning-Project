@@ -60,7 +60,7 @@ const linesOf = (capacity: CapacityDay, machines?: { mcNo: string; mcType: strin
 const allDay = () => "day" as const;
 const ids = (slices: { item: { lot: LotItem } }[]) => slices.map((part) => part.item.lot.id);
 
-test("Urgent, then High, then Top go first; other lots keep queue order; each lot to the line with least work", () => {
+test("lots keep the queue order whatever their priority, which only tags them; each lot to the line with least work", () => {
   const lines = linesOf(day({ mc: 2 }, { mc: 2 }));
   const priority: Record<string, SoPriority | null> = { plan: "Next Plan", top: "Top", week: "Next Week", urgent: "Urgent", high: "High", none: null };
   const columns = buildLineBoard(
@@ -68,14 +68,14 @@ test("Urgent, then High, then Top go first; other lots keep queue order; each lo
     lines, allDay, (item) => priority[item.id],
   );
   assert.deepEqual(columns.map((column) => column.lots.map((placed) => placed.lot.id)), [
-    ["urgent", "week"],
-    ["high", "top", "plan", "none"],
+    ["plan", "week", "high", "none"],
+    ["top", "urgent"],
   ]);
   assert.deepEqual(columns.map((column) => column.plan.day.usedMin), [400, 400]);
-  assert.equal(columns[0].lots[0].priority, "Urgent");
+  assert.equal(columns[1].lots[1].priority, "Urgent");
 });
 
-test("shifts follow the List: a lot stays in its D/S, N/S or over-capacity shift; priority orders only within a shift", () => {
+test("shifts follow the List: a lot stays in its D/S, N/S or over-capacity shift, in queue order", () => {
   const lines = linesOf(day({ mc: 2 }, { mc: 1 }));
   const shift: Record<string, BoardShift> = { a: "day", b: "night", urgent: "night", c: "day", over: "over", zero: "other" };
   const columns = buildLineBoard(
@@ -83,8 +83,8 @@ test("shifts follow the List: a lot stays in its D/S, N/S or over-capacity shift
     lines, (item) => shift[item.id], (item) => (item.id === "urgent" ? "Urgent" : null),
   );
   assert.deepEqual(columns.map((column) => ids(column.plan.day.slices)), [["a"], ["c"]]);
-  // Line 2 does not run N/S, so both N/S lots go to line 1, the Urgent one first.
-  assert.deepEqual(columns.map((column) => ids(column.plan.night.slices)), [["urgent", "b"], []]);
+  // Line 2 does not run N/S, so both N/S lots go to line 1, in queue order even though one is Urgent.
+  assert.deepEqual(columns.map((column) => ids(column.plan.night.slices)), [["b", "urgent"], []]);
   assert.deepEqual(columns.flatMap((column) => ids(column.plan.over)), ["over"]);
   assert.deepEqual(columns.flatMap((column) => ids(column.plan.other)), ["zero"]);
   assert.deepEqual([columns[0].plan.day.slices[0].sheets, columns[0].plan.day.slices[0].min, columns[0].plan.day.slices[0].secPerSheet], [200, 100, 30]);

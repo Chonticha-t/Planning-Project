@@ -21,17 +21,11 @@ export interface LineSetup {
 /** SO priority as Planning Summary counts it: working days from today to Ship to P1. */
 export type SoPriority = "Urgent" | "High" | "Top" | "Next Week" | "Next Plan";
 
-/** The priorities that move a lot ahead in the line board, most pressing first. */
+/** The priorities the line board tags and counts, most pressing first. They never change the order. */
 export const LEADING_PRIORITIES: readonly SoPriority[] = ["Urgent", "High", "Top"];
 const PRIORITIES: readonly string[] = ["Urgent", "High", "Top", "Next Week", "Next Plan"];
 
 export const isSoPriority = (value: unknown): value is SoPriority => typeof value === "string" && PRIORITIES.includes(value);
-
-/** Position of a priority in the board order: Urgent 0, High 1, Top 2; every other lot keeps queue order. */
-export const priorityRank = (priority: SoPriority | null): number => {
-  const index = priority ? LEADING_PRIORITIES.indexOf(priority) : -1;
-  return index < 0 ? LEADING_PRIORITIES.length : index;
-};
 
 export const soPairKey = (product: string, dueDate: string) => JSON.stringify([product.trim(), dueDate.slice(0, 10)]);
 
@@ -230,9 +224,8 @@ const slice = (item: PlacedLot): ShiftSlice => {
 
 /**
  * The List view spread over the lines. Each lot stays in the shift the List gives it (D/S, N/S, over
- * capacity), so both views agree; within a shift, lots whose SO is Urgent, High or Top go first, in
- * that order, and the rest keep the queue order. Each lot then goes to the line running that shift
- * with the least work in it. A product with fixed machines goes only to those machines when one of
+ * capacity) and keeps the List's queue order, so both views agree; SO priority only tags the lot.
+ * Each lot goes to the line running that shift with the least work in it. A product with fixed machines goes only to those machines when one of
  * them runs the shift; a product with a machine type (Q, P on AT-FVAC) only to lines of that type.
  */
 export function buildLineBoard<L extends LineOption>(
@@ -255,7 +248,7 @@ export function buildLineBoard<L extends LineOption>(
   if (!columns.length) return columns;
   const ranked = lots
     .map((lot, index) => ({ lot, index, priority: priorityOf(lot), shift: shiftOf(lot) }))
-    .sort((a, b) => SHIFT_ORDER[a.shift] - SHIFT_ORDER[b.shift] || priorityRank(a.priority) - priorityRank(b.priority) || a.index - b.index);
+    .sort((a, b) => SHIFT_ORDER[a.shift] - SHIFT_ORDER[b.shift] || a.index - b.index);
   for (const { lot, priority, shift } of ranked) {
     const timed = shift === "day" || shift === "night" ? shift : null;
     const running = timed ? columns.filter((column) => column.shifts[timed]) : [];

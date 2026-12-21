@@ -16,8 +16,8 @@ interface Options {
 }
 
 /**
- * The gate's lines for the day and the lots placed on them, in the List's shifts (Urgent, High, Top
- * first within a shift). Shared by the summary card above the Queue and the Lines table, so both
+ * The gate's lines for the day and the lots placed on them, in the List's shifts and order, each
+ * tagged with its SO priority. Shared by the summary card above the Queue and the Lines table, so both
  * show the same numbers.
  */
 export function useLineBoard({ gate, lots, capacity, machines, allocations, enabled }: Options) {
