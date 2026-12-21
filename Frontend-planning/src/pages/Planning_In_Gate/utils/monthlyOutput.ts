@@ -124,51 +124,104 @@ export function observedMonth(rows: OutputGroup[], unit: CountUnit) {
   return { dates: summarize(dates), products: summarize(products), cells: summarize(cells), ...observedTotals(rows, unit) };
 }
 
-export interface MonthlyKpiMetrics {
-  dailyAverage: number | null;
-  activeOutputDays: number;
+/** Which shift the monthly view compares: the whole day, the day shift or the night shift. */
+export type ShiftView = "all" | "ds" | "ns";
+
+export interface PlanDayInput {
+  date: string;
+  /** All planned lots of the day (includes Over / No load / Unassigned). */
+  plan: number | null;
+  shifts: { ds: number | null; ns: number | null; hasDs: boolean; hasNs: boolean };
+}
+type ObservedDay = ReturnType<typeof observedTotals>;
+
+/** The plan of one day for the chosen shift; null = a quantity is unknown. */
+export function planForShift(day: PlanDayInput, shift: ShiftView): number | null {
+  if (shift === "all") return day.plan;
+  const has = shift === "ds" ? day.shifts.hasDs : day.shifts.hasNs;
+  return has ? day.shifts[shift] : 0;
+}
+
+/** Observed output for the chosen shift: undefined = nothing observed, null = quantity unknown. */
+export function actualForShift(cell: ObservedDay | undefined, shift: ShiftView): number | null | undefined {
+  if (!cell) return undefined;
+  if (shift === "all") return cell.total;
+  const has = shift === "ds" ? cell.hasDs : cell.hasNs;
+  return has ? cell[shift] : undefined;
+}
+
+export interface PlanVsActual {
+  /** Plan of the days before today; null = no saved plan or an unknown quantity. */
+  plan: number | null;
+  /** Observed output of the same days; null = an unknown quantity. */
+  actual: number | null;
+  /** actual − plan, and that as a share of plan (null when either side is unknown or plan is 0). */
+  diff: number | null;
+  diffRatio: number | null;
+  /** Plan of the whole month for the chosen shift. */
+  monthPlan: number | null;
+  /** First and last day counted (YYYY-MM-DD); null = no day of this month has passed yet. */
+  fromDate: string | null;
+  toDate: string | null;
   belowPlanDays: number;
   comparedPlanDays: number;
+  /** Past planned days with no observed output: kept apart, as absence of a record is not proof of zero. */
   noOutputPlanDays: number;
   belowPlanDates: string[];
 }
 
-export function computeMonthlyKpis(
-  actual: Pick<ReturnType<typeof observedMonth>, "dates" | "total">,
-  days: readonly { date: string; plan: number | null }[],
+/** Plan against observed output for the days of the month before today, for one shift view. */
+export function planVsActual(
+  days: readonly PlanDayInput[],
+  actualDates: ReadonlyMap<string, ObservedDay>,
   workToday: string,
   hasPlan: boolean,
-): MonthlyKpiMetrics {
-  const activeOutputDays = actual.dates.size;
-  const dailyAverage =
-    activeOutputDays > 0 && actual.total !== null ? actual.total / activeOutputDays : null;
-
+  shift: ShiftView = "all",
+): PlanVsActual {
+  let plan: number | null = 0;
+  let actual: number | null = 0;
+  let monthPlan: number | null = 0;
+  let fromDate: string | null = null;
+  let toDate: string | null = null;
   let belowPlanDays = 0;
   let comparedPlanDays = 0;
   let noOutputPlanDays = 0;
   const belowPlanDates: string[] = [];
+  const add = (total: number | null, value: number | null) => total === null || value === null ? null : total + value;
 
-  if (hasPlan) {
-    for (const day of days) {
-      if (day.date >= workToday) continue;
-      if (day.plan === null || day.plan <= 0) continue;
-      const observed = actual.dates.get(day.date);
-      if (!observed) {
-        noOutputPlanDays += 1;
-        continue;
-      }
-      if (observed.total === null) continue;
-      comparedPlanDays += 1;
-      if (observed.total < day.plan) {
-        belowPlanDays += 1;
-        belowPlanDates.push(day.date);
-      }
+  for (const day of days) {
+    const planned = planForShift(day, shift);
+    monthPlan = add(monthPlan, planned);
+    if (day.date >= workToday) continue;
+    fromDate ??= day.date;
+    toDate = day.date;
+    plan = add(plan, planned);
+    const observed = actualForShift(actualDates.get(day.date), shift);
+    if (observed !== undefined) actual = add(actual, observed);
+    if (!hasPlan || planned === null || planned <= 0) continue;
+    if (observed === undefined) {
+      noOutputPlanDays += 1;
+      continue;
+    }
+    if (observed === null) continue;
+    comparedPlanDays += 1;
+    if (observed < planned) {
+      belowPlanDays += 1;
+      belowPlanDates.push(day.date);
     }
   }
 
+  const knownPlan = hasPlan && fromDate !== null ? plan : null;
+  const knownActual = fromDate !== null ? actual : null;
+  const diff = knownPlan !== null && knownActual !== null ? knownActual - knownPlan : null;
   return {
-    dailyAverage,
-    activeOutputDays,
+    plan: knownPlan,
+    actual: knownActual,
+    diff,
+    diffRatio: diff !== null && knownPlan ? diff / knownPlan : null,
+    monthPlan: hasPlan ? monthPlan : null,
+    fromDate,
+    toDate,
     belowPlanDays,
     comparedPlanDays,
     noOutputPlanDays,

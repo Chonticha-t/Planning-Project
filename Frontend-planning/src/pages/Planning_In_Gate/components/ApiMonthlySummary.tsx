@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 import type { BoardShiftAllocation, LevelingData, LotItem } from "../../Capacity_Leveling/types";
 import type { CountUnit, InGateCategory, MonthOutputScope } from "../types";
 import type { useMonthlyOutput } from "../hooks/useMonthlyOutput";
-import { computeMonthlyKpis, observedMonth } from "../utils/monthlyOutput";
+import { actualForShift, observedMonth, planForShift, planVsActual, type ShiftView } from "../utils/monthlyOutput";
 import { ObservedLotDrawer } from "./ObservedLotDrawer";
 import { PlannedArrivalDrawer } from "./PlannedArrivalDrawer";
 import { formatGateQuantity } from "../../Planning_Summary_Gate/utils/gateUnits";
@@ -51,13 +51,14 @@ const formatPlanBreakdown = (shifts: PlanShiftSummary, unit: CountUnit) => {
   return parts.join(" · ");
 };
 
-/** Planned lots of the TTL that no shift took (Over, No load, Unassigned): a grey +N mark. */
-const offShiftMark = (shifts: PlanShiftSummary | undefined, unit: CountUnit) => {
-  if (!shifts) return null;
-  const rest = [shifts.over, shifts.noLoad, shifts.unassigned].reduce<number>((sum, value) => sum + (value ?? 0), 0);
-  if (rest <= 0) return null;
-  return <sup title={`Not in D/S or N/S: ${formatPlanBreakdown(shifts, unit)}`} className="ml-0.5 font-semibold text-base-content/40">+{fmtQuantity(rest, unit)}</sup>;
-};
+/** Shift the monthly view compares; one pair of PLN / ACT columns a day. */
+const SHIFT_OPTIONS: { value: ShiftView; label: string; title: string }[] = [
+  { value: "all", label: "All", title: "Whole day" },
+  { value: "ds", label: "D/S", title: "Day shift" },
+  { value: "ns", label: "N/S", title: "Night shift" },
+];
+/** Column-group name of each shift in the table. */
+const SHIFT_HEAD: Record<ShiftView, string> = { all: "TTL", ds: "D/S", ns: "N/S" };
 
 const formatPlanTooltip = (shifts: PlanShiftSummary, unit: CountUnit) => `Plan · ${formatPlanBreakdown(shifts, unit)}`;
 
@@ -71,7 +72,7 @@ const dayTone = (day: { date: string; off: boolean }, workToday: string) =>
   day.date === workToday ? "bg-[#316be8]/[0.06]" : day.off ? "bg-base-200/60" : "";
 
 /** Grey gutter that separates one day's block from the next. */
-const DAY_GUTTER = "border-l-2 border-l-base-300";
+const DAY_GUTTER = "border-l-2 border-l-base-content/15";
 /** Thai colour of each weekday (Sun red … Sat purple), as a light header tint. */
 const DAY_COLORS = [
   "bg-red-500/15 text-black",
@@ -82,29 +83,31 @@ const DAY_COLORS = [
   "bg-sky-400/20 text-black",
   "bg-purple-500/15 text-black",
 ];
-/** Line between N/S and the TTL group. */
-const TTL_EDGE = "border-l-2 border-l-[#334155]/20";
-
-/** ACT chip: green when the plan is met, red when below it, actual-blue when there is no plan. */
-const attainTone = (ratio: number | null) => ratio === null ? "text-[#316be8]"
-  : ratio >= 1 ? "bg-emerald-500/15 text-emerald-700" : "bg-rose-500/[0.12] text-rose-600";
+/** No heavy line before the TTL group: its fill sets it apart. */
+const TTL_EDGE = "border-l border-l-base-200";
 
 /** One group's PLN and ACT cells (D/S, N/S or the day's TTL). */
-function ShiftPair({ plan, actual, unit, dayStart = false, total = false, tone = "", strong = false, extra }: {
+function ShiftPair({ plan, actual, unit, dayStart = false, total = false, tone = "", strong = false, extra, markBelow = false, rowFill }: {
   plan: ShiftSide; actual: ShiftSide; unit: CountUnit; dayStart?: boolean; total?: boolean; tone?: string; strong?: boolean; extra?: ReactNode;
+  /** "Below plan" filter on a past day: fill the ACT cell red when actual (none = 0) is under plan. */
+  markBelow?: boolean;
+  /** Background of a whole row (the Daily total), in place of the day and TTL tints. */
+  rowFill?: string;
 }) {
   const ratio = plan.has && actual.has && typeof plan.value === "number" && typeof actual.value === "number" && plan.value > 0
     ? actual.value / plan.value : null;
   const pct = ratio === null ? "" : ` · ${Math.round(ratio * 100)}% of plan`;
+  const below = markBelow && plan.has && typeof plan.value === "number" && plan.value > 0
+    && (!actual.has || (typeof actual.value === "number" && actual.value < plan.value));
   const cell = (side: ShiftSide, kind: "plan" | "actual") => {
     const text = side.has ? showQuantity(side.value ?? null, unit, true) : "–";
     const title = side.title && kind === "actual" ? side.title + pct : side.title;
-    const body = <span className={!side.has ? "text-base-content/20"
+    const body = <span className={!side.has ? (kind === "actual" && below ? "text-white/80" : "text-base-content/20")
       : kind === "plan" ? `font-medium ${strong ? "text-base-content" : "text-base-content/70"}`
-        : `inline-block rounded-md px-1 py-px ${total ? "font-extrabold" : "font-bold"} ${attainTone(ratio)}`}>{text}</span>;
+        : `inline-block rounded-md px-1 py-px ${total ? "font-extrabold" : "font-bold"} ${kind === "actual" && below ? "text-white" : "text-[#316be8]"}`}>{text}</span>;
     const edge = kind === "actual" ? "border-l border-l-base-200/70"
       : dayStart ? DAY_GUTTER : total ? TTL_EDGE : "border-l border-l-base-200";
-    const fill = total ? "bg-[#316be8]/[0.035]" : tone;
+    const fill = kind === "actual" && below ? "bg-rose-500" : rowFill ?? (total ? "bg-[#334155]/[0.07]" : tone);
     return <td className={`px-0.5 py-1 text-center whitespace-nowrap border-b border-b-base-200 ${edge} ${fill}`}>
       {side.has && side.onClick
         ? <button type="button" aria-label={side.label} title={title} onClick={side.onClick}
@@ -130,6 +133,9 @@ export function ApiMonthlySummary({
     setSelected(null);
   }
   const [fullView, setFullView] = useState(false);
+  const [shiftView, setShiftView] = useState<ShiftView>("all");
+  // "Below plan" filter: past ACT cells under their plan turn solid red.
+  const [showBelow, setShowBelow] = useState(false);
   // Esc leaves the full view, as on the Capacity Leveling board.
   useEffect(() => {
     if (!fullView) return;
@@ -223,18 +229,22 @@ export function ApiMonthlySummary({
   const workToday = output.data?.workToday ?? today;
   const chart = useMemo<ChartDay[]>(() => data.days.map(day => {
     const cell = actual.dates.get(day.date);
-    const known = cell && cell.total !== null;
+    const observed = actualForShift(cell, shiftView);
+    const known = observed !== undefined && observed !== null;
+    const plan = snapshot ? planForShift(day, shiftView) : null;
     return {
       date: day.date, label: String(day.day), off: day.off,
       phase: day.date === workToday ? "today" : day.date < workToday ? "past" : "future",
-      ds: known ? (cell.ds ?? 0) : null, ns: known ? (cell.ns ?? 0) : null,
-      planFuture: snapshot && !cell && day.date >= workToday ? day.plan : null,
-      plan: snapshot ? day.plan : null,
+      // Bars stack D/S + N/S; the D/S or N/S view keeps only that shift (0 for the other).
+      ds: cell && known ? (shiftView === "ns" ? 0 : cell.ds ?? 0) : null,
+      ns: cell && known ? (shiftView === "ds" ? 0 : cell.ns ?? 0) : null,
+      planFuture: snapshot && observed === undefined && day.date >= workToday ? plan : null,
+      plan,
       dateText: day.date,
       actualText: cell ? `D/S ${showQuantity(cell.ds, unit, cell.hasDs)} · N/S ${showQuantity(cell.ns, unit, cell.hasNs)} · Total ${showQuantity(cell.total, unit, true)}` : undefined,
       planText: snapshot ? formatPlanBreakdown(day.shifts, unit) : undefined,
     };
-  }), [data, actual, workToday, snapshot, unit]);
+  }), [data, actual, workToday, snapshot, unit, shiftView]);
   const selection = useMemo(() => selected?.mode === "actual" && selected.asOf ? {
     month, category, search, gate, date: selected.date, product: selected.product, asOf: selected.asOf,
     ...(outputScope === "plan" && planScope ? { plan: planScope } : {}),
@@ -245,70 +255,57 @@ export function ApiMonthlySummary({
   const planTooltip = snapshot ? formatPlanTooltip(data.shifts, unit) : undefined;
   // Days off are hidden from the table, unless they hold plan or output.
   const tableDays = data.days.filter(day => !day.off || day.lots.length > 0 || actual.dates.has(day.date));
-  const kpiMetrics = useMemo(
-    () => computeMonthlyKpis(actual, data.days, workToday, Boolean(snapshot)),
-    [actual, data.days, workToday, snapshot],
+  const compare = useMemo(
+    () => planVsActual(data.days, actual.dates, workToday, Boolean(snapshot), shiftView),
+    [data.days, actual.dates, workToday, snapshot, shiftView],
   );
-  const dailyAvgValue = kpiMetrics.activeOutputDays === 0
-    ? "—"
-    : kpiMetrics.dailyAverage === null
-      ? "N/A"
-      : kpiMetrics.dailyAverage.toLocaleString("en-US", { maximumFractionDigits: 1 });
-  const dailyAvgSub = kpiMetrics.activeOutputDays === 0
-    ? "No observed output"
-    : kpiMetrics.dailyAverage === null
-      ? `${unit}/day · Unknown quantity`
-      : `${unit}/day · across ${kpiMetrics.activeOutputDays} ${kpiMetrics.activeOutputDays === 1 ? "output day" : "output days"}`;
-  const belowPlanValue = !snapshot || kpiMetrics.comparedPlanDays === 0
-    ? "—"
-    : String(kpiMetrics.belowPlanDays);
-  const belowPlanSub = !snapshot
+  // All shows D/S, N/S and the day total side by side; D/S or N/S shows that shift alone.
+  const splitTable = shiftView === "all";
+  const tableShifts: ShiftView[] = splitTable ? ["ds", "ns", "all"] : [shiftView];
+  // All view: the same days split by shift, shown under the Plan and Actual numbers.
+  const byShift = useMemo(() => shiftView === "all" ? {
+    ds: planVsActual(data.days, actual.dates, workToday, Boolean(snapshot), "ds"),
+    ns: planVsActual(data.days, actual.dates, workToday, Boolean(snapshot), "ns"),
+  } : null, [data.days, actual.dates, workToday, snapshot, shiftView]);
+  const shiftName = SHIFT_OPTIONS.find(option => option.value === shiftView)?.title ?? "";
+  const rangeText = compare.fromDate && compare.toDate
+    ? `${Number(compare.fromDate.slice(8))}–${Number(compare.toDate.slice(8))}/${compare.toDate.slice(5, 7)}`
+    : "No past days yet";
+  const signed = (value: number) => value === 0 ? fmt(0) : `${value > 0 ? "+" : "−"}${fmt(Math.abs(value))}`;
+  const diffSub = !snapshot
     ? "No saved plan available"
-    : kpiMetrics.comparedPlanDays === 0
-      ? kpiMetrics.noOutputPlanDays > 0
-        ? `No observed output (${kpiMetrics.noOutputPlanDays} past planned)`
-        : "No past planned days"
-      : kpiMetrics.noOutputPlanDays > 0
-        ? `of ${kpiMetrics.comparedPlanDays} observed (${kpiMetrics.noOutputPlanDays} no output)`
-        : `of ${kpiMetrics.comparedPlanDays} past planned ${kpiMetrics.comparedPlanDays === 1 ? "day" : "days"}`;
-  const belowPlanTooltip = snapshot && kpiMetrics.comparedPlanDays > 0
-    ? kpiMetrics.belowPlanDates.length > 0
-      ? `Observed output below planned arrivals on: ${kpiMetrics.belowPlanDates.join(", ")}`
-      : `All ${kpiMetrics.comparedPlanDays} observed past planned day(s) met or exceeded planned arrivals`
+    : compare.diff === null
+      ? "Unknown quantity"
+      : [
+        compare.diffRatio === null ? null : `${compare.diffRatio > 0 ? "+" : compare.diffRatio < 0 ? "−" : ""}${Math.abs(compare.diffRatio * 100).toFixed(1)}%`,
+        compare.comparedPlanDays + compare.noOutputPlanDays > 0
+          ? `below plan ${compare.belowPlanDays} of ${compare.comparedPlanDays} days${compare.noOutputPlanDays ? ` (${compare.noOutputPlanDays} no output)` : ""}`
+          : null,
+      ].filter(Boolean).join(" · ");
+  const diffTooltip = compare.belowPlanDates.length > 0
+    ? `Below plan on: ${compare.belowPlanDates.map(fmtSheetDate).join(", ")}`
     : undefined;
   // First load of observed output: skeletons stand in for the numbers (a refresh keeps the old ones).
   const firstOutputLoad = output.loading && !output.data;
-  const kpis = [
+  const kpis: { title: string; value: string; sub: string; titleAttr?: string; tone?: string }[] = [
     {
-      title: "Observed output (month)",
-      value: show(actual.total, records.length > 0),
-      sub: outputScope === "plan" && snapshot
-        ? `${unit} · Filtered to the ${planLabel} (${month})`
-        : `${unit} · Output of lots on saved plans`,
-    },
-    {
-      title: "Plan this month",
-      value: snapshot ? fmt(data.total) : "—",
-      sub: snapshot
-        ? `${planName ?? "Saved arrivals"} · D/S ${show(data.shifts.ds, data.shifts.hasDs)} · N/S ${show(data.shifts.ns, data.shifts.hasNs)}`
-        : "No saved plan available",
-      titleAttr: planTooltip,
-    },
-    { title: "Daily average", value: dailyAvgValue, sub: dailyAvgSub },
-    {
-      title: "By shift (month)",
-      value: "",
-      sub: snapshot
-        ? `Observed · Plan: ${show(data.shifts.ds, data.shifts.hasDs)} D/S · ${show(data.shifts.ns, data.shifts.hasNs)} N/S`
-        : "Observed output · All matching work dates",
+      title: `Plan · ${rangeText}`,
+      value: snapshot ? show(compare.plan, compare.fromDate !== null) : "—",
+      sub: snapshot ? `${byShift ? `D/S ${show(byShift.ds.plan, byShift.ds.fromDate !== null)} · N/S ${show(byShift.ns.plan, byShift.ns.fromDate !== null)}` : shiftName} · month ${show(compare.monthPlan, true)} · ${planName ?? "saved plan"}` : "No saved plan available",
       titleAttr: planTooltip,
     },
     {
-      title: "Days below plan",
-      value: belowPlanValue,
-      sub: belowPlanSub,
-      titleAttr: belowPlanTooltip,
-      highlightError: Boolean(snapshot && kpiMetrics.comparedPlanDays > 0 && kpiMetrics.belowPlanDays > 0),
+      title: `Actual · ${rangeText}`,
+      value: show(compare.actual, compare.fromDate !== null),
+      sub: `${byShift ? `D/S ${show(byShift.ds.actual, byShift.ds.fromDate !== null)} · N/S ${show(byShift.ns.actual, byShift.ns.fromDate !== null)}` : shiftName} · ${outputScope === "plan" && snapshot ? "lots in the plan" : "all output at the gate"}`,
+      tone: "text-[#316be8]",
+    },
+    {
+      title: "Difference",
+      value: compare.diff === null ? "—" : signed(compare.diff),
+      sub: diffSub,
+      titleAttr: diffTooltip,
+      tone: compare.diff === null ? "" : compare.diff < 0 ? "text-rose-600" : "text-emerald-700",
     },
   ];
   const renderProductRow = (product: string) => {
@@ -325,25 +322,33 @@ export function ApiMonthlySummary({
             const openActual = cell && output.data ? () => setSelected({ date: day.date, product, mode: "actual", asOf: output.data?.checkedAt }) : undefined;
             const planTitle = hasPlan && planCell ? formatPlanTooltip(planCell, unit) : undefined;
             const actualTitle = cell ? `Observed · D/S ${show(cell.ds, cell.hasDs)} · N/S ${show(cell.ns, cell.hasNs)} · Total ${show(cell.total, true)}` : undefined;
-            return <Fragment key={day.date}>
-              <ShiftPair unit={unit} tone={dayTone(day, workToday)} dayStart
-                plan={{ value: planCell?.ds, has: hasPlan && Boolean(planCell?.hasDs), title: planTitle, label: `Planned arrivals ${product} ${day.date} D/S`, onClick: openPlan }}
-                actual={{ value: cell?.ds, has: Boolean(cell?.hasDs), title: actualTitle, label: `Observed output ${product} ${day.date} D/S`, onClick: openActual }} />
-              <ShiftPair unit={unit} tone={dayTone(day, workToday)}
-                plan={{ value: planCell?.ns, has: hasPlan && Boolean(planCell?.hasNs), title: planTitle, label: `Planned arrivals ${product} ${day.date} N/S`, onClick: openPlan }}
-                actual={{ value: cell?.ns, has: Boolean(cell?.hasNs), title: actualTitle, label: `Observed output ${product} ${day.date} N/S`, onClick: openActual }}
-                extra={planCell?.hasOver && <sup title={`Over capacity: ${show(planCell.over, true)}`} className="ml-0.5 font-bold text-rose-600">!</sup>} />
-              <ShiftPair unit={unit} total
-                plan={{ value: planCell?.total, has: hasPlan, title: planTitle, label: `Planned arrivals ${product} ${day.date} total`, onClick: openPlan }}
-                extra={offShiftMark(planCell, unit)}
-                actual={{ value: cell?.total, has: Boolean(cell), title: actualTitle, label: `Observed output ${product} ${day.date} total`, onClick: openActual }} />
-            </Fragment>;
+            return <Fragment key={day.date}>{tableShifts.map((shift, i) => {
+              const planValue = shift === "all" ? planCell?.total : shift === "ds" ? planCell?.ds : planCell?.ns;
+              const planHas = hasPlan && (shift === "all" || Boolean(shift === "ds" ? planCell?.hasDs : planCell?.hasNs));
+              const actualValue = actualForShift(cell, shift);
+              const name = SHIFT_HEAD[shift];
+              return <ShiftPair key={shift} markBelow={showBelow && day.date < workToday} unit={unit} dayStart={i === 0} total={splitTable && shift === "all"}
+                tone={splitTable && shift === "all" ? "" : dayTone(day, workToday)}
+                plan={{ value: planValue, has: planHas, title: planTitle, label: `Planned arrivals ${product} ${day.date} ${name}`, onClick: openPlan }}
+                actual={{ value: actualValue, has: actualValue !== undefined, title: actualTitle, label: `Observed output ${product} ${day.date} ${name}`, onClick: openActual }} />;
+            })}</Fragment>;
           })}
         </tr>;
   };
   return <div className="p-6 flex flex-col gap-4">
     <div className="flex flex-wrap items-center justify-between gap-2">
       <h2 className="text-sm font-extrabold uppercase tracking-wider">Monthly summary</h2>
+      <div className="flex flex-wrap items-center gap-3">
+      <div className="flex items-center gap-1.5 text-xs">
+        <span className="font-semibold text-base-content/60">Shift</span>
+        <div role="group" aria-label="Shift to compare" className="inline-flex h-8 items-center gap-0.5 rounded-lg border border-base-300 bg-base-200/80 p-0.5">
+          {SHIFT_OPTIONS.map(option => <button key={option.value} type="button" aria-pressed={shiftView === option.value} title={option.title}
+            onClick={() => setShiftView(option.value)}
+            className={`btn btn-xs h-full min-h-0 rounded-md px-2.5 font-bold whitespace-nowrap transition-all ${shiftView === option.value ? "btn-primary shadow-xs" : "btn-ghost text-base-content/70 hover:bg-base-300/50"}`}>
+            {option.label}
+          </button>)}
+        </div>
+      </div>
       {onOutputScopeChange && (
         <div className="flex items-center gap-1.5 text-xs">
           <span className="font-semibold text-base-content/60">Output</span>
@@ -370,24 +375,22 @@ export function ApiMonthlySummary({
           </div>
         </div>
       )}
+      </div>
     </div>
     {output.loading && !firstOutputLoad && <p role="status" className="text-sm text-base-content/60">Loading observed output…</p>}
     {output.error && <div role="alert" className="rounded-lg border border-error/30 bg-error/10 p-3 text-sm">{output.error}{output.data && " Showing the last checked results."}<button type="button" className="btn btn-xs ml-2" onClick={output.reload}>Retry output</button></div>}
-    <div className="grid grid-cols-2 lg:grid-cols-5 gap-3" aria-busy={firstOutputLoad || undefined}>
+    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3" aria-busy={firstOutputLoad || undefined}>
       {firstOutputLoad && <span role="status" className="sr-only">Loading observed output…</span>}
       {kpis.map(kpi => <div key={kpi.title} title={kpi.titleAttr} className="rounded-xl border border-base-300 px-4 py-3">
         <div className="text-[11px] font-bold uppercase tracking-wider text-base-content/60">{kpi.title}</div>
-        {firstOutputLoad ? <><Skeleton className="mt-1.5 mb-1 h-6 w-20" /><Skeleton className="h-3 w-28" /></> : <><div className={`mt-0.5 text-2xl font-extrabold tabular-nums leading-tight ${kpi.highlightError ? "text-rose-600" : ""}`}>{kpi.title.startsWith('By shift') ? <><span className="text-[#c98a00]">{show(actual.ds, actual.hasDs)}</span><small className="text-sm text-base-content/60"> D/S · </small><span className="text-[#6d4fd8]">{show(actual.ns, actual.hasNs)}</span><small className="text-sm text-base-content/60"> N/S</small></> : kpi.value}</div>
+        {firstOutputLoad ? <><Skeleton className="mt-1.5 mb-1 h-6 w-20" /><Skeleton className="h-3 w-28" /></> : <><div className={`mt-0.5 text-2xl font-extrabold tabular-nums leading-tight ${kpi.tone ?? ""}`}>{kpi.value}</div>
         <div className="text-xs text-base-content/60">{kpi.sub}</div></>}
       </div>)}
     </div>
     <MonthlyChart compareOutputToPlan={Boolean(snapshot)} data={chart} onPick={date => setSelected({ date, mode: actual.dates.has(date) ? "actual" : "plan", asOf: output.data?.checkedAt })} />
     <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-base-content/70">
-      <span className="inline-flex items-center gap-1.5"><i className="size-3 rounded-sm bg-[#f5c542]" />D/S</span>
-      <span className="inline-flex items-center gap-1.5"><i className="size-3 rounded-sm bg-[#6d4fd8]" />N/S</span>
-      <span className="inline-flex items-center gap-1.5"><b className="text-rose-600">!</b>Over capacity</span>
-      <span><b className="text-orange-600">PLN</b> plan · <b className="text-[#316be8]">ACT</b> actual · <b>TTL</b> all planned lots of the day · <b className="text-base-content/40">+N</b> not in a shift (Over, No load, Unassigned)</span>
-      <span className="inline-flex items-center gap-1.5"><b className="rounded-md bg-emerald-500/15 px-1 text-emerald-700">ACT</b>met plan <b className="ml-1 rounded-md bg-rose-500/[0.12] px-1 text-rose-600">ACT</b>below plan</span>
+      {shiftView !== "ns" && <span className="inline-flex items-center gap-1.5"><i className="size-3 rounded-sm bg-[#f5c542]" />D/S</span>}
+      {shiftView !== "ds" && <span className="inline-flex items-center gap-1.5"><i className="size-3 rounded-sm bg-[#6d4fd8]" />N/S</span>}
       <span className="inline-flex items-center gap-1.5"><i className="h-0.5 w-5 bg-[#f97316]" />{planName ? `${planName} line` : "Saved arrivals unavailable"}</span>
     </div>
     {typeof document !== "undefined" && createPortal(
@@ -415,63 +418,66 @@ export function ApiMonthlySummary({
     <div className={fullView ? "fixed inset-0 z-[100] flex flex-col gap-2.5 p-3.5 bg-base-100" : "flex flex-col gap-2"}>
     <div className="flex items-center justify-between gap-2 pt-1">
       <h3 className="text-sm font-extrabold uppercase tracking-wider">
-        Daily plan vs actual
-        <span className="ml-2 text-xs font-semibold normal-case tracking-normal text-base-content/50">{gate} · {month} · {unit}</span>
+        Daily plan vs actual <span className="ml-1 rounded-md bg-primary/10 px-2 py-0.5 text-primary">{gate}</span>
       </h3>
+      <div className="flex items-center gap-2">
+      <button type="button" aria-pressed={showBelow} onClick={() => setShowBelow(value => !value)}
+        title={showBelow ? "Stop marking cells below plan" : "Mark past ACT cells that are below plan in red"}
+        className={`inline-flex h-7 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-semibold transition-colors cursor-pointer ${showBelow ? "border-rose-500 bg-rose-500 text-white shadow-xs" : "border-base-content/9 bg-base-100 text-base-content/70 hover:bg-base-200"}`}>
+        <i className={`size-2.5 rounded-sm ${showBelow ? "bg-white" : "bg-rose-500"}`} />
+        <span>Below plan</span>
+      </button>
       <button type="button" aria-pressed={fullView} onClick={() => setFullView(value => !value)}
         title={fullView ? "Exit full view (Esc)" : "Expand table to full view"}
         className={`inline-flex h-7 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-semibold transition-colors cursor-pointer ${fullView ? "border-primary bg-primary text-primary-content shadow-xs" : "border-base-content/9 bg-base-100 text-base-content/70 hover:bg-base-200"}`}>
         {fullView ? <Minimize2 size={13} /> : <Maximize2 size={13} />}
         <span>{fullView ? "Exit" : "Full"}</span>
       </button>
+      </div>
     </div>
     <div ref={tableScrollRef} className={`${fullView ? "flex-1 min-h-0" : "max-h-[75vh]"} overflow-auto rounded-xl border border-base-300 bg-base-100`}>
       <table ref={tableRef} className="w-full border-separate border-spacing-0 text-xs tabular-nums">
         <thead ref={theadRef} className="sticky top-0 z-30 bg-base-100 text-xs text-base-content/60"><tr>
-          <th scope="col" rowSpan={3} className="sticky left-0 z-20 bg-base-100 px-3 py-1 text-left text-[11px] font-bold uppercase tracking-wider text-base-content/60 border-b-2 border-base-300 min-w-[150px]">Product</th>
-          {tableDays.map(day => <th key={day.date} scope="colgroup" colSpan={6}
+          <th scope="col" rowSpan={splitTable ? 3 : 2} className="sticky left-0 z-20 bg-base-100 px-3 py-1 text-left text-[11px] font-bold uppercase tracking-wider text-base-content/60 border-b-2 border-base-300 min-w-[150px]">Product</th>
+          {tableDays.map(day => <th key={day.date} scope="colgroup" colSpan={tableShifts.length * 2}
             className={`px-1.5 py-2 text-center ${DAY_GUTTER} ${day.off ? "bg-base-200/70 text-base-content/40" : DAY_COLORS[new Date(`${day.date}T00:00:00Z`).getUTCDay()]}`}>
             <span className="text-[11px] font-bold">{fmtSheetDate(day.date)}</span>
           </th>)}
         </tr>
-        <tr>{tableDays.map(day => <Fragment key={day.date}>
-          {[["D/S", "Day shift"], ["N/S", "Night shift"], ["TTL", "Day total (D/S + N/S)"]].map(([head, title], i) =>
+        {splitTable && <tr>{tableDays.map(day => <Fragment key={day.date}>
+          {[["D/S", "Day shift"], ["N/S", "Night shift"], ["TTL", "Day total: every planned lot of the day, also those not in D/S or N/S (Over, No load, Unassigned)"]].map(([head, title], i) =>
             <th key={head} scope="colgroup" colSpan={2} title={title}
               className={`py-1 text-center text-[11px] font-extrabold tracking-wide ${i === 0 ? `${DAY_GUTTER} bg-[#f5c542] text-[#5c3d00]` : i === 1 ? "border-l border-l-white/40 bg-[#6d4fd8] text-white" : `${TTL_EDGE} bg-[#334155] text-white`}`}>{head}</th>)}
-        </Fragment>)}</tr>
+        </Fragment>)}</tr>}
         <tr>{tableDays.map(day => <Fragment key={day.date}>
-          {[
-            ["PLN", "text-orange-600", ""], ["ACT", "text-[#316be8]", ""],
-            ["PLN", "text-orange-600", ""], ["ACT", "text-[#316be8]", ""],
-            ["PLN", "text-orange-600", "bg-[#316be8]/[0.06]"], ["ACT", "text-[#316be8]", "bg-[#316be8]/[0.06]"],
-          ].map(([head, color, fill], i) => <th key={i} scope="col" title={i % 2 ? "Actual (observed)" : "Plan (saved arrivals)"}
-            className={`px-0.5 py-0.5 min-w-[36px] text-center text-[10px] font-bold tracking-wide border-b-2 border-b-base-300 ${i === 0 ? DAY_GUTTER : i === 4 ? TTL_EDGE : "border-l border-l-base-200"} ${color} ${fill || "bg-base-100"}`}>{head}</th>)}
-        </Fragment>)}</tr>
-        <tr className="text-base-content bg-base-200/70 [&>td]:border-b-2 [&>td]:border-b-base-300"><th scope="row" title="Includes all output of the month" className="sticky left-0 z-10 bg-base-200 px-3 py-1.5 text-left font-bold border-b-2 border-base-300">Daily total</th>
-          {tableDays.map(day => {
-            const cell = actual.dates.get(day.date);
-            const planTitle = snapshot ? formatPlanTooltip(day.shifts, unit) : undefined;
-            return <Fragment key={day.date}>
-              <ShiftPair unit={unit} tone={dayTone(day, workToday)} dayStart
-                plan={{ value: day.shifts.ds, has: Boolean(snapshot && day.shifts.hasDs), title: planTitle }} strong
-                actual={{ value: cell?.ds, has: Boolean(cell?.hasDs) }} />
-              <ShiftPair unit={unit} tone={dayTone(day, workToday)}
-                plan={{ value: day.shifts.ns, has: Boolean(snapshot && day.shifts.hasNs), title: planTitle }} strong
-                actual={{ value: cell?.ns, has: Boolean(cell?.hasNs) }} />
-              <ShiftPair unit={unit} total strong
-                plan={{ value: day.plan, has: Boolean(snapshot && day.lots.some(lot => lot.kind === "lot")), title: planTitle }}
-                extra={snapshot && offShiftMark(day.shifts, unit)}
-                actual={{ value: cell?.total, has: Boolean(cell) }} />
+          {tableShifts.map((shift, i) => {
+            const ttl = splitTable && shift === "all";
+            return <Fragment key={shift}>
+              <th scope="col" title={`Plan (saved arrivals) · ${SHIFT_HEAD[shift]}`}
+                className={`px-0.5 py-0.5 min-w-[36px] text-center text-[10px] font-bold tracking-wide border-b-2 border-b-base-300 ${i === 0 ? DAY_GUTTER : ttl ? TTL_EDGE : "border-l border-l-base-200"} text-orange-600 ${ttl ? "bg-[#334155]/[0.10]" : "bg-base-100"}`}>PLN</th>
+              <th scope="col" title={`Actual (observed) · ${SHIFT_HEAD[shift]}`}
+                className={`px-0.5 py-0.5 min-w-[36px] text-center text-[10px] font-bold tracking-wide border-b-2 border-b-base-300 border-l border-l-base-200 text-[#316be8] ${ttl ? "bg-[#334155]/[0.10]" : "bg-base-100"}`}>ACT</th>
             </Fragment>;
           })}
+        </Fragment>)}</tr>
+        <tr className="text-base-content [&>td]:border-b-base-content/12"><th scope="row" className="sticky left-0 z-10 bg-[#f3f4f6] px-3 py-1.5 text-left font-extrabold text-[#1e293b] border-b border-b-base-content/12">Daily total</th>
+          {tableDays.map(day => <Fragment key={day.date}>{tableShifts.map((shift, i) => {
+            const observed = actualForShift(actual.dates.get(day.date), shift);
+            const planned = planForShift(day, shift);
+            const ttl = splitTable && shift === "all";
+            return <ShiftPair key={shift} markBelow={showBelow && day.date < workToday} unit={unit} tone={ttl ? "" : dayTone(day, workToday)} dayStart={i === 0} total={ttl} strong
+              rowFill={ttl ? "bg-[#334155]/[0.09]" : "bg-[#334155]/[0.04]"}
+              plan={{ value: planned, has: Boolean(snapshot && day.lots.some(lot => lot.kind === "lot")) && planned !== 0, title: snapshot ? formatPlanTooltip(day.shifts, unit) : undefined }}
+              actual={{ value: observed, has: observed !== undefined }} />;
+          })}</Fragment>)}
         </tr></thead>
         <tbody>
           {products.map(renderProductRow)}
           {!products.length && firstOutputLoad && Array.from({ length: 6 }, (_, r) => <tr key={`skeleton-${r}`} aria-hidden>
             <td className="sticky left-0 z-10 bg-base-100 px-3 py-2.5 border-b border-base-200"><Skeleton className="h-3 w-28" /></td>
-            {tableDays.map(day => <td key={day.date} colSpan={6} className={`px-1.5 py-2.5 border-b border-base-200 ${DAY_GUTTER}`}><Skeleton className="h-3 w-full" /></td>)}
+            {tableDays.map(day => <td key={day.date} colSpan={tableShifts.length * 2} className={`px-1.5 py-2.5 border-b border-base-200 ${DAY_GUTTER}`}><Skeleton className="h-3 w-full" /></td>)}
           </tr>)}
-          {!products.length && !firstOutputLoad && <tr><td colSpan={tableDays.length * 6 + 1} className="py-10 text-center text-base-content/50">{output.loading ? "Loading monthly output…" : "No saved arrivals or observed output match this month and filter."}</td></tr>}
+          {!products.length && !firstOutputLoad && <tr><td colSpan={tableDays.length * tableShifts.length * 2 + 1} className="py-10 text-center text-base-content/50">{output.loading ? "Loading monthly output…" : "No saved arrivals or observed output match this month and filter."}</td></tr>}
         </tbody>
       </table>
     </div>
