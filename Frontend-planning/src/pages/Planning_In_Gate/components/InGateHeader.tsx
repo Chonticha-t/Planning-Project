@@ -8,8 +8,6 @@ import {
   Search,
   Download,
   RotateCw,
-  Maximize2,
-  Minimize2,
   X,
 } from "lucide-react";
 import type { CountUnit, InGateCategory, InGateView, OrderBy, WorkMode } from "../types";
@@ -76,8 +74,6 @@ interface InGateHeaderProps {
   onRefresh: () => void;
   workMode: WorkMode;
   onWorkModeChange: (m: WorkMode) => void;
-  tvMode: boolean;
-  onTvModeChange: (tv: boolean) => void;
 }
 
 // Styled to match Planning Summary Gate & MonthlySummary blue feeling
@@ -105,8 +101,6 @@ export const InGateHeader: React.FC<InGateHeaderProps> = ({
   onRefresh,
   workMode,
   onWorkModeChange,
-  tvMode,
-  onTvModeChange,
 }) => {
   const dateInputRef = useRef<HTMLInputElement>(null);
   const d = dayjs(date);
@@ -367,21 +361,6 @@ export const InGateHeader: React.FC<InGateHeaderProps> = ({
             ))}
           </div>
         )}
-
-        {!isMonth && <button
-          type="button"
-          aria-pressed={tvMode}
-          onClick={() => onTvModeChange(!tvMode)}
-          className={`btn btn-xs h-8 px-2.5 rounded-lg font-bold flex items-center gap-1.5 cursor-pointer transition-all ${
-            tvMode
-              ? "btn-primary shadow-xs"
-              : "border border-base-300 bg-base-100 text-base-content/80 hover:bg-base-200"
-          }`}
-          title="Toggle TV mode"
-        >
-          {tvMode ? <Minimize2 size={13} /> : <Maximize2 size={13} />}
-          <span>TV mode</span>
-        </button>}
 
         <button
           type="button"

@@ -29,7 +29,6 @@ interface Props {
   outputScope?: MonthOutputScope;
   onOutputScopeChange?: (scope: MonthOutputScope) => void;
   allocations?: ReadonlyMap<string, BoardShiftAllocation>;
-  tvMode?: boolean;
 }
 
 const fmtQuantity = (value: number | null, unit: CountUnit) =>
@@ -122,7 +121,7 @@ function ShiftPair({ plan, actual, unit, dayStart = false, total = false, tone =
 /** Keep saved arrivals separate from observed output and unknown historical coverage. */
 export function ApiMonthlySummary({
   rows, snapshot, month, today, unit, search, planName, planScope, gate, category, output,
-  outputScope = "all", onOutputScopeChange, allocations, tvMode = false,
+  outputScope = "all", onOutputScopeChange, allocations,
 }: Props) {
   const [selected, setSelected] = useState<{ date: string; product?: string; mode: "actual" | "plan"; asOf?: string } | null>(null);
   // A new search or output scope closes the open day details.
@@ -214,7 +213,7 @@ export function ApiMonthlySummary({
       window.visualViewport?.removeEventListener("scroll", scheduleUpdate);
       if (frame) window.cancelAnimationFrame(frame);
     };
-  }, [tvMode]);
+  }, []);
   const filtered = useMemo(() => {
     const query = search.trim().toLowerCase();
     return rows.filter(row => !query || row.product.toLowerCase().includes(query) || row.label.toLowerCase().includes(query));
@@ -406,7 +405,7 @@ export function ApiMonthlySummary({
           overflowX: "scroll",
           overflowY: "hidden",
           boxSizing: "content-box",
-          zIndex: tvMode ? 105 : 40,
+          zIndex: 40,
           borderTop: "1px solid var(--color-base-300)",
           backgroundColor: "var(--color-base-100)",
         }}

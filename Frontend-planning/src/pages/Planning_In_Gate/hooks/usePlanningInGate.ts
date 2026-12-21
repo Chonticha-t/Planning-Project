@@ -35,7 +35,6 @@ import { useMonthlyOutput } from "./useMonthlyOutput";
 const CATEGORIES: InGateCategory[] = ["ALL", "EFPC_GEN", "EFPC_AUTO", "EFPC_NON", "SMT"];
 const DEFAULT_FPC_GATES = ["FVAC", "AT-FVAC", "FADL", "AT-FADL", "NON-FADL", "NON-FBLK", "FIN", "AT-FIN", "NON-FIN"];
 const DEFAULT_SMT_GATES = ["MMOT", "MBLK", "MFIN"];
-const TV_REFRESH_MS = 60000;
 const TODAY_CHECK_MS = 60000;
 
 export interface StagedReorder {
@@ -56,7 +55,7 @@ export default function usePlanningInGate() {
   const [date, setDate] = useState(today);
   const [selectedGate, setSelectedGate] = useState("FVAC");
   const [month, setMonth] = useState(today.slice(0, 7));
-  // A page left open past the 08:00 factory-day rollover (TV mode) moves to the new day; a date or month the user picked stays.
+  // A page left open past the 08:00 factory-day rollover moves to the new day; a date or month the user picked stays.
   const todayRef = useRef(today);
   useEffect(() => {
     function checkToday() {
@@ -81,46 +80,13 @@ export default function usePlanningInGate() {
   // Monthly "In Plan only": empty = each gate's current plan, YYYY-MM-DD = the plan at the end of that day.
   const [unit, setUnit] = useState<CountUnit>("lots");
   const [search, setSearch] = useState("");
-  const [tvMode, setTvMode] = useState(false);
   const [exporting, setExporting] = useState(false);
-  const { saved, loading, error, reload, revalidate: revalidatePlan } = useSavedPlan();
+  const { saved, loading, error, reload } = useSavedPlan();
   const inGateOrders = useInGateOrders(true);
-  const { revalidate: revalidateOrders } = inGateOrders;
   const finished = useFinishedToday(date, view === "day");
   const effectiveOutputScope: MonthOutputScope = outputScope === "plan" && saved ? "plan" : "all";
   const monthlyPlan = effectiveOutputScope === "plan" ? "current" : null;
   const monthly = useMonthlyOutput(month, category, search, view === "month", monthlyPlan);
-  const { loading: observedLoading, revalidate: revalidateObserved } = view === "day" ? finished : monthly;
-
-  useEffect(() => {
-    if (!tvMode || loading || observedLoading) return;
-    let dueAt = performance.now() + TV_REFRESH_MS;
-    let timer: number | undefined;
-    function schedule() {
-      window.clearTimeout(timer);
-      if (document.visibilityState !== "visible" || !navigator.onLine) return;
-
-      const now = performance.now();
-      if (now >= dueAt) {
-        dueAt = now + TV_REFRESH_MS;
-        revalidatePlan();
-        revalidateOrders();
-        revalidateObserved();
-      }
-      timer = window.setTimeout(schedule, dueAt - now);
-    }
-
-    schedule();
-    document.addEventListener("visibilitychange", schedule);
-    window.addEventListener("online", schedule);
-    window.addEventListener("offline", schedule);
-    return () => {
-      window.clearTimeout(timer);
-      document.removeEventListener("visibilitychange", schedule);
-      window.removeEventListener("online", schedule);
-      window.removeEventListener("offline", schedule);
-    };
-  }, [tvMode, loading, observedLoading, revalidatePlan, revalidateOrders, revalidateObserved]);
 
   const [draftCardOrder, setDraftCardOrder] = useState<BoardCardOrder>(new Map());
   const [resetScopes, setResetScopes] = useState<ReadonlySet<string>>(new Set());
@@ -564,7 +530,7 @@ export default function usePlanningInGate() {
 
   return {
     today, category, view, date, setDate, month, setMonth, unit, setUnit, search, setSearch,
-    workMode, setWorkMode, outputScope: effectiveOutputScope, setOutputScope, tvMode, setTvMode, exporting,
+    workMode, setWorkMode, outputScope: effectiveOutputScope, setOutputScope, exporting,
     saved, loading, error, reload, finished, monthly,
     gates, gate, setSelectedGate, gateRows, dayPlanLots, savedPlanLots, scheduledDates, queue, visible,
     allocations, monthAllocations, planNightCardIds, finishedRows,
