@@ -54,6 +54,8 @@ const StockSkipModal = ({
 
   const [activeMode, setActiveMode] = useState<StockSkipMode>(mode);
   const [reason, setReason] = useState("");
+  // The "reason required" error shows once the field was left empty (blur)
+  const [reasonTouched, setReasonTouched] = useState(false);
   const [saving, setSaving] = useState(false);
   const [preCheck, setPreCheck] = useState<PreCheckResult | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -66,6 +68,7 @@ const StockSkipModal = ({
   useEffect(() => {
     if (!isOpen) return;
     setReason(mode === "edit" && row?.stock_skip_reason ? row.stock_skip_reason : "");
+    setReasonTouched(false);
     setError(null);
     setAssignedLots([]);
     setPreCheck(null);
@@ -125,6 +128,7 @@ const StockSkipModal = ({
     !isBlocked &&
     (!needsReason || (trimmed.length > 0 && trimmed.length <= REASON_MAX)) &&
     (activeMode !== "edit" || trimmed !== (row?.stock_skip_reason ?? "").trim());
+  const reasonError = needsReason && reasonTouched && trimmed.length === 0 ? "Please enter a reason." : null;
 
   const submit = async () => {
     if (!canSubmit) return;
@@ -322,20 +326,30 @@ const StockSkipModal = ({
 
           {needsReason && !isBlocked && (
             <label className="flex flex-col gap-1">
-              <span className="text-xs font-semibold text-base-content/70">
-                Reason <span className="text-error">*</span>
+              <span className={`text-xs font-semibold ${reasonError ? "text-red-600" : "text-base-content/70"}`}>
+                Reason <span className="text-red-600">*</span>
               </span>
               <textarea
-                className="textarea textarea-bordered w-full min-h-20 rounded-xl text-sm"
+                className={`textarea textarea-bordered w-full min-h-20 rounded-xl text-sm ${
+                  reasonError ? "border-red-600 focus:border-red-600 focus:outline-red-600" : ""
+                }`}
                 value={reason}
                 maxLength={REASON_MAX}
                 onChange={(e) => setReason(e.target.value)}
+                onBlur={() => setReasonTouched(true)}
                 placeholder="e.g. Customer postponed delivery"
+                aria-invalid={!!reasonError}
+                aria-describedby={reasonError ? "stock-skip-reason-error" : undefined}
                 autoFocus
               />
-              <span className="self-end text-[11px] text-base-content/45 tabular-nums">
-                {reason.length}/{REASON_MAX}
-              </span>
+              <div className="flex items-start justify-between gap-2">
+                <span id="stock-skip-reason-error" role="alert" className="text-[11px] font-medium text-red-600">
+                  {reasonError}
+                </span>
+                <span className="shrink-0 text-[11px] text-base-content/45 tabular-nums">
+                  {reason.length}/{REASON_MAX}
+                </span>
+              </div>
             </label>
           )}
 
