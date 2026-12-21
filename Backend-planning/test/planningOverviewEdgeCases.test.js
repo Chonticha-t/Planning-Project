@@ -210,3 +210,47 @@ test("a database error is a 500 without database details", async () => withOverv
   assert.equal(body.status, "ERROR");
   assert.doesNotMatch(JSON.stringify(body), /password|smart/);
 }));
+
+test("when connect is provided, PO and supply read on one REPEATABLE READ snapshot with COLLATE C", async () => {
+  const clientSqls = [];
+  let released = 0;
+  const connect = async () => ({
+    query: async (sql) => {
+      clientSqls.push(sql.trim());
+      if (sql.includes("SUM(b.so_bal)")) return { rows: [{ prd_name: "A", due_date: "2026-12-02", qty: 10 }] };
+      if (sql.includes("MAX(f_g)")) return { rows: [{ prd_name: "A", item: "94A", f_g: 3, unmovement: 0, updated_at: null }] };
+      return { rows: [] };
+    },
+    release: () => { released += 1; },
+  });
+  await withOverview({ connect }, async ({ get }) => {
+    const { status, body } = await get("?days=3");
+    assert.equal(status, 200);
+    assert.equal(body.data.products.length, 1);
+    assert.equal(released, 1);
+    assert.equal(clientSqls[0], "BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY");
+    assert.equal(clientSqls[clientSqls.length - 1], "COMMIT");
+    const supplySql = clientSqls.find((s) => s.includes("MAX(f_g)"));
+    assert.match(supplySql, /COLLATE "C"/);
+  });
+});
+
+test("when a snapshot query fails, the transaction rolls back and releases the client", async () => {
+  const clientSqls = [];
+  let released = 0;
+  const connect = async () => ({
+    query: async (sql) => {
+      clientSqls.push(sql.trim());
+      if (sql.includes("MAX(f_g)")) throw new Error("connection lost");
+      if (sql.includes("SUM(b.so_bal)")) return { rows: [{ prd_name: "A", due_date: "2026-12-02", qty: 10 }] };
+      return { rows: [] };
+    },
+    release: () => { released += 1; },
+  });
+  await withOverview({ connect }, async ({ get }) => {
+    const { status } = await get("?days=3");
+    assert.equal(status, 500);
+    assert.equal(released, 1);
+    assert.ok(clientSqls.includes("ROLLBACK"));
+  });
+});

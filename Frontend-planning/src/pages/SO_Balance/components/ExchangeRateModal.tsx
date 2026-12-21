@@ -21,16 +21,9 @@ import { SO_BALANCE_EXCHANGE_RATE_API } from "../hooks/api";
 import { useConfirm } from "@/components/ConfirmDialog";
 import { useAuth } from "@/context/AuthContext";
 
-export interface ExchangeRateData {
-  jpy: number;
-  usd: number;
-  updatedAt?: string;
-}
-
 interface ExchangeRateModalProps {
   isOpen: boolean;
   onClose: () => void;
-  onSaved?: (rates: ExchangeRateData) => void;
   dbVersion?: number;
 }
 
@@ -138,7 +131,6 @@ type CachedRate = {
 export const ExchangeRateModal: React.FC<ExchangeRateModalProps> = ({
   isOpen,
   onClose,
-  onSaved,
   dbVersion = 0,
 }) => {
   const [selectedMonth, setSelectedMonth] = useState(() => MONTHS[new Date().getMonth()] || "October");
@@ -497,7 +489,6 @@ export const ExchangeRateModal: React.FC<ExchangeRateModalProps> = ({
       });
 
       toast.success(`Saved exchange rates for ${selectedMonth} ${selectedYear}.`);
-      onSaved?.({ jpy: numJpy, usd: numUsd, updatedAt: new Date().toISOString() });
       onClose();
     } catch (e: any) {
       console.error("Save error:", e);
@@ -566,7 +557,6 @@ export const ExchangeRateModal: React.FC<ExchangeRateModalProps> = ({
       });
 
       toast.success(`Deleted exchange rates for ${selectedMonth} ${selectedYear}.`);
-      onSaved?.({ jpy: 0, usd: 0, updatedAt: new Date().toISOString() });
     } catch (e: any) {
       console.error("Delete error:", e);
       const msg = e.response?.data?.message || e.message || "Failed to delete exchange rates.";

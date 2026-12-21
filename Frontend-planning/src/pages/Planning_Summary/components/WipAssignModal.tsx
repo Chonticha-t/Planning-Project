@@ -40,7 +40,6 @@ export const WipAssignModal: React.FC<WipAssignModalProps> = ({
       {
         due_date: string;
         day_left?: number | null;
-        total_needed: number;
         priority?: string | null;
       }
     >();
@@ -51,7 +50,6 @@ export const WipAssignModal: React.FC<WipAssignModalProps> = ({
           dateMap.set(r.due_date, {
             due_date: r.due_date,
             day_left: r.day_left,
-            total_needed: Math.abs(Number(r.net_required_pcs) || 0),
             priority: r.priority,
           });
         }

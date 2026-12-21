@@ -32,9 +32,13 @@ const oklchToHex = (oklchColor: string) => {
     }
 };
 
-export const getThemeColors = () => {
+export type ThemeColorKey = (typeof colorVariables)[number];
+export type ThemeColors = Partial<Record<ThemeColorKey, string | null>>;
+
+export const getThemeColors = (): ThemeColors => {
+    if (typeof document === "undefined") return {};
     const style = getComputedStyle(document.documentElement);
-    return colorVariables.reduce((colors: any, key: any) => {
+    return colorVariables.reduce<ThemeColors>((colors, key) => {
         const oklchValue = style.getPropertyValue(`--color-${key}`).trim();
         colors[key] = oklchValue ? oklchToHex(oklchValue) : null;
         return colors;

@@ -128,8 +128,6 @@ const Planning_Summary: React.FC = () => {
         onChange={setFilter}
         onSearch={handleSearch}
         onReset={handleReset}
-        onExport={handleExport}
-        loading={loading}
       />
 
       {/* 2. สรุปภาพรวม KPI Cards */}

@@ -8,15 +8,15 @@ import tailwindcss from "@tailwindcss/vite";
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
 const pwaOptions: Partial<VitePWAOptions> = {
-  registerType: "autoUpdate",
+  registerType: "prompt",
   devOptions: {
-    enabled: true,
+    enabled: false,
   },
   includeAssets: ["favicon.ico", "apple-touch-icon.png", "masked-icon.svg"],
-  // ทำให้อัปเดต SW ทันทีเมื่อมีของใหม่
+  // Keep heavy on-demand export bundles and sourcemaps out of the initial SW precache.
   workbox: {
-    clientsClaim: true,
-    skipWaiting: true,
+    cleanupOutdatedCaches: true,
+    globIgnores: ["**/exceljs*.js", "**/xlsx*.js", "**/*.map"],
   },
   manifest: {
     name: "Planning",
@@ -41,7 +41,7 @@ export default defineConfig({
   plugins: [react(), VitePWA(pwaOptions), tailwindcss()],
   base: "/planning/",
   build: {
-    sourcemap: true,
+    sourcemap: false,
   },
   resolve: {
     alias: {

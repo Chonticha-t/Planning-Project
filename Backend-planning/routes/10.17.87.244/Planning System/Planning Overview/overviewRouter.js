@@ -27,9 +27,30 @@ const latest = (...values) => values.filter(Boolean).sort().pop() || null;
  * Read-only. Returns the shown working days and, per product with open PO, the cumulative
  * PO balance and B/L FG for each of those days.
  */
-const createPlanningOverviewRouter = ({ query, loadWorkingCalendar, now = Date.now }) => {
+const createPlanningOverviewRouter = ({ query, connect, loadWorkingCalendar, now = Date.now }) => {
   const router = express.Router();
   let calendarFailedAt = -Infinity;
+
+  // Read PO and supply on one REPEATABLE READ snapshot when a pool client is available,
+  // so a 5-minute smartfactory DELETE+INSERT cannot split the two queries.
+  const withReadSnapshot = async (fn) => {
+    if (typeof connect !== "function") return fn(query);
+    const client = await connect();
+    let inTx = false;
+    try {
+      await client.query("BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY");
+      inTx = true;
+      const result = await fn((text, params) => client.query(text, params));
+      await client.query("COMMIT");
+      inTx = false;
+      return result;
+    } catch (err) {
+      if (inTx) await client.query("ROLLBACK").catch(() => {});
+      throw err;
+    } finally {
+      client.release();
+    }
+  };
 
   const workingDayCheck = async (start, end) => {
     if (typeof loadWorkingCalendar !== "function" || now() - calendarFailedAt < CALENDAR_RETRY_MS) {
@@ -78,43 +99,49 @@ const createPlanningOverviewRouter = ({ query, loadWorkingCalendar, now = Date.n
         poParams.push(`${itemPrefix}%`);
         itemCondition = "AND TRIM(b.item) LIKE $2";
       }
-      const poRes = await query(
-        `
-          SELECT b.prd_name,
-                 to_char(b.due_date, 'YYYY-MM-DD') AS due_date,
-                 SUM(b.so_bal)::float8 AS qty
-          FROM planning.so_balance b
-          WHERE b.due_date <= $1::date
-            AND b.so_bal > 0
-            -- Skip Stock (OPR): so_balance cuts no stock and needs nothing for these due dates
-            AND b.status IS DISTINCT FROM 'skipped'
-            ${itemCondition}
-          GROUP BY b.prd_name, b.due_date
-        `,
-        poParams
-      );
-      const poLines = poRes.rows || [];
-      const names = [...new Set(poLines.map((r) => r.prd_name).filter(Boolean))];
-      if (!names.length) {
+
+      const { poLines, supply } = await withReadSnapshot(async (runQuery) => {
+        const poRes = await runQuery(
+          `
+            SELECT b.prd_name,
+                   to_char(b.due_date, 'YYYY-MM-DD') AS due_date,
+                   SUM(b.so_bal)::float8 AS qty
+            FROM planning.so_balance b
+            WHERE b.due_date <= $1::date
+              AND b.so_bal > 0
+              -- Skip Stock (OPR): so_balance cuts no stock and needs nothing for these due dates
+              AND b.status IS DISTINCT FROM 'skipped'
+              ${itemCondition}
+            GROUP BY b.prd_name, b.due_date
+          `,
+          poParams
+        );
+        const rows = poRes.rows || [];
+        const names = [...new Set(rows.map((r) => r.prd_name).filter(Boolean))];
+        if (!names.length) return { poLines: rows, supply: [] };
+
+        // F/G and Unmovement are running balances per SO line, so the largest value is the stock on hand.
+        // COLLATE "C" keeps MAX(item) deterministic across primary (Thai_Thailand.874) and mirror (en_US.UTF-8).
+        const supplyRes = await runQuery(
+          `
+            SELECT prd_name,
+                   MAX(TRIM(item) COLLATE "C") AS item,
+                   COALESCE(MAX(f_g), 0)::float8 AS f_g,
+                   COALESCE(MAX(unmovement), 0)::float8 AS unmovement,
+                   to_char(MAX(updated_at), 'YYYY-MM-DD HH24:MI:SS') AS updated_at
+            FROM planning.so_balance
+            WHERE prd_name = ANY($1::text[])
+            GROUP BY prd_name
+          `,
+          [names]
+        );
+        return { poLines: rows, supply: supplyRes.rows || [] };
+      });
+
+      if (!poLines.some((r) => Boolean(r.prd_name))) {
         return res.json({ status: "OK", data: base, message: "No open PO in this range." });
       }
 
-      // F/G and Unmovement are running balances per SO line, so the largest value is the stock on hand.
-      const supplyRes = await query(
-        `
-          SELECT prd_name,
-                 MAX(TRIM(item)) AS item,
-                 COALESCE(MAX(f_g), 0)::float8 AS f_g,
-                 COALESCE(MAX(unmovement), 0)::float8 AS unmovement,
-                 to_char(MAX(updated_at), 'YYYY-MM-DD HH24:MI:SS') AS updated_at
-          FROM planning.so_balance
-          WHERE prd_name = ANY($1::text[])
-          GROUP BY prd_name
-        `,
-        [names]
-      );
-
-      const supply = supplyRes.rows || [];
       const products = buildOverviewRows({ days, poLines, supply, wip: [] });
       const updatedAt = latest(...supply.map((r) => r.updated_at));
 

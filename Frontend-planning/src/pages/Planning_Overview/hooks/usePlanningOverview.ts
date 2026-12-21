@@ -12,9 +12,11 @@ const AUTO_REFRESH_MS = 5 * 60_000;
 
 const usePlanningOverview = (horizon: Horizon) => {
   const [data, setData] = useState<OverviewData | null>(null);
-  const [loading, setLoading] = useState(false);
+  // Start in loading state so the first frame renders skeletons instead of flashing an empty table.
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const abortRef = useRef<AbortController | null>(null);
+  const lastLoadedAtRef = useRef<number>(0);
 
   const load = useCallback(
     async ({ silent = false }: { silent?: boolean } = {}) => {
@@ -32,6 +34,7 @@ const usePlanningOverview = (horizon: Horizon) => {
         if (res.data?.status === "OK" && res.data.data) {
           setData(res.data.data);
           setError(null);
+          lastLoadedAtRef.current = Date.now();
         } else {
           throw new Error(res.data?.message || "Failed to load planning overview");
         }
@@ -52,12 +55,24 @@ const usePlanningOverview = (horizon: Horizon) => {
   );
 
   useEffect(() => {
-    load();
+    void load();
     const timer = window.setInterval(() => {
-      if (document.visibilityState === "visible") load({ silent: true });
+      if (document.visibilityState === "visible") void load({ silent: true });
     }, AUTO_REFRESH_MS);
+
+    const handleResume = () => {
+      if (document.visibilityState !== "visible") return;
+      if (Date.now() - lastLoadedAtRef.current >= AUTO_REFRESH_MS) {
+        void load({ silent: true });
+      }
+    };
+
+    document.addEventListener("visibilitychange", handleResume);
+    window.addEventListener("online", handleResume);
     return () => {
       window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", handleResume);
+      window.removeEventListener("online", handleResume);
       abortRef.current?.abort();
     };
   }, [load]);

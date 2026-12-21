@@ -27,10 +27,8 @@ export const EMPTY_FILTER: PlanningSummaryFilter = {
   status: "",
   priority: "",
   item_prefix: "",
-  proc_disp: "",
   gate_name: "",
   lot_status: "",
-  factory_desc: "",
   startdate: "",
   stopdate: "",
 };
@@ -107,13 +105,11 @@ export const usePlanningSummary = () => {
     lot_statuses: [],
   });
   const [loading, setLoading] = useState(false);
-  const [dbVersion, setDbVersion] = useState(0);
 
   const activeFilterRef = useRef<PlanningSummaryFilter>(EMPTY_FILTER);
   const lastRowsJsonRef = useRef<string>("");
   const lastFiltersJsonRef = useRef<string>("");
   const lastItemPrefixRef = useRef<string | null>(null);
-  const isFetchingRef = useRef(false);
   const abortControllerRef = useRef<AbortController | null>(null);
   const filtersAbortRef = useRef<AbortController | null>(null);
 
@@ -167,7 +163,6 @@ export const usePlanningSummary = () => {
 
       const controller = new AbortController();
       abortControllerRef.current = controller;
-      isFetchingRef.current = true;
 
       if (!silent) {
         setLoading(true);
@@ -229,9 +224,6 @@ export const usePlanningSummary = () => {
           toast.error(msg || "Failed to fetch data. Please check that the backend is running.");
         }
       } finally {
-        if (abortControllerRef.current === controller) {
-          isFetchingRef.current = false;
-        }
         if (!silent) {
           setLoading(false);
         }
@@ -453,7 +445,6 @@ export const usePlanningSummary = () => {
             const data = JSON.parse(event.data);
             if (data.type === "PLANNING_SUMMARY_UPDATED") {
               // ดึงข้อมูลใหม่แบบเงียบๆ ทันทีที่ Backend ส่งสัญญาณ
-              setDbVersion((v) => v + 1);
               fetchData(activeFilterRef.current, { silent: true });
             }
           } catch {
@@ -474,7 +465,6 @@ export const usePlanningSummary = () => {
     // ดึงข้อมูลใหม่เฉพาะเมื่อสลับแท็บกลับมาที่หน้าเว็บ (Visibility Change) หรือกลับมา Online — ไม่ใช้ window focus เพื่อป้องกัน Card กระพริบ
     const handleVisibilityChange = () => {
       if (document.visibilityState === "visible") {
-        setDbVersion((v) => v + 1);
         fetchData(activeFilterRef.current, { silent: true });
       }
     };
@@ -496,12 +486,10 @@ export const usePlanningSummary = () => {
     filtersOptions,
     loading,
     fetchData,
-    fetchFilterOptions,
     skipLotDueDate,
     unskipLotDueDate,
     assignWipDueDate,
     unassignWipDueDate,
-    dbVersion,
   };
 };
 

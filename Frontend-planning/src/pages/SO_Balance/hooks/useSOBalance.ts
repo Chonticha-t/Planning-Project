@@ -93,7 +93,7 @@ export const computeSummaryFromRows = (rows: PlanningRow[]): PlanningSummaryRow[
 };
 
 // ดึงข้อมูลตาราง + summary ของหน้า SO Balance ด้วย SSE (Server-Sent Events) แบบ Real-time โดยไม่ยิง API รัวๆ
-const useSOBalance = () => {
+const useSOBalance = (enabled = true) => {
   const [rows, setRows] = useState<PlanningRow[]>([]);
   const [summary, setSummary] = useState<PlanningSummaryRow[]>([]);
   const [products, setProducts] = useState<string[]>([]);
@@ -107,11 +107,11 @@ const useSOBalance = () => {
   const [dbVersion, setDbVersion] = useState(0);
 
   const activeFilterRef = useRef<PlanningFilter>(EMPTY_FILTER);
+  const hasLoadedRef = useRef(false);
   const lastRowsJsonRef = useRef<string>("");
   // Only the newest table request may set rows: an older filter's late answer is dropped
   const tableRequestGateRef = useRef(createLatestRequestGate());
   const lastProductPrefixRef = useRef<string | null>(null);
-  const isFetchingRef = useRef(false);
   const abortControllerRef = useRef<AbortController | null>(null);
   const productsAbortRef = useRef<AbortController | null>(null);
 
@@ -152,7 +152,6 @@ const useSOBalance = () => {
 
       const controller = new AbortController();
       abortControllerRef.current = controller;
-      isFetchingRef.current = true;
       const requestToken = tableRequestGateRef.current.begin();
 
       if (!silent) {
@@ -221,6 +220,7 @@ const useSOBalance = () => {
           const nextSummary = computeSummaryFromRows(tableData);
           setSummary(nextSummary);
           setHasLoaded(true);
+          hasLoadedRef.current = true;
           setLoadFailed(false);
           const maxUpdated = nextSummary
             .map((s) => s.updated_at)
@@ -242,10 +242,7 @@ const useSOBalance = () => {
           toast.error("Failed to fetch data. Please check that the backend is running.");
         }
       } finally {
-        if (abortControllerRef.current === controller) {
-          isFetchingRef.current = false;
-        }
-        if (!silent) {
+        if (!silent && abortControllerRef.current === controller) {
           setLoading(false);
         }
       }
@@ -253,17 +250,19 @@ const useSOBalance = () => {
     [fetchProducts],
   );
 
-  // โหลดข้อมูลครั้งแรก
+  // โหลดข้อมูลครั้งแรก (และรีเฟรชเมื่อสลับกลับมาแท็บ SO Balance)
   useEffect(() => {
-    fetchData(EMPTY_FILTER);
+    if (!enabled) return;
+    void fetchData(activeFilterRef.current, { silent: hasLoadedRef.current });
     return () => {
       abortControllerRef.current?.abort();
       productsAbortRef.current?.abort();
     };
-  }, [fetchData]);
+  }, [enabled, fetchData]);
 
-  // เชื่อมต่อ SSE Stream: รับการแจ้งเตือนจาก Backend เมื่อ Database เปลี่ยนจริง
+  // เชื่อมต่อ SSE Stream: รับการแจ้งเตือนจาก Backend เมื่อ Database เปลี่ยนจริง (เฉพาะตอนอยู่แท็บ SO Balance)
   useEffect(() => {
+    if (!enabled) return;
     let eventSource: EventSource | null = null;
     let isSubscribed = true;
 
@@ -312,7 +311,7 @@ const useSOBalance = () => {
       document.removeEventListener("visibilitychange", handleVisibilityChange);
       window.removeEventListener("online", handleVisibilityChange);
     };
-  }, [fetchData]);
+  }, [enabled, fetchData]);
 
   return { rows, summary, products, lastUpdatedAt, recalcMeta, loading, hasLoaded, loadFailed, fetchData, dbVersion };
 };

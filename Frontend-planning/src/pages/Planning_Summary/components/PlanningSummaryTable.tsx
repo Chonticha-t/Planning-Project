@@ -34,12 +34,12 @@ interface PlanningSummaryTableProps {
   onUnassignWipDue?: (row: PlanningSummaryRow) => Promise<void> | void;
 }
 
-const num = (value: number | null | undefined, decimals = 0) =>
+const num = (value: number | null | undefined) =>
   value == null
     ? ""
     : Number(value).toLocaleString("en-US", {
-        minimumFractionDigits: decimals,
-        maximumFractionDigits: decimals,
+        minimumFractionDigits: 0,
+        maximumFractionDigits: 0,
       });
 
 // แปลง "YYYY-MM-DD HH:MI:SS" -> "DD/MM/YYYY HH:MI" สำหรับแสดงผลคอลัมน์ Scan WIP FFPC
@@ -58,12 +58,10 @@ export const formatScanWip = (value: string | null | undefined) => {
 const NumberCell = ({
   value,
   strong,
-  decimals = 0,
   colorClass = "text-base-content/85",
 }: {
   value: number | null | undefined;
   strong?: boolean;
-  decimals?: number;
   colorClass?: string;
 }) => (
   <span
@@ -75,7 +73,7 @@ const NumberCell = ({
         : colorClass
     }`}
   >
-    {num(value, decimals)}
+    {num(value)}
   </span>
 );
 

@@ -63,17 +63,6 @@ export const getStockSkipState = (row: Pick<StockSkipRowLike, "status" | "stock_
   return "none";
 };
 
-export const isSkipPastDue = (
-  row: StockSkipRowLike,
-  today = localTodayISO(),
-): boolean => {
-  if (!isOprProduct(row.prd_name)) return false;
-  if (row.stock_skip_set) return false;
-  if (row.status === "so return" || !(Number(row.po_bal) > 0)) return false;
-  const due = row.due_date?.slice(0, 10);
-  return Boolean(due && due < today);
-};
-
 // ปุ่มที่แถวนี้ควรแสดง: "skip" (ยังไม่ Skip, ไม่เลยกำหนด และมียอดให้คำนวณ), "undo" (Skip อยู่) หรือ null
 // due date ที่มีแต่ SO Return (so_bal 0) ไม่ได้ถูกคำนวณอยู่แล้ว จึงไม่มีอะไรให้ Skip
 export const stockSkipAction = (
