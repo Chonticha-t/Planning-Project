@@ -1,4 +1,5 @@
 import React from "react";
+import { Skeleton, SkeletonRegion } from "@/components/Skeleton";
 import { formatQty } from "../utils/forecastUtils";
 import type {
   ForecastWeekMeta,
@@ -30,6 +31,8 @@ export const ForecastCustomerMix: React.FC<ForecastCustomerMixProps> = ({
   loading,
   onSelectCustomer,
 }) => {
+  // Skeleton only while the first fetch runs; a refresh keeps the old rows on screen
+  const initialLoading = loading && weeks.length === 0;
   return (
     <div className="xl:col-span-3 bg-base-100 border border-base-300 rounded-2xl p-4 shadow-xs flex flex-col justify-between">
       <div>
@@ -44,7 +47,7 @@ export const ForecastCustomerMix: React.FC<ForecastCustomerMixProps> = ({
         </div>
 
         {/* 100% Stacked Horizontal Bar */}
-        <div className="w-full h-7 rounded-lg overflow-hidden flex gap-[1px] bg-base-200">
+        <div className={`w-full h-7 rounded-lg overflow-hidden flex gap-[1px] bg-base-200 ${initialLoading ? "skeleton" : ""}`}>
           {customerMixRows.map((row) => {
             const pct =
               grandTotal > 0 ? (row.rowTotal / grandTotal) * 100 : 0;
@@ -83,9 +86,26 @@ export const ForecastCustomerMix: React.FC<ForecastCustomerMixProps> = ({
           <div className="col-span-3 text-right">SHARE</div>
         </div>
 
-        {customerMixRows.length === 0 ? (
+        {initialLoading ? (
+          // First load: customer rows (name, qty, share, bar)
+          <SkeletonRegion label="Loading customer mix…" className="flex flex-col divide-y divide-base-200/60">
+            {Array.from({ length: 6 }, (_, i) => (
+              <div key={i} className="py-2 flex flex-col gap-1.5">
+                <div className="grid grid-cols-12 items-center gap-2">
+                  <div className="col-span-6 flex items-center gap-1.5">
+                    <Skeleton className="h-2 w-2 shrink-0 rounded-full" />
+                    <Skeleton className="h-3" style={{ width: `${50 + ((i * 23) % 40)}%` }} />
+                  </div>
+                  <Skeleton className="col-span-3 ml-auto h-3 w-12" />
+                  <Skeleton className="col-span-3 ml-auto h-3 w-10" />
+                </div>
+                <Skeleton className="h-1 rounded-full" style={{ width: `${90 - i * 14}%` }} />
+              </div>
+            ))}
+          </SkeletonRegion>
+        ) : customerMixRows.length === 0 ? (
           <div className="py-12 text-center text-xs text-base-content/35">
-            {loading ? "Loading..." : "No customer data"}
+            No customer data
           </div>
         ) : (
           <div className="flex flex-col divide-y divide-base-200/60 max-h-[260px] overflow-y-auto pr-0.5">

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useId, useRef, useState } from "react";
 import dayjs from "dayjs";
 import toast from "react-hot-toast";
 import {
@@ -22,6 +22,8 @@ import {
 } from "lucide-react";
 
 import { useAuth } from "@/context/AuthContext";
+import { useConfirm } from "@/components/ConfirmDialog";
+import { Skeleton, SkeletonRegion, SkeletonTable } from "@/components/Skeleton";
 import type {
   CapacityResourceGroup,
   GateShiftConfig,
@@ -47,6 +49,8 @@ import { calendarShiftOpen, monthRange, shiftRuns, type FactoryCalendar } from "
 import { SHIFT_FIXED_MIN, MANPOWER_GATES, MANPOWER_ONLY_GATES, formatMinutes, shiftCapacityMin } from "../utils/levelingCalculations";
 import { mcTypesLabel, mcTypesOf, sameMcTypes, withMcType } from "../utils/mcTypes";
 import { hasStandard, resetGateToStandard, standardChanges, standardLabel } from "../utils/capacityStandard";
+import { capacityFieldLabels, capacityFormula } from "../utils/capacityFormula";
+import { customMcError, hasShiftErrors, shiftErrors, type ShiftErrors, type ShiftField } from "../utils/capacityValidation";
 import type { EditingScope } from "../utils/editingPresence";
 import { fpcLineOf, gateInCategory, SMT_GATES } from "../../Planning_Summary_Gate/utils/gateUnits";
 import "./capacityModal.css";
@@ -144,19 +148,22 @@ const shortCap = (value: number | null) => (value === null ? "Set MC" : `${value
 
 const breaksOf = (s: ShiftConfig) => (s.break1 ? s.break1Min : 0) + (s.break2 ? s.break2Min : 0) + (s.lunch ? s.lunchMin : 0);
 
+// The two parsers keep what was typed (no silent clamping): a negative, fractional or too-large
+// value stays in the draft, is shown as a field error (utils/capacityValidation.ts) and blocks Save.
 const optionalInt = (raw: string): number | null => {
   if (raw.trim() === "") return null;
   const n = Number(raw);
-  if (!Number.isFinite(n)) return null;
-  return Math.max(0, Math.floor(n));
+  return Number.isFinite(n) ? n : null;
 };
 
 const nonNegMin = (raw: string): number | null => {
   if (raw.trim() === "") return 0;
   const n = Number(raw);
-  if (!Number.isFinite(n)) return null;
-  return Math.max(0, Math.min(1440, n));
+  return Number.isFinite(n) ? n : null;
 };
+
+/** Error text color, darker than the theme's `text-error`. */
+const ERROR_TEXT = "text-red-600";
 
 const toConfigMap = (stored: Record<CapacityResourceGroup, GateShiftConfig[]>): ConfigsByGroup => ({
   EFPC_GEN: Object.fromEntries(stored.EFPC_GEN.map((g) => [g.gate, g])),
@@ -188,6 +195,9 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
   initialDate,
 }) => {
   const { requirePlanner } = useAuth();
+  const confirm = useConfirm();
+  // True while the "discard changes?" dialog is open, so a second close request does not open another
+  const discardAskingRef = useRef(false);
   const [activeTab, setActiveTab] = useState<TabId>(initialTab || "standard");
   const [resourceGroup, setResourceGroup] = useState<CapacityResourceGroup>(() => toResourceGroup(initialCategory, initialGate));
   const [selectedGate, setSelectedGate] = useState(initialGate || "FVAC");
@@ -390,6 +400,62 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
 
   if (!configsByGroup) {
     keysRef.current = { save: () => {}, close: () => closeAnimated(), resetOpen: false };
+    if (!loadError) {
+      // First load: the full-size dialog with placeholders for its tabs, gate list and settings table.
+      return (
+        <div
+          className={`planning-summary-gate fixed inset-0 z-50 flex items-center justify-center bg-slate-950/40 p-3 sm:p-6 ${closing ? "cap-backdrop-out" : "cap-backdrop-in"}`}
+          style={DIALOG_VARS}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Capacity Configuration"
+            className={`flex h-[min(860px,94vh)] w-full max-w-[1240px] flex-col overflow-hidden rounded-xl border border-slate-200 bg-white text-slate-800 shadow-2xl ${closing ? "cap-dialog-out" : "cap-dialog-in"}`}
+          >
+            <header className="shrink-0 border-b border-slate-200 bg-white">
+              <div className="flex items-center justify-between gap-3 px-5 pt-4">
+                <div className="flex min-w-0 items-center gap-3">
+                  <div className="flex h-9 w-9 items-center justify-center rounded-lg border border-slate-200 bg-slate-50 text-slate-600">
+                    <Sliders size={16} />
+                  </div>
+                  <h1 className="min-w-0 text-[18px] font-semibold leading-tight text-slate-900">Capacity Configuration</h1>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => closeAnimated()}
+                  aria-label="Close"
+                  title="Close (Esc)"
+                  className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-slate-400 hover:bg-slate-100 hover:text-slate-700 cursor-pointer"
+                >
+                  <X size={17} />
+                </button>
+              </div>
+              <div aria-hidden className="mt-3 flex gap-5 px-5 pb-2.5 pt-1">
+                {Array.from({ length: 3 }, (_, i) => <Skeleton key={i} className="h-4 w-28" />)}
+              </div>
+            </header>
+            <SkeletonRegion label="Loading capacity settings…" className="flex min-h-0 flex-1 overflow-hidden">
+              <div className="w-[220px] shrink-0 space-y-4 border-r border-slate-200 bg-slate-50/60 px-4 py-3">
+                {Array.from({ length: 3 }, (_, g) => (
+                  <div key={g} className="space-y-2">
+                    <Skeleton className="h-3 w-16" />
+                    {Array.from({ length: 3 }, (_, i) => <Skeleton key={i} className="h-7 w-full" />)}
+                  </div>
+                ))}
+              </div>
+              <div className="flex min-w-0 flex-1 flex-col gap-4 p-5">
+                <div className="flex items-center gap-3">
+                  <Skeleton className="h-5 w-32" />
+                  <Skeleton className="ml-auto h-8 w-36" />
+                </div>
+                <SkeletonTable rows={8} cols={3} label="" rowHeight="h-11" />
+              </div>
+            </SkeletonRegion>
+          </div>
+        </div>
+      );
+    }
     return (
       <div className={`planning-summary-gate fixed inset-0 z-50 flex items-center justify-center bg-slate-950/40 p-4 ${closing ? "cap-backdrop-out" : "cap-backdrop-in"}`}>
         <div
@@ -404,22 +470,17 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
             </div>
             <div className="text-[18px] font-semibold text-slate-900">Capacity Configuration</div>
           </div>
-          <div
-            className={`flex items-center gap-2 text-[13px] ${loadError ? "text-rose-700" : "text-slate-500"}`}
-            role={loadError ? "alert" : "status"}
-          >
-            {loadError ? <AlertTriangle size={15} className="shrink-0" /> : <Loader2 size={15} className="shrink-0 animate-spin" />}
-            {loadError ?? "Loading capacity settings…"}
+          <div className="flex items-center gap-2 text-[13px] text-rose-700" role="alert">
+            <AlertTriangle size={15} className="shrink-0" />
+            {loadError}
           </div>
           <div className="flex justify-end gap-2">
             <button type="button" onClick={() => closeAnimated()} className={BTN_SECONDARY}>
               Close
             </button>
-            {loadError && (
-              <button type="button" onClick={() => void loadAllConfigs()} className={BTN_PRIMARY}>
-                Try again
-              </button>
-            )}
+            <button type="button" onClick={() => void loadAllConfigs()} className={BTN_PRIMARY}>
+              Try again
+            </button>
           </div>
         </div>
       </div>
@@ -437,6 +498,17 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
   };
   const changedKeys = originalByGroup ? changedGateKeys(configsByGroup, originalByGroup) : new Set<string>();
 
+  // Field errors of every gate and shift (Save sends them all), keyed `${resourceGroup}|${gate}`.
+  const errorsByGate = new Map<string, Record<Shift, ShiftErrors>>();
+  for (const opt of RESOURCE_GROUP_OPTIONS) {
+    for (const g of Object.values(configsByGroup[opt.id])) {
+      const day = shiftErrors(g.shifts.day, "day");
+      const night = shiftErrors(g.shifts.night, "night");
+      if (hasShiftErrors(day) || hasShiftErrors(night)) errorsByGate.set(`${opt.id}|${g.gate}`, { day, night });
+    }
+  }
+  const gatesWithErrors = [...errorsByGate.keys()].map((key) => key.split("|")[1]);
+
   const activeGroupConfigs = configsByGroup[resourceGroup];
   const activeGroupGateNames = gatesOfGroup(resourceGroup);
   const activeGateGroup: "FPC" | "SMT" = resourceGroup === "SMT" ? "SMT" : "FPC";
@@ -445,6 +517,13 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
     activeGroupConfigs[activeGroupGateNames[0]] ||
     Object.values(activeGroupConfigs)[0];
   const activeGate = gateCfg.gate;
+  const activeErrors = errorsByGate.get(`${resourceGroup}|${activeGate}`);
+  /** The error of one field of the active gate's shift, or null. */
+  const fieldError = (code: Shift, field: ShiftField): string | null => activeErrors?.[code][field] ?? null;
+  /** True when any of these fields has an error on either shift (to color the row label). */
+  const rowHasError = (...fields: ShiftField[]) => SHIFTS.some((code) => fields.some((f) => fieldError(code, f)));
+  const workingTimeHasError = rowHasError("minPerShift", "break1Min", "break2Min", "lunchMin", "otMinutes");
+  const customMcErr = customMcError(customMcValue);
   const dayCfg = gateCfg.shifts.day;
   const nightCfg = gateCfg.shifts.night;
   const shiftsDiffer =
@@ -464,6 +543,7 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
     dayCfg.lunchMin !== nightCfg.lunchMin;
   const shiftCap = (code: Shift) => shiftCapacityMin(gateCfg.shifts[code], code, activeGate, gateCfg.shifts[code].otEnabled);
   const activeCapMin = calcGateDayMin(gateCfg);
+  const fieldLabels = capacityFieldLabels(activeGate);
   const activeMcTypes = mcTypesOf(activeGate);
   const activeMachines = machinesOfGate(machines, activeGate);
   // A gate with machine types lists each type's machines in its own row; machines whose mc_type
@@ -629,6 +709,8 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
   };
 
   const startPaint = (date: string) => {
+    // An invalid Custom MC count is shown under its field and is never painted
+    if (specialAction === "mc" && customMcErr) return;
     const curDay = overrideFor(date);
     const curMc = mcOverrideFor(date);
     const already =
@@ -668,6 +750,8 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
 
   const handleSave = async () => {
     if (isSaving || !isDirty || !revision || !originalByGroup) return;
+    // Field errors are shown in the dialog; the backend would refuse the same values
+    if (errorsByGate.size > 0) return;
     await requirePlanner(async () => {
       setIsSaving(true);
       try {
@@ -684,13 +768,27 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
     });
   };
 
-  const requestClose = () => {
-    if (isSaving) return;
-    if (isDirty && !window.confirm("Discard unsaved capacity changes?")) return;
+  const requestClose = async () => {
+    if (isSaving || discardAskingRef.current) return;
+    if (isDirty) {
+      discardAskingRef.current = true;
+      try {
+        const ok = await confirm({
+          variant: "delete",
+          title: "Discard unsaved changes?",
+          description: "The capacity changes you made will be lost. Nothing has been saved yet.",
+          confirmText: "Discard",
+          cancelText: "Keep editing",
+        });
+        if (!ok) return;
+      } finally {
+        discardAskingRef.current = false;
+      }
+    }
     closeAnimated();
   };
 
-  keysRef.current = { save: () => void handleSave(), close: requestClose, resetOpen };
+  keysRef.current = { save: () => void handleSave(), close: () => void requestClose(), resetOpen };
 
   const tabs: { id: TabId; label: string; Icon: typeof Gauge; count?: number }[] = [
     { id: "standard", label: "Standard Capacity", Icon: Gauge },
@@ -704,10 +802,10 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
   const settingRow = (
     label: string,
     cell: (code: Shift, shift: ShiftConfig) => React.ReactNode,
-    opts: { keepActive?: boolean } = {}
+    opts: { keepActive?: boolean; error?: boolean } = {}
   ) => (
     <tr key={label} className="border-t border-slate-100">
-      <th scope="row" className="w-[34%] py-2.5 pl-5 pr-4 text-left align-middle text-[13px] font-medium text-slate-800">
+      <th scope="row" className={`w-[34%] py-2.5 pl-5 pr-4 text-left align-middle text-[13px] font-medium ${opts.error ? ERROR_TEXT : "text-slate-800"}`}>
         {label}
       </th>
       {SHIFTS.map((code) => {
@@ -737,14 +835,22 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
 
   // The note behind the Working time heading. Shift length stays editable here.
   const shiftInfoNote = (
-    <div ref={shiftInfoRef} className="relative normal-case tracking-normal">
+    <div ref={shiftInfoRef} className="relative inline-flex items-center gap-2 normal-case tracking-normal">
+      {/* Shift length is edited only in the note, so its error is pointed out here */}
+      {rowHasError("minPerShift") && !shiftInfoOpen && (
+        <span className={`text-[11.5px] font-medium ${ERROR_TEXT}`}>Check shift length</span>
+      )}
       <button
         type="button"
         aria-expanded={shiftInfoOpen}
         aria-haspopup="dialog"
         onClick={() => setShiftInfoOpen((o) => !o)}
         className={`inline-flex h-6 items-center gap-1 rounded-md px-2 text-[12px] font-medium transition-colors cursor-pointer ${
-          shiftInfoOpen ? "bg-indigo-50 text-indigo-700" : "text-slate-500 hover:bg-slate-200/70 hover:text-slate-800"
+          workingTimeHasError
+            ? `${ERROR_TEXT} ring-1 ring-red-600 hover:bg-red-50`
+            : shiftInfoOpen
+              ? "bg-indigo-50 text-indigo-700"
+              : "text-slate-500 hover:bg-slate-200/70 hover:text-slate-800"
         }`}
       >
         <Pencil size={12} />
@@ -754,7 +860,7 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
         <div
           role="dialog"
           aria-label="Shift time"
-          className="absolute right-0 top-full z-30 mt-1.5 w-[360px] rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-left font-normal shadow-lg"
+          className="absolute right-0 top-full z-30 mt-1.5 w-[380px] rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-left font-normal shadow-lg"
         >
           <table className="w-full text-[12px] tabular-nums">
             <thead>
@@ -769,15 +875,16 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
             </thead>
             <tbody className="divide-y divide-slate-100">
               <tr>
-                <td className="py-1 pr-3 font-medium text-slate-700 whitespace-nowrap">Shift length</td>
+                <td className={`py-1 pr-3 font-medium whitespace-nowrap align-top pt-2 ${rowHasError("minPerShift") ? ERROR_TEXT : "text-slate-700"}`}>Shift length</td>
                 {SHIFTS.map((code) => (
-                  <td key={code} className="py-1 pr-1.5">
+                  <td key={code} className="py-1 pr-1.5 align-top">
                     <NumberInput
                       ariaLabel={`${SHIFT_NAME[code]} minutes per shift`}
                       value={gateCfg.shifts[code].minPerShift}
                       suffix="min"
                           compact
                       max={1440}
+                      error={fieldError(code, "minPerShift")}
                       disabled={!gateCfg.shifts[code].enabled}
                       onChange={(raw) => {
                         const n = nonNegMin(raw);
@@ -789,11 +896,11 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
               </tr>
               {BREAKS.map(({ label, flag, minKey }) => (
                 <tr key={flag}>
-                  <td className="py-1 pr-3 font-medium text-slate-700 whitespace-nowrap">{label}</td>
+                  <td className={`py-1 pr-3 font-medium whitespace-nowrap align-top pt-2 ${rowHasError(minKey) ? ERROR_TEXT : "text-slate-700"}`}>{label}</td>
                   {SHIFTS.map((code) => {
                     const shift = gateCfg.shifts[code];
                     return (
-                      <td key={code} className="py-1 pr-1.5">
+                      <td key={code} className="py-1 pr-1.5 align-top">
                         <div className={shift.enabled ? "" : "pointer-events-none opacity-40"}>
                           <NumberInput
                             ariaLabel={`${SHIFT_NAME[code]} ${label} minutes`}
@@ -801,6 +908,7 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
                             suffix="min"
                           compact
                             disabled={!shift[flag]}
+                            error={fieldError(code, minKey)}
                             max={1440}
                             onChange={(raw) => {
                               const n = nonNegMin(raw);
@@ -814,17 +922,18 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
                 </tr>
               ))}
               <tr>
-                <td className="py-1 pr-3 font-medium text-slate-700 whitespace-nowrap">Default OT</td>
+                <td className={`py-1 pr-3 font-medium whitespace-nowrap align-top pt-2 ${rowHasError("otMinutes") ? ERROR_TEXT : "text-slate-700"}`}>Default OT</td>
                 {SHIFTS.map((code) => {
                   const shift = gateCfg.shifts[code];
                   return (
-                    <td key={code} className="py-1 pr-1.5">
+                    <td key={code} className="py-1 pr-1.5 align-top">
                       <div className={shift.enabled ? "" : "pointer-events-none opacity-40"}>
                         <NumberInput
                           ariaLabel={`${SHIFT_NAME[code]} OT minutes`}
                           value={shift.otMinutes}
                           suffix="min"
                           compact
+                          error={fieldError(code, "otMinutes")}
                           disabled={!shift.otEnabled}
                           max={1440}
                           onChange={(raw) => {
@@ -846,7 +955,7 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
                 ))}
               </tr>
               <tr>
-                <td className="py-1 pr-3 font-medium text-slate-700 whitespace-nowrap">Net time per MC</td>
+                <td className="py-1 pr-3 font-medium text-slate-700 whitespace-nowrap">{fieldLabels.netTime}</td>
                 {SHIFTS.map((code) => {
                   const shift = gateCfg.shifts[code];
                   return (
@@ -874,9 +983,9 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
           onChange={(e) => updateShift(code, { [flag]: e.target.checked } as Partial<ShiftConfig>)}
           className="toggle toggle-sm toggle-primary"
         />
-        <span className={shift[flag] ? "font-medium text-slate-900" : "text-slate-400"}>{shift[minKey]} min</span>
+        <MinutesValue on={shift[flag]} minutes={shift[minKey]} error={fieldError(code, minKey)} />
       </div>
-    ));
+    ), { error: rowHasError(minKey) });
 
   const renderStandard = () => (
     <div className="flex min-h-0 flex-1 overflow-hidden tabular-nums">
@@ -892,14 +1001,18 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
                 {gatesInGroup.map((g) => {
                   const isActive = resourceGroup === opt.id && activeGate === g;
                   const changed = changedKeys.has(`${opt.id}|${g}`);
+                  const invalid = errorsByGate.has(`${opt.id}|${g}`);
                   return (
                     <li key={`${opt.id}-${g}`}>
                       <button
                         type="button"
                         aria-current={isActive ? "page" : undefined}
                         onClick={() => selectGate(opt.id, g)}
+                        title={invalid ? "This gate has fields to fix" : undefined}
                         className={`group relative flex w-full items-center justify-between rounded-md px-2.5 py-1.5 text-[13px] transition-colors cursor-pointer ${
-                          isActive ? "bg-indigo-600 font-semibold text-white shadow-sm" : "font-medium text-slate-900 hover:bg-slate-200/70"
+                          isActive
+                            ? "bg-indigo-600 font-semibold text-white shadow-sm"
+                            : `font-medium ${invalid ? ERROR_TEXT : "text-slate-900"} hover:bg-slate-200/70`
                         }`}
                       >
                         <span className="flex items-center gap-1.5">
@@ -1021,9 +1134,10 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
                         value={shift.mcTypes?.[type.key] ?? null}
                         placeholder="0"
                         suffix="MC"
+                        error={fieldError(code, `mcType:${type.key}`)}
                         onChange={(raw) => updateShift(code, withMcType(activeGate, shift.mcTypes, type.key, optionalInt(raw)))}
                       />
-                    ));
+                    ), { error: rowHasError(`mcType:${type.key}`) });
                   }
                   // Sets the type's count to the machines of that type in the new list.
                   const pickType = (code: Shift, shift: ShiftConfig, mcNos: string[] | null) => {
@@ -1061,7 +1175,7 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
                   })}
                 {/* A gate without types: MC is the machines chosen, or a typed count when the gate has no machines. */}
                 {!activeMcTypes &&
-                  settingRow("Machines (MC)", (code, shift) =>
+                  settingRow(fieldLabels.mc, (code, shift) =>
                     activeMachines.length > 0 ? (
                       <MachinePicker
                         machines={activeMachines}
@@ -1078,23 +1192,31 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
                         ariaLabel={`${SHIFT_NAME[code]} MC`}
                         value={shift.mcLines}
                         placeholder="1"
-                        suffix="MC"
+                        suffix={fieldLabels.mcSuffix}
+                        error={fieldError(code, "mcLines")}
                         onChange={(raw) => updateShift(code, { mcLines: optionalInt(raw) })}
                       />
-                    )
+                    ),
+                    { error: activeMachines.length === 0 && rowHasError("mcLines") }
                   )}
-                {settingRow(
-                  "Manpower",
+                {fieldLabels.showManpower && settingRow(
+                  fieldLabels.manpower,
                   (code, shift) => (
                     <NumberInput
                       ariaLabel={`${SHIFT_NAME[code]} manpower`}
                       value={shift.manpower}
                       placeholder="–"
-                      suffix="PPL"
+                      suffix={fieldLabels.manpowerSuffix}
+                      error={fieldError(code, "manpower")}
                       onChange={(raw) => updateShift(code, { manpower: optionalInt(raw) })}
                     />
-                  )
+                  ),
+                  { error: rowHasError("manpower") }
                 )}
+                {/* The shift's capacity written out as the formula this gate uses (utils/capacityFormula.ts). */}
+                {settingRow("Capacity per shift", (code, shift) => (
+                  <span className="text-[12.5px] font-medium text-slate-700">{capacityFormula(activeGate, shift, code)}</span>
+                ))}
 
                 {sectionRow("Working time", shiftInfoNote)}
                 {breakRow("Break 1", "break1", "break1Min")}
@@ -1112,9 +1234,9 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
                       className="toggle toggle-sm toggle-primary"
                     />
                     {/* OT minutes are edited in the Shift time note. */}
-                    <span className={shift.otEnabled ? "font-medium text-slate-900" : "text-slate-400"}>{shift.otMinutes} min</span>
+                    <MinutesValue on={shift.otEnabled} minutes={shift.otMinutes} error={fieldError(code, "otMinutes")} />
                   </div>
-                ))}
+                ), { error: rowHasError("otMinutes") })}
               </tbody>
             </table>
           </div>
@@ -1232,17 +1354,18 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
                     <span className="text-[11.5px] text-slate-400">{item.sub}</span>
                   </label>
                   {item.id === "mc" && active && (
-                    <div className="flex items-center justify-between gap-2 px-3 pb-2.5 pl-[34px]">
+                    <div className="flex items-start justify-between gap-2 px-3 pb-2.5 pl-[34px]">
                       <NumberInput
                         ariaLabel="Custom MC count"
                         value={customMcValue}
                         suffix="MC"
+                        error={customMcErr}
                         onChange={(raw) => {
                           const n = Number(raw);
-                          if (Number.isFinite(n)) setCustomMcValue(Math.max(0, Math.floor(n)));
+                          if (Number.isFinite(n)) setCustomMcValue(n);
                         }}
                       />
-                      <label className="inline-flex cursor-pointer items-center gap-1.5 text-[12px] text-slate-600">
+                      <label className="inline-flex h-8 cursor-pointer items-center gap-1.5 text-[12px] text-slate-600">
                         <input
                           type="checkbox"
                           checked={customMcWithOt}
@@ -1806,7 +1929,7 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
       className={`planning-summary-gate fixed inset-0 z-50 flex items-center justify-center bg-slate-950/40 p-3 sm:p-6 ${closing ? "cap-backdrop-out" : "cap-backdrop-in"}`}
       style={DIALOG_VARS}
       onMouseDown={(e) => {
-        if (e.target === e.currentTarget) requestClose();
+        if (e.target === e.currentTarget) void requestClose();
       }}
     >
       <div
@@ -1826,7 +1949,7 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
             </div>
             <button
               type="button"
-              onClick={requestClose}
+              onClick={() => void requestClose()}
               aria-label="Close"
               title="Close (Esc)"
               className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-slate-400 hover:bg-slate-100 hover:text-slate-700 cursor-pointer"
@@ -1891,8 +2014,12 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
                 Reset to Standard
               </button>
             )}
-            {/* Shown only when there is something to save. */}
-            {isDirty && (
+            {/* Field errors block Save; the gate list marks the gates in red. */}
+            {gatesWithErrors.length > 0 ? (
+              <span role="alert" className={`text-[12.5px] font-medium ${ERROR_TEXT}`}>
+                Fix the fields in red before saving: {gatesWithErrors.join(", ")}
+              </span>
+            ) : isDirty && (
               <span className="text-[12.5px] text-slate-500">
                 Unsaved changes
                 {changedKeys.size > 0 && ` · ${changedKeys.size} gate${changedKeys.size === 1 ? "" : "s"}`}
@@ -1900,10 +2027,10 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
             )}
           </div>
           <div className="flex items-center gap-2">
-            <button type="button" onClick={requestClose} disabled={isSaving} className={BTN_SECONDARY}>
+            <button type="button" onClick={() => void requestClose()} disabled={isSaving} className={BTN_SECONDARY}>
               Cancel
             </button>
-            <button type="button" onClick={() => void handleSave()} disabled={!isDirty || isSaving} title="Save (Ctrl+S)" className={BTN_PRIMARY}>
+            <button type="button" onClick={() => void handleSave()} disabled={!isDirty || isSaving || errorsByGate.size > 0} title="Save (Ctrl+S)" className={BTN_PRIMARY}>
               {isSaving && <Loader2 size={14} className="animate-spin" />}
               {isSaving ? "Saving…" : "Save changes"}
             </button>
@@ -2037,29 +2164,53 @@ const NumberInput: React.FC<{
   /** Smaller field, for the Shift time note. */
   compact?: boolean;
   onChange: (value: string) => void;
-}> = ({ ariaLabel, value, placeholder, suffix, max, readOnly = false, disabled = false, compact = false, onChange }) => (
-  <div
-    className={`inline-flex shrink-0 items-center rounded-md border transition-colors ${compact ? "h-7 w-[96px] px-2" : "h-8 w-[112px] px-2.5"} ${
-      readOnly || disabled
-        ? "border-slate-200 bg-slate-50"
-        : "border-slate-300 bg-white shadow-xs focus-within:border-indigo-500 focus-within:ring-2 focus-within:ring-indigo-500/20 hover:border-slate-400"
-    } ${disabled ? "opacity-50" : ""}`}
-  >
-    <input
-      type="number"
-      min={0}
-      max={max}
-      aria-label={ariaLabel}
-      placeholder={placeholder}
-      value={value ?? ""}
-      readOnly={readOnly}
-      disabled={disabled}
-      tabIndex={readOnly ? -1 : undefined}
-      onChange={(e) => onChange(e.target.value)}
-      className="w-full min-w-0 bg-transparent text-right text-[13px] font-medium text-slate-900 outline-none placeholder:text-slate-400 disabled:cursor-not-allowed"
-    />
-    {suffix && <span className="ml-1.5 shrink-0 text-[12px] text-slate-400">{suffix}</span>}
-  </div>
+  /** Shown in red under the field, with a red border (utils/capacityValidation.ts). */
+  error?: string | null;
+}> = ({ ariaLabel, value, placeholder, suffix, max, readOnly = false, disabled = false, compact = false, onChange, error = null }) => {
+  const errorId = useId();
+  return (
+    <span className="inline-flex flex-col items-start gap-0.5 align-middle">
+      <span
+        className={`inline-flex shrink-0 items-center rounded-md border transition-colors ${compact ? "h-7 w-[96px] px-2" : "h-8 w-[112px] px-2.5"} ${
+          readOnly || disabled
+            ? "border-slate-200 bg-slate-50"
+            : error
+              ? "border-red-600 bg-white shadow-xs focus-within:ring-2 focus-within:ring-red-600/20"
+              : "border-slate-300 bg-white shadow-xs focus-within:border-indigo-500 focus-within:ring-2 focus-within:ring-indigo-500/20 hover:border-slate-400"
+        } ${disabled ? "opacity-50" : ""}`}
+      >
+        <input
+          type="number"
+          min={0}
+          max={max}
+          aria-label={ariaLabel}
+          aria-invalid={error ? true : undefined}
+          aria-describedby={error ? errorId : undefined}
+          placeholder={placeholder}
+          value={value ?? ""}
+          readOnly={readOnly}
+          disabled={disabled}
+          tabIndex={readOnly ? -1 : undefined}
+          onChange={(e) => onChange(e.target.value)}
+          className="w-full min-w-0 bg-transparent text-right text-[13px] font-medium text-slate-900 outline-none placeholder:text-slate-400 disabled:cursor-not-allowed"
+        />
+        {suffix && <span className="ml-1.5 shrink-0 text-[12px] text-slate-400">{suffix}</span>}
+      </span>
+      {error && (
+        <span id={errorId} role="alert" className={`${compact ? "max-w-[120px]" : "max-w-[200px]"} text-[11px] font-medium leading-tight ${ERROR_TEXT}`}>
+          {error}
+        </span>
+      )}
+    </span>
+  );
+};
+
+/** Minutes shown (not edited) in the settings table; edited in the Shift time note. Red with its error. */
+const MinutesValue: React.FC<{ on: boolean; minutes: number; error: string | null }> = ({ on, minutes, error }) => (
+  <span className="inline-flex flex-col">
+    <span className={error ? `font-medium ${ERROR_TEXT}` : on ? "font-medium text-slate-900" : "text-slate-400"}>{minutes} min</span>
+    {error && <span className={`text-[11px] font-medium leading-tight ${ERROR_TEXT}`}>{error} Edit in Shift time.</span>}
+  </span>
 );
 
 type DropdownOption = { value: string; label: string; hint?: string; group?: string };

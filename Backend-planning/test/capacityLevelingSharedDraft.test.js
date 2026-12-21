@@ -218,3 +218,49 @@ test("shared draft lifecycle: move, reorder, revert-to-empty, discard, conflict,
     await clearSharedDrafts(client, ["FVAC"]);
   });
 });
+
+test("shared draft reorder op persists and broadcasts nightCardIds without altering schema", async () => {
+  await withSharedDraftServer(async ({ req, pool, broadcasts }) => {
+    const r1 = await req("/drafts/FVAC/op", "POST", {
+      type: "reorder",
+      baseRevision: 3,
+      date: "2026-12-10",
+      cardIds: ["card-a", "card-b"],
+      nightCardIds: ["card-b"],
+    });
+    assert.equal(r1.status, 200);
+    const body1 = (await r1.json()).data;
+    assert.deepEqual(body1.draft.boardOrder["2026-12-10"], ["card-a", "card-b"]);
+    assert.deepEqual(body1.draft.nightOrder["2026-12-10"], ["card-b"]);
+    assert.deepEqual(broadcasts.at(-1).draft.nightOrder["2026-12-10"], ["card-b"]);
+
+    // GET /drafts separates clean boardOrder and nightOrder
+    const listed = (await (await req("/drafts", "GET", undefined, false)).json()).data;
+    assert.deepEqual(Object.keys(listed.FVAC.boardOrder), ["2026-12-10"]);
+    assert.deepEqual(listed.FVAC.nightOrder["2026-12-10"], ["card-b"]);
+
+    // Clearing nightCardIds while keeping boardOrder keeps the draft with empty nightOrder
+    const r2 = await req("/drafts/FVAC/op", "POST", {
+      type: "reorder",
+      baseRevision: 3,
+      date: "2026-12-10",
+      cardIds: ["card-a", "card-b"],
+      nightCardIds: null,
+    });
+    assert.equal(r2.status, 200);
+    const body2 = (await r2.json()).data;
+    assert.deepEqual(body2.draft.nightOrder, {});
+    assert.equal(pool.rows.size, 1);
+
+    // Clearing both removes the draft row
+    const r3 = await req("/drafts/FVAC/op", "POST", {
+      type: "reorder",
+      baseRevision: 3,
+      date: "2026-12-10",
+      cardIds: null,
+      nightCardIds: null,
+    });
+    assert.equal((await r3.json()).data.draft, null);
+    assert.equal(pool.rows.size, 0);
+  });
+});

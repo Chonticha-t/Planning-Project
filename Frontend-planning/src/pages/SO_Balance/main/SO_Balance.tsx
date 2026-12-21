@@ -12,6 +12,7 @@ import SOBalanceTable, { type TableScopeFilter } from "../components/SOBalanceTa
 import SOBalanceHistoryModal from "../components/SOBalanceHistoryModal";
 import StockSkipModal, { type StockSkipMode } from "../components/StockSkipModal";
 import { useAuth } from "@/context/AuthContext";
+import { PageSkeleton } from "@/components/Skeleton";
 import { exportToExcel } from "@/utils/excel/exportToExcel";
 import "../../Planning_Summary_Gate/gateTheme.css";
 import { getStockSkipState, isOprProduct, statusText, toDMY } from "../utils/soBalanceUtils";
@@ -38,7 +39,7 @@ const SO_Balance = ({ defaultTab = "balance" }: SOBalanceProps) => {
     bulkRows?: PlanningRow[];
     mode: StockSkipMode;
   } | null>(null);
-  const { rows, summary, products, lastUpdatedAt, recalcMeta, loading, hasLoaded, fetchData, dbVersion } =
+  const { rows, summary, products, lastUpdatedAt, recalcMeta, loading, hasLoaded, loadFailed, fetchData, dbVersion } =
     useSOBalance();
   const { requirePlanner } = useAuth();
 
@@ -204,11 +205,7 @@ const SO_Balance = ({ defaultTab = "balance" }: SOBalanceProps) => {
 
       {activeTab === "overview" ? (
         <Suspense
-          fallback={
-            <div className="flex items-center justify-center py-16 text-sm text-base-content/60">
-              Loading Overview...
-            </div>
-          }
+          fallback={<PageSkeleton label="Loading Overview…" />}
         >
           <Planning_Overview />
         </Suspense>
@@ -224,7 +221,7 @@ const SO_Balance = ({ defaultTab = "balance" }: SOBalanceProps) => {
             onReset={handleReset}
           />
           <SummaryCards
-            loading={!hasLoaded}
+            loading={!hasLoaded && !loadFailed}
             summary={summary}
             lastUpdatedAt={lastUpdatedAt}
             productCount={productCount}
@@ -233,7 +230,8 @@ const SO_Balance = ({ defaultTab = "balance" }: SOBalanceProps) => {
           />
           <SOBalanceTable
             rows={visibleRows}
-            loading={loading}
+            // Skeleton rows only while the first fetch runs; later fetches keep the old rows
+            loading={loading && !hasLoaded}
             sortModel={sortModel}
             onSortModelChange={setSortModel}
             onViewHistory={setSelectedHistoryRow}

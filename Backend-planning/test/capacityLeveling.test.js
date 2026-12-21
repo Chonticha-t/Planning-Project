@@ -2,7 +2,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const express = require("express");
 const {
-  LEVELING_GATES, GATE_GROUP, CAPACITY_RESOURCE_GROUPS, DEFAULT_SHIFT, SHIFT_FIXED_MIN, MANPOWER_GATES, MANPOWER_ONLY_GATES, ValidationError, shiftMinutesPerMachine, effectiveShift, dayCapacity,
+  LEVELING_GATES, GATE_GROUP, CAPACITY_RESOURCE_GROUPS, DEFAULT_SHIFT, SHIFT_FIXED_MIN, MANPOWER_GATES, MANPOWER_ONLY_GATES, LINE_MP_GATES, ValidationError, shiftMinutesPerMachine, effectiveShift, dayCapacity,
   buildCapacityConfig, capacityGridsByGroup, parseSettingsPayload, occupancyCalendarRange, parsePlanPayload, isDate, arrivalWorkKey, buildArrivalCards, arrivalEndDate,
   attachRouteRuntimes, normalizeMcTypeKey, attachProductMachineMeta, routeRuntimeBasis, carryMovesToNewCards, renameMoveHistory, firstDayOfPreviousMonth, keepPassedLockedRows, resolveBoardCardOrder,
 } = require("../routes/10.17.87.244/Planning System/Capacity Leveling/capacityLeveling");
@@ -45,8 +45,8 @@ test("daily capacity sums both shifts and multiplies by MC and efficiency", () =
   assert.equal(dayCapacity(gate({ efficiency: 0.85 }, { enabled: false }), "2026-11-16", true).capacityMin, 395.25);
 });
 
-test("FPC-GEN FADL multiplies MC by manpower; other gates and a shift without manpower use MC alone", () => {
-  assert.deepEqual([...MANPOWER_GATES], ["FADL"]);
+test("FADL and AT-FADL multiply MC by manpower; other gates and a shift without manpower use MC alone", () => {
+  assert.deepEqual([...MANPOWER_GATES], ["FADL", "AT-FADL"]);
   const at = (name, day, night = day) => ({ ...gate(day, night), gate: name });
   // FADL: 5 MC × 4 people × 465 (Day) + 5 × 4 × 465 (Night).
   const fadl = dayCapacity(at("FADL", { mcLines: 5, manpower: 4 }), "2026-12-14", true);
@@ -57,7 +57,13 @@ test("FPC-GEN FADL multiplies MC by manpower; other gates and a shift without ma
   // No manpower entered: MC alone. Manpower 0 leaves the open shift with no capacity.
   assert.equal(dayCapacity(at("FADL", { mcLines: 5, manpower: null }, { enabled: false }), "2026-12-14", true).capacityMin, 5 * 465);
   assert.equal(dayCapacity(at("FADL", { mcLines: 5, manpower: 0 }, { enabled: false }), "2026-12-14", true).capacityMin, 0);
-  // NON-FADL and every other gate ignore manpower (AT-FADL counts manpower alone, below).
+  // AT-FADL: 4 lines × 3 man (Man / Line) × 465; a Daily MC sets the lines open that day.
+  const atFadl = dayCapacity(at("AT-FADL", { mcLines: 4, manpower: 3 }), "2026-12-14", true);
+  assert.deepEqual([atFadl.shifts.day.capacityMin, atFadl.capacityMin], [5580, 11160]);
+  assert.equal(dayCapacity(at("AT-FADL", { mcLines: 4, manpower: 3, specialMc: { "2026-12-14": 2 } }, { enabled: false }), "2026-12-14", true).capacityMin, 2 * 3 * 465);
+  // AT-FIN: 2 lines × 465; manpower is for information only (each product's MP is in its load).
+  assert.equal(dayCapacity(at("AT-FIN", { mcLines: 2, manpower: 2 }, { enabled: false }), "2026-12-14", true).capacityMin, 2 * 465);
+  // NON-FADL and every other gate ignore manpower.
   for (const name of ["NON-FADL", "FVAC", "MMOT"]) {
     assert.equal(dayCapacity(at(name, { mcLines: 5, manpower: 4 }), "2026-12-14", true).capacityMin, 5 * 930, name);
   }
@@ -67,8 +73,8 @@ test("FPC-GEN FADL multiplies MC by manpower; other gates and a shift without ma
   assert.equal(grids.combined.FADL["2026-12-14"].capacityMin, 18600);
 });
 
-test("AT-FADL and the FIN gates count manpower instead of MC; MC and Daily MC do not change their capacity", () => {
-  assert.deepEqual([...MANPOWER_ONLY_GATES], ["AT-FADL", "FIN", "AT-FIN", "NON-FIN", "MFIN"]);
+test("the FIN gates count manpower instead of MC; MC and Daily MC do not change their capacity", () => {
+  assert.deepEqual([...MANPOWER_ONLY_GATES], ["FIN", "NON-FIN", "MFIN"]);
   const at = (name, day, night = day) => ({ ...gate(day, night), gate: name });
   for (const name of MANPOWER_ONLY_GATES) {
     const cap = dayCapacity(at(name, { mcLines: 9, manpower: 3, specialMc: { "2026-12-14": 2 } }), "2026-12-14", true);
@@ -185,12 +191,32 @@ const work = (overrides = {}) => ({
   lead_days: 2, ...overrides,
 });
 
+test("AT-FIN load is pcs_lot / (uph × the product's MP) × 60 line-minutes; a blank or bad MP counts 4", () => {
+  assert.deepEqual(LINE_MP_GATES, { "AT-FIN": 4 });
+  // ICI-076S-1B in the IE sheet: UPH 1,570 per person, MP 2, 1,000 pcs a lot -> 19.11 line-minutes.
+  const hr = 1000 / 1570;
+  const routeRows = [
+    { prd_name: "ICI", gate_name: "AT-FIN", runtime_per_hr: hr, pcs_lot: 1000, mp: 2 },
+    { prd_name: "EPP", gate_name: "AT-FIN", runtime_per_hr: 4, pcs_lot: 1000, mp: null },
+    { prd_name: "BAD", gate_name: "AT-FIN", runtime_per_hr: 4, pcs_lot: 1000, mp: "0" },
+    // Other gates never divide, even with an mp.
+    { prd_name: "ICI", gate_name: "AT-FADL", runtime_per_hr: 1, pcs_lot: 1000, mp: 3 },
+  ];
+  const rows = attachRouteRuntimes([
+    work({ prd_name: "ICI", gate_name: "AT-FIN" }),
+    work({ lot_no: "L2", prd_name: "EPP", gate_name: "AT-FIN" }),
+    work({ lot_no: "L3", prd_name: "BAD", gate_name: "AT-FIN" }),
+    work({ lot_no: "L4", prd_name: "ICI", gate_name: "AT-FADL" }),
+  ], routeRows);
+  assert.deepEqual(rows.map((row) => row.route_runtime_min), [19.11, 60, 60, 60]);
+});
+
 test("gate process runtime (pcs_lot / uph * 60) drives load; missing UPH and gates outside routing add 0 with reason", () => {
   const routeRows = [
     // One row per gate group (the gate's own process, ROUTE_RUNTIME_SQL); AT-FIN keeps its own name
-    // while MMOT1 maps to MMOT.
+    // while MMOT1 maps to MMOT. AT-FIN divides by the product's MP (prd_process_resource, readRouteRows).
     { prd_name: "PRD-A", gate_name: "FADL", runtime_per_hr: 4, pcs_lot: 2000 },
-    { prd_name: "PRD-A", gate_name: "AT-FIN", runtime_per_hr: 6.15, pcs_lot: 2000 },
+    { prd_name: "PRD-A", gate_name: "AT-FIN", runtime_per_hr: 6.15, pcs_lot: 2000, mp: 2 },
     { prd_name: "PRD-S", gate_name: "MMOT1", runtime_per_hr: null, pcs_lot: 2000 },
   ];
   const rows = attachRouteRuntimes([
@@ -208,7 +234,7 @@ test("gate process runtime (pcs_lot / uph * 60) drives load; missing UPH and gat
   ], routeRows);
   assert.deepEqual(rows.map((row) => [row.prd_name, row.gate_name, row.route_runtime_min, row.route_load_reason]), [
     ["PRD-A", "FADL", 240, "runtime"],
-    ["PRD-A", "AT-FIN", 369, "runtime"],
+    ["PRD-A", "AT-FIN", 184.5, "runtime"],
     ["PRD-S", "MMOT", null, "missing_uph"],
     ["PRD-A", "FADL", null, null],
     ["PRD-X", "FVAC", null, "not_in_routing"],
@@ -218,7 +244,7 @@ test("gate process runtime (pcs_lot / uph * 60) drives load; missing UPH and gat
   // Input WIP (Need WIP) does not contribute to gate load (loadMin stays 0 so it can still be moved).
   assert.deepEqual(cards.map((card) => [card.gate, card.leadDays, card.loadMin, card.loadReason]), [
     ["FADL", 2, 240, "runtime"],
-    ["AT-FIN", 2, 369, "runtime"],
+    ["AT-FIN", 2, 184.5, "runtime"],
     ["MMOT", 2, 0, "missing_uph"],
     ["FADL", 2, 0, null],
     ["FVAC", 2, 0, "not_in_routing"],
@@ -3222,5 +3248,67 @@ test("attachProductMachineMeta normalizes Q-CURE/P-TYPE and attaches fixed machi
     const { data } = await res.json();
     assert.equal(data.cards[0].mcType, "Q");
     assert.deepEqual(data.cards[0].fixedMcNos, ["D-13-64", "D-13-65"]);
+  });
+});
+
+test("boardCardOrder nightCardIds persist across /save, /load, /current, shift-only saves, and /restore", async () => {
+  const rowA = work({ lot_no: "L-A", pri: 1, gate_name: "FVAC", arrive_by: "2026-11-16" });
+  const rowB = work({ lot_no: "L-B", pri: 2, gate_name: "FVAC", arrive_by: "2026-11-16" });
+  const pool = fakePool([
+    [/CURRENT_DATE::text/, [{ today: "2026-11-12" }]],
+    [/planning_summary_gate/, [rowA, rowB]],
+  ]);
+  const idA = JSON.stringify(["FVAC", "2026-11-16", "lot", "L-A"]);
+  const idB = JSON.stringify(["FVAC", "2026-11-16", "lot", "L-B"]);
+
+  await withApi(pool, async (api) => {
+    // Reject nightCardIds not in cardIds
+    const bad = await api("/save", {
+      method: "POST",
+      body: saveBody({
+        boardCardOrder: [{ gate: "FVAC", date: "2026-11-16", cardIds: [idA, idB], nightCardIds: [JSON.stringify(["FVAC", "2026-11-16", "lot", "GHOST"])] }],
+      }),
+    });
+    assert.equal(bad.status, 400);
+
+    // Save r1: L-B explicitly placed in Night Shift (order stays [L-A, L-B])
+    const s1 = await (await api("/save", {
+      method: "POST",
+      body: saveBody({
+        boardCardOrder: [{ gate: "FVAC", date: "2026-11-16", cardIds: [idA, idB], nightCardIds: [idB] }],
+      }),
+    })).json();
+    assert.deepEqual(s1.data.saved, [{ gate: "FVAC", revision: 1 }]);
+
+    // Reload from /load and /current -> nightCardIds preserved
+    const loaded = (await (await api("/load?startdate=2026-11-12&stopdate=2026-11-20&refresh=true")).json()).data;
+    assert.deepEqual(loaded.boardCardOrder, [{ gate: "FVAC", date: "2026-11-16", cardIds: [idA, idB], nightCardIds: [idB] }]);
+    const current = (await (await api("/current?refresh=true")).json()).data;
+    assert.deepEqual(current.boardCardOrder, [{ gate: "FVAC", date: "2026-11-16", cardIds: [idA, idB], nightCardIds: [idB] }]);
+    assert.deepEqual(current.snapshot.boardCardOrder, [{ gate: "FVAC", date: "2026-11-16", cardIds: [idA, idB], nightCardIds: [idB] }]);
+
+    // Save r2: move L-B back to Day Shift with the SAME cardIds order -> MUST save (not unchanged!)
+    const s2 = await (await api("/save", {
+      method: "POST",
+      body: saveBody({
+        base: { FVAC: 1 },
+        boardCardOrder: [{ gate: "FVAC", date: "2026-11-16", cardIds: [idA, idB] }],
+      }),
+    })).json();
+    assert.deepEqual(s2.data.saved, [{ gate: "FVAC", revision: 2 }]);
+    const loaded2 = (await (await api("/load?startdate=2026-11-12&stopdate=2026-11-20&refresh=true")).json()).data;
+    assert.deepEqual(loaded2.boardCardOrder, [{ gate: "FVAC", date: "2026-11-16", cardIds: [idA, idB] }]);
+    const cardB = loaded2.cards.find((c) => c.lotNo === "L-B");
+    assert.equal(cardB.moveHistory[0].kind, "reorder");
+    assert.equal(cardB.moveHistory[0].revision, 2);
+
+    // Restore r1 -> nightCardIds [idB] comes back
+    const restored = await (await api("/gates/FVAC/revisions/1/restore", {
+      method: "POST",
+      body: { baseRevision: 2, note: "bring back night shift" },
+    })).json();
+    assert.equal(restored.data.revision, 3);
+    const loaded3 = (await (await api("/load?startdate=2026-11-12&stopdate=2026-11-20&refresh=true")).json()).data;
+    assert.deepEqual(loaded3.boardCardOrder, [{ gate: "FVAC", date: "2026-11-16", cardIds: [idA, idB], nightCardIds: [idB] }]);
   });
 });

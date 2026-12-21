@@ -56,6 +56,23 @@ const sanitizeRate = (value: string) => {
   return rest.length ? `${intPart}.${rest.join("")}` : intPart;
 };
 
+// Plausible range of foreign currency per 1 THB. Wide on purpose: it catches a misplaced decimal
+// point (3500 for 3.50) or an inverted rate (32 THB per USD), not ordinary market moves.
+const RATE_RANGE = {
+  jpy: { min: 1, max: 10, example: "4.50" },
+  usd: { min: 0.01, max: 0.1, example: "0.03" },
+} as const;
+
+/** Error message for one rate field, or null when the value is acceptable. */
+const rateError = (raw: string, key: keyof typeof RATE_RANGE): string | null => {
+  if (!raw.trim()) return "Please enter a rate.";
+  const n = parseFloat(raw);
+  if (isNaN(n) || n <= 0) return "Rate must be greater than 0.";
+  const { min, max, example } = RATE_RANGE[key];
+  if (n < min || n > max) return `Expected ${min}–${max} (e.g. ${example}).`;
+  return null;
+};
+
 const currentYear = new Date().getFullYear();
 // Years starting from current year onwards (no past years)
 const YEARS = Array.from({ length: 15 }, (_, i) => (currentYear + i).toString());
@@ -135,6 +152,8 @@ export const ExchangeRateModal: React.FC<ExchangeRateModalProps> = ({
   const [usdRate, setUsdRate] = useState<string>("");
   const [savedJpyRate, setSavedJpyRate] = useState<string>("");
   const [savedUsdRate, setSavedUsdRate] = useState<string>("");
+  // A field shows its error once it was left (blur) or a save was attempted
+  const [touched, setTouched] = useState({ jpy: false, usd: false });
 
   // DB Sync state
   const [loading, setLoading] = useState(false);
@@ -213,6 +232,7 @@ export const ExchangeRateModal: React.FC<ExchangeRateModalProps> = ({
   }, [isOpen, isEditing, isFromDb, onClose]);
 
   const applyRecord = useCallback((entry: CachedRate, editingState?: boolean) => {
+    setTouched({ jpy: false, usd: false });
     setJpyRate(entry.jpy);
     setUsdRate(entry.usd);
     setSavedJpyRate(entry.jpy);
@@ -367,6 +387,7 @@ export const ExchangeRateModal: React.FC<ExchangeRateModalProps> = ({
   const handleCancelEdit = () => {
     setJpyRate(savedJpyRate);
     setUsdRate(savedUsdRate);
+    setTouched({ jpy: false, usd: false });
     setIsEditing(false);
   };
 
@@ -392,8 +413,9 @@ export const ExchangeRateModal: React.FC<ExchangeRateModalProps> = ({
       return;
     }
 
-    if (isNaN(numJpy) || isNaN(numUsd) || numJpy <= 0 || numUsd <= 0) {
-      toast.error("Please enter valid positive rates for both JPY and USD.");
+    if (rateError(jpyRate, "jpy") || rateError(usdRate, "usd")) {
+      // Errors are shown under the fields themselves
+      setTouched({ jpy: true, usd: true });
       return;
     }
 
@@ -563,6 +585,18 @@ export const ExchangeRateModal: React.FC<ExchangeRateModalProps> = ({
 
   // Input is active only when logged in as Admin AND (it's a new month or user clicked Edit)
   const isInputActive = canEditPlanning && (!isFromDb || isEditing);
+
+  // Clearing both rates of a saved month means "delete it" (handleSave), so that is not an error
+  const clearsSavedMonth = isFromDb && !jpyRate.trim() && !usdRate.trim();
+  const showErrors = isInputActive && !clearsSavedMonth;
+  const jpyError = showErrors && touched.jpy ? rateError(jpyRate, "jpy") : null;
+  const usdError = showErrors && touched.usd ? rateError(usdRate, "usd") : null;
+  const inputBoxClass = (hasError: boolean) =>
+    `bg-base-200/80 border rounded-xl px-3 py-1.5 sm:py-2 flex items-center justify-between w-28 sm:w-32 transition-all shrink-0 focus-within:ring-2 ${
+      hasError
+        ? "border-red-600 focus-within:border-red-600 focus-within:ring-red-600/20"
+        : "border-primary/60 focus-within:border-primary focus-within:ring-primary/20"
+    }`;
 
   return createPortal(
     <AnimatePresence>
@@ -787,7 +821,7 @@ export const ExchangeRateModal: React.FC<ExchangeRateModalProps> = ({
 
           <div className="space-y-3">
             {/* THB to JPY */}
-            <div className="rounded-xl border border-base-300 bg-base-200/30 hover:border-base-content/20 px-4 py-3.5 sm:py-4 flex items-center justify-between gap-2.5 shadow-2xs transition-colors">
+            <div className={`rounded-xl border bg-base-200/30 px-4 py-3.5 sm:py-4 flex items-center justify-between gap-2.5 shadow-2xs transition-colors ${jpyError ? "border-red-600/40" : "border-base-300 hover:border-base-content/20"}`}>
               <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
                 {/* 1 THB */}
                 <div className="flex items-center gap-2 shrink-0">
@@ -809,7 +843,7 @@ export const ExchangeRateModal: React.FC<ExchangeRateModalProps> = ({
                 <div className="flex items-center gap-2 shrink-0">
                   <JapanFlag />
                   <div className="flex flex-col">
-                    <span className="text-[14px] font-bold text-base-content leading-tight whitespace-nowrap">
+                    <span className={`text-[14px] font-bold leading-tight whitespace-nowrap ${jpyError ? "text-red-600" : "text-base-content"}`}>
                       JPY
                     </span>
                     <span className="text-[10.5px] text-base-content/50 whitespace-nowrap">
@@ -827,7 +861,7 @@ export const ExchangeRateModal: React.FC<ExchangeRateModalProps> = ({
                     <div className="h-4 w-12 bg-base-300/80 rounded animate-pulse ml-auto" />
                   </div>
                 ) : isInputActive ? (
-                  <div className="bg-base-200/80 border border-primary/60 focus-within:border-primary focus-within:ring-2 focus-within:ring-primary/20 rounded-xl px-3 py-1.5 sm:py-2 flex items-center justify-between w-28 sm:w-32 transition-all shrink-0">
+                  <div className={inputBoxClass(!!jpyError)}>
                     <span className="text-primary font-semibold text-xs sm:text-sm mr-1.5 select-none">¥</span>
                     <input
                       type="text"
@@ -835,9 +869,12 @@ export const ExchangeRateModal: React.FC<ExchangeRateModalProps> = ({
                       autoFocus={isEditing}
                       value={jpyRate}
                       onChange={(e) => setJpyRate(sanitizeRate(e.target.value))}
+                      onBlur={() => setTouched((t) => ({ ...t, jpy: true }))}
                       placeholder="0.00"
                       disabled={saving || deleting}
-                      className="w-full text-right font-bold text-[16px] text-base-content placeholder:text-base-content/30 bg-transparent focus:outline-none"
+                      aria-invalid={!!jpyError}
+                      aria-describedby={jpyError ? "jpy-rate-error" : undefined}
+                      className="w-full min-w-0 text-right font-bold text-[16px] text-base-content placeholder:text-base-content/30 bg-transparent focus:outline-none"
                     />
                   </div>
                 ) : (
@@ -849,7 +886,11 @@ export const ExchangeRateModal: React.FC<ExchangeRateModalProps> = ({
                   </div>
                 )}
                 <div className="min-h-[16px] flex items-center">
-                  {thbPerJpy && (
+                  {jpyError ? (
+                    <span id="jpy-rate-error" role="alert" className="text-[10.5px] text-red-600 font-medium mt-1">
+                      {jpyError}
+                    </span>
+                  ) : thbPerJpy && (
                     <span className="text-[10.5px] text-base-content/50 font-medium mt-1 select-none">
                       ≈ {thbPerJpy} THB / 1 JPY
                     </span>
@@ -859,7 +900,7 @@ export const ExchangeRateModal: React.FC<ExchangeRateModalProps> = ({
             </div>
 
             {/* THB to USD */}
-            <div className="rounded-xl border border-base-300 bg-base-200/30 hover:border-base-content/20 px-4 py-3.5 sm:py-4 flex items-center justify-between gap-2.5 shadow-2xs transition-colors">
+            <div className={`rounded-xl border bg-base-200/30 px-4 py-3.5 sm:py-4 flex items-center justify-between gap-2.5 shadow-2xs transition-colors ${usdError ? "border-red-600/40" : "border-base-300 hover:border-base-content/20"}`}>
               <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
                 {/* 1 THB */}
                 <div className="flex items-center gap-2 shrink-0">
@@ -881,7 +922,7 @@ export const ExchangeRateModal: React.FC<ExchangeRateModalProps> = ({
                 <div className="flex items-center gap-2 shrink-0">
                   <USAFlag />
                   <div className="flex flex-col">
-                    <span className="text-[14px] font-bold text-base-content leading-tight whitespace-nowrap">
+                    <span className={`text-[14px] font-bold leading-tight whitespace-nowrap ${usdError ? "text-red-600" : "text-base-content"}`}>
                       USD
                     </span>
                     <span className="text-[10.5px] text-base-content/50 whitespace-nowrap leading-tight">
@@ -899,16 +940,19 @@ export const ExchangeRateModal: React.FC<ExchangeRateModalProps> = ({
                     <div className="h-4 w-12 bg-base-300/80 rounded animate-pulse ml-auto" />
                   </div>
                 ) : isInputActive ? (
-                  <div className="bg-base-200/80 border border-primary/60 focus-within:border-primary focus-within:ring-2 focus-within:ring-primary/20 rounded-xl px-3 py-1.5 sm:py-2 flex items-center justify-between w-28 sm:w-32 transition-all shrink-0">
+                  <div className={inputBoxClass(!!usdError)}>
                     <span className="text-primary font-semibold text-xs sm:text-sm mr-1.5 select-none">$</span>
                     <input
                       type="text"
                       inputMode="decimal"
                       value={usdRate}
                       onChange={(e) => setUsdRate(sanitizeRate(e.target.value))}
+                      onBlur={() => setTouched((t) => ({ ...t, usd: true }))}
                       placeholder="0.00"
                       disabled={saving || deleting}
-                      className="w-full text-right font-bold text-[16px] text-base-content placeholder:text-base-content/30 bg-transparent focus:outline-none"
+                      aria-invalid={!!usdError}
+                      aria-describedby={usdError ? "usd-rate-error" : undefined}
+                      className="w-full min-w-0 text-right font-bold text-[16px] text-base-content placeholder:text-base-content/30 bg-transparent focus:outline-none"
                     />
                   </div>
                 ) : (
@@ -920,7 +964,11 @@ export const ExchangeRateModal: React.FC<ExchangeRateModalProps> = ({
                   </div>
                 )}
                 <div className="min-h-[16px] flex items-center">
-                  {thbPerUsd && (
+                  {usdError ? (
+                    <span id="usd-rate-error" role="alert" className="text-[10.5px] text-red-600 font-medium mt-1">
+                      {usdError}
+                    </span>
+                  ) : thbPerUsd && (
                     <span
                       className={`text-[10.5px] font-medium mt-1 select-none ${
                         numUsd > 1 ? "text-warning font-semibold" : "text-base-content/50"

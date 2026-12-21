@@ -99,25 +99,39 @@ const findReorderedBoardIds = (beforeGroups, afterGroups) => {
  * The server derives saved changes; client-supplied names, timestamps and audit events are never trusted.
  * metadata: { eventId ("FVAC:r3"), revision, changedBy, changedAt, note }.
  */
+const collectNightIds = (order = []) => {
+  const ids = new Set();
+  for (const group of order ?? []) {
+    for (const id of group?.nightCardIds ?? []) ids.add(id);
+  }
+  return ids;
+};
+
 const buildSavedMoveHistory = (before, after, beforeOrder, afterOrder, previousHistory, metadata) => {
   const previous = new Map(before.map((card) => [card.id, card]));
   const oldBoard = boardPositions(before, beforeOrder);
   const newBoard = boardPositions(after, afterOrder);
   const reorderedIds = findReorderedBoardIds(oldBoard.groups, newBoard.groups);
+  const beforeNight = collectNightIds(beforeOrder);
+  const afterNight = collectNightIds(afterOrder);
   const history = Object.create(null);
   for (const card of after) {
     const older = Array.isArray(previousHistory?.[card.id]) ? previousHistory[card.id] : [];
     const old = previous.get(card.id);
     const from = oldBoard.positions.get(card.id);
     const to = newBoard.positions.get(card.id);
+    const nightChanged = Boolean(from && to && beforeNight.has(to.boardId) !== afterNight.has(to.boardId));
     const kind = old && old.plannedDate !== card.plannedDate ? "date"
-      : from && to && from.position !== to.position && reorderedIds.has(to.boardId) ? "reorder" : null;
+      : from && to && ((from.position !== to.position && reorderedIds.has(to.boardId)) || nightChanged) ? "reorder" : null;
+    const defaultReorderNote = nightChanged
+      ? (afterNight.has(to.boardId) ? "Moved to Night Shift" : "Moved to Day Shift")
+      : "Reordered within the same day";
     const entries = kind ? [{
       id: `${metadata.eventId}:${kind}:${from.boardId}:${to.boardId}`,
       kind, fromDate: old.plannedDate, toDate: card.plannedDate,
       ...(kind === "reorder" ? { fromPosition: from.position, toPosition: to.position } : {}),
       changedBy: metadata.changedBy, changedAt: metadata.changedAt, revision: metadata.revision,
-      note: metadata.note || (kind === "reorder" ? "Reordered within the same day" : "Arrival date changed"),
+      note: metadata.note || (kind === "reorder" ? defaultReorderNote : "Arrival date changed"),
     }, ...older] : older;
     if (entries.length) history[card.id] = entries.slice(0, HISTORY_LIMIT);
   }

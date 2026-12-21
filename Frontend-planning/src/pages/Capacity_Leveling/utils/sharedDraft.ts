@@ -21,6 +21,7 @@ export interface SharedGateDraft {
   draftMode: SharedDraftMode;
   moves: Record<string, SharedDraftMove>;
   boardOrder: Record<string, string[]>;
+  nightOrder?: Record<string, string[]>;
   syncLots: string[];
   updatedBy: string;
   updatedByName: string;
@@ -97,13 +98,15 @@ const prependUniqueHistory = (
 export function applyGateSharedDraft(
   currentLots: readonly LotItem[],
   baselineById: ReadonlyMap<string, LotItem>,
-  currentOrder: ReadonlyMap<string, string[]>,
+  currentOrder: ReadonlyMap<string, readonly string[]>,
   gate: string,
   draft: SharedGateDraft | null,
-  today: string
+  today: string,
+  currentNightCards: ReadonlyMap<string, ReadonlySet<string>> = new Map()
 ): {
   lots: LotItem[];
   boardCardOrder: Map<string, string[]>;
+  boardNightCards: Map<string, Set<string>>;
   passedDraftLots: PassedDraftLotNotice[];
 } {
   const passedDraftLots: PassedDraftLotNotice[] = [];
@@ -161,7 +164,7 @@ export function applyGateSharedDraft(
   for (const [key, ids] of currentOrder) {
     const [orderGate] = JSON.parse(key) as [string, string];
     if (orderGate !== gate) {
-      nextOrder.set(key, ids);
+      nextOrder.set(key, [...ids]);
     }
   }
   if (draft?.boardOrder) {
@@ -172,7 +175,29 @@ export function applyGateSharedDraft(
     }
   }
 
-  return { lots: nextLots, boardCardOrder: nextOrder, passedDraftLots };
+  const nextNightCards = new Map<string, Set<string>>();
+  for (const [key, ids] of currentNightCards) {
+    const [orderGate] = JSON.parse(key) as [string, string];
+    if (orderGate !== gate) {
+      nextNightCards.set(key, new Set(ids));
+    }
+  }
+  const draftOrderDates = new Set<string>([
+    ...Object.keys(draft?.boardOrder ?? {}),
+    ...Object.keys(draft?.nightOrder ?? {}),
+  ]);
+  for (const date of draftOrderDates) {
+    const nightIds = draft?.nightOrder?.[date];
+    const hasBoardOrder = Array.isArray(draft?.boardOrder?.[date]) && draft!.boardOrder[date].length > 0;
+    if (Array.isArray(nightIds) && nightIds.length > 0) {
+      nextNightCards.set(JSON.stringify([gate, date]), new Set(nightIds));
+    } else if (hasBoardOrder) {
+      // Explicit empty set so clearing Night Shift in a shared draft overrides any saved nightCardIds.
+      nextNightCards.set(JSON.stringify([gate, date]), new Set());
+    }
+  }
+
+  return { lots: nextLots, boardCardOrder: nextOrder, boardNightCards: nextNightCards, passedDraftLots };
 }
 
 /**
@@ -188,6 +213,7 @@ export function applyAllSharedDrafts(
 ): {
   lots: LotItem[];
   boardCardOrder: Map<string, string[]>;
+  boardNightCards: Map<string, Set<string>>;
   passedDraftLots: PassedDraftLotNotice[];
   resetGates: Set<string>;
   syncGates: Set<string>;
@@ -196,6 +222,7 @@ export function applyAllSharedDrafts(
   const baselineById = new Map(baselineLots.map((lot) => [lot.id, lot]));
   let lots = [...baselineLots];
   let boardCardOrder = new Map<string, string[]>();
+  let boardNightCards = new Map<string, Set<string>>();
   const passedDraftLots: PassedDraftLotNotice[] = [];
   const resetGates = new Set<string>();
   const syncGates = new Set<string>();
@@ -214,13 +241,14 @@ export function applyAllSharedDrafts(
       }
     }
 
-    const applied = applyGateSharedDraft(lots, baselineById, boardCardOrder, draft.gate, draft, today);
+    const applied = applyGateSharedDraft(lots, baselineById, boardCardOrder, draft.gate, draft, today, boardNightCards);
     lots = applied.lots;
     boardCardOrder = applied.boardCardOrder;
+    boardNightCards = applied.boardNightCards;
     passedDraftLots.push(...applied.passedDraftLots);
   }
 
-  return { lots, boardCardOrder, passedDraftLots, resetGates, syncGates, syncLotsByGate };
+  return { lots, boardCardOrder, boardNightCards, passedDraftLots, resetGates, syncGates, syncLotsByGate };
 }
 
 /**

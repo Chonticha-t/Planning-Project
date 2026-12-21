@@ -3,6 +3,7 @@ import { ArrowRight, X } from "lucide-react";
 import type { LotItem } from "../../Capacity_Leveling/types";
 import { ROUTING_MESSAGES, type LotRouting } from "../hooks/useLotRouting";
 import { gateTransitions } from "../utils/routingWindow";
+import { Skeleton, SkeletonRegion } from "@/components/Skeleton";
 
 interface Props {
   lot: LotItem; route?: LotRouting; loading: boolean; error?: string;
@@ -16,7 +17,16 @@ export function LiveRouteDetails({ lot, route, loading, error, retry, onClose }:
     <button type="button" aria-label="Close route backdrop" className="absolute inset-0 bg-slate-900/20" onClick={onClose} />
     <div role="dialog" aria-modal="true" aria-label="Lot routing and current process" className="relative w-[420px] max-w-full max-h-[85vh] overflow-y-auto rounded-2xl border border-base-300 bg-base-100 p-4 text-base-content shadow-2xl">
       <div className="flex justify-between items-center gap-2 text-xs font-bold"><span>{lot.product} · {lot.label}</span><button autoFocus type="button" aria-label="Close gate route" onClick={onClose}><X size={16} /></button></div>
-      {loading ? <p role="status" className="mt-4 text-sm">Loading routing and current WIP…</p>
+      {loading ? <SkeletonRegion label="Loading routing and current WIP…">
+          <div className="mt-3 flex justify-around gap-3 rounded-xl bg-base-200/40 p-3">
+            {Array.from({ length: 2 }, (_, i) => <div key={i} className="flex flex-col items-center gap-1.5"><Skeleton className="h-3 w-3 rounded-full" /><Skeleton className="h-3 w-12" /></div>)}
+          </div>
+          <Skeleton className="mt-3 h-12 w-full rounded-xl" />
+          <Skeleton className="mt-3 h-2.5 w-48" />
+          <div className="mt-2 space-y-1.5">
+            {Array.from({ length: 4 }, (_, i) => <div key={i} className="rounded-xl border border-base-200 bg-base-200/25 px-3 py-2"><Skeleton className="h-3 w-32" /><Skeleton className="mt-1.5 h-2.5 w-24" /></div>)}
+          </div>
+        </SkeletonRegion>
         : error ? <div role="alert" className="mt-4 text-sm"><p>{error}</p><button type="button" className="btn btn-sm mt-2" onClick={retry}>Retry</button></div>
         : <>
           <div className="mt-3 flex flex-wrap justify-around gap-3 rounded-xl bg-base-200/40 p-3 text-xs font-bold">

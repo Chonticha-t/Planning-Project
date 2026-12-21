@@ -15,6 +15,7 @@ import {
   X,
 } from "lucide-react";
 import { getApiBaseUrl } from "@/utils/apiConfig";
+import { Skeleton, SkeletonRegion } from "@/components/Skeleton";
 import { formatGateQuantity } from "../../Planning_Summary_Gate/utils/gateUnits";
 import { validateOutputLots, type OutputLot, type OutputSelection } from "../utils/monthlyOutput";
 
@@ -148,6 +149,9 @@ export function ObservedLotDrawer({ selection, planLabel, onClose }: ObservedLot
 
   const isFiltered = shiftFilter !== "all" || query.trim().length > 0;
   const hasMore = Boolean(state.nextCursor);
+  // First page not here yet: skeletons stand in for the counts and the list ("Load more" keeps its spinner).
+  const firstLoad = state.loading && state.rows.length === 0;
+  const countSkeleton = <Skeleton className="inline-block h-3 w-8 align-middle" />;
   const dsPct = summary.total > 0 ? Math.round((summary.ds / summary.total) * 100) : 0;
   const nsPct = summary.total > 0 ? Math.round((summary.ns / summary.total) * 100) : 0;
   const dateDisplay = dayjs(selection.date).format("DD/MM/YYYY");
@@ -263,14 +267,14 @@ export function ObservedLotDrawer({ selection, planLabel, onClose }: ObservedLot
           <div className="flex items-center flex-wrap gap-2.5 text-xs text-base-content/65 mt-2.5 pt-2 border-t border-base-200 tabular-nums">
             <span>
               <strong className="text-base-content">
-                {state.loading && !state.rows.length ? "—" : `${summary.total.toLocaleString()}${hasMore ? "+" : ""}`}
+                {firstLoad ? countSkeleton : `${summary.total.toLocaleString()}${hasMore ? "+" : ""}`}
               </strong>{" "}
               {hasMore ? "loaded lots" : "lots"}
             </span>
             <span className="text-base-content/30">•</span>
             <span>
               <strong className="text-base-content">
-                {summary.pcs === undefined ? "—" : formatGateQuantity(summary.pcs, "piece")}
+                {firstLoad ? countSkeleton : summary.pcs === undefined ? "—" : formatGateQuantity(summary.pcs, "piece")}
                 {hasMore && summary.pcs !== undefined && summary.pcs !== null ? "+" : ""}
               </strong>{" "}
               pcs
@@ -278,7 +282,7 @@ export function ObservedLotDrawer({ selection, planLabel, onClose }: ObservedLot
             <span className="text-base-content/30">•</span>
             <span>
               <strong className="text-base-content">
-                {summary.sheets === undefined ? "—" : formatGateQuantity(summary.sheets, "sheet")}
+                {firstLoad ? countSkeleton : summary.sheets === undefined ? "—" : formatGateQuantity(summary.sheets, "sheet")}
                 {hasMore && summary.sheets !== undefined && summary.sheets !== null ? "+" : ""}
               </strong>{" "}
               sheets
@@ -306,7 +310,7 @@ export function ObservedLotDrawer({ selection, planLabel, onClose }: ObservedLot
                   <span>Day Shift</span>
                 </span>
                 <span className="font-bold text-base-content">
-                  {summary.ds.toLocaleString()}
+                  {firstLoad ? countSkeleton : summary.ds.toLocaleString()}
                   {summary.total > 0 && <span className="ml-1 font-normal text-base-content/50">({dsPct}%)</span>}
                 </span>
               </div>
@@ -316,7 +320,7 @@ export function ObservedLotDrawer({ selection, planLabel, onClose }: ObservedLot
                   <span>Night Shift</span>
                 </span>
                 <span className="font-bold text-base-content">
-                  {summary.ns.toLocaleString()}
+                  {firstLoad ? countSkeleton : summary.ns.toLocaleString()}
                   {summary.total > 0 && <span className="ml-1 font-normal text-base-content/50">({nsPct}%)</span>}
                 </span>
               </div>
@@ -403,22 +407,37 @@ export function ObservedLotDrawer({ selection, planLabel, onClose }: ObservedLot
               </div>
             )}
 
-            {state.loading && state.rows.length === 0 ? (
-              <div role="status" className="p-4 space-y-2.5">
-                <div className="flex items-center gap-2 text-xs font-medium text-base-content/60">
-                  <Loader2 size={14} className="animate-spin text-primary" />
-                  <span>Loading output lots…</span>
-                </div>
-                <div className="space-y-2">
-                  {Array.from({ length: 5 }).map((_, index) => (
-                    <div
-                      key={index}
-                      className="h-8 w-full animate-pulse rounded-lg bg-base-200/80"
-                      style={{ opacity: 1 - index * 0.13 }}
-                    />
-                  ))}
-                </div>
-              </div>
+            {firstLoad ? (
+              <SkeletonRegion label="Loading output lots…" className="overflow-x-auto">
+                <table className="w-full text-left text-xs border-collapse">
+                  <thead className="bg-base-200/70 border-b border-base-200 text-[11px] font-bold uppercase tracking-wider text-base-content/55">
+                    <tr>
+                      <th className="py-2 pl-3 pr-2 text-right w-9">#</th>
+                      <th className="py-2 px-2.5">Product</th>
+                      <th className="py-2 px-2.5">Lot</th>
+                      <th className="py-2 px-2.5 text-center">Shift</th>
+                      <th className="py-2 px-2.5 text-right">Pcs</th>
+                      <th className="py-2 px-2.5 text-right">Sheets</th>
+                      <th className="py-2 px-2.5">Evidence time (local)</th>
+                      <th className="py-2 pl-2.5 pr-3">Next gate</th>
+                    </tr>
+                  </thead>
+                  <tbody aria-hidden className="divide-y divide-base-200/70">
+                    {Array.from({ length: 6 }, (_, index) => (
+                      <tr key={index}>
+                        <td className="py-2.5 pl-3 pr-2"><Skeleton className="ml-auto h-3 w-4" /></td>
+                        <td className="py-2.5 px-2.5"><Skeleton className="h-3 w-24" /></td>
+                        <td className="py-2.5 px-2.5"><Skeleton className="h-3 w-20" /></td>
+                        <td className="py-2.5 px-2.5"><Skeleton className="mx-auto h-4 w-9" /></td>
+                        <td className="py-2.5 px-2.5"><Skeleton className="ml-auto h-3 w-10" /></td>
+                        <td className="py-2.5 px-2.5"><Skeleton className="ml-auto h-3 w-8" /></td>
+                        <td className="py-2.5 px-2.5"><Skeleton className="h-3 w-28" /></td>
+                        <td className="py-2.5 pl-2.5 pr-3"><Skeleton className="h-3 w-14" /></td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </SkeletonRegion>
             ) : !state.loading && !state.error && state.rows.length === 0 ? (
               <div className="flex flex-col items-center justify-center px-5 py-12 text-center">
                 <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-base-200 text-base-content/40">

@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import { useConfirm } from "@/components/ConfirmDialog";
 import { useAuth } from "@/context/AuthContext";
+import { DATA_GRID_SKELETON } from "@/components/skeletonConfig";
 import { type PlanningSummaryRow } from "../types";
 import { WipAssignModal } from "./WipAssignModal";
 import { toDMY } from "../../SO_Balance/utils/soBalanceUtils";
@@ -249,6 +250,7 @@ const headerBorder = "rgba(255, 255, 255, 0.2)";
 const PlanningSummaryTable = memo(
   ({
     rows,
+    loading = false,
     sortModel,
     onSortModelChange,
     onExport,
@@ -923,8 +925,9 @@ const PlanningSummaryTable = memo(
           <DataGrid
             rows={rows}
             columns={columns}
-            loading={false}
-            slots={{ loadingOverlay: () => null }}
+            // Skeleton rows only on the first load; refreshes keep the old rows on screen
+            loading={loading && rows.length === 0}
+            slotProps={{ loadingOverlay: DATA_GRID_SKELETON }}
             getRowId={(r) => r.id}
             getRowClassName={({ row }) =>
               row.skipped_due_date ? "skipped-due-row" : ""

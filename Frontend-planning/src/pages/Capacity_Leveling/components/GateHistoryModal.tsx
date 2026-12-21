@@ -4,6 +4,7 @@ import { AnimatePresence, motion } from "motion/react";
 import { Eye, History, RefreshCw, RotateCcw, X } from "lucide-react";
 import toast from "react-hot-toast";
 import { useAuth } from "@/context/AuthContext";
+import { Skeleton } from "@/components/Skeleton";
 import { fetchGateHistory, fetchGateRevision, restoreGateRevision, toApiFailure } from "../hooks/api";
 import { formatPlanLabel } from "../utils/levelingCalculations";
 import type { GateHistoryRevision, GateSaveMode, LevelingData } from "../types";
@@ -248,10 +249,22 @@ export const GateHistoryModal: React.FC<Props> = ({ isOpen = true, gates, initia
                         </div></td>
                       </tr>
                     );
-                  })}{!loading && !error && revisions.length === 0 && <tr><td colSpan={5} className="py-10 text-center text-base-content/60">{gate} has not been saved yet.</td></tr>}</tbody>
+                  })}{!loading && !error && revisions.length === 0 && <tr><td colSpan={5} className="py-10 text-center text-base-content/60">{gate} has not been saved yet.</td></tr>}
+                  {/* First load (no revisions yet): skeleton rows in the table's own columns */}
+                  {loading && revisions.length === 0 && Array.from({ length: 4 }, (_, i) => (
+                    <tr key={`skeleton-${i}`} aria-hidden>
+                      <td><Skeleton className="h-5 w-20" /></td>
+                      <td><div className="flex flex-col gap-1.5"><Skeleton className="h-3 w-28" /><Skeleton className="h-2.5 w-16" /></div></td>
+                      <td><Skeleton className="h-3 w-40" /></td>
+                      <td><Skeleton className="ml-auto h-3 w-16" /></td>
+                      <td><Skeleton className="h-6 w-24" /></td>
+                    </tr>
+                  ))}</tbody>
                 </table>
               </div>
-              {loading && <p role="status" className="py-4 text-center text-sm">Loading history…</p>}
+              {loading && (revisions.length === 0
+                ? <p role="status" className="sr-only">Loading history…</p>
+                : <p role="status" className="py-4 text-center text-sm">Loading history…</p>)}
               {nextBefore !== null && <div className="text-center"><button type="button" disabled={loading} onClick={() => void loadHistory(gate, nextBefore)} className={`${button} btn-outline`}>Load older revisions</button></div>}
             </div>
           )}

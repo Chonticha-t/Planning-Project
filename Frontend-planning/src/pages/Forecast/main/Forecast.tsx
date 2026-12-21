@@ -80,6 +80,8 @@ const Forecast: React.FC = () => {
         unitLabelLower={unitLabelLower}
         weekRangeLabel={weekRangeLabel}
         prdTypeDisplay={prdTypeDisplay}
+        // Skeleton only while the first fetch runs (weeks arrive with the first answer)
+        loading={loading && weeks.length === 0}
       />
 
       {/* 3. Middle Row: Forecast By Week Chart (Left) + Customer Mix (Right) */}

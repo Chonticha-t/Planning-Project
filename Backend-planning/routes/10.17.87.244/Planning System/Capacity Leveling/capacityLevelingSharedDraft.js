@@ -11,6 +11,7 @@ const ID_MAX_LENGTH = 260;
 const TEXT_MAX_LENGTH = 200;
 const VALID_MODES = new Set(["normal", "sync", "reset"]);
 const VALID_OP_TYPES = new Set(["move", "reorder", "sync", "reset", "discard"]);
+const NIGHT_ORDER_KEY = "__night__";
 
 const SELECT_ALL_DRAFTS_SQL = `
   SELECT gate_name, base_revision, draft_seq, draft_mode, moves, board_order, sync_lots,
@@ -133,13 +134,21 @@ const parseDraftOp = (body) => {
       throw new ValidationError("Invalid reorder date.");
     }
     let cardIds = null;
-    if (body.cardIds !== null) {
+    if (body.cardIds !== null && body.cardIds !== undefined) {
       if (!Array.isArray(body.cardIds) || body.cardIds.length > MAX_ORDER_CARDS) {
         throw new ValidationError("Invalid board card order.");
       }
       cardIds = [...new Set(body.cardIds.map(parseCardId))];
     }
-    return { type, baseRevision, tabId, summary, date: body.date, cardIds };
+    let nightCardIds = null;
+    if (body.nightCardIds !== null && body.nightCardIds !== undefined) {
+      if (!Array.isArray(body.nightCardIds) || body.nightCardIds.length > MAX_ORDER_CARDS) {
+        throw new ValidationError("Invalid board night shift order.");
+      }
+      const parsed = [...new Set(body.nightCardIds.map(parseCardId))];
+      nightCardIds = parsed.length > 0 ? parsed : null;
+    }
+    return { type, baseRevision, tabId, summary, date: body.date, cardIds, nightCardIds };
   }
 
   if (type === "sync") {
@@ -164,10 +173,23 @@ const parseDraftOp = (body) => {
 const toSharedDraftEntry = (row) => {
   if (!row) return null;
   const moves = row.moves && typeof row.moves === "object" && !Array.isArray(row.moves) ? row.moves : {};
-  const boardOrder =
+  const rawOrder =
     row.board_order && typeof row.board_order === "object" && !Array.isArray(row.board_order)
       ? row.board_order
       : {};
+  const boardOrder = {};
+  const nightOrder = {};
+  for (const [key, value] of Object.entries(rawOrder)) {
+    if (key === NIGHT_ORDER_KEY) {
+      if (value && typeof value === "object" && !Array.isArray(value)) {
+        for (const [nightDate, ids] of Object.entries(value)) {
+          if (Array.isArray(ids) && ids.length > 0) nightOrder[nightDate] = ids;
+        }
+      }
+    } else if (Array.isArray(value)) {
+      boardOrder[key] = value;
+    }
+  }
   const syncLots = Array.isArray(row.sync_lots) ? row.sync_lots : [];
   return {
     gate: row.gate_name,
@@ -176,6 +198,7 @@ const toSharedDraftEntry = (row) => {
     draftMode: VALID_MODES.has(row.draft_mode) ? row.draft_mode : "normal",
     moves,
     boardOrder,
+    nightOrder,
     syncLots,
     updatedBy: row.updated_by,
     updatedByName: row.updated_by_name,
@@ -183,12 +206,21 @@ const toSharedDraftEntry = (row) => {
   };
 };
 
-const isDraftEmpty = (draftMode, moves, boardOrder) =>
-  draftMode === "normal" && Object.keys(moves).length === 0 && Object.keys(boardOrder).length === 0;
+const isDraftEmpty = (draftMode, moves, boardOrder, nightOrder = {}) =>
+  draftMode === "normal"
+  && Object.keys(moves).length === 0
+  && Object.keys(boardOrder).length === 0
+  && Object.keys(nightOrder).length === 0;
+
+const packBoardOrderColumn = (boardOrder, nightOrder) => {
+  if (!nightOrder || Object.keys(nightOrder).length === 0) return boardOrder;
+  return { ...boardOrder, [NIGHT_ORDER_KEY]: nightOrder };
+};
 
 const applyOpToState = (current, op, actor, nowIso) => {
   const nextMoves = { ...(current?.moves ?? {}) };
   const nextOrder = { ...(current?.boardOrder ?? {}) };
+  const nextNightOrder = { ...(current?.nightOrder ?? {}) };
   let nextMode = current?.draftMode ?? "normal";
   let nextSyncLots = Array.isArray(current?.syncLots) ? [...current.syncLots] : [];
 
@@ -219,7 +251,12 @@ const applyOpToState = (current, op, actor, nowIso) => {
     } else {
       nextOrder[op.date] = op.cardIds;
     }
-    if (Object.keys(nextOrder).length > MAX_ORDER_GROUPS) {
+    if (!op.nightCardIds || op.nightCardIds.length === 0) {
+      delete nextNightOrder[op.date];
+    } else {
+      nextNightOrder[op.date] = op.nightCardIds;
+    }
+    if (Object.keys(nextOrder).length > MAX_ORDER_GROUPS || Object.keys(nextNightOrder).length > MAX_ORDER_GROUPS) {
       throw new ValidationError("Draft exceeds the maximum supported reordered days per gate.");
     }
   } else if (op.type === "sync") {
@@ -237,6 +274,7 @@ const applyOpToState = (current, op, actor, nowIso) => {
       draftMode: "reset",
       moves: {},
       boardOrder: {},
+      nightOrder: {},
       syncLots: [],
     };
   }
@@ -245,6 +283,7 @@ const applyOpToState = (current, op, actor, nowIso) => {
     draftMode: nextMode,
     moves: nextMoves,
     boardOrder: nextOrder,
+    nightOrder: nextNightOrder,
     syncLots: nextSyncLots,
   };
 };
@@ -353,7 +392,7 @@ const createSharedDraftRouter = ({
       const nextState = applyOpToState(baseState, op, actor, new Date().toISOString());
 
       let savedDraft = null;
-      if (isDraftEmpty(nextState.draftMode, nextState.moves, nextState.boardOrder)) {
+      if (isDraftEmpty(nextState.draftMode, nextState.moves, nextState.boardOrder, nextState.nightOrder)) {
         await client.query(DELETE_GATE_DRAFT_SQL, [gate]);
       } else {
         const { rows } = await client.query(UPSERT_DRAFT_SQL, [
@@ -362,7 +401,7 @@ const createSharedDraftRouter = ({
           nextSeq,
           nextState.draftMode,
           JSON.stringify(nextState.moves),
-          JSON.stringify(nextState.boardOrder),
+          JSON.stringify(packBoardOrderColumn(nextState.boardOrder, nextState.nightOrder)),
           JSON.stringify(nextState.syncLots),
           username,
           displayName,

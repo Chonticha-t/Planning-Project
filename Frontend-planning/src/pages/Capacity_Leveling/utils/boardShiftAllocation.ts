@@ -42,16 +42,28 @@ const overCapacityReason = (demand: number, budget: Budget): string => {
   return `Day has ${budget.day / 100} min and Night has ${budget.night / 100} min left; neither fits the whole lot. Open OT or move the date.`;
 };
 
+const manualNightOverReason = (demand: number, budget: Budget): string => {
+  if (budget.fullNight === 0) {
+    return "Night shift is closed on this date. Move to Day shift, open Night shift, or move the date.";
+  }
+  if (demand > budget.fullNight) {
+    return `Lot requires ${demand / 100} min, which exceeds one full Night shift (${budget.fullNight / 100} min). Open OT, add MC, or move to Day shift.`;
+  }
+  return `Night shift has ${budget.night / 100} min left and cannot hold ${demand / 100} min. Move to Day shift, open OT, or move the date.`;
+};
+
 /**
  * Allocate already-prioritized board cards within a single shift (Day -> Night -> Over), without
  * splitting a lot across Day and Night. Once normal-sized work skips Day to Night or overflows Night,
  * earlier shifts close so lower-priority lots never jump backward in the queue. Lots larger than any
  * single full shift overflow on their own without locking remaining shift capacity for normal lots.
+ * Cards listed in `options.nightCardIds` are placed directly into Night Shift without consuming or
+ * closing Day Shift capacity for normal lots.
  */
 export const allocateBoardShifts = (
   data: Pick<LevelingData, "capacity" | "capacityByGroup">,
   orderedLots: LotItem[],
-  options: { excludePassed?: boolean } = {}
+  options: { excludePassed?: boolean; nightCardIds?: ReadonlySet<string> } = {}
 ) => {
   const result = new Map<string, BoardShiftAllocation>();
   const budgets = new Map<string, Budget>();
@@ -97,6 +109,11 @@ export const allocateBoardShifts = (
     }
 
     const demand = minuteUnits(lot.loadMin);
+    const isManualNight = Boolean(
+      options.nightCardIds &&
+      options.nightCardIds.size > 0 &&
+      (options.nightCardIds.has(lot.id) || (lot.sourceIds ?? []).some((id) => options.nightCardIds!.has(id)))
+    );
     let allocation: BoardShiftAllocation;
     if (demand === 0) {
       // Zero workload is known, not missing: it takes no shift time and must not block later lots.
@@ -108,6 +125,21 @@ export const allocateBoardShifts = (
       allocation = { status: "unassigned", dayMin: 0, nightMin: 0, overflowMin: 0, reason };
       // An unknown workload must not leave apparently free capacity for lower-priority work.
       budget.blocked = budget.blocked ?? "A higher-priority lot has no valid workload; shift allocation is pending.";
+    } else if (isManualNight) {
+      // Explicitly placed in Night Shift: use Night capacity directly without closing Day for normal lots.
+      if (!budget.nightClosed && demand <= budget.night) {
+        budget.night -= demand;
+        allocation = { status: "night", dayMin: 0, nightMin: demand / 100, overflowMin: 0 };
+      } else {
+        if (demand <= budget.fullNight) budget.nightClosed = true;
+        allocation = {
+          status: "over",
+          dayMin: 0,
+          nightMin: 0,
+          overflowMin: demand / 100,
+          reason: manualNightOverReason(demand, budget),
+        };
+      }
     } else if (!budget.dayClosed && demand <= budget.day) {
       budget.day -= demand;
       allocation = { status: "day", dayMin: demand / 100, nightMin: 0, overflowMin: 0 };
@@ -145,6 +177,7 @@ export const allocatePreviewMoveShifts = (
   targetDate: string,
   boardCardOrder: BoardCardOrder,
   baseShiftAllocations: ReadonlyMap<string, BoardShiftAllocation>,
+  nightCardIds?: ReadonlySet<string>,
 ): Map<string, BoardShiftAllocation> => {
   if (!movingSourceIds.size) return new Map(baseShiftAllocations);
 
@@ -174,7 +207,7 @@ export const allocatePreviewMoveShifts = (
     buildBoardLots({ ...data, arrivalRows: affectedRows }, affectedLots, "ALL"),
     boardCardOrder,
   );
-  const updatedShifts = allocateBoardShifts(data, subsetBoard, { excludePassed: true });
+  const updatedShifts = allocateBoardShifts(data, subsetBoard, { excludePassed: true, nightCardIds });
   const merged = new Map(baseShiftAllocations);
   for (const [key, allocation] of updatedShifts) {
     merged.set(key, allocation);

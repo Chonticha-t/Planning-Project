@@ -1,26 +1,75 @@
-import type { BoardCardOrderGroup, LotItem } from "../types";
+import type { BoardCardOrderGroup, BoardShiftAllocation, LotItem, Shift } from "../types";
 
 export type BoardCardOrder = ReadonlyMap<string, readonly string[]>;
+export type BoardNightCardMap = ReadonlyMap<string, ReadonlySet<string>>;
 
 const manualOrders = new WeakSet<readonly string[]>();
 
 const groupKey = (lot: LotItem): string => JSON.stringify([lot.gate, lot.plannedDate]);
 
+const isShiftAssignableLot = (lot: LotItem): boolean =>
+  !lot.passedGate && lot.kind !== "need" && lot.kind !== "unidentified";
+
+export const sameNightSet = (a?: ReadonlySet<string>, b?: ReadonlySet<string>): boolean => {
+  const sizeA = a?.size ?? 0;
+  const sizeB = b?.size ?? 0;
+  if (sizeA !== sizeB) return false;
+  if (sizeA === 0) return true;
+  for (const id of a!) {
+    if (!b?.has(id)) return false;
+  }
+  return true;
+};
+
 export const readBoardCardOrder = (groups: BoardCardOrderGroup[] = []): BoardCardOrder =>
   new Map(groups.map((group) => [JSON.stringify([group.gate, group.date]), group.cardIds]));
 
+export const readBoardNightCards = (groups: BoardCardOrderGroup[] = []): BoardNightCardMap => {
+  const map = new Map<string, Set<string>>();
+  for (const group of groups) {
+    if (!Array.isArray(group.nightCardIds) || group.nightCardIds.length === 0) continue;
+    const valid = new Set(group.cardIds);
+    const ids = new Set(group.nightCardIds.filter((id) => valid.has(id)));
+    if (ids.size > 0) map.set(JSON.stringify([group.gate, group.date]), ids);
+  }
+  return map;
+};
+
+export const flattenBoardNightCardIds = (nightCards?: BoardNightCardMap): Set<string> => {
+  const all = new Set<string>();
+  if (!nightCards) return all;
+  for (const ids of nightCards.values()) {
+    for (const id of ids) all.add(id);
+  }
+  return all;
+};
+
 /** Save current identities only, including cards hidden by the process filter. */
-export const serializeBoardCardOrder = (lots: LotItem[], order: BoardCardOrder, today: string): BoardCardOrderGroup[] => {
+export const serializeBoardCardOrder = (
+  lots: LotItem[],
+  order: BoardCardOrder,
+  today: string,
+  nightCards?: BoardNightCardMap,
+): BoardCardOrderGroup[] => {
   const promotedGroups = new Set(
     lots.filter((lot) => lot.promotedToInGate && lot.plannedDate >= today).map(groupKey),
   );
   const groups = new Map<string, BoardCardOrderGroup>();
   for (const lot of applyBoardCardOrder(lots, order)) {
     const key = groupKey(lot);
-    if ((!order.has(key) && !promotedGroups.has(key)) || lot.plannedDate < today) continue;
+    const hasNight = Boolean(nightCards?.get(key)?.size);
+    if ((!order.has(key) && !hasNight && !promotedGroups.has(key)) || lot.plannedDate < today) continue;
     const group = groups.get(key) ?? { gate: lot.gate, date: lot.plannedDate, cardIds: [] };
     group.cardIds.push(lot.id);
     groups.set(key, group);
+  }
+  if (nightCards && nightCards.size > 0) {
+    for (const [key, group] of groups) {
+      const nightSet = nightCards.get(key);
+      if (!nightSet || nightSet.size === 0) continue;
+      const nightCardIds = group.cardIds.filter((id) => nightSet.has(id));
+      if (nightCardIds.length > 0) group.nightCardIds = nightCardIds;
+    }
   }
   return [...groups.values()];
 };
@@ -87,4 +136,143 @@ export const reorderBoardCards = (
   manualOrders.add(remainingIds);
   next.set(key, remainingIds);
   return next;
+};
+
+export interface DayPlacementResult {
+  order: BoardCardOrder;
+  nightCards: BoardNightCardMap;
+  changed: boolean;
+}
+
+/**
+ * Reorder cards around a target card within the same gate/day, updating manual Night Shift
+ * placement to match the target card's shift when `targetShift` is "day" or "night".
+ */
+export const reorderBoardCardsWithShift = (
+  lots: LotItem[],
+  order: BoardCardOrder,
+  nightCards: BoardNightCardMap,
+  movingIds: readonly string[],
+  targetId: string,
+  position: "before" | "after",
+  targetShift: Shift | null = null,
+): DayPlacementResult => {
+  const target = lots.find((lot) => lot.id === targetId);
+  const ids = new Set(movingIds);
+  if (!target || ids.size === 0 || ids.has(targetId)) {
+    return { order, nightCards, changed: false };
+  }
+  const ordered = applyBoardCardOrder(lots, order);
+  const moving = ordered.filter((lot) => ids.has(lot.id));
+  const key = groupKey(target);
+  if (moving.length !== ids.size || moving.some((lot) => groupKey(lot) !== key)) {
+    return { order, nightCards, changed: false };
+  }
+  const group = ordered.filter((lot) => groupKey(lot) === key);
+  const groupIdSet = new Set(group.map((lot) => lot.id));
+  const remaining = group.filter((lot) => !ids.has(lot.id));
+  const index = remaining.findIndex((lot) => lot.id === targetId) + (position === "after" ? 1 : 0);
+  remaining.splice(index, 0, ...moving);
+
+  const prevNight = new Set([...(nightCards.get(key) ?? [])].filter((id) => groupIdSet.has(id)));
+  const nextNight = new Set(prevNight);
+  if (targetShift === "night") {
+    for (const lot of moving) {
+      if (isShiftAssignableLot(lot)) nextNight.add(lot.id);
+    }
+  } else if (targetShift === "day") {
+    for (const lot of moving) {
+      nextNight.delete(lot.id);
+    }
+  }
+
+  const orderChanged = !remaining.every((lot, i) => lot.id === group[i].id);
+  const nightChanged = !sameNightSet(prevNight, nextNight);
+  if (!orderChanged && !nightChanged) {
+    return { order, nightCards, changed: false };
+  }
+
+  const nextOrder = new Map(order);
+  const remainingIds = remaining.map((lot) => lot.id);
+  manualOrders.add(remainingIds);
+  nextOrder.set(key, remainingIds);
+
+  const nextNightMap = new Map(nightCards);
+  if (nextNight.size > 0) nextNightMap.set(key, nextNight);
+  else nextNightMap.delete(key);
+
+  return { order: nextOrder, nightCards: nextNightMap, changed: true };
+};
+
+/**
+ * Move cards directly into the Day Shift or Night Shift section of their current gate/day,
+ * placing them at the end of that shift's queue and updating Night Shift placement.
+ */
+export const moveBoardCardsToShift = (
+  lots: LotItem[],
+  order: BoardCardOrder,
+  nightCards: BoardNightCardMap,
+  movingIds: readonly string[],
+  targetShift: Shift,
+  currentShifts: ReadonlyMap<string, BoardShiftAllocation>,
+): DayPlacementResult => {
+  const ids = new Set(movingIds);
+  if (ids.size === 0) return { order, nightCards, changed: false };
+  const ordered = applyBoardCardOrder(lots, order);
+  const moving = ordered.filter((lot) => ids.has(lot.id));
+  if (moving.length !== ids.size || moving.some((lot) => !isShiftAssignableLot(lot))) {
+    return { order, nightCards, changed: false };
+  }
+  const key = groupKey(moving[0]);
+  if (moving.some((lot) => groupKey(lot) !== key)) {
+    return { order, nightCards, changed: false };
+  }
+
+  const statusOf = (lot: LotItem) => currentShifts.get(lot.sourceIds?.[0] ?? lot.id)?.status;
+  const group = ordered.filter((lot) => groupKey(lot) === key);
+  const groupIdSet = new Set(group.map((lot) => lot.id));
+  const remaining = group.filter((lot) => !ids.has(lot.id));
+
+  let insertAt = 0;
+  if (targetShift === "day") {
+    for (let i = 0; i < remaining.length; i++) {
+      if (statusOf(remaining[i]) === "day") insertAt = i + 1;
+    }
+  } else {
+    for (let i = 0; i < remaining.length; i++) {
+      const st = statusOf(remaining[i]);
+      if (st === "day" || st === "night") insertAt = i + 1;
+    }
+  }
+  remaining.splice(insertAt, 0, ...moving);
+
+  const orderChanged = !remaining.every((lot, i) => lot.id === group[i].id);
+  const allAlreadyInTargetShift = moving.every((lot) => statusOf(lot) === targetShift);
+  if (allAlreadyInTargetShift && !orderChanged) {
+    return { order, nightCards, changed: false };
+  }
+
+  const prevNight = new Set([...(nightCards.get(key) ?? [])].filter((id) => groupIdSet.has(id)));
+  const nextNight = new Set(prevNight);
+  if (targetShift === "night") {
+    for (const lot of moving) nextNight.add(lot.id);
+  } else {
+    for (const lot of moving) nextNight.delete(lot.id);
+  }
+
+  const nightChanged = !sameNightSet(prevNight, nextNight);
+  if (!orderChanged && !nightChanged) {
+    return { order, nightCards, changed: false };
+  }
+
+  const nextOrder = new Map(order);
+  const remainingIds = remaining.map((lot) => lot.id);
+  manualOrders.add(remainingIds);
+  nextOrder.set(key, remainingIds);
+
+  const nextNightMap = new Map(nightCards);
+  if (nextNight.size > 0) nextNightMap.set(key, nextNight);
+  else nextNightMap.delete(key);
+
+  return { order: nextOrder, nightCards: nextNightMap, changed: true };
 };

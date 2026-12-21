@@ -4,7 +4,14 @@ import toast from "react-hot-toast";
 import { exportToExcel } from "@/utils/excel/exportToExcel";
 import { buildGateGroupMap, formatGateQuantity, gateInCategory, matchesGateCategory } from "../../Planning_Summary_Gate/utils/gateUnits";
 import { allocateBoardShifts } from "../../Capacity_Leveling/utils/boardShiftAllocation";
-import { applyBoardCardOrder, readBoardCardOrder, reorderBoardCards, type BoardCardOrder } from "../../Capacity_Leveling/utils/boardCardOrder";
+import {
+  applyBoardCardOrder,
+  flattenBoardNightCardIds,
+  readBoardCardOrder,
+  readBoardNightCards,
+  reorderBoardCards,
+  type BoardCardOrder,
+} from "../../Capacity_Leveling/utils/boardCardOrder";
 import { buildBoardLots, toLotItem } from "../../Capacity_Leveling/utils/levelingCalculations";
 import type { LotItem } from "../../Capacity_Leveling/types";
 import type { CountUnit, InGateCategory, InGateView, MonthOutputScope, WorkMode } from "../types";
@@ -128,6 +135,10 @@ export default function usePlanningInGate() {
   }, [revisionFingerprint]);
 
   const planCardOrder = useMemo(() => readBoardCardOrder(saved?.snapshot.boardCardOrder), [saved]);
+  const planNightCardIds = useMemo(
+    () => flattenBoardNightCardIds(readBoardNightCards(saved?.snapshot.boardCardOrder)),
+    [saved],
+  );
   const savedCardOrder = useMemo(
     () => mergeInGateOrders(planCardOrder, inGateOrders.orders),
     [planCardOrder, inGateOrders.orders],
@@ -162,12 +173,18 @@ export default function usePlanningInGate() {
   );
 
   const allocations = useMemo(
-    () => (saved ? allocateBoardShifts(saved.snapshot, savedPlanLots, { excludePassed: true }) : new Map()),
-    [saved, savedPlanLots],
+    () =>
+      saved
+        ? allocateBoardShifts(saved.snapshot, savedPlanLots, { excludePassed: true, nightCardIds: planNightCardIds })
+        : new Map(),
+    [saved, savedPlanLots, planNightCardIds],
   );
   const monthAllocations = useMemo(
-    () => (saved ? allocateBoardShifts(saved.snapshot, savedPlanLots, { excludePassed: false }) : new Map()),
-    [saved, savedPlanLots],
+    () =>
+      saved
+        ? allocateBoardShifts(saved.snapshot, savedPlanLots, { excludePassed: false, nightCardIds: planNightCardIds })
+        : new Map(),
+    [saved, savedPlanLots, planNightCardIds],
   );
   const gates = useMemo(() => {
     if (saved) return savedPlanGates(saved, category);
@@ -232,8 +249,8 @@ export default function usePlanningInGate() {
 
   const pendingDiff = useMemo(() => {
     if (!saved || !hasUnsavedChanges) return null;
-    return computeOrderDiff(saved.snapshot, savedDayPlanLots, dayPlanLots, excludedFromDayQueueIds);
-  }, [saved, hasUnsavedChanges, savedDayPlanLots, dayPlanLots, excludedFromDayQueueIds]);
+    return computeOrderDiff(saved.snapshot, savedDayPlanLots, dayPlanLots, excludedFromDayQueueIds, planNightCardIds);
+  }, [saved, hasUnsavedChanges, savedDayPlanLots, dayPlanLots, excludedFromDayQueueIds, planNightCardIds]);
 
   const currentOrder = useMemo(
     () => inGateOrders.orders.find((order) => order.gate === gate && order.date === date) ?? null,
@@ -410,7 +427,7 @@ export default function usePlanningInGate() {
             .filter((lot) => lot.passedGate || (scope.key === currentScopeKey && !activeQueueIdSet.has(lot.id)))
             .map((lot) => lot.id),
         );
-        const diff = computeOrderDiff(saved.snapshot, scope.beforeLots, scope.afterLots, inactiveSet);
+        const diff = computeOrderDiff(saved.snapshot, scope.beforeLots, scope.afterLots, inactiveSet, planNightCardIds);
         const planRevision = gateRevisionOf(saved, scope.gate)?.revision;
         if (!planRevision) {
           throw new Error(`${scope.gate} has not been saved in Capacity Leveling yet. Save it there before ordering its queue.`);
@@ -550,7 +567,7 @@ export default function usePlanningInGate() {
     workMode, setWorkMode, outputScope: effectiveOutputScope, setOutputScope, tvMode, setTvMode, exporting,
     saved, loading, error, reload, finished, monthly,
     gates, gate, setSelectedGate, gateRows, dayPlanLots, savedPlanLots, scheduledDates, queue, visible,
-    allocations, monthAllocations, finishedRows,
+    allocations, monthAllocations, planNightCardIds, finishedRows,
     changeCategory, changeView, countText, refresh, exportPlan,
     hasUnsavedChanges, saving, currentOrder, hasSavedCurrentOrder, isCurrentScopeReset, canResetOrder,
     pendingDiff, historyRefreshToken,

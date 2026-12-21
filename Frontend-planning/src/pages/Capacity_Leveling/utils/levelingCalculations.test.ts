@@ -4,7 +4,19 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { summarizeGateQuantities } from "../../Planning_Summary_Gate/utils/gateUnits.ts";
 import { allocateBoardShifts, allocatePreviewMoveShifts } from "./boardShiftAllocation.ts";
-import { applyBoardCardOrder, readBoardCardOrder, reorderBoardCards, serializeBoardCardOrder, type BoardCardOrder } from "./boardCardOrder.ts";
+import {
+  applyBoardCardOrder,
+  flattenBoardNightCardIds,
+  moveBoardCardsToShift,
+  readBoardCardOrder,
+  readBoardNightCards,
+  reorderBoardCards,
+  reorderBoardCardsWithShift,
+  serializeBoardCardOrder,
+  type BoardCardOrder,
+  type BoardNightCardMap,
+} from "./boardCardOrder.ts";
+import { summarizeGateDrafts } from "./gateDraft.ts";
 import {
   appendMoveHistory,
   countMoveHistoryKinds,
@@ -697,13 +709,17 @@ test("shift capacity: 465 min per machine on both shifts after the fixed 10 minu
   assert.equal(shiftCapacityMin({ ...shift, enabled: false }, "day", "FVAC"), 0);
 });
 
-test("FPC-GEN FADL multiplies MC by manpower, as the backend does; other gates ignore manpower", () => {
+test("FADL and AT-FADL multiply MC by manpower, as the backend does; other gates ignore manpower", () => {
   const shift: ShiftConfig = {
     enabled: true, mcLines: 5, manpower: 4, minPerShift: 540, otEnabled: false, otMinutes: 150,
     break1: true, break1Min: 10, break2: true, break2Min: 10, lunch: true, lunchMin: 45, efficiency: 1, specialDays: {},
   };
-  assert.deepEqual([...MANPOWER_GATES], ["FADL"]);
+  assert.deepEqual([...MANPOWER_GATES], ["FADL", "AT-FADL"]);
   assert.equal(shiftCapacityMin(shift, "day", "FADL"), 9300);
+  // AT-FADL: 4 lines × 3 man (Man / Line) × 465.
+  assert.equal(shiftCapacityMin({ ...shift, mcLines: 4, manpower: 3 }, "day", "AT-FADL"), 5580);
+  // AT-FIN: 2 lines × 465; manpower is for information only (each product's MP is in its load).
+  assert.equal(shiftCapacityMin({ ...shift, mcLines: 2, manpower: 2 }, "day", "AT-FIN"), 930);
   assert.equal(shiftCapacityMin(shift, "night", "FADL"), 9300);
   // A Daily MC replaces MC, not manpower.
   assert.equal(shiftCapacityMin(shift, "day", "FADL", false, 2), 2 * 4 * 465);
@@ -716,7 +732,7 @@ test("the FIN gates count manpower instead of MC, as the backend does", () => {
     enabled: true, mcLines: 9, manpower: 3, minPerShift: 540, otEnabled: false, otMinutes: 150,
     break1: true, break1Min: 10, break2: true, break2Min: 10, lunch: true, lunchMin: 45, efficiency: 1, specialDays: {},
   };
-  assert.deepEqual([...MANPOWER_ONLY_GATES], ["AT-FADL", "FIN", "AT-FIN", "NON-FIN", "MFIN"]);
+  assert.deepEqual([...MANPOWER_ONLY_GATES], ["FIN", "NON-FIN", "MFIN"]);
   for (const gate of MANPOWER_ONLY_GATES) {
     assert.equal(shiftCapacityMin(shift, "day", gate), 3 * 465, gate);
     // A Daily MC does not change it.
@@ -1368,8 +1384,140 @@ test("AT-FVAC grid separates Q and P load %, tracks unassigned products, carries
   assert.equal(mon.mcTypeBreakdown?.P.pct, 25);
   assert.equal(mon.unassignedMcType?.lotCount, 1);
   assert.equal(mon.unassignedMcType?.loadMin, 465);
+  // The cell shows its fullest type (Q 50%), not every machine together (3,952.5 / 10,230 = 39%).
+  assert.deepEqual([mon.pct, mon.totalPct], [50, 39]);
+
+  // Q full while P is free: the cell is red, though all machines together are only 55%.
+  const busy = data([{ ...qCard, loadMin: 3500, routeRuntimeMin: 3500 }, pCard, unmappedCard]);
+  busy.gates = source.gates;
+  busy.capacity = source.capacity;
+  busy.capacityByGroup = undefined;
+  busy.arrivalRows[0].route_mc_type = "Q";
+  busy.arrivalRows[0].route_runtime_min = 3500;
+  busy.arrivalRows[1].route_mc_type = "P";
+  const busyGrid = buildGrid(busy, busy.cards.map(toCapacityLotItem));
+  const busyMon = cellOf(busyGrid, "2026-11-16", "AT-FVAC");
+  assert.deepEqual([busyMon.mcTypeBreakdown?.Q.pct, busyMon.pct, busyMon.totalPct], [94, 94, 55]);
+  assert.equal(busyGrid.find((day) => day.date === "2026-11-16")!.gateStatusDots["AT-FVAC"], "red");
 
   const { previewGrid } = computeMovePreview(source, grid, lots, [lots[0]], "2026-11-17");
   assert.equal(cellOf(previewGrid, "2026-11-16", "AT-FVAC").previewMcTypeBreakdown?.Q.pct, 0);
   assert.equal(cellOf(previewGrid, "2026-11-17", "AT-FVAC").previewMcTypeBreakdown?.Q.pct, 50);
+});
+
+test("moving a card directly to Night Shift when Day Shift still has room moves only that card and supports returning to Day Shift", () => {
+  const cA = card({ id: "wA|FVAC", workKey: "LOT:A@2026-11-16", gate: "FVAC", lotNo: "A", loadMin: 120, arriveBy: "2026-11-16", baseDate: "2026-11-16", plannedDate: "2026-11-16" });
+  const cB = card({ id: "wB|FVAC", workKey: "LOT:B@2026-11-16", gate: "FVAC", lotNo: "B", loadMin: 120, arriveBy: "2026-11-16", baseDate: "2026-11-16", plannedDate: "2026-11-16" });
+  const cC = card({ id: "wC|FVAC", workKey: "LOT:C@2026-11-16", gate: "FVAC", lotNo: "C", loadMin: 120, arriveBy: "2026-11-16", baseDate: "2026-11-16", plannedDate: "2026-11-16" });
+  const cD = card({ id: "wD|FVAC", workKey: "LOT:D@2026-11-16", gate: "FVAC", lotNo: "D", loadMin: 120, arriveBy: "2026-11-16", baseDate: "2026-11-16", plannedDate: "2026-11-16" });
+  const source = data([cA, cB, cC, cD]);
+  // Day = 600 min, Night = 300 min (all 4 = 480 min fit comfortably in Day; Night is empty)
+  source.capacity.FVAC = {
+    ...source.capacity.FVAC,
+    "2026-11-16": {
+      off: false,
+      hasOt: false,
+      capacityMin: 900,
+      shifts: {
+        day: { open: true, otOn: false, capacityMin: 600 },
+        night: { open: true, otOn: false, capacityMin: 300 },
+      },
+    },
+  };
+  source.capacityByGroup = undefined;
+
+  const lots = source.cards.map(toLotItem);
+  const board = buildBoardLots(source, lots, "ALL");
+  const idOf = (label: string) => board.find((lot) => lot.label === label)!.id;
+  const emptyOrder: BoardCardOrder = new Map();
+  const emptyNight: BoardNightCardMap = new Map();
+
+  // Initially all 4 fit in Day Shift
+  const initialShifts = allocateBoardShifts(source, board, { excludePassed: true });
+  assert.deepEqual(board.map((lot) => [lot.label, initialShifts.get(lot.id)?.status]), [
+    ["A", "day"], ["B", "day"], ["C", "day"], ["D", "day"],
+  ]);
+
+  // 1. Drag B into empty Night Shift -> only B moves to Night; A, C, D stay in Day
+  const movedB = moveBoardCardsToShift(board, emptyOrder, emptyNight, [idOf("B")], "night", initialShifts);
+  assert.equal(movedB.changed, true);
+  const afterBBoard = applyBoardCardOrder(board, movedB.order);
+  assert.deepEqual(afterBBoard.map((lot) => lot.label), ["A", "C", "D", "B"]);
+  const afterBShifts = allocateBoardShifts(source, afterBBoard, {
+    excludePassed: true,
+    nightCardIds: flattenBoardNightCardIds(movedB.nightCards),
+  });
+  assert.deepEqual(afterBBoard.map((lot) => [lot.label, afterBShifts.get(lot.id)?.status]), [
+    ["A", "day"], ["C", "day"], ["D", "day"], ["B", "night"],
+  ]);
+
+  // Dropping B onto Night Shift again is a no-op
+  const noopB = moveBoardCardsToShift(board, movedB.order, movedB.nightCards, [idOf("B")], "night", afterBShifts);
+  assert.equal(noopB.changed, false);
+
+  // 2. Drag C before B (target B is in Night Shift) -> C joins Night Shift ahead of B
+  const movedC = reorderBoardCardsWithShift(board, movedB.order, movedB.nightCards, [idOf("C")], idOf("B"), "before", "night");
+  assert.equal(movedC.changed, true);
+  const afterCBoard = applyBoardCardOrder(board, movedC.order);
+  assert.deepEqual(afterCBoard.map((lot) => lot.label), ["A", "D", "C", "B"]);
+  const afterCShifts = allocateBoardShifts(source, afterCBoard, {
+    excludePassed: true,
+    nightCardIds: flattenBoardNightCardIds(movedC.nightCards),
+  });
+  assert.deepEqual(afterCBoard.map((lot) => [lot.label, afterCShifts.get(lot.id)?.status]), [
+    ["A", "day"], ["D", "day"], ["C", "night"], ["B", "night"],
+  ]);
+
+  // 3. Drag D into Night Shift too -> Night capacity is 300 min (C=120 + B=120 = 240, D=120 overflows Night!)
+  const movedD = moveBoardCardsToShift(board, movedC.order, movedC.nightCards, [idOf("D")], "night", afterCShifts);
+  assert.equal(movedD.changed, true);
+  const afterDBoard = applyBoardCardOrder(board, movedD.order);
+  const afterDShifts = allocateBoardShifts(source, afterDBoard, {
+    excludePassed: true,
+    nightCardIds: flattenBoardNightCardIds(movedD.nightCards),
+  });
+  assert.deepEqual(afterDBoard.map((lot) => [lot.label, afterDShifts.get(lot.id)?.status]), [
+    ["A", "day"], ["C", "night"], ["B", "night"], ["D", "over"],
+  ]);
+
+  // 4. Drag B back to Day Shift -> B returns to Day Shift, D now fits in Night Shift!
+  const backB = moveBoardCardsToShift(board, movedD.order, movedD.nightCards, [idOf("B")], "day", afterDShifts);
+  assert.equal(backB.changed, true);
+  const afterBackBoard = applyBoardCardOrder(board, backB.order);
+  const afterBackShifts = allocateBoardShifts(source, afterBackBoard, {
+    excludePassed: true,
+    nightCardIds: flattenBoardNightCardIds(backB.nightCards),
+  });
+  assert.deepEqual(afterBackBoard.map((lot) => [lot.label, afterBackShifts.get(lot.id)?.status]), [
+    ["A", "day"], ["B", "day"], ["C", "night"], ["D", "night"],
+  ]);
+
+  // 5. Moving the LAST card D (from initial Day-only board) into empty Night Shift keeps order [A,B,C,D]
+  //    but still counts as changed, serializes nightCardIds, and marks the gate dirty in summarizeGateDrafts.
+  const moveLastOnly = moveBoardCardsToShift(board, emptyOrder, emptyNight, [idOf("D")], "night", initialShifts);
+  assert.equal(moveLastOnly.changed, true);
+  const serialized = serializeBoardCardOrder(board, moveLastOnly.order, source.today, moveLastOnly.nightCards);
+  assert.deepEqual(serialized, [{
+    gate: "FVAC",
+    date: "2026-11-16",
+    cardIds: [idOf("A"), idOf("B"), idOf("C"), idOf("D")],
+    nightCardIds: [idOf("D")],
+  }]);
+  const reloadedNight = readBoardNightCards(serialized);
+  assert.deepEqual([...(reloadedNight.get(JSON.stringify(["FVAC", "2026-11-16"])) ?? [])], [idOf("D")]);
+  const draftSummary = summarizeGateDrafts(
+    lots,
+    board,
+    emptyOrder,
+    moveLastOnly.order,
+    moveLastOnly.order.keys(),
+    ["FVAC"],
+    new Set(),
+    new Set(),
+    emptyNight,
+    moveLastOnly.nightCards,
+    moveLastOnly.nightCards.keys(),
+  );
+  assert.equal(draftSummary.length, 1);
+  assert.equal(draftSummary[0].reorderedDays, 1);
 });

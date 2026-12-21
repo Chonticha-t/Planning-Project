@@ -85,6 +85,15 @@ const cardsSignature = (cards) => cards
   .map((card) => `${card.card_key}\u0000${card.planned_date}\u0000${card.manual_position ?? ""}`)
   .sort().join("\n");
 
+/** Comparable fingerprint of manual Night Shift placements across days of a gate. */
+const shiftOverridesSignature = (order = []) => (Array.isArray(order) ? order : [])
+  .flatMap((group) => {
+    const night = Array.isArray(group?.nightCardIds) ? [...new Set(group.nightCardIds)].sort() : [];
+    return night.length > 0 ? [`${group.gate}\u0000${group.date}\u0000${night.join("\u0001")}`] : [];
+  })
+  .sort()
+  .join("\n");
+
 /** The audit rows of this save: the newest history entry of each card, when this save created it. */
 function newChanges(gateCards, history, eventId) {
   return gateCards.flatMap((card) => {
@@ -122,6 +131,10 @@ function gateView(view, gate, revisions = []) {
   const pickGate = (grid) => (grid && typeof grid === "object" && Object.prototype.hasOwnProperty.call(grid, gate)
     ? { [gate]: grid[gate] } : {});
   const byGroup = (groups) => Object.fromEntries(Object.entries(groups).map(([group, grid]) => [group, pickGate(grid)]));
+  const gateOrder = (view.boardCardOrder ?? []).filter((group) => group.gate === gate);
+  const gateShiftOverrides = gateOrder
+    .filter((group) => Array.isArray(group.nightCardIds) && group.nightCardIds.length > 0)
+    .map((group) => ({ gate: group.gate, date: group.date, nightCardIds: [...group.nightCardIds] }));
   return {
     ...view,
     gates: (view.gates ?? []).filter((item) => item.gate === gate),
@@ -132,7 +145,8 @@ function gateView(view, gate, revisions = []) {
     cards: (view.cards ?? []).filter((card) => card.gate === gate),
     orphanMoves: (view.orphanMoves ?? []).filter((move) => (move.gate ?? move.gate_name) === gate),
     arrivalRows: (view.arrivalRows ?? []).filter((row) => row.gate_name === gate),
-    boardCardOrder: (view.boardCardOrder ?? []).filter((group) => group.gate === gate),
+    boardCardOrder: gateOrder,
+    ...(gateShiftOverrides.length > 0 ? { boardShiftOverrides: gateShiftOverrides } : {}),
     revisions,
   };
 }
@@ -151,6 +165,6 @@ const baselineRowsFor = (gate, sourceRows) => sourceRows
   .map((row, index) => ({ ...row, row_no: index + 1 }));
 
 module.exports = {
-  cardRowsById, buildRevisionCards, cardsSignature, newChanges, restoreChanges, gateView, baselineRowsFor,
+  cardRowsById, buildRevisionCards, cardsSignature, shiftOverridesSignature, newChanges, restoreChanges, gateView, baselineRowsFor,
   finiteNonNegative, finitePositive,
 };

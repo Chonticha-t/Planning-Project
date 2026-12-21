@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { ChevronDown, Search, X } from "lucide-react";
+import { SkeletonTable } from "@/components/Skeleton";
 import {
   fetchProductWipRouting,
   getCachedProductWipRouting,
@@ -167,7 +168,9 @@ export const ProductWipRoutingModal: React.FC<ProductWipRoutingModalProps> = ({
         {/* Clean Formal Table with comfortable left/right breathing room */}
         <div className="flex-1 min-h-0 overflow-y-auto bg-white px-6 py-4">
           {loading ? (
-            <div className="py-12 text-center text-xs text-slate-500">Loading...</div>
+            // Only while there is no routing yet (a cached routing opens without loading)
+            <SkeletonTable rows={10} cols={4} bordered={false} rowHeight="h-9"
+              label="Loading routing…" className="rounded-lg border border-slate-200" />
           ) : error ? (
             <div className="py-10 text-center text-xs font-medium text-rose-700">{error}</div>
           ) : visibleRows.length === 0 ? (

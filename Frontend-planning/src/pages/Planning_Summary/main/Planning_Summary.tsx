@@ -133,7 +133,7 @@ const Planning_Summary: React.FC = () => {
       />
 
       {/* 2. สรุปภาพรวม KPI Cards */}
-      <SummaryCards kpi={kpi} />
+      <SummaryCards kpi={kpi} loading={loading && rows.length === 0} />
 
       {/* 3. ตารางข้อมูล Planning Summary Table พร้อม Column Grouping */}
       <PlanningSummaryTable

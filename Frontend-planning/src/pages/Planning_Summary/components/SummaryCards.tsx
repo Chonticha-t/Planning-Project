@@ -1,10 +1,13 @@
 import { memo, type ReactNode } from "react";
 import { Target, Cpu, Flame, Boxes, Activity } from "lucide-react";
 import { KpiCard, KpiFooter, KpiHeader, KpiMetric, KpiRatioBar, KpiValue } from "@/components/KpiCard";
+import { SkeletonKpiCards } from "@/components/Skeleton";
 import type { PlanningSummaryKPI } from "../types";
 
 interface SummaryCardsProps {
   kpi: PlanningSummaryKPI;
+  /** First load only (no rows yet): show card skeletons instead of zeros. */
+  loading?: boolean;
 }
 
 const fmt = (n: number | null | undefined) =>
@@ -14,7 +17,7 @@ const Pill = ({ className, children }: { className: string; children: ReactNode 
   <span className={`rounded-full px-2 py-0.5 text-[11px] font-bold leading-none ${className}`}>{children}</span>
 );
 
-const SummaryCards = ({ kpi }: SummaryCardsProps) => {
+const SummaryCards = ({ kpi, loading = false }: SummaryCardsProps) => {
   const topCount = kpi.top_count ?? 0;
   const urgentCount = kpi.urgent_count ?? 0;
   const highCount = kpi.high_count ?? 0;
@@ -24,6 +27,16 @@ const SummaryCards = ({ kpi }: SummaryCardsProps) => {
   const pendingCount = kpi.pending_count ?? 0;
 
   const cardBorder = "border-base-content/9! [&_.border-t]:border-base-content/8";
+
+  if (loading) {
+    return (
+      <SkeletonKpiCards
+        count={5}
+        label="Loading summary…"
+        className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5"
+      />
+    );
+  }
 
   return (
     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">

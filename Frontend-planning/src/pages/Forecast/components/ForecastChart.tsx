@@ -1,4 +1,5 @@
 import React, { useRef, useState, useEffect, useMemo } from "react";
+import { Skeleton, SkeletonRegion } from "@/components/Skeleton";
 import { formatQty, formatAxisTick } from "../utils/forecastUtils";
 import type {
   ProcessFilter,
@@ -7,6 +8,8 @@ import type {
   ForecastWeekMeta,
   AggregatedForecastRow,
 } from "../types";
+
+const SKELETON_WEEKS = 12;
 
 interface ForecastChartProps {
   processFilter: ProcessFilter;
@@ -104,6 +107,8 @@ export const ForecastChart: React.FC<ForecastChartProps> = ({
   const colCount = Math.max(1, weeks.length);
   const colWidth = plotWidth / colCount;
   const barWidth = Math.max(14, Math.min(38, colWidth * 0.68));
+  // Skeleton only while the first fetch runs; a refresh keeps the old bars on screen
+  const initialLoading = loading && weeks.length === 0;
 
   return (
     <div className="xl:col-span-9 bg-base-100 border border-base-300 rounded-2xl p-4 shadow-xs flex flex-col justify-between">
@@ -190,15 +195,15 @@ export const ForecastChart: React.FC<ForecastChartProps> = ({
             );
           })}
 
-          {/* Empty / Loading state text */}
-          {weeks.length === 0 && (
+          {/* Empty state text (the first load shows skeleton bars instead) */}
+          {weeks.length === 0 && !initialLoading && (
             <text
               x={padLeft + plotWidth / 2}
               y={padTop + plotHeight / 2}
               textAnchor="middle"
               className="fill-base-content/35 text-xs font-medium"
             >
-              {loading ? "Loading forecast data..." : "No forecast data available"}
+              No forecast data available
             </text>
           )}
 
@@ -294,6 +299,20 @@ export const ForecastChart: React.FC<ForecastChartProps> = ({
             );
           })}
         </svg>
+
+        {/* First load: skeleton bars over the empty plot area */}
+        {initialLoading && (
+          <div
+            className="absolute"
+            style={{ left: padLeft + 8, right: padRight + 8, top: padTop, bottom: padBottom }}
+          >
+            <SkeletonRegion label="Loading forecast data…" className="flex h-full items-end gap-3">
+              {Array.from({ length: SKELETON_WEEKS }, (_, i) => (
+                <Skeleton key={i} className="flex-1 rounded-b-none" style={{ height: `${30 + ((i * 37) % 60)}%` }} />
+              ))}
+            </SkeletonRegion>
+          </div>
+        )}
 
         {hoveredWeek && (
           <div className="pointer-events-none absolute top-2 right-4 bg-base-100/95 backdrop-blur-xs border border-base-300 rounded-xl px-3 py-2.5 shadow-md text-xs z-10 min-w-[190px]">

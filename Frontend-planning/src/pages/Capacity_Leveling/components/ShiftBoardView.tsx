@@ -67,6 +67,9 @@ interface ShiftBoardViewProps {
   onCardDragOver: (e: React.DragEvent<HTMLElement>, target: LotItem) => void;
   onCardDrop: (e: React.DragEvent<HTMLElement>, target: LotItem) => void;
   renderReorderIndicator: (lot: LotItem) => React.ReactNode;
+  shiftDropTarget?: { date: string; shift: Shift } | null;
+  onShiftDragOver?: (e: React.DragEvent<HTMLElement>, dayDate: string, targetShift: Shift, isShiftOpen: boolean) => void;
+  onShiftDrop?: (e: React.DragEvent<HTMLElement>, dayDate: string, targetShift: Shift, isShiftOpen: boolean) => void;
   onColDragOver: (e: React.DragEvent<HTMLElement>, dayDate: string) => void;
   onColDrop: (e: React.DragEvent<HTMLElement>, dayDate: string) => void;
   onMoveLots: (lots: LotItem[], targetDate: string) => void;
@@ -164,6 +167,9 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
   onCardDragOver,
   onCardDrop,
   renderReorderIndicator,
+  shiftDropTarget = null,
+  onShiftDragOver,
+  onShiftDrop,
   onColDragOver,
   onColDrop,
   onMoveLots,
@@ -443,7 +449,7 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
       gateTypeDefs
         ? mcTypeDef
           ? `Type: ${mcTypeDef.label}`
-          : "Type: Unassigned (not in prd_process_resource)"
+          : "No type (not in prd_process_resource)"
         : null,
       fixedStatus ? fixedStatus.detail : null,
       lot.hasTf2 ? "TF-2" : null,
@@ -591,7 +597,9 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
           title={tooltipParts.join(" | ")}
           style={peerInlineStyle}
           className={`relative group flex items-center justify-between gap-2 ${
-            isNeedCard ? "pl-2.5 pr-2 py-[7px]" : "pl-2.5 pr-3 py-[7px]"
+            gateTypeDefs
+              ? "pl-2.5 pr-[22px] py-[7px]"
+              : isNeedCard ? "pl-2.5 pr-2 py-[7px]" : "pl-2.5 pr-3 py-[7px]"
           } text-xs transition-colors select-none ${
             readOnly || passed ? "cursor-pointer" : "cursor-grab active:cursor-grabbing"
           } ${isDragging ? "opacity-45 border-dashed" : ""} ${cardStyle}`}
@@ -801,6 +809,21 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
               </div>
             </>
           )}
+          {gateTypeDefs && (
+            // Machine type tab on the card's tail (AT-FVAC: Q / P); grey "–" when the product has no type.
+            <span
+              aria-label={mcTypeDef ? `Type: ${mcTypeDef.label}` : "No type"}
+              className={`pointer-events-none absolute inset-y-0 right-0 flex w-[14px] items-center justify-center text-[9px] font-extrabold leading-none ${
+                !mcTypeDef
+                  ? "bg-slate-300 text-slate-600"
+                  : mcTypeDef.key === "Q"
+                  ? "bg-[#8b80c4] text-white"
+                  : "bg-[#5e9e96] text-white"
+              } ${passed ? "opacity-50" : ""}`}
+            >
+              {mcTypeDef ? mcTypeDef.key : "–"}
+            </span>
+          )}
         </div>
       </div>
     );
@@ -885,6 +908,93 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
           : 0;
         const dayOff = shiftOff(data, colCap, col.date, "day");
         const nightOff = shiftOff(data, colCap, col.date, "night");
+        const isPastCol = Boolean(today && col.date < today);
+        const isDayOpen = !dayOff && Boolean(colCap?.shifts?.day?.open && !colCap?.off);
+        const isNightOpen = !nightOff && Boolean(colCap?.shifts?.night?.open && !colCap?.off);
+        const dayPct =
+          isDayOpen && dayCapMin !== null && dayCapMin > 0
+            ? Math.round((dayUsedMin / dayCapMin) * 100)
+            : null;
+        const nightPct =
+          isNightOpen && nightCapMin !== null && nightCapMin > 0
+            ? Math.round((nightUsedMin / nightCapMin) * 100)
+            : null;
+        const shiftPctClass = (pct: number | null, usedMin: number) => {
+          if (pct === null) return "text-base-content/40";
+          if (usedMin <= 0) return "text-base-content/45";
+          const st = loadStatus(pct);
+          return st === "red"
+            ? "text-rose-600"
+            : st === "yellow"
+            ? "text-amber-600"
+            : "text-emerald-600";
+        };
+        const isSameDayActiveDrag =
+          !readOnly &&
+          Boolean(draggedLot) &&
+          activeMovingLots.length > 0 &&
+          activeMovingLots.every(
+            (lot) =>
+              lot.gate === boardGate &&
+              lot.plannedDate === col.date &&
+              !lot.passedGate
+          );
+        const movingHasNonLot =
+          isSameDayActiveDrag && activeMovingLots.some((lot) => lotKind(lot) !== "lot");
+        const isSameDayLotDrag = isSameDayActiveDrag && !movingHasNonLot;
+        const movingHasNonDay =
+          isSameDayLotDrag &&
+          activeMovingLots.some(
+            (lot) => shiftAllocations.get(lot.sourceIds?.[0] ?? lot.id)?.status !== "day"
+          );
+        const movingHasNonNight =
+          isSameDayLotDrag &&
+          activeMovingLots.some(
+            (lot) => shiftAllocations.get(lot.sourceIds?.[0] ?? lot.id)?.status !== "night"
+          );
+        const movingAllOver =
+          isSameDayLotDrag &&
+          activeMovingLots.every(
+            (lot) => shiftAllocations.get(lot.sourceIds?.[0] ?? lot.id)?.status === "over"
+          );
+        const isDayDropHover = shiftDropTarget?.date === col.date && shiftDropTarget.shift === "day";
+        const isNightDropHover = shiftDropTarget?.date === col.date && shiftDropTarget.shift === "night";
+        const movingToDayMin = movingHasNonDay
+          ? activeMovingLots.reduce(
+              (sum, lot) =>
+                shiftAllocations.get(lot.sourceIds?.[0] ?? lot.id)?.status !== "day"
+                  ? sum + (lot.loadMin ?? 0)
+                  : sum,
+              0
+            )
+          : 0;
+        const movingToNightMin = movingHasNonNight
+          ? activeMovingLots.reduce(
+              (sum, lot) =>
+                shiftAllocations.get(lot.sourceIds?.[0] ?? lot.id)?.status !== "night"
+                  ? sum + (lot.loadMin ?? 0)
+                  : sum,
+              0
+            )
+          : 0;
+        const dayRemainingMin = dayCapMin !== null ? Math.max(0, dayCapMin - dayUsedMin) : null;
+        const nightRemainingMin = nightCapMin !== null ? Math.max(0, nightCapMin - nightUsedMin) : null;
+        const dayExceedMin =
+          isDayOpen && dayRemainingMin !== null && movingToDayMin > dayRemainingMin + 0.01
+            ? Math.ceil(movingToDayMin - dayRemainingMin)
+            : 0;
+        const nightExceedMin =
+          isNightOpen && nightRemainingMin !== null && movingToNightMin > nightRemainingMin + 0.01
+            ? Math.ceil(movingToNightMin - nightRemainingMin)
+            : 0;
+        const projectedDayPct =
+          isDayOpen && dayCapMin !== null && dayCapMin > 0
+            ? Math.round(((dayUsedMin + movingToDayMin) / dayCapMin) * 100)
+            : null;
+        const projectedNightPct =
+          isNightOpen && nightCapMin !== null && nightCapMin > 0
+            ? Math.round(((nightUsedMin + movingToNightMin) / nightCapMin) * 100)
+            : null;
 
         const actualLotCount = activeColLots.filter(
           (lot) => lotKind(lot) === "lot"
@@ -995,22 +1105,23 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
                     </span>
                   )}
                 </div>
-                {!(today && col.date < today && colPct === null) && (
+                {/* A gate with machine types (AT-FVAC) shows only each type's %, below. */}
+                {!(mcTypesOf(boardGate) && cell?.mcTypeBreakdown) && !(today && col.date < today && colPct === null) && (
                   <span className={`text-xs font-bold tabular-nums ${pctColorClass}`}>
                     {colPct === null ? "—" : `${colPct}%`}
                   </span>
                 )}
               </div>
 
-              {/* Capacity Progress Bar */}
-              <div className="h-[3px] w-full rounded-full bg-base-200 overflow-hidden mt-1.5">
+              {/* Capacity Progress Bar (none on a gate with machine types: each type has its own) */}
+              {!(mcTypesOf(boardGate) && cell?.mcTypeBreakdown) && <div className="h-[3px] w-full rounded-full bg-base-200 overflow-hidden mt-1.5">
                 <div
                   className={`h-full rounded-full transition-all duration-300 ${barColorClass}`}
                   style={{
                     width: `${colPct === null ? 0 : Math.min(100, Math.max(0, colPct))}%`,
                   }}
                 />
-              </div>
+              </div>}
 
               {/* Lot Count & Minutes Summary */}
               <div className="text-[11px] text-base-content/55 tabular-nums mt-1.5 truncate">
@@ -1075,10 +1186,21 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
                     </div>
                     {cell?.unassignedMcType && cell.unassignedMcType.lotCount > 0 && (
                       <div
-                        title={`Not mapped in prd_process_resource: ${Math.round(cell.unassignedMcType.loadMin).toLocaleString()} min`}
-                        className="mt-1 text-[10px] text-base-content/45 leading-none"
+                        title="These lots have no machine type (mc_type) in prd_process_resource, so their load is in neither type's %. Fill mc_type to place them."
+                        className="mt-2 min-w-0"
                       >
-                        Unmapped · {cell.unassignedMcType.lotCount} lot
+                        <div className="flex items-baseline justify-between gap-1 text-[10.5px] leading-none">
+                          <span className="flex items-center gap-1 font-semibold text-amber-700 truncate">
+                            <span aria-hidden className="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-500" />
+                            No type
+                          </span>
+                          <span className="font-bold shrink-0 text-amber-700">
+                            {cell.unassignedMcType.lotCount} lot
+                            <span className="ml-1 font-medium text-amber-700/70">
+                              {Math.round(cell.unassignedMcType.loadMin).toLocaleString()}m
+                            </span>
+                          </span>
+                        </div>
                       </div>
                     )}
                   </div>
@@ -1113,7 +1235,20 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
               className="flex-1 flex flex-col overflow-y-auto pb-2 min-h-0 thin-scrollbar"
             >
               {/* Day Shift Section */}
-              <div className="flex flex-col">
+              <div
+                data-shift-section={`${col.date}:day`}
+                onDragOver={(e) => onShiftDragOver?.(e, col.date, "day", isDayOpen)}
+                onDrop={(e) => onShiftDrop?.(e, col.date, "day", isDayOpen)}
+                className={`flex flex-col transition-colors ${
+                  isDayDropHover
+                    ? movingHasNonLot
+                      ? "bg-orange-50/50 ring-2 ring-inset ring-orange-400/80"
+                      : isPastCol || !isDayOpen || dayExceedMin > 0
+                      ? "bg-rose-50/50 ring-2 ring-inset ring-rose-400/80"
+                      : "bg-amber-50/60 ring-2 ring-inset ring-amber-400/80"
+                    : ""
+                }`}
+              >
                 <div
                   onClick={() => {
                     if (isEditMode && dayLots.length > 0) toggleGroupSelection(dayLots);
@@ -1129,11 +1264,11 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
                       : dayOff
                       ? dayOff.reason
                       : dayCapMin !== null
-                      ? `Day Shift: ${Math.round(dayUsedMin).toLocaleString()} / ${Math.round(dayCapMin).toLocaleString()} min`
+                      ? `Day Shift: ${Math.round(dayUsedMin).toLocaleString()} / ${Math.round(dayCapMin).toLocaleString()} min${dayPct !== null ? ` (${dayPct}%)` : ""}`
                       : "Day Shift capacity not set"
                   }
                 >
-                  <span className="inline-flex items-center gap-1.5 font-semibold">
+                  <span className="inline-flex items-center gap-1.5 font-semibold min-w-0">
                     {isEditMode && dayLots.length > 0 && (
                       <GroupCheckbox
                         lots={dayLots}
@@ -1143,15 +1278,62 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
                       />
                     )}
                     <Sun size={11} className="text-amber-500 shrink-0" />
-                    <span>Day Shift</span>
+                    <span className="truncate">Day Shift</span>
                     {dayOff && <ShiftOffBadge off={dayOff} />}
                   </span>
-                  <span className="font-semibold tabular-nums text-base-content/55">
-                    {dayLots.length} lot
+                  <span className="inline-flex items-center gap-1 font-semibold tabular-nums text-base-content/55 shrink-0">
+                    <span>{dayLots.length} lot</span>
+                    {dayPct !== null && (
+                      <>
+                        <span className="text-base-content/30">·</span>
+                        <span className={`font-bold ${shiftPctClass(dayPct, dayUsedMin)}`}>
+                          {dayPct}%
+                        </span>
+                      </>
+                    )}
                   </span>
                 </div>
                 {dayLots.map((lot) => renderLotRow(lot, "day"))}
-                {dayOff && dayLots.length === 0 && <ClosedShiftRow />}
+                {!isPastCol && isDayOpen && movingHasNonDay && (dayLots.length === 0 || isDayDropHover) && (
+                  <div
+                    className={`mx-2 my-1.5 rounded-lg border border-dashed px-2 py-2 text-center text-[11px] font-semibold leading-snug transition-colors ${
+                      isDayDropHover
+                        ? dayExceedMin > 0
+                          ? "border-rose-400 bg-rose-50/95 text-rose-700"
+                          : "border-amber-500 bg-amber-100/80 text-amber-900"
+                        : "border-amber-300/90 bg-amber-50/50 text-amber-700/80"
+                    }`}
+                  >
+                    {dayExceedMin > 0 ? (
+                      <>
+                        <div>Exceeds Day Shift (+{dayExceedMin.toLocaleString()}m)</div>
+                        <div className="text-[10px] font-medium text-rose-600/90 mt-0.5">
+                          Drop above a Day card to swap
+                        </div>
+                      </>
+                    ) : (
+                      <div>
+                        Drop for Day Shift{projectedDayPct !== null ? ` · ${projectedDayPct}%` : ""}
+                      </div>
+                    )}
+                  </div>
+                )}
+                {movingHasNonLot && isDayDropHover && (
+                  <div className="mx-2 my-1.5 rounded-lg border border-dashed border-orange-400 bg-orange-50/95 px-2 py-2 text-center text-[11px] font-semibold leading-snug text-orange-800">
+                    Input WIP has no shift load
+                  </div>
+                )}
+                {!movingHasNonLot && isPastCol && isDayDropHover && isSameDayLotDrag && (
+                  <div className="mx-2 my-1.5 rounded-lg border border-dashed border-rose-400 bg-rose-50/95 px-2 py-2 text-center text-[11px] font-semibold leading-snug text-rose-700">
+                    Past days cannot be reordered
+                  </div>
+                )}
+                {!isPastCol && !isDayOpen && isDayDropHover && movingHasNonDay && (
+                  <div className="mx-2 my-1.5 rounded-lg border border-dashed border-rose-400 bg-rose-50/95 px-2 py-2 text-center text-[11px] font-semibold leading-snug text-rose-700">
+                    Day Shift is closed{dayOff?.label ? ` (${dayOff.label})` : ""}
+                  </div>
+                )}
+                {dayOff && dayLots.length === 0 && !isDayDropHover && <ClosedShiftRow />}
                 <ShiftNoteSlot
                   gate={boardGate}
                   date={col.date}
@@ -1164,7 +1346,20 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
               </div>
 
               {/* Night Shift Section */}
-              <div className="flex flex-col">
+              <div
+                data-shift-section={`${col.date}:night`}
+                onDragOver={(e) => onShiftDragOver?.(e, col.date, "night", isNightOpen)}
+                onDrop={(e) => onShiftDrop?.(e, col.date, "night", isNightOpen)}
+                className={`flex flex-col transition-colors ${
+                  isNightDropHover
+                    ? movingHasNonLot
+                      ? "bg-orange-50/50 ring-2 ring-inset ring-orange-400/80"
+                      : isPastCol || !isNightOpen || nightExceedMin > 0
+                      ? "bg-rose-50/50 ring-2 ring-inset ring-rose-400/80"
+                      : "bg-indigo-50/60 ring-2 ring-inset ring-indigo-500/80"
+                    : ""
+                }`}
+              >
                 <div
                   onClick={() => {
                     if (isEditMode && nightLots.length > 0) toggleGroupSelection(nightLots);
@@ -1180,11 +1375,11 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
                       : nightOff
                       ? nightOff.reason
                       : nightCapMin !== null
-                      ? `Night Shift: ${Math.round(nightUsedMin).toLocaleString()} / ${Math.round(nightCapMin).toLocaleString()} min`
+                      ? `Night Shift: ${Math.round(nightUsedMin).toLocaleString()} / ${Math.round(nightCapMin).toLocaleString()} min${nightPct !== null ? ` (${nightPct}%)` : ""}`
                       : "Night Shift capacity not set"
                   }
                 >
-                  <span className="inline-flex items-center gap-1.5 font-semibold">
+                  <span className="inline-flex items-center gap-1.5 font-semibold min-w-0">
                     {isEditMode && nightLots.length > 0 && (
                       <GroupCheckbox
                         lots={nightLots}
@@ -1194,15 +1389,62 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
                       />
                     )}
                     <Moon size={11} className="text-indigo-500 shrink-0" />
-                    <span>Night Shift</span>
+                    <span className="truncate">Night Shift</span>
                     {nightOff && <ShiftOffBadge off={nightOff} />}
                   </span>
-                  <span className="font-semibold tabular-nums text-base-content/55">
-                    {nightLots.length} lot
+                  <span className="inline-flex items-center gap-1 font-semibold tabular-nums text-base-content/55 shrink-0">
+                    <span>{nightLots.length} lot</span>
+                    {nightPct !== null && (
+                      <>
+                        <span className="text-base-content/30">·</span>
+                        <span className={`font-bold ${shiftPctClass(nightPct, nightUsedMin)}`}>
+                          {nightPct}%
+                        </span>
+                      </>
+                    )}
                   </span>
                 </div>
                 {nightLots.map((lot) => renderLotRow(lot, "night"))}
-                {nightOff && nightLots.length === 0 && <ClosedShiftRow />}
+                {!isPastCol && isNightOpen && movingHasNonNight && (nightLots.length === 0 || isNightDropHover) && (
+                  <div
+                    className={`mx-2 my-1.5 rounded-lg border border-dashed px-2 py-2 text-center text-[11px] font-semibold leading-snug transition-colors ${
+                      isNightDropHover
+                        ? nightExceedMin > 0
+                          ? "border-rose-400 bg-rose-50/95 text-rose-700"
+                          : "border-indigo-500 bg-indigo-100/85 text-indigo-900"
+                        : "border-indigo-300/90 bg-indigo-50/50 text-indigo-700/80"
+                    }`}
+                  >
+                    {nightExceedMin > 0 ? (
+                      <>
+                        <div>Exceeds Night Shift (+{nightExceedMin.toLocaleString()}m)</div>
+                        <div className="text-[10px] font-medium text-rose-600/90 mt-0.5">
+                          {movingAllOver ? "Drop above a Night card to swap" : "Will spill to Overflow"}
+                        </div>
+                      </>
+                    ) : (
+                      <div>
+                        Drop for Night Shift{projectedNightPct !== null ? ` · ${projectedNightPct}%` : ""}
+                      </div>
+                    )}
+                  </div>
+                )}
+                {movingHasNonLot && isNightDropHover && (
+                  <div className="mx-2 my-1.5 rounded-lg border border-dashed border-orange-400 bg-orange-50/95 px-2 py-2 text-center text-[11px] font-semibold leading-snug text-orange-800">
+                    Input WIP has no shift load
+                  </div>
+                )}
+                {!movingHasNonLot && isPastCol && isNightDropHover && isSameDayLotDrag && (
+                  <div className="mx-2 my-1.5 rounded-lg border border-dashed border-rose-400 bg-rose-50/95 px-2 py-2 text-center text-[11px] font-semibold leading-snug text-rose-700">
+                    Past days cannot be reordered
+                  </div>
+                )}
+                {!isPastCol && !isNightOpen && isNightDropHover && movingHasNonNight && (
+                  <div className="mx-2 my-1.5 rounded-lg border border-dashed border-rose-400 bg-rose-50/95 px-2 py-2 text-center text-[11px] font-semibold leading-snug text-rose-700">
+                    Night Shift is closed{nightOff?.label ? ` (${nightOff.label})` : ""}
+                  </div>
+                )}
+                {nightOff && nightLots.length === 0 && !isNightDropHover && <ClosedShiftRow />}
                 <ShiftNoteSlot
                   gate={boardGate}
                   date={col.date}

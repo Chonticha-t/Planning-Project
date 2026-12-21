@@ -26,15 +26,22 @@ const SHIFT_FIXED_MIN = Object.freeze({ day: 10, night: 10 });
 // is still what capacity uses; the counts per type are kept in capacity_setting.mc_types.
 // Frontend Capacity_Leveling/utils/mcTypes.ts lists the same gates and keys.
 const MC_TYPE_GATES = Object.freeze({ "AT-FVAC": Object.freeze(["Q", "P"]) });
-// Gates whose capacity also counts manpower: MC × manpower × minutes × efficiency (the user's choice
-// for FPC-GEN FADL, 2026-12-09). A shift with no manpower entered uses MC alone. On every other gate
-// manpower is for information only. Frontend levelingCalculations.ts lists the same gates.
-const MANPOWER_GATES = new Set(["FADL"]);
-// Gates whose capacity counts manpower instead of MC: manpower × minutes × efficiency (the user's
-// choice: the FIN gates 2026-12-16, AT-FADL 2026-12-17). MC and Daily MC are for information only there;
-// no manpower entered counts 1.
+// Gates whose capacity also counts manpower: MC × manpower × minutes × efficiency. MC is the lines
+// open and manpower the people per line (IE Man / Line), so MC × manpower is everyone working the
+// shift; their UPH is per person (UPH PRD = UPH PCAP × Man Op). FPC-GEN FADL since 2026-12-09, AT-FADL
+// (4 lines × 3 man) since 2026-12-18. A shift with no manpower entered uses MC alone. On every other
+// gate manpower is for information only. Frontend levelingCalculations.ts lists the same gates.
+const MANPOWER_GATES = new Set(["FADL", "AT-FADL"]);
+// Gates whose people per line differ by product (the user's choice for AT-FIN, 2026-12-18): capacity is
+// lines (MC) × minutes, manpower is for information only, and a lot's load counts the product's own
+// people instead: pcs_lot / (uph × mp) × 60, uph being per person (UPH PCAP) and mp the IE sheet's MP
+// in planning.prd_process_resource. A product without mp counts the value here.
 // Frontend levelingCalculations.ts lists the same gates.
-const MANPOWER_ONLY_GATES = new Set(["AT-FADL", "FIN", "AT-FIN", "NON-FIN", "MFIN"]);
+const LINE_MP_GATES = Object.freeze({ "AT-FIN": 4 });
+// Gates whose capacity counts manpower instead of MC: manpower × minutes × efficiency (the user's
+// choice for the FIN gates, 2026-12-16; AT-FIN left on 2026-12-18). MC and Daily MC are for information
+// only there; no manpower entered counts 1. Frontend levelingCalculations.ts lists the same gates.
+const MANPOWER_ONLY_GATES = new Set(["FIN", "NON-FIN", "MFIN"]);
 const SPECIAL_ACTIONS = ["ot", "work", "off"];
 
 // 540 regular minutes + 150 OT (180 until 2026-12-11, the user's change). Default baseline: 1 MC,
@@ -76,6 +83,12 @@ const positiveInt = (value, max = 10000) => {
 // The routing master names some gates differently from Summary Gate.
 const { ROUTE_GATE_ALIASES } = require("../Planning Summary Gate/routedGates");
 
+// The people working one lot of a product at a LINE_MP_GATES gate: its mp when positive, else the gate's default.
+const lineMp = (gate, mp) => {
+  const value = mp != null && mp !== "" ? Number(mp) : NaN;
+  return Number.isFinite(value) && value > 0 ? value : LINE_MP_GATES[gate];
+};
+
 // Product routing gates under Summary Gate names, with the gate process runtime (minutes/lot) and
 // pcs_lot per (prd_name, gate_name). Routing aliases (MMOT1 -> MMOT) add up under one gate.
 const buildRouteIndex = (routeRows) => {
@@ -89,7 +102,11 @@ const buildRouteIndex = (routeRows) => {
     products.add(route.prd_name);
     const key = JSON.stringify([route.prd_name, ROUTE_GATE_ALIASES[route.gate_name] ?? route.gate_name]);
     const rawHr = route.runtime_per_hr;
-    const hr = rawHr != null && rawHr !== "" ? Number(rawHr) : null;
+    const perPersonHr = rawHr != null && rawHr !== "" ? Number(rawHr) : null;
+    // On a LINE_MP_GATES gate the lot is worked by the product's mp people at once.
+    const hr = perPersonHr !== null && Object.hasOwn(LINE_MP_GATES, route.gate_name)
+      ? perPersonHr / lineMp(route.gate_name, route.mp)
+      : perPersonHr;
     const validHr = hr !== null && Number.isFinite(hr) && hr > 0;
     const rawPcsLot = route.pcs_lot;
     const pcsLotVal = rawPcsLot != null && rawPcsLot !== "" ? Number(rawPcsLot) : null;
@@ -911,14 +928,38 @@ const parsePlanPayload = (body, today) => {
         throw new ValidationError("Board order contains an invalid or repeated gate/day.");
       }
       seenGroups.add(key);
+      const groupCardSet = new Set();
       const cardIds = group.cardIds.map((id) => {
         if (typeof id !== "string" || !id || id.length > 2048 || seenCards.has(id) || seenCards.size >= 50000) {
           throw new ValidationError("Board order contains an invalid or repeated card.");
         }
         seenCards.add(id);
+        groupCardSet.add(id);
         return id;
       });
-      return { gate: group.gate, date: group.date, cardIds };
+      let nightCardIds;
+      if (group.nightCardIds !== undefined) {
+        if (!Array.isArray(group.nightCardIds) || group.nightCardIds.length > 5000) {
+          throw new ValidationError("Board night shift order is invalid.");
+        }
+        const seenNight = new Set();
+        nightCardIds = [];
+        for (const id of group.nightCardIds) {
+          if (typeof id !== "string" || !groupCardSet.has(id)) {
+            throw new ValidationError("Board night shift order contains an invalid card.");
+          }
+          if (!seenNight.has(id)) {
+            seenNight.add(id);
+            nightCardIds.push(id);
+          }
+        }
+      }
+      return {
+        gate: group.gate,
+        date: group.date,
+        cardIds,
+        ...(nightCardIds && nightCardIds.length > 0 ? { nightCardIds } : {}),
+      };
     });
   }
   return { baseVersion, note, moves, boardCardOrder };
@@ -1028,12 +1069,27 @@ const resolveBoardCardOrder = (groups, cards, today, strict = false, { includePa
     if (strict === true && cardIds.length !== group.cardIds.length) {
       throw new ValidationError("Board cards or arrival dates changed. Reload before saving their order.");
     }
-    return cardIds.length ? [{ gate: group.gate, date: group.date, cardIds }] : [];
+    const cardIdSet = new Set(cardIds);
+    let nightCardIds = [];
+    if (Array.isArray(group.nightCardIds)) {
+      const seenNight = new Set();
+      for (const id of group.nightCardIds) {
+        if (typeof id === "string" && cardIdSet.has(id) && !seenNight.has(id)) {
+          seenNight.add(id);
+          nightCardIds.push(id);
+        } else if (strict === true && !seenNight.has(id)) {
+          throw new ValidationError("Board cards or arrival dates changed. Reload before saving their order.");
+        }
+      }
+    }
+    return cardIds.length
+      ? [{ gate: group.gate, date: group.date, cardIds, ...(nightCardIds.length ? { nightCardIds } : {}) }]
+      : [];
   });
 };
 
 module.exports = {
-  LEVELING_GATES, GATE_GROUP, CAPACITY_RESOURCE_GROUPS, SHIFTS, SHIFT_FIXED_MIN, MC_TYPE_GATES, MANPOWER_GATES, MANPOWER_ONLY_GATES, SPECIAL_ACTIONS, DEFAULT_SHIFT,
+  LEVELING_GATES, GATE_GROUP, CAPACITY_RESOURCE_GROUPS, SHIFTS, SHIFT_FIXED_MIN, MC_TYPE_GATES, MANPOWER_GATES, MANPOWER_ONLY_GATES, LINE_MP_GATES, SPECIAL_ACTIONS, DEFAULT_SHIFT,
   ValidationError, isDate, dateRange, shiftMinutesPerMachine, manpowerFactor, effectiveShift, dayCapacity, capacityGrid, capacityGridsByGroup,
   buildCapacityConfig, parseSettingsPayload, sameShift, fitMcNos,
   workKey, occupancyCalendarRange, parsePlanPayload, parseGateSavePayload, arrivalWorkKey, buildArrivalCards, arrivalEndDate, resolveBoardCardOrder,

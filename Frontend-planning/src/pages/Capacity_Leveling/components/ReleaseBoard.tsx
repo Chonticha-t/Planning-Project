@@ -85,6 +85,7 @@ interface ReleaseBoardProps {
   onToggleSelection: (id: string) => void;
   onMoveLots: (lots: LotItem[], targetDate: string) => void;
   onReorderLots: (movingIds: string[], targetId: string, position: "before" | "after") => void;
+  onMoveToShift?: (movingIds: string[], targetDate: string, targetShift: Shift) => void;
   dayPositions?: ReadonlyMap<string, { position: number; total: number }>;
   draggedLot: LotItem | null;
   onDragStart: (lot: LotItem) => void;
@@ -144,6 +145,7 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
   onToggleSelection,
   onMoveLots,
   onReorderLots,
+  onMoveToShift,
   dayPositions,
   draggedLot,
   onDragStart,
@@ -538,6 +540,10 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
   const [reorderTarget, setReorderTarget] = useState<{
     lotId: string;
     position: "before" | "after";
+  } | null>(null);
+  const [shiftDropTarget, setShiftDropTarget] = useState<{
+    date: string;
+    shift: Shift;
   } | null>(null);
 
   const peerIndex = useMemo(
@@ -935,6 +941,7 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
 
   const handleCardDragEnd = useCallback(() => {
     setReorderTarget(null);
+    setShiftDropTarget(null);
     onDragEnd();
     onHoverTargetDate(null);
   }, [onDragEnd, onHoverTargetDate]);
@@ -943,6 +950,20 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
     if (!draggedLot) return [];
     const moving = selectedLotIds.has(draggedLot.id) ? selectedLots : [draggedLot];
     return moving.length > 0 && moving.every((lot) => lot.gate === target.gate && lot.plannedDate === target.plannedDate)
+      ? moving
+      : [];
+  };
+
+  const getSameDayShiftMovingLots = (dayDate: string) => {
+    if (!draggedLot || readOnly) return [];
+    const moving = selectedLotIds.has(draggedLot.id) ? selectedLots : [draggedLot];
+    return moving.length > 0 &&
+      moving.every(
+        (lot) =>
+          lot.gate === boardGate &&
+          lot.plannedDate === dayDate &&
+          !lot.passedGate
+      )
       ? moving
       : [];
   };
@@ -960,6 +981,7 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
     e.preventDefault();
     e.stopPropagation();
     onHoverTargetDate(null);
+    setShiftDropTarget(null);
     if (moving.some((lot) => lot.id === target.id)) {
       e.dataTransfer.dropEffect = "none";
       setReorderTarget(null);
@@ -982,6 +1004,40 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
     handleCardDragEnd();
   };
 
+  const handleShiftDragOver = (
+    e: React.DragEvent<HTMLElement>,
+    dayDate: string,
+    targetShift: Shift,
+    _isShiftOpen: boolean
+  ) => {
+    if (!onMoveToShift) return;
+    const moving = getSameDayShiftMovingLots(dayDate);
+    if (!moving.length) return;
+    e.preventDefault();
+    e.stopPropagation();
+    onHoverTargetDate(null);
+    setReorderTarget(null);
+    e.dataTransfer.dropEffect = "move";
+    setShiftDropTarget((current) =>
+      current?.date === dayDate && current.shift === targetShift ? current : { date: dayDate, shift: targetShift }
+    );
+  };
+
+  const handleShiftDrop = (
+    e: React.DragEvent<HTMLElement>,
+    dayDate: string,
+    targetShift: Shift,
+    _isShiftOpen: boolean
+  ) => {
+    if (!onMoveToShift) return;
+    const moving = getSameDayShiftMovingLots(dayDate);
+    if (!moving.length) return;
+    e.preventDefault();
+    e.stopPropagation();
+    onMoveToShift(moving.map((lot) => lot.id), dayDate, targetShift);
+    handleCardDragEnd();
+  };
+
   const renderReorderIndicator = (lot: LotItem) =>
     reorderTarget?.lotId === lot.id ? (
       <div
@@ -995,6 +1051,7 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
 
   const handleColDragOver = (e: React.DragEvent<HTMLElement>, dayDate: string) => {
     setReorderTarget(null);
+    setShiftDropTarget(null);
     if (!planningDates.has(dayDate)) return;
     e.preventDefault();
     e.dataTransfer.dropEffect = "move";
@@ -1914,6 +1971,9 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
           onCardDragOver={handleCardDragOver}
           onCardDrop={handleCardDrop}
           renderReorderIndicator={renderReorderIndicator}
+          shiftDropTarget={shiftDropTarget}
+          onShiftDragOver={handleShiftDragOver}
+          onShiftDrop={handleShiftDrop}
           onColDragOver={handleColDragOver}
           onColDrop={handleColDrop}
           onMoveLots={onMoveLots}

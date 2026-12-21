@@ -1,6 +1,7 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { Maximize2, Minimize2 } from "lucide-react";
+import { Skeleton } from "@/components/Skeleton";
 import type { OverviewDay, OverviewProduct } from "../types";
 import { dayLabel, formatQty } from "../utils/overviewView";
 
@@ -71,6 +72,42 @@ const BalanceRow = memo(({ r, days, indexes }: BalanceRowProps) => (
     })}
   </tr>
 ));
+
+const SKELETON_ROWS = 10;
+
+/** Placeholder rows while the first load runs: product, type, inventory and the day cells. */
+const SkeletonRows = ({ colCount }: { colCount: number }) => (
+  <>
+    {Array.from({ length: SKELETON_ROWS }, (_, r) => (
+      <tr key={`skeleton-${r}`} style={{ height: ROW_HEIGHT }}>
+        <th scope="row" className="sticky left-0 z-10 h-9 px-3 bg-base-100 border-b border-base-content/9 shadow-[1px_0_0_color-mix(in_oklab,var(--color-base-content)_9%,transparent)]">
+          {r === 0 && (
+            <span role="status" className="sr-only">
+              Loading planning overview…
+            </span>
+          )}
+          <Skeleton className="h-3" style={{ width: `${55 + ((r * 17) % 35)}%` }} />
+        </th>
+        <td className="h-9 px-2 border-b border-base-content/9">
+          <Skeleton className="mx-auto h-[18px] w-10" />
+        </td>
+        <td className={`${bodyCell} px-3`}>
+          <Skeleton className="ml-auto h-3 w-14" />
+        </td>
+        {Array.from({ length: colCount - 3 }, (_, j) => (
+          <td key={j} className={`${bodyCell} ${j === 0 ? groupStart : dayBorder}`}>
+            {/* No days are known before the first load, so one cell stands in for the day columns */}
+            <div className="flex items-center gap-6">
+              {Array.from({ length: 8 }, (_, k) => (
+                <Skeleton key={k} className="h-3 flex-1" style={{ maxWidth: `${40 + ((r * 7 + k * 13) % 45)}px` }} />
+              ))}
+            </div>
+          </td>
+        ))}
+      </tr>
+    ))}
+  </>
+);
 
 const BalanceTable = ({
   rows,
@@ -379,12 +416,12 @@ const BalanceTable = ({
           </thead>
 
           <tbody>
-            {rows.length === 0 && (
+            {/* First load (no data yet): skeleton rows in the table's own shape */}
+            {loading && !hasData && <SkeletonRows colCount={colCount} />}
+            {rows.length === 0 && !(loading && !hasData) && (
               <tr>
                 <td colSpan={colCount} className="h-40 text-center text-sm text-base-content/60">
-                  {loading && !hasData ? (
-                    <span className="inline-flex items-center gap-2"><span className="loading loading-spinner loading-sm" />Loading planning overview…</span>
-                  ) : totalProducts === 0 ? (
+                  {totalProducts === 0 ? (
                     "No open SO in this range."
                   ) : (
                     "No products match the filters."
