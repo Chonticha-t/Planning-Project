@@ -908,6 +908,7 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
           : 0;
         const dayOff = shiftOff(data, colCap, col.date, "day");
         const nightOff = shiftOff(data, colCap, col.date, "night");
+        const isPastCol = Boolean(today && col.date < today);
         const isDayOpen = !dayOff && Boolean(colCap?.shifts?.day?.open && !colCap?.off);
         const isNightOpen = !nightOff && Boolean(colCap?.shifts?.night?.open && !colCap?.off);
         const dayPct =
@@ -928,7 +929,7 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
             ? "text-amber-600"
             : "text-emerald-600";
         };
-        const isSameDayLotDrag =
+        const isSameDayActiveDrag =
           !readOnly &&
           Boolean(draggedLot) &&
           activeMovingLots.length > 0 &&
@@ -936,9 +937,11 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
             (lot) =>
               lot.gate === boardGate &&
               lot.plannedDate === col.date &&
-              !lot.passedGate &&
-              lotKind(lot) === "lot"
+              !lot.passedGate
           );
+        const movingHasNonLot =
+          isSameDayActiveDrag && activeMovingLots.some((lot) => lotKind(lot) !== "lot");
+        const isSameDayLotDrag = isSameDayActiveDrag && !movingHasNonLot;
         const movingHasNonDay =
           isSameDayLotDrag &&
           activeMovingLots.some(
@@ -948,6 +951,11 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
           isSameDayLotDrag &&
           activeMovingLots.some(
             (lot) => shiftAllocations.get(lot.sourceIds?.[0] ?? lot.id)?.status !== "night"
+          );
+        const movingAllOver =
+          isSameDayLotDrag &&
+          activeMovingLots.every(
+            (lot) => shiftAllocations.get(lot.sourceIds?.[0] ?? lot.id)?.status === "over"
           );
         const isDayDropHover = shiftDropTarget?.date === col.date && shiftDropTarget.shift === "day";
         const isNightDropHover = shiftDropTarget?.date === col.date && shiftDropTarget.shift === "night";
@@ -1233,7 +1241,9 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
                 onDrop={(e) => onShiftDrop?.(e, col.date, "day", isDayOpen)}
                 className={`flex flex-col transition-colors ${
                   isDayDropHover
-                    ? dayExceedMin > 0
+                    ? movingHasNonLot
+                      ? "bg-orange-50/50 ring-2 ring-inset ring-orange-400/80"
+                      : isPastCol || !isDayOpen || dayExceedMin > 0
                       ? "bg-rose-50/50 ring-2 ring-inset ring-rose-400/80"
                       : "bg-amber-50/60 ring-2 ring-inset ring-amber-400/80"
                     : ""
@@ -1284,7 +1294,7 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
                   </span>
                 </div>
                 {dayLots.map((lot) => renderLotRow(lot, "day"))}
-                {isDayOpen && movingHasNonDay && (dayLots.length === 0 || isDayDropHover) && (
+                {!isPastCol && isDayOpen && movingHasNonDay && (dayLots.length === 0 || isDayDropHover) && (
                   <div
                     className={`mx-2 my-1.5 rounded-lg border border-dashed px-2 py-2 text-center text-[11px] font-semibold leading-snug transition-colors ${
                       isDayDropHover
@@ -1308,7 +1318,22 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
                     )}
                   </div>
                 )}
-                {dayOff && dayLots.length === 0 && <ClosedShiftRow />}
+                {movingHasNonLot && isDayDropHover && (
+                  <div className="mx-2 my-1.5 rounded-lg border border-dashed border-orange-400 bg-orange-50/95 px-2 py-2 text-center text-[11px] font-semibold leading-snug text-orange-800">
+                    Input WIP has no shift load
+                  </div>
+                )}
+                {!movingHasNonLot && isPastCol && isDayDropHover && isSameDayLotDrag && (
+                  <div className="mx-2 my-1.5 rounded-lg border border-dashed border-rose-400 bg-rose-50/95 px-2 py-2 text-center text-[11px] font-semibold leading-snug text-rose-700">
+                    Past days cannot be reordered
+                  </div>
+                )}
+                {!isPastCol && !isDayOpen && isDayDropHover && movingHasNonDay && (
+                  <div className="mx-2 my-1.5 rounded-lg border border-dashed border-rose-400 bg-rose-50/95 px-2 py-2 text-center text-[11px] font-semibold leading-snug text-rose-700">
+                    Day Shift is closed{dayOff?.label ? ` (${dayOff.label})` : ""}
+                  </div>
+                )}
+                {dayOff && dayLots.length === 0 && !isDayDropHover && <ClosedShiftRow />}
                 <ShiftNoteSlot
                   gate={boardGate}
                   date={col.date}
@@ -1327,7 +1352,9 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
                 onDrop={(e) => onShiftDrop?.(e, col.date, "night", isNightOpen)}
                 className={`flex flex-col transition-colors ${
                   isNightDropHover
-                    ? nightExceedMin > 0
+                    ? movingHasNonLot
+                      ? "bg-orange-50/50 ring-2 ring-inset ring-orange-400/80"
+                      : isPastCol || !isNightOpen || nightExceedMin > 0
                       ? "bg-rose-50/50 ring-2 ring-inset ring-rose-400/80"
                       : "bg-indigo-50/60 ring-2 ring-inset ring-indigo-500/80"
                     : ""
@@ -1378,7 +1405,7 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
                   </span>
                 </div>
                 {nightLots.map((lot) => renderLotRow(lot, "night"))}
-                {isNightOpen && movingHasNonNight && (nightLots.length === 0 || isNightDropHover) && (
+                {!isPastCol && isNightOpen && movingHasNonNight && (nightLots.length === 0 || isNightDropHover) && (
                   <div
                     className={`mx-2 my-1.5 rounded-lg border border-dashed px-2 py-2 text-center text-[11px] font-semibold leading-snug transition-colors ${
                       isNightDropHover
@@ -1392,7 +1419,7 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
                       <>
                         <div>Exceeds Night Shift (+{nightExceedMin.toLocaleString()}m)</div>
                         <div className="text-[10px] font-medium text-rose-600/90 mt-0.5">
-                          Will spill to Overflow
+                          {movingAllOver ? "Drop above a Night card to swap" : "Will spill to Overflow"}
                         </div>
                       </>
                     ) : (
@@ -1402,7 +1429,22 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
                     )}
                   </div>
                 )}
-                {nightOff && nightLots.length === 0 && <ClosedShiftRow />}
+                {movingHasNonLot && isNightDropHover && (
+                  <div className="mx-2 my-1.5 rounded-lg border border-dashed border-orange-400 bg-orange-50/95 px-2 py-2 text-center text-[11px] font-semibold leading-snug text-orange-800">
+                    Input WIP has no shift load
+                  </div>
+                )}
+                {!movingHasNonLot && isPastCol && isNightDropHover && isSameDayLotDrag && (
+                  <div className="mx-2 my-1.5 rounded-lg border border-dashed border-rose-400 bg-rose-50/95 px-2 py-2 text-center text-[11px] font-semibold leading-snug text-rose-700">
+                    Past days cannot be reordered
+                  </div>
+                )}
+                {!isPastCol && !isNightOpen && isNightDropHover && movingHasNonNight && (
+                  <div className="mx-2 my-1.5 rounded-lg border border-dashed border-rose-400 bg-rose-50/95 px-2 py-2 text-center text-[11px] font-semibold leading-snug text-rose-700">
+                    Night Shift is closed{nightOff?.label ? ` (${nightOff.label})` : ""}
+                  </div>
+                )}
+                {nightOff && nightLots.length === 0 && !isNightDropHover && <ClosedShiftRow />}
                 <ShiftNoteSlot
                   gate={boardGate}
                   date={col.date}

@@ -1758,6 +1758,18 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
     [activeCapacity, today]
   );
 
+  const notifyPastDayReorderBlocked = useCallback(() => {
+    toast.error(
+      <div className="leading-snug">
+        <div className="font-semibold text-[12.5px]">Past days cannot be reordered</div>
+        <div className="text-[11.5px] opacity-75 mt-0.5">
+          Move the lot to today or a future date first
+        </div>
+      </div>,
+      { id: "past-day-reorder", duration: 4000 }
+    );
+  }, []);
+
   const handleStageReorder = useCallback((movingIds: string[], targetId: string, position: "before" | "after") => {
     if (saving || loading || readOnly || !data) return;
     const board = buildBoardLots(data, lots);
@@ -1765,6 +1777,12 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
     if (passedIds.has(targetId) || movingIds.some((id) => passedIds.has(id))) return;
     const target = board.find((lot) => lot.id === targetId);
     if (!target) return;
+    if (target.plannedDate < today) {
+      setDraggedLot(null);
+      setHoverTargetDate(null);
+      notifyPastDayReorderBlocked();
+      return;
+    }
     const targetAlloc = baseShiftAllocations.get(target.sourceIds?.[0] ?? target.id)?.status;
     const targetShift: Shift | null =
       targetAlloc === "night" ? "night" : targetAlloc === "day" ? "day" : null;
@@ -1806,6 +1824,8 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
     readOnly,
     data,
     lots,
+    today,
+    notifyPastDayReorderBlocked,
     baseShiftAllocations,
     effectiveBoardCardOrder,
     effectiveBoardNightCards,
@@ -1820,11 +1840,84 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
       if (movingIds.some((id) => passedIds.has(id))) return;
       const firstMoving = board.find((lot) => lot.id === movingIds[0]);
       if (!firstMoving || firstMoving.plannedDate !== targetDate) return;
-      const dayCap = activeCapacity[firstMoving.gate]?.[targetDate];
-      if (!dayCap || dayCap.off || !dayCap.shifts?.[targetShift]?.open) {
-        toast.error(`${targetShift === "night" ? "Night" : "Day"} Shift is closed on ${dayjs(targetDate).format("DD/MM")}`);
+      const movingIdSet = new Set(movingIds);
+      const movingNonLots = board.filter((lot) => movingIdSet.has(lot.id) && lotKind(lot) !== "lot");
+      if (movingNonLots.length > 0) {
+        const isNeed = movingNonLots.every((lot) => lotKind(lot) === "need");
+        setDraggedLot(null);
+        setHoverTargetDate(null);
+        toast.error(
+          <div className="leading-snug">
+            <div className="font-semibold text-[12.5px]">
+              {isNeed ? "Input WIP has no shift load" : "Cards without a lot ID have no shift load"}
+            </div>
+            <div className="text-[11.5px] opacity-75 mt-0.5">
+              Only actual lots can be assigned to Day or Night Shift
+            </div>
+          </div>,
+          { id: "need-wip-no-shift", duration: 3500 }
+        );
         return;
       }
+      if (targetDate < today) {
+        setDraggedLot(null);
+        setHoverTargetDate(null);
+        notifyPastDayReorderBlocked();
+        return;
+      }
+      const dayCap = activeCapacity[firstMoving.gate]?.[targetDate];
+      if (!dayCap || dayCap.off || !dayCap.shifts?.[targetShift]?.open) {
+        const shiftName = targetShift === "night" ? "Night Shift" : "Day Shift";
+        toast.error(
+          <div className="leading-snug">
+            <div className="font-semibold text-[12.5px] tabular-nums">
+              {shiftName} is closed on {dayjs(targetDate).format("DD/MM")}
+            </div>
+            <div className="text-[11.5px] opacity-75 mt-0.5">
+              Open the shift in Capacity Settings, or move to another day
+            </div>
+          </div>,
+          { id: "shift-closed", duration: 4000 }
+        );
+        return;
+      }
+      const showShiftFullToast = (shift: Shift, blockedLots: LotItem[]) => {
+        if (blockedLots.length === 0) return;
+        const needMin = Math.round(
+          blockedLots.reduce((sum, lot) => sum + (lot.loadMin ?? 0), 0)
+        );
+        const usedMin = Math.round(
+          allCategoryBoardLots
+            .filter((lot) => !lot.passedGate && lot.gate === firstMoving.gate && lot.plannedDate === targetDate)
+            .reduce((sum, lot) => {
+              const alloc = baseShiftAllocations.get(lot.sourceIds?.[0] ?? lot.id);
+              return sum + (shift === "day" ? (alloc?.dayMin ?? 0) : (alloc?.nightMin ?? 0));
+            }, 0)
+        );
+        const capMin = dayCap.shifts?.[shift]?.capacityMin ?? 0;
+        const leftMin = Math.max(0, Math.round(capMin - usedMin));
+        const lotSubject = blockedLots.length === 1 ? "Lot takes" : `${blockedLots.length} lots take`;
+        const shiftName = shift === "night" ? "Night Shift" : "Day Shift";
+        const shortShift = shift === "night" ? "Night" : "Day";
+        toast.error(
+          <div className="leading-snug">
+            <div className="font-semibold text-[12.5px] tabular-nums">
+              {shiftName} full — {lotSubject} {needMin.toLocaleString()} min, only {leftMin.toLocaleString()} min free
+            </div>
+            <div className="text-[11.5px] opacity-75 mt-0.5">
+              Drop above a {shortShift} card to swap, or add OT/MC
+            </div>
+          </div>,
+          { id: `${shift}-shift-full`, duration: 4000 }
+        );
+      };
+
+      const movingSet = new Set(movingIds);
+      const movingNotInTarget = board.filter(
+        (lot) =>
+          movingSet.has(lot.id) &&
+          baseShiftAllocations.get(lot.sourceIds?.[0] ?? lot.id)?.status !== targetShift
+      );
       const result = moveBoardCardsToShift(
         board,
         effectiveBoardCardOrder,
@@ -1834,47 +1927,34 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
         baseShiftAllocations
       );
       if (!result.changed) {
-        if (targetShift === "day") {
-          const movingSet = new Set(movingIds);
-          const movingNonDay = board.filter(
-            (lot) =>
-              movingSet.has(lot.id) &&
-              baseShiftAllocations.get(lot.sourceIds?.[0] ?? lot.id)?.status !== "day"
-          );
-          if (movingNonDay.length > 0) {
-            const needMin = Math.round(
-              movingNonDay.reduce((sum, lot) => sum + (lot.loadMin ?? 0), 0)
-            );
-            const dayUsedMin = Math.round(
-              allCategoryBoardLots
-                .filter((lot) => !lot.passedGate && lot.gate === firstMoving.gate && lot.plannedDate === targetDate)
-                .reduce(
-                  (sum, lot) => sum + (baseShiftAllocations.get(lot.sourceIds?.[0] ?? lot.id)?.dayMin ?? 0),
-                  0
-                )
-            );
-            const dayCapMin = dayCap.shifts?.day?.capacityMin ?? 0;
-            const leftMin = Math.max(0, Math.round(dayCapMin - dayUsedMin));
-            const lotSubject = movingNonDay.length === 1 ? "Lot takes" : `${movingNonDay.length} lots take`;
-            toast.error(
-              <div className="leading-snug">
-                <div className="font-semibold text-[12.5px] tabular-nums">
-                  Day Shift full — {lotSubject} {needMin.toLocaleString()} min, only {leftMin.toLocaleString()} min free
-                </div>
-                <div className="text-[11.5px] opacity-75 mt-0.5">
-                  Drop above a Day card to swap, or add OT/MC
-                </div>
-              </div>,
-              { id: "day-shift-full", duration: 4000 }
-            );
-          }
+        if (movingNotInTarget.length > 0) {
+          showShiftFullToast(targetShift, movingNotInTarget);
         }
         return;
       }
       const sameDay = (lot: LotItem) => lot.gate === firstMoving.gate && lot.plannedDate === targetDate;
       const key = JSON.stringify([firstMoving.gate, targetDate]);
+      const beforeDay = applyBoardCardOrder(board, effectiveBoardCardOrder).filter(sameDay);
+      const afterDay = applyBoardCardOrder(board, result.order).filter(sameDay);
       const beforeNightCardIds = new Set(effectiveBoardNightCards.get(key) ?? []);
       const afterNightCardIds = new Set(result.nightCards.get(key) ?? []);
+      // If dragging Overflow card(s) onto a full Night Shift changes neither position nor shift (still Overflow),
+      // explain that Night Shift is full instead of opening a no-op Over -> Over confirmation modal.
+      if (
+        targetShift === "night" &&
+        movingNotInTarget.length > 0 &&
+        movingNotInTarget.every((lot) => baseShiftAllocations.get(lot.sourceIds?.[0] ?? lot.id)?.status === "over") &&
+        beforeDay.every((lot, idx) => lot.id === afterDay[idx]?.id)
+      ) {
+        const projectedShifts = allocateBoardShifts(data, afterDay, {
+          excludePassed: true,
+          nightCardIds: afterNightCardIds,
+        });
+        if (movingNotInTarget.every((lot) => projectedShifts.get(lot.sourceIds?.[0] ?? lot.id)?.status === "over")) {
+          showShiftFullToast("night", movingNotInTarget);
+          return;
+        }
+      }
       setDraggedLot(null);
       setHoverTargetDate(null);
       void requirePlanner(() => {
@@ -1884,8 +1964,8 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
           movingIds,
           targetDate,
           targetShift,
-          before: applyBoardCardOrder(board, effectiveBoardCardOrder).filter(sameDay),
-          after: applyBoardCardOrder(board, result.order).filter(sameDay),
+          before: beforeDay,
+          after: afterDay,
           beforeNightCardIds,
           afterNightCardIds,
         });
@@ -1897,6 +1977,8 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
       readOnly,
       data,
       lots,
+      today,
+      notifyPastDayReorderBlocked,
       allCategoryBoardLots,
       activeCapacity,
       effectiveBoardCardOrder,
@@ -2091,9 +2173,37 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
       }
       const ids = new Set(lotsToStage.flatMap((lot) => lot.sourceIds || [lot.id]));
       const currentLots = expandBoardLots(lots, lotsToStage);
-      if (currentLots.length !== ids.size || new Set(currentLots.map((lot) => lot.gate)).size > 1 ||
-        currentLots.some((lot) => lotKind(lot) === "unidentified" || lot.loadMin === null || !isValidMoveTarget(lot.gate, targetDate) || !data || !occupancyWindow(data, lot, targetDate))) {
-        toast.error("Cannot move — day is closed or has no capacity");
+      if (!data || currentLots.length !== ids.size) {
+        toast.error("Plan changed — please try again");
+        return;
+      }
+      if (new Set(currentLots.map((lot) => lot.gate)).size > 1) {
+        toast.error("Cannot move — move one gate at a time");
+        return;
+      }
+      if (targetDate < today) {
+        toast.error("Cannot move to a past date");
+        return;
+      }
+      const targetGate = currentLots[0]?.gate;
+      if (!targetGate || !isValidMoveTarget(targetGate, targetDate)) {
+        toast.error(`Cannot move — ${dayjs(targetDate).format("DD/MM")} is closed (Off)`);
+        return;
+      }
+      if (currentLots.some((lot) => lotKind(lot) === "unidentified")) {
+        toast.error("Cannot move — card has no lot ID");
+        return;
+      }
+      if (currentLots.some((lot) => lot.loadMin === null)) {
+        toast.error("Cannot move — lot workload is unavailable");
+        return;
+      }
+      if (currentLots.some((lot) => !lot.leadDays || lot.leadDays < 1 || !Number.isInteger(lot.leadDays))) {
+        toast.error("Cannot move — missing master lead time");
+        return;
+      }
+      if (currentLots.some((lot) => !occupancyWindow(data, lot, targetDate))) {
+        toast.error("Cannot move — exceeds planning calendar range");
         return;
       }
       const changedLots = lotsToStage.filter((lot) => lot.plannedDate !== targetDate);
@@ -2104,7 +2214,7 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
         setPendingMove({ lots: changedLots, targetDate });
       });
     },
-    [lots, isValidMoveTarget, data, readOnly, requirePlanner]
+    [lots, today, isValidMoveTarget, data, readOnly, requirePlanner]
   );
 
   const handleStageMoveLot = useCallback((lot: LotItem, targetDate: string) => {
@@ -2774,7 +2884,7 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
             onApply={handleStageMoveLot}
             onCancel={handleCloseLotDetail}
             onOpenCapacityModal={handleOpenLotCapacity}
-            queuePosition={selectedLot ? dayPositions.get(selectedLot.id) : undefined}
+            queuePosition={selectedLot && selectedLot.plannedDate >= today ? dayPositions.get(selectedLot.id) : undefined}
             onReorderToPosition={handleStageReorderToPosition}
             isDraggingCard={Boolean(draggedLot)}
             lotNotes={lotNotes}

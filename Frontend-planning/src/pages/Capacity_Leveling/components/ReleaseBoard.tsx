@@ -962,8 +962,7 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
         (lot) =>
           lot.gate === boardGate &&
           lot.plannedDate === dayDate &&
-          !lot.passedGate &&
-          lotKind(lot) === "lot"
+          !lot.passedGate
       )
       ? moving
       : [];
@@ -1009,7 +1008,7 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
     e: React.DragEvent<HTMLElement>,
     dayDate: string,
     targetShift: Shift,
-    isShiftOpen: boolean
+    _isShiftOpen: boolean
   ) => {
     if (!onMoveToShift) return;
     const moving = getSameDayShiftMovingLots(dayDate);
@@ -1018,11 +1017,6 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
     e.stopPropagation();
     onHoverTargetDate(null);
     setReorderTarget(null);
-    if (!isShiftOpen) {
-      e.dataTransfer.dropEffect = "none";
-      setShiftDropTarget(null);
-      return;
-    }
     e.dataTransfer.dropEffect = "move";
     setShiftDropTarget((current) =>
       current?.date === dayDate && current.shift === targetShift ? current : { date: dayDate, shift: targetShift }
@@ -1033,16 +1027,14 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
     e: React.DragEvent<HTMLElement>,
     dayDate: string,
     targetShift: Shift,
-    isShiftOpen: boolean
+    _isShiftOpen: boolean
   ) => {
     if (!onMoveToShift) return;
     const moving = getSameDayShiftMovingLots(dayDate);
     if (!moving.length) return;
     e.preventDefault();
     e.stopPropagation();
-    if (isShiftOpen) {
-      onMoveToShift(moving.map((lot) => lot.id), dayDate, targetShift);
-    }
+    onMoveToShift(moving.map((lot) => lot.id), dayDate, targetShift);
     handleCardDragEnd();
   };
 
