@@ -1,6 +1,6 @@
-import { useMemo, useState, useTransition } from "react";
+import { Fragment, useMemo, useState, useTransition } from "react";
 import dayjs from "dayjs";
-import { AlertCircle, Clock, History, RotateCcw } from "lucide-react";
+import { History, RotateCcw } from "lucide-react";
 import "../../Planning_Summary_Gate/gateTheme.css";
 import { useAuth } from "@/context/AuthContext";
 import { ConfirmReorderModal } from "../../Capacity_Leveling/components/ConfirmReorderModal";
@@ -17,6 +17,9 @@ import { useDebouncedValue } from "../hooks/useDebouncedValue";
 import { gateRevisionLabel, gateRevisionOf } from "../utils/savedPlan";
 import { SavedPlanSkeleton } from "../components/SavedPlanSkeleton";
 import { LineBoard } from "../components/LineBoard";
+import { useGateMachines } from "../hooks/useGateMachines";
+import { useLineBoard } from "../hooks/useLineBoard";
+import { LineSummary } from "../components/LineSummary";
 
 const Planning_In_Gate = () => {
   const { requirePlanner } = useAuth();
@@ -24,7 +27,7 @@ const Planning_In_Gate = () => {
     today, category, view, date, setDate, month, setMonth, unit, setUnit, search, setSearch,
     workMode, setWorkMode, outputScope, setOutputScope, exporting,
     saved, loading, error, reload, finished, monthly,
-    gates, gate, setSelectedGate, gateRows, dayPlanLots, savedPlanLots, scheduledDates, queue, visible,
+    gates, gate, setSelectedGate, gateRows, dayPlanLots, savedPlanLots, scheduledDates, visible,
     allocations, monthAllocations, planNightCardIds, finishedRows, activeQueueLots,
     changeCategory, changeView, countText, refresh, exportPlan,
     hasUnsavedChanges, saving, currentOrder, hasSavedCurrentOrder, isCurrentScopeReset, canResetOrder,
@@ -35,6 +38,9 @@ const Planning_In_Gate = () => {
   const [resetModalOpen, setResetModalOpen] = useState(false);
   const [pendingReorder, setPendingReorder] = useState<StagedReorder | null>(null);
   const [queueLayout, setQueueLayout] = useState<"list" | "lines">("list");
+  const showLines = view === "day" && Boolean(saved && gate);
+  const gateMachines = useGateMachines(showLines);
+  const lineBoard = useLineBoard({ gate, lots: activeQueueLots, capacity: saved?.snapshot.capacity?.[gate]?.[date], machines: gateMachines, enabled: showLines });
   const orderHistory = useInGateOrderHistory(gate, date, historyOpen, historyRefreshToken);
   // The queue follows the Capacity Leveling revision of the chosen gate (FVAC r3).
   const gateRevision = gateRevisionOf(saved, gate);
@@ -75,6 +81,14 @@ const Planning_In_Gate = () => {
   const [gateSwitching, startGateSwitch] = useTransition();
   const [clickedGate, setClickedGate] = useState<string | null>(null);
   const shownGate = gateSwitching && clickedGate ? clickedGate : gate;
+  // Gates in line order (FPC-GEN, FPC-AUTO, FPC-NON, SMT), split by a divider in the gate bar.
+  const gateGroups = useMemo(() => {
+    const groupOf = (name: string) => name.startsWith("AT-") ? "FPC-AUTO" : name.startsWith("NON-") ? "FPC-NON"
+      : ["MMOT", "MBLK", "MFIN"].includes(name) ? "SMT" : "FPC-GEN";
+    return ["FPC-GEN", "FPC-AUTO", "FPC-NON", "SMT"]
+      .map(title => ({ title, gates: gates.filter(item => groupOf(item.gate) === title) }))
+      .filter(group => group.gates.length > 0);
+  }, [gates]);
   const switchGate = (next: string) => {
     setClickedGate(next);
     startGateSwitch(() => setSelectedGate(next));
@@ -103,13 +117,93 @@ const Planning_In_Gate = () => {
           {loading ? "Loading saved arrivals…" : error ? "Saved arrivals are unavailable. Observed output can still be viewed." : "No saved plan available. Showing observed output only."}
           {error && <button type="button" className="btn btn-xs ml-2" onClick={reload}>Retry plan</button>}
         </div>}
+        {showLines && saved && <LineSummary board={lineBoard} plan={{
+          label: planLabel,
+          title: gateRevision
+            ? `Saved ${dayjs(gateRevision.savedAt).isValid() ? dayjs(gateRevision.savedAt).format("DD/MM HH:mm") : gateRevision.savedAt} · ${gateRevision.savedByName}\nLot status as at this save`
+            : "Follows Summary Gate live",
+          order: hasSavedCurrentOrder && currentOrder && !isCurrentScopeReset ? {
+            label: `Order r${currentOrder.revision}`,
+            title: `In Gate order r${currentOrder.revision} · saved by ${currentOrder.updatedBy} · ${dayjs(currentOrder.updatedAt).format("YYYY-MM-DD HH:mm")}`,
+          } : undefined,
+        }} />}
         <div className="rounded-2xl bg-base-100 border border-base-300 shadow-xs overflow-visible">
-          {gates.length > 0 && <div role="group" aria-label="Gate" className="flex overflow-x-auto gap-1 px-4 pt-3 rounded-t-2xl bg-[#316be8]">
-            {gates.map(item => <button key={item.gate} type="button" aria-pressed={shownGate === item.gate}
-              onClick={() => switchGate(item.gate)}
-              className={`shrink-0 rounded-t-lg px-5 py-2 text-left ${shownGate === item.gate ? "bg-base-100 text-[#316be8]" : "text-white hover:bg-white/10"}`}>
-              <div className="text-sm font-bold">{item.gate}</div><div className="text-xs">{countText(item.gate)}</div>
-            </button>)}
+          {(gates.length > 0 || (view === "day" && saved && gate)) && <div className="flex flex-wrap items-center justify-between gap-3 px-4 pt-4 sm:px-5 sm:pt-5">
+            {gates.length > 0 && <div role="group" aria-label="Gate" className="inline-flex h-8 max-w-full items-center gap-0.5 overflow-x-auto rounded-lg border border-base-300 bg-base-100 p-0.5">
+              {gateGroups.map((group, groupIndex) => <Fragment key={group.title}>
+                {groupIndex > 0 && <span aria-hidden className="mx-0.5 h-4 w-px shrink-0 bg-base-300" />}
+                {group.gates.map(item => <button key={item.gate} type="button" aria-pressed={shownGate === item.gate}
+                  onClick={() => switchGate(item.gate)} title={`${item.gate} · ${countText(item.gate)}`}
+                  className={`h-full shrink-0 cursor-pointer rounded-md px-2.5 text-xs font-bold transition-colors ${shownGate === item.gate ? "bg-[#316be8] text-white shadow-xs" : "text-base-content/70 hover:bg-base-200 hover:text-base-content"}`}>
+                  {item.gate}
+                </button>)}
+              </Fragment>)}
+            </div>}
+            {view === "day" && saved && gate && <div className="flex flex-wrap items-center gap-2">
+              <div role="group" aria-label="Queue layout" className="inline-flex h-8 items-center gap-0.5 rounded-lg border border-base-300 bg-base-200/80 p-0.5">
+                {(["list", "lines"] as const).map(layout => <button key={layout} type="button" aria-pressed={queueLayout === layout}
+                  onClick={() => setQueueLayout(layout)}
+                  className={`h-full cursor-pointer rounded-md px-3 text-xs font-bold transition-all ${queueLayout === layout ? "bg-[#316be8] text-white shadow-xs" : "text-base-content/60 hover:text-base-content"}`}>
+                  {layout === "list" ? "List" : "Lines"}
+                </button>)}
+              </div>
+              {scheduledDates.length > 0 && (
+                <PlannedDateDropdown
+                  date={date}
+                  todayStr={today}
+                  scheduledDates={scheduledDates}
+                  lotsPerDate={lotsPerScheduledDate}
+                  onDateChange={setDate}
+                />
+              )}
+              <button
+                type="button"
+                onClick={() => setHistoryOpen(true)}
+                className="btn btn-xs h-8 rounded-lg border border-base-300 bg-base-100 px-3 text-xs font-bold text-base-content/80 flex items-center gap-1.5 hover:bg-base-200 transition-colors cursor-pointer"
+              >
+                <History size={13} />
+                History
+              </button>
+              {workMode === "edit" && (
+                <>
+                  <button
+                    type="button"
+                    disabled={!canResetOrder}
+                    onClick={() => void requirePlanner(() => setResetModalOpen(true))}
+                    title={
+                      canResetOrder
+                        ? `Reset ${gate} (${date}) queue order back to ${planLabel}`
+                        : isCurrentScopeReset
+                          ? "Reset draft pending — click Save order to apply"
+                          : `Queue order already matches ${planLabel}`
+                    }
+                    className="btn btn-xs h-8 rounded-lg border border-rose-200 bg-base-100 px-3 text-xs font-bold text-rose-600 flex items-center gap-1.5 hover:bg-rose-50 hover:border-rose-300 transition-colors disabled:border-base-300 disabled:text-base-content/40 disabled:opacity-35 cursor-pointer"
+                  >
+                    <RotateCcw size={13} />
+                    Reset
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!hasUnsavedChanges || saving}
+                    onClick={() => void requirePlanner(() => undoOrder())}
+                    title={hasUnsavedChanges ? "Revert uncommitted reorders" : "No changes to undo"}
+                    className="btn btn-xs h-8 rounded-lg border border-base-300 bg-base-100 px-3 text-xs font-bold text-base-content/80 hover:bg-base-200 transition-colors disabled:opacity-30 cursor-pointer"
+                  >
+                    Undo
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!hasUnsavedChanges || saving}
+                    onClick={() => void requirePlanner(() => void saveOrder())}
+                    title={hasUnsavedChanges ? "Save queue order for Planning In Gate (independent of Capacity Leveling)" : "No changes to save"}
+                    className="btn btn-xs h-8 rounded-lg btn-primary px-4 text-xs font-bold shadow-xs hover:opacity-90 transition-opacity disabled:opacity-30 cursor-pointer flex items-center gap-1.5"
+                  >
+                    {saving && <span className="loading loading-spinner loading-xs" />}
+                    {saving ? "Saving…" : "Save order"}
+                  </button>
+                </>
+              )}
+            </div>}
           </div>}
           {/* Only gates saved in Capacity Leveling are listed; this category has none yet. */}
           {saved && !gate ? <div role="status" className="p-8 text-center text-sm">
@@ -120,105 +214,6 @@ const Planning_In_Gate = () => {
           </div>
           : view === "month" ? <div aria-busy={gateSwitching || undefined} className={`transition-opacity ${gateSwitching ? "opacity-50" : ""}`}><ApiMonthlySummary key={JSON.stringify([gateRevision?.revision ?? 0, category, gate, month])} rows={gateRows} snapshot={saved?.snapshot} month={month} today={today} unit={unit} search={tableSearch} planName={gateRevision ? planLabel : undefined} planScope={saved ? "current" : undefined} gate={gate} category={category} output={monthly} outputScope={outputScope} onOutputScopeChange={setOutputScope} allocations={monthAllocations} /></div> : saved ?
             <div className="p-4 sm:p-5 flex flex-col gap-3">
-              {/* Clean Unified Queue Header */}
-              <div className="flex flex-wrap items-center justify-between gap-3 pb-2 border-b border-base-200">
-                {/* Left: Queue Title + Plan Badge + In Gate Order Revision + Save Timestamp + Hold indicator */}
-                <div className="flex flex-wrap items-center gap-2.5">
-                  <h2 className="text-sm font-extrabold uppercase tracking-wider text-base-content">Queue</h2>
-                  <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-bold bg-[#316be8]/10 text-[#316be8] border border-[#316be8]/20">
-                    {planLabel}
-                  </span>
-                  {hasSavedCurrentOrder && currentOrder && !isCurrentScopeReset && (
-                    <span
-                      title={`In Gate order r${currentOrder.revision} · saved by ${currentOrder.updatedBy} · ${dayjs(currentOrder.updatedAt).format("YYYY-MM-DD HH:mm")}`}
-                      className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-bold bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border border-emerald-500/20"
-                    >
-                      Order r{currentOrder.revision}
-                    </span>
-                  )}
-                  <span className="inline-flex items-center gap-1.5 text-xs text-base-content/60 font-medium">
-                    <Clock size={12} className="opacity-60" />
-                    <span>{gateRevision?.savedAt ?? "Follows Summary Gate live"}</span>
-                    {gateRevision && <><span className="opacity-40">·</span><span>{gateRevision.savedByName}</span></>}
-                  </span>
-                  <span className="text-[11px] font-medium text-base-content/50 bg-base-200/80 px-2 py-0.5 rounded">
-                    Status at save
-                  </span>
-                  {queue.some(({ lot }) => lot.isHold) && (
-                    <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-amber-500/10 text-amber-700 dark:text-amber-400 border border-amber-500/20">
-                      <AlertCircle size={12} />
-                      {queue.filter(({ lot }) => lot.isHold).length} HOLD at save
-                    </span>
-                  )}
-                </div>
-
-                {/* Right: Planned Date Dropdown + Action Buttons */}
-                <div className="flex flex-wrap items-center gap-2">
-                  <div role="group" aria-label="Queue layout" className="join">
-                    {(["list", "lines"] as const).map(layout => <button key={layout} type="button" aria-pressed={queueLayout === layout}
-                      onClick={() => setQueueLayout(layout)}
-                      className={`join-item btn btn-xs h-8 px-3 text-xs font-bold ${queueLayout === layout ? "btn-primary" : "bg-base-100 border-base-300"}`}>
-                      {layout === "list" ? "List" : "Lines"}
-                    </button>)}
-                  </div>
-                  {scheduledDates.length > 0 && (
-                    <PlannedDateDropdown
-                      date={date}
-                      todayStr={today}
-                      scheduledDates={scheduledDates}
-                      lotsPerDate={lotsPerScheduledDate}
-                      onDateChange={setDate}
-                    />
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => setHistoryOpen(true)}
-                    className="btn btn-xs h-8 rounded-lg border border-base-300 bg-base-100 px-3 text-xs font-bold text-base-content/80 flex items-center gap-1.5 hover:bg-base-200 transition-colors cursor-pointer"
-                  >
-                    <History size={13} />
-                    History
-                  </button>
-                  {workMode === "edit" && (
-                    <>
-                      <button
-                        type="button"
-                        disabled={!canResetOrder}
-                        onClick={() => void requirePlanner(() => setResetModalOpen(true))}
-                        title={
-                          canResetOrder
-                            ? `Reset ${gate} (${date}) queue order back to ${planLabel}`
-                            : isCurrentScopeReset
-                              ? "Reset draft pending — click Save order to apply"
-                              : `Queue order already matches ${planLabel}`
-                        }
-                        className="btn btn-xs h-8 rounded-lg border border-rose-200 bg-base-100 px-3 text-xs font-bold text-rose-600 flex items-center gap-1.5 hover:bg-rose-50 hover:border-rose-300 transition-colors disabled:border-base-300 disabled:text-base-content/40 disabled:opacity-35 cursor-pointer"
-                      >
-                        <RotateCcw size={13} />
-                        Reset
-                      </button>
-                      <button
-                        type="button"
-                        disabled={!hasUnsavedChanges || saving}
-                        onClick={() => void requirePlanner(() => undoOrder())}
-                        title={hasUnsavedChanges ? "Revert uncommitted reorders" : "No changes to undo"}
-                        className="btn btn-xs h-8 rounded-lg border border-base-300 bg-base-100 px-3 text-xs font-bold text-base-content/80 hover:bg-base-200 transition-colors disabled:opacity-30 cursor-pointer"
-                      >
-                        Undo
-                      </button>
-                      <button
-                        type="button"
-                        disabled={!hasUnsavedChanges || saving}
-                        onClick={() => void requirePlanner(() => void saveOrder())}
-                        title={hasUnsavedChanges ? "Save queue order for Planning In Gate (independent of Capacity Leveling)" : "No changes to save"}
-                        className="btn btn-xs h-8 rounded-lg btn-primary px-4 text-xs font-bold shadow-xs hover:opacity-90 transition-opacity disabled:opacity-30 cursor-pointer flex items-center gap-1.5"
-                      >
-                        {saving && <span className="loading loading-spinner loading-xs" />}
-                        {saving ? "Saving…" : "Save order"}
-                      </button>
-                    </>
-                  )}
-                </div>
-              </div>
               {isCurrentScopeReset && workMode === "edit" && (
                 <div role="status" className="rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs font-medium text-amber-950">
                   Reset to {planLabel} · Draft not saved. Queue order for <strong>{gate}</strong> ({date}) was restored to Capacity Leveling order. Click <strong>Save order</strong> to apply or <strong>Undo</strong> to cancel.
@@ -226,10 +221,9 @@ const Planning_In_Gate = () => {
               )}
               {(saved.snapshot.undatedArrivalCount > 0 || saved.snapshot.orphanMoves.length > 0) && <p className="text-xs text-warning">Some arrivals have missing dates or unmatched overrides. Review this plan in Capacity Leveling.</p>}
               {queueLayout === "lines" ? <LineBoard
-                gate={gate}
-                date={date}
-                lots={activeQueueLots}
-                capacity={saved.snapshot.capacity?.[gate]?.[date]}
+                key={JSON.stringify([gate, date])}
+                isToday={date === today}
+                board={lineBoard}
                 search={tableSearch}
               /> : <ApiWorkListTable
                 key={JSON.stringify([gateRevision?.revision ?? 0, category, gate, date])}

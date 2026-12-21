@@ -47,7 +47,7 @@ Env: the backend reads `Backend-planning/.env`; the README lists the `POSTGRES_*
 | `/auth` | `Auth/Auth.js`: login, `/me`, admin user creation |
 | `/planning_summary` | `Planning Summary/Planning Summary.js` |
 | `/planning_summary_gate` | `Planning Summary Gate/` |
-| `/capacity_leveling` | `Capacity Leveling/capacityLevelingRouter.js`. Also mounts the presence and lot-note sub-routers, plus `/routing/*` from `Planning In Gate/inGateRouting.js` (finished today, monthly output, lot lookup) |
+| `/capacity_leveling` | `Capacity Leveling/capacityLevelingRouter.js`. Also mounts the presence and lot-note sub-routers, plus `/routing/*` from `Planning In Gate/inGateRouting.js` (finished today, monthly output, lot lookup, and `POST /routing/priority`: SO priority by Planning Summary's rule, `priorityForDayLeft` on working days to `planning_summary.ship_to_p1`, for the Lines board) |
 | `/in_gate` | `Planning In Gate/inGateOrderRouter.js` (queue order and history) |
 | `/forecast`, `/planning_overview` | read-only modules |
 | `/` | `SO Balance/SO Balance.js`. It is mounted last because it catches the root |

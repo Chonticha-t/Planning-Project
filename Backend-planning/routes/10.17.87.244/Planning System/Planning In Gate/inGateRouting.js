@@ -1,6 +1,7 @@
 const express = require("express");
 const { createFinishedHandler } = require("./inGateFinished");
 const { createMonthlyOutputRouter } = require("./inGateMonthly");
+const { createPriorityHandler } = require("./inGatePriority");
 
 const clean = value => typeof value === "string" ? value.replace(/\u00a0/g, " ").trim() : "";
 // AT-FVAC, AT-FADL and AT-FIN (FPC-AUTO) and NON-FADL, NON-FBLK and NON-FIN (FPC-NON) are leveled
@@ -55,8 +56,10 @@ function parseItems(body) {
   });
 }
 
-function createInGateRoutingRouter({ pool, finishedCache, monthlyCache }) {
+function createInGateRoutingRouter({ pool, finishedCache, monthlyCache, loadCalendar }) {
   const router = express.Router();
+  // SO priority (Planning Summary's rule) for the line board; read-only and available in Viewer mode.
+  if (loadCalendar) router.post("/priority", createPriorityHandler({ pool, loadCalendar }));
   router.use("/output", createMonthlyOutputRouter({ pool, cache: monthlyCache }));
   // Finished evidence is read-only and available in Viewer mode.
   router.get("/finished", createFinishedHandler({ pool, cache: finishedCache }));

@@ -622,7 +622,7 @@ const createCapacityLevelingRouter = ({ pool, verifyPlanner, loadCalendar, cache
     maxBytes: maxCacheBytes,
     ...inGateCacheOptions,
   });
-  router.use("/routing", createInGateRoutingRouter({ pool, finishedCache, monthlyCache }));
+  router.use("/routing", createInGateRoutingRouter({ pool, finishedCache, monthlyCache, loadCalendar }));
   const loadRowCounts = new Map();
   const loadCache = createGateTableCache({
     ttlMs: Number.isFinite(configuredTtl) && configuredTtl >= 0 ? configuredTtl : 60000,
