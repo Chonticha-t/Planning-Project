@@ -6,6 +6,8 @@ export interface BoardLine {
   label: string;
   /** machines_classify.mc_no when the shift chose its machines, else null ("Line 3"). */
   mcNo: string | null;
+  /** machines_classify.mc_type of the machine (e.g. Q-CURE, P-TYPE); null when none. */
+  mcType?: string | null;
 }
 
 export interface LineSetup {
@@ -177,66 +179,124 @@ const lotLoad = (lot: LotItem): number | null => {
   return value !== null && Number.isFinite(value) && value > 0 ? value : null;
 };
 
+/** A lot in the shift it runs; a lot is never split across shifts. */
+export interface ShiftSlice {
+  item: PlacedLot;
+  /** The lot's sheets; null when unknown. */
+  sheets: number | null;
+  /** Working minutes; null when the routing has no UPH. */
+  min: number | null;
+  /** Seconds per sheet at this gate; null when unknown. */
+  secPerSheet: number | null;
+}
+
+export interface ShiftPlan {
+  slices: ShiftSlice[];
+  /** Minutes this line works in the shift; null when unknown, 0 when it does not run. */
+  capacityMin: number | null;
+  usedMin: number;
+}
+
+export interface LineShiftPlan {
+  day: ShiftPlan;
+  night: ShiftPlan;
+  /** Lots the List puts over capacity. */
+  over: ShiftSlice[];
+  /** Lots the List counts in no shift: no load, or shift capacity unknown. */
+  other: ShiftSlice[];
+}
+
+/** Which part of the day a lot is in, as the List view decides it (`allocateBoardShifts`). */
+export type BoardShift = "day" | "night" | "over" | "other";
+const SHIFT_ORDER: Record<BoardShift, number> = { day: 0, night: 1, over: 2, other: 3 };
+
+/** The List view's shift of a lot: its allocation status, with no-load and pending folded into "other". */
+export function boardShiftOf(allocation: { status: string } | undefined): BoardShift {
+  const status = allocation?.status;
+  return status === "day" || status === "night" || status === "over" ? status : "other";
+}
+
+export type BoardColumn<L extends LineOption> = L & LineColumn & { plan: LineShiftPlan };
+
+const slice = (item: PlacedLot): ShiftSlice => {
+  const sheets = item.lot.sheets !== null && item.lot.sheets > 0 ? item.lot.sheets : null;
+  return {
+    item,
+    sheets,
+    min: item.loadMin,
+    secPerSheet: sheets !== null && item.loadMin !== null ? (item.loadMin * 60) / sheets : null,
+  };
+};
+
 /**
- * Lots whose SO is Urgent, High or Top go first, in that order; within a priority, and for every
- * other lot, the queue order the planner set is kept. Each lot then goes to the line that is free
- * soonest. A product with fixed machines goes only to those machines when one of them is open.
+ * The List view spread over the lines. Each lot stays in the shift the List gives it (D/S, N/S, over
+ * capacity), so both views agree; within a shift, lots whose SO is Urgent, High or Top go first, in
+ * that order, and the rest keep the queue order. Each lot then goes to the line running that shift
+ * with the least work in it. A product with fixed machines goes only to those machines when one of
+ * them runs the shift; a product with a machine type (Q, P on AT-FVAC) only to lines of that type.
  */
-export function assignLotsToLines<L extends BoardLine>(
+export function buildLineBoard<L extends LineOption>(
   lots: readonly LotItem[],
   lines: readonly L[],
+  shiftOf: (lot: LotItem) => BoardShift,
   priorityOf: (lot: LotItem) => SoPriority | null = () => null,
-): Array<L & LineColumn> {
-  const columns: Array<L & LineColumn> = lines.map((line) => ({ ...line, lots: [], loadMin: 0 }));
+): Array<BoardColumn<L>> {
+  const columns: Array<BoardColumn<L>> = lines.map((line) => ({
+    ...line,
+    lots: [],
+    loadMin: 0,
+    plan: {
+      day: { slices: [], capacityMin: line.shiftMin.day, usedMin: 0 },
+      night: { slices: [], capacityMin: line.shiftMin.night, usedMin: 0 },
+      over: [],
+      other: [],
+    },
+  }));
   if (!columns.length) return columns;
   const ranked = lots
-    .map((lot, index) => ({ lot, index, priority: priorityOf(lot) }))
-    .sort((a, b) => priorityRank(a.priority) - priorityRank(b.priority) || a.index - b.index);
-  for (const { lot, priority } of ranked) {
+    .map((lot, index) => ({ lot, index, priority: priorityOf(lot), shift: shiftOf(lot) }))
+    .sort((a, b) => SHIFT_ORDER[a.shift] - SHIFT_ORDER[b.shift] || priorityRank(a.priority) - priorityRank(b.priority) || a.index - b.index);
+  for (const { lot, priority, shift } of ranked) {
+    const timed = shift === "day" || shift === "night" ? shift : null;
+    const running = timed ? columns.filter((column) => column.shifts[timed]) : [];
+    const pool = running.length ? running : columns;
     const fixed = (lot.fixedMcNos ?? []).filter(Boolean);
-    const allowed = fixed.length ? columns.filter((column) => column.mcNo && fixed.includes(column.mcNo)) : [];
-    const candidates = allowed.length ? allowed : columns;
-    const target = candidates.reduce((best, column) => (column.loadMin < best.loadMin ? column : best));
+    const allowed = fixed.length ? pool.filter((column) => column.mcNo && fixed.includes(column.mcNo)) : [];
+    const type = lot.mcType?.trim().toUpperCase();
+    const typed = !allowed.length && type ? pool.filter((column) => column.mcType?.trim().toUpperCase().startsWith(type)) : [];
+    const candidates = allowed.length ? allowed : typed.length ? typed : pool;
+    const used = (column: BoardColumn<L>) => (timed ? column.plan[timed].usedMin : column.loadMin);
+    const target = candidates.reduce((best, column) => (used(column) < used(best) ? column : best));
     const loadMin = lotLoad(lot);
-    const startMin = target.loadMin;
-    target.loadMin += loadMin ?? 0;
-    target.lots.push({
+    const placed: PlacedLot = {
       lot,
       priority,
       loadMin,
-      startMin,
-      endMin: target.loadMin,
+      startMin: target.loadMin,
+      endMin: target.loadMin + (loadMin ?? 0),
       fixedNotOpen: fixed.length > 0 && allowed.length === 0,
-    });
+    };
+    target.loadMin += loadMin ?? 0;
+    target.lots.push(placed);
+    if (timed) {
+      target.plan[timed].slices.push(slice(placed));
+      target.plan[timed].usedMin += loadMin ?? 0;
+    } else {
+      target.plan[shift as "over" | "other"].push(slice(placed));
+    }
   }
   return columns;
 }
 
-/** Each shift spans 12 hours of the factory day: D/S 08:00–20:00, N/S 20:00–08:00. */
-export const SHIFT_SPAN_MIN = 720;
-const FACTORY_DAY_START_MIN = 8 * 60;
-
 /**
- * Where on the factory day (minutes after 08:00, 0–1440) a line reaches `minute` of its work. A
- * shift's working minutes are spread evenly over its 12 hours, so breaks are not drawn. Null past
- * the line's capacity for the day (the work runs over into the next day).
+ * Lines split by machine type (AT-FVAC: Q-CURE, P-TYPE), each with the indexes of its lines, in the
+ * order the types first appear. Lines with no type form one group with a null title.
  */
-export function lineClock(minute: number, shiftMin: LineOption["shiftMin"]): number | null {
-  const day = shiftMin.day ?? 0;
-  const night = shiftMin.night ?? 0;
-  if (day > 0 && minute <= day) return (minute / day) * SHIFT_SPAN_MIN;
-  const rest = minute - day;
-  if (night > 0 && rest <= night) return SHIFT_SPAN_MIN + (rest / night) * SHIFT_SPAN_MIN;
-  return null;
-}
-
-/** "HH:mm" of a factory-day offset (minutes after 08:00). */
-export function formatClock(offsetMin: number): string {
-  const total = (((FACTORY_DAY_START_MIN + Math.round(offsetMin)) % 1440) + 1440) % 1440;
-  return `${String(Math.floor(total / 60)).padStart(2, "0")}:${String(total % 60).padStart(2, "0")}`;
-}
-
-/** Working minutes of one line for the day; null when a shift's capacity is unknown. */
-export function lineDayMin(shiftMin: LineOption["shiftMin"]): number | null {
-  return shiftMin.day === null || shiftMin.night === null ? null : shiftMin.day + shiftMin.night;
+export function lineGroups(lines: readonly Pick<BoardLine, "mcType">[]): { title: string | null; indexes: number[] }[] {
+  const groups = new Map<string | null, number[]>();
+  lines.forEach((line, index) => {
+    const title = line.mcType?.trim() || null;
+    groups.set(title, [...(groups.get(title) ?? []), index]);
+  });
+  return [...groups].map(([title, indexes]) => ({ title, indexes }));
 }

@@ -2,7 +2,7 @@ import { Skeleton, SkeletonRegion, SkeletonTable } from "@/components/Skeleton";
 
 /** First load of the day view: the summary card, then the gate bar, its controls and the queue table. */
 export const SavedPlanSkeleton = () => (
-  <SkeletonRegion label="Loading saved plan…" className="flex flex-col gap-4">
+  <SkeletonRegion label="Loading saved plan…" className="flex flex-col gap-2.5">
     {/* Summary card: plan, lines, shifts | lots and priorities */}
     <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2 rounded-2xl border border-base-300 bg-base-100 px-4 py-3 shadow-xs sm:px-5">
       <div className="flex items-center gap-5">

@@ -1,81 +1,123 @@
-import { useEffect, useState } from "react";
+import { Fragment, useMemo } from "react";
 import type { LotItem } from "../../Capacity_Leveling/types";
 import { loadStatus } from "../../Capacity_Leveling/utils/levelingCalculations";
-import {
-  formatClock, lineClock, lineDayMin,
-  type LineColumn, type LineOption, type PlacedLot, type SoPriority,
-} from "../utils/lineBoard";
+import { lineGroups, type LineShiftPlan, type ShiftPlan, type ShiftSlice, type SoPriority } from "../utils/lineBoard";
 import type { LineBoardData } from "../hooks/useLineBoard";
 import { PRIORITY_STYLE } from "./priorityStyle";
 
-const min = (value: number) => Math.round(value).toLocaleString();
+const num = (value: number) => Math.round(value).toLocaleString();
 const shortDate = (value: string) => (/^\d{4}-\d{2}-\d{2}/.test(value) ? `${value.slice(8, 10)}/${value.slice(5, 7)}` : value || "—");
+const sum = (slices: readonly ShiftSlice[], pick: (slice: ShiftSlice) => number | null) =>
+  slices.reduce((total, slice) => total + (pick(slice) ?? 0), 0);
 
-/** Minutes after 08:00 of the factory day, for the running-now mark. */
-const factoryNow = () => {
-  const now = new Date();
-  return (now.getHours() * 60 + now.getMinutes() - 480 + 1440) % 1440;
-};
+type SectionKey = "day" | "night" | "over" | "other";
+const SECTIONS: { key: SectionKey; code: string; band: string; text: string }[] = [
+  { key: "day", code: "D/S", band: "bg-amber-50", text: "text-[#8a5a00]" },
+  { key: "night", code: "N/S", band: "bg-violet-50", text: "text-[#5a3fc0]" },
+  { key: "over", code: "Over capacity", band: "bg-rose-50", text: "text-rose-700" },
+  { key: "other", code: "No load", band: "bg-slate-100", text: "text-base-content/60" },
+];
+const slicesOf = (plan: LineShiftPlan, key: SectionKey) => (key === "over" || key === "other" ? plan[key] : plan[key].slices);
+
+type Column = LineBoardData["columns"][number];
 
 interface Props {
-  isToday: boolean;
   board: LineBoardData;
   search: string;
 }
 
 /**
- * One table for the gate and day: a column per line open in the capacity setting, a row per run
- * order (1, 2, 3 …). Lots whose SO is Urgent, High or Top (Planning Summary's priority) come first,
- * in that order; other lots keep the queue order. Each lot goes on the line free soonest. Read only.
+ * The day per line, the way the production plan sheet reads: a column per line open in the capacity
+ * setting, and for each shift its lots in run order with sheets, minutes and the shift's % MC run.
+ * Lots whose SO is Urgent, High or Top (Planning Summary's priority) come first. D/S fills up to the
+ * line's minutes, the lot that does not fit carries on in N/S, and anything past N/S runs the next day.
+ * A gate with machine types (AT-FVAC Q-CURE, P-TYPE) gets one table per type. Read only.
  */
-export function LineBoard({ isToday, board, search }: Props) {
-  const [now, setNow] = useState(factoryNow);
-  useEffect(() => {
-    if (!isToday) return;
-    const timer = window.setInterval(() => setNow(factoryNow()), 60000);
-    return () => window.clearInterval(timer);
-  }, [isToday]);
-
+export function LineBoard({ board, search }: Props) {
   const { lines, columns } = board;
-  const depth = Math.max(0, ...columns.map((column) => column.lots.length));
+  const plans = useMemo(() => columns.map((column) => column.plan), [columns]);
+  const groups = useMemo(() => lineGroups(columns), [columns]);
   const query = search.trim().toLowerCase();
   const matches = (lot: LotItem) => !query || [lot.label, lot.product, lot.item].some((value) => value?.toLowerCase().includes(query));
 
-  return <div className="flex flex-col gap-3">
-    {lines.length === 0
-      ? <div role="status" className="rounded-[10px] border border-slate-300 py-10 text-center text-sm text-base-content/50">Gate closed on this date. No line runs.</div>
-      : <div className="overflow-x-auto rounded-xl border border-base-300">
-        <table className="w-full table-fixed text-sm tabular-nums" style={{ minWidth: 64 + columns.length * 200 }}>
-          <colgroup>
-            <col style={{ width: 64 }} />
-            {columns.map((column) => <col key={column.key} />)}
-          </colgroup>
-          <thead>
-            <tr className="border-b border-base-300 bg-slate-100 text-slate-700">
-              <th scope="col" className="border-r border-base-300 px-2 py-2.5 text-center text-[11px] font-extrabold uppercase tracking-wide">No</th>
-              {columns.map((column, index) => <LineHead key={column.key} number={index + 1} column={column} />)}
+  if (lines.length === 0) {
+    return <div role="status" className="rounded-[10px] border border-slate-300 py-10 text-center text-sm text-base-content/50">Gate closed on this date. No line runs.</div>;
+  }
+  if (groups.length < 2) return <ShiftTable columns={columns} plans={plans} numbers={columns.map((_, index) => index + 1)} matches={matches} />;
+  return <div className="flex flex-col gap-4">
+    {groups.map((group) => {
+      const groupColumns = group.indexes.map((index) => columns[index]);
+      const lots = groupColumns.reduce((total, column) => total + column.lots.length, 0);
+      return <section key={group.title ?? "none"} className="flex flex-col gap-2">
+        <h3 className="flex items-baseline gap-2 text-xs">
+          <span className="text-sm font-extrabold text-base-content">{group.title ?? "No machine type"}</span>
+          <span className="font-semibold text-base-content/50">{groupColumns.length} lines · {lots} lots</span>
+        </h3>
+        <ShiftTable columns={groupColumns} plans={group.indexes.map((index) => plans[index])}
+          numbers={group.indexes.map((_, index) => index + 1)} matches={matches} />
+      </section>;
+    })}
+  </div>;
+}
+
+function ShiftTable({ columns, plans, numbers, matches }: {
+  columns: readonly Column[];
+  plans: readonly LineShiftPlan[];
+  /** Line number shown in each column head. */
+  numbers: readonly number[];
+  matches: (lot: LotItem) => boolean;
+}) {
+  const sections = SECTIONS.filter((section) => section.key === "day" || section.key === "night" || plans.some((plan) => slicesOf(plan, section.key).length));
+  const empty = columns.every((column) => column.lots.length === 0);
+  return <div className="overflow-x-auto rounded-xl border border-base-300">
+    <table className="w-full table-fixed text-sm tabular-nums" style={{ minWidth: 56 + columns.length * 210 }}>
+      <colgroup>
+        <col style={{ width: 56 }} />
+        {columns.map((column) => <col key={column.key} />)}
+      </colgroup>
+      <thead>
+        <tr className="border-b border-base-300 bg-slate-100 text-slate-700">
+          <th scope="col" className="border-r border-slate-300 px-2 py-2.5 text-center text-[11px] font-extrabold uppercase tracking-wide">No</th>
+          {columns.map((column, index) => <th key={column.key} scope="col" className="border-r border-slate-300 px-3 py-2 text-left font-normal last:border-r-0">
+            {/* The machine's name when the shift chose its machines; otherwise "Line n" alone. */}
+            {column.mcNo ? <>
+              <div className="text-[11px] font-extrabold uppercase tracking-wide">Line {numbers[index]}</div>
+              <div className="truncate text-sm font-bold text-base-content">{column.mcNo}</div>
+            </> : <div className="text-sm font-bold text-base-content">Line {numbers[index]}</div>}
+          </th>)}
+        </tr>
+      </thead>
+      <tbody>
+        {empty && <tr><td colSpan={columns.length + 1} className="py-10 text-center text-base-content/50">No lot waiting for these lines on this date.</td></tr>}
+        {!empty && sections.map((section) => {
+          const depth = Math.max(0, ...plans.map((plan) => slicesOf(plan, section.key).length));
+          return <Fragment key={section.key}>
+            <tr className={`border-b border-base-300 ${section.band}`}>
+              <th scope="rowgroup" colSpan={columns.length + 1} className={`px-3 py-1.5 text-left text-[11px] font-extrabold uppercase tracking-wide ${section.text}`}>
+                {section.code}
+              </th>
             </tr>
-          </thead>
-          <tbody>
-            {depth === 0 && <tr><td colSpan={columns.length + 1} className="py-10 text-center text-base-content/50">No lot waiting at this gate on this date.</td></tr>}
-            {Array.from({ length: depth }, (_, row) => <tr key={row} className="border-b border-base-300">
-              <td className="border-r border-base-200 bg-slate-50/60 px-2 text-center text-xs font-bold">{row + 1}</td>
-              {columns.map((column) => {
-                const item = column.lots[row];
-                return item
-                  ? <LotCell key={column.key} item={item} line={column} isToday={isToday} now={now} dimmed={!matches(item.lot)} />
-                  : <td key={column.key} className="border-r border-base-200 last:border-r-0" />;
+            {Array.from({ length: depth }, (_, row) => <tr key={row} className="border-b border-base-200">
+              <td className="border-r border-slate-300 bg-slate-50/60 px-2 text-center text-xs font-bold">{row + 1}</td>
+              {plans.map((plan, index) => {
+                const part = slicesOf(plan, section.key)[row];
+                return part
+                  ? <LotCell key={columns[index].key} part={part} dimmed={!matches(part.item.lot)} />
+                  : <td key={columns[index].key} className="border-r border-slate-300 last:border-r-0" />;
               })}
             </tr>)}
-          </tbody>
-          {depth > 0 && <tfoot>
-            <tr className="h-10 bg-slate-50 text-xs">
-              <td className="border-r border-base-200 px-2 text-center text-[11px] font-extrabold uppercase tracking-wide text-slate-700">Load</td>
-              {columns.map((column) => <LoadCell key={column.key} column={column} />)}
-            </tr>
-          </tfoot>}
-        </table>
-      </div>}
+            {depth === 0 && <tr className="border-b border-base-200">
+              <td className="border-r border-slate-300 bg-slate-50/60" />
+              {columns.map((column) => <td key={column.key} className="border-r border-slate-300 px-3 py-2 text-xs text-base-content/35 last:border-r-0">—</td>)}
+            </tr>}
+            {(section.key === "day" || section.key === "night") && <tr className="border-b border-base-300 bg-slate-50 text-xs">
+              <td className="border-r border-slate-300 px-1 text-center text-[10px] font-extrabold uppercase tracking-wide text-slate-700">Total</td>
+              {plans.map((plan, index) => <TotalCell key={columns[index].key} plan={plan[section.key as "day" | "night"]} running={columns[index].shifts[section.key as "day" | "night"]} />)}
+            </tr>}
+          </Fragment>;
+        })}
+      </tbody>
+    </table>
   </div>;
 }
 
@@ -85,57 +127,46 @@ function PriorityTag({ priority }: { priority: SoPriority }) {
   return <span className={`shrink-0 rounded px-1.5 py-0.5 text-[9.5px] font-extrabold uppercase leading-none tracking-wide ${style.badge}`}>{priority}</span>;
 }
 
-function LineHead({ number, column }: { number: number; column: LineOption }) {
-  return <th scope="col" className="border-r border-base-300 px-3 py-2 text-left font-normal last:border-r-0">
-    <div className="text-[11px] font-extrabold uppercase tracking-wide">Line {number}</div>
-    <div className="truncate text-sm font-bold text-base-content">
-      {column.label}{column.mcType && <span className="ml-1 text-[11px] font-medium text-base-content/50">{column.mcType}</span>}
-    </div>
-    <div className="flex gap-1.5 text-[10px] font-bold">
-      <span className={column.shifts.day ? "text-[#8a5a00]" : "text-base-content/25 line-through"}>D/S</span>
-      <span className={column.shifts.night ? "text-[#5a3fc0]" : "text-base-content/25 line-through"}>N/S</span>
-    </div>
-  </th>;
-}
-
-function LotCell({ item, line, isToday, now, dimmed }: { item: PlacedLot; line: LineOption; isToday: boolean; now: number; dimmed: boolean }) {
-  const { lot, priority } = item;
-  const style = priority ? PRIORITY_STYLE[priority] : undefined;
-  const start = item.loadMin === null ? null : lineClock(item.startMin, line.shiftMin);
-  const end = item.loadMin === null ? null : lineClock(item.endMin, line.shiftMin);
-  const running = isToday && start !== null && end !== null && start <= now && now < end;
-  const over = item.loadMin !== null && end === null;
-  const time = item.loadMin === null ? "No UPH" : start === null ? "Next day" : `${formatClock(start)}–${end === null ? "next day" : formatClock(end)}`;
-  return <td title={`${lot.label} · ${lot.product}\nPriority ${priority ?? "—"} · Due ${lot.dueDate || "—"} · Must out ${lot.mustOut || "—"}${item.loadMin !== null ? `\n${min(item.loadMin)} min` : ""}${item.fixedNotOpen ? `\nFixed machine not open: ${(lot.fixedMcNos ?? []).join(", ")}` : ""}`}
-    className={`border-r border-base-200 px-3 py-1.5 align-top last:border-r-0 ${running ? "bg-[#316be8]/8" : over ? "bg-rose-50/70" : ""} ${dimmed ? "opacity-30" : ""}`}>
+function LotCell({ part, dimmed }: { part: ShiftSlice; dimmed: boolean }) {
+  const { lot, priority } = part.item;
+  return <td title={`${lot.product} · ${lot.label}\nPriority ${priority ?? "—"} · Due ${lot.dueDate || "—"} · Must out ${lot.mustOut || "—"}${
+    part.secPerSheet !== null ? `\n${part.secPerSheet.toFixed(2)} sec/sheet` : ""}${
+    part.item.fixedNotOpen ? `\nFixed machine not open: ${(lot.fixedMcNos ?? []).join(", ")}` : ""}`}
+    className={`border-r border-slate-300 px-3 py-1.5 align-top last:border-r-0 ${dimmed ? "opacity-30" : ""}`}>
     <div className="flex items-center gap-1.5">
-      <span className="min-w-0 flex-1 truncate font-bold">{lot.kind === "unidentified" ? "No lot identity" : lot.label}</span>
-      {running && <span className="shrink-0 rounded bg-[#316be8] px-1.5 py-0.5 text-[9.5px] font-extrabold leading-none text-white">NOW</span>}
+      <span className="min-w-0 flex-1 truncate font-bold">{lot.product || "—"}</span>
       {priority && <PriorityTag priority={priority} />}
       {lot.isHold && <span className="shrink-0 rounded border border-amber-300 bg-amber-50 px-1 text-[9.5px] font-bold leading-4 text-amber-700">HOLD</span>}
     </div>
-    <div className="truncate text-xs text-base-content/55">{lot.product}</div>
-    <div className="flex justify-between text-[11px] text-base-content/55">
-      <span className={over ? "font-semibold text-rose-600" : ""}>{time}</span>
-      <span className={style ? `font-bold ${style.text}` : ""}>Due {shortDate(lot.dueDate)}</span>
+    <div className="flex justify-between gap-2 text-xs text-base-content/55">
+      <span className="min-w-0 truncate">{lot.kind === "unidentified" ? "No lot identity" : lot.label}</span>
+      <span className="shrink-0">Due {shortDate(lot.dueDate)}</span>
+    </div>
+    <div className="text-[11px] text-base-content/55">
+      {part.sheets !== null && `${num(part.sheets)} sht · `}
+      {part.min === null ? <span className="text-rose-600">No UPH</span> : `${num(part.min)} min`}
     </div>
   </td>;
 }
 
-function LoadCell({ column }: { column: LineColumn & LineOption }) {
-  const capacityMin = lineDayMin(column.shiftMin);
-  const pct = capacityMin ? Math.round((column.loadMin / capacityMin) * 100) : null;
+function TotalCell({ plan, running }: { plan: ShiftPlan; running: boolean }) {
+  if (!running) return <td className="border-r border-slate-300 px-3 py-1.5 text-base-content/35 last:border-r-0">Not running</td>;
+  const pct = plan.capacityMin ? Math.round((plan.usedMin / plan.capacityMin) * 100) : null;
   const status = pct === null ? null : loadStatus(pct);
   const barClass = status === "red" ? "bg-rose-500" : status === "yellow" ? "bg-amber-500" : "bg-emerald-500";
   const textClass = status === "red" ? "text-rose-600" : status === "yellow" ? "text-amber-700" : "text-emerald-700";
-  return <td className="border-r border-base-200 px-3 last:border-r-0">
+  const lots = plan.slices.length;
+  const sheets = sum(plan.slices, (slice) => slice.sheets);
+  return <td className="border-r border-slate-300 px-3 py-2 last:border-r-0"
+    title={`% MC run: minutes planned / minutes this line works in the shift\n${lots} lot${sheets ? ` · ${num(sheets)} sheets` : ""}`}>
     <div className="flex items-center gap-2">
-      <div className="relative flex h-2 w-16 shrink-0 items-center rounded-full bg-slate-200/85">
+      <div className="relative flex h-2 w-14 shrink-0 items-center rounded-full bg-slate-200/85">
         <div className={`h-full rounded-full ${barClass}`} style={{ width: `${pct === null ? 0 : Math.min(100, pct)}%` }} />
-        <span className="absolute -right-px top-1/2 h-3 w-[1.5px] -translate-y-1/2 bg-slate-700" />
       </div>
-      <span className={`font-extrabold ${pct === null ? "text-base-content/40" : textClass}`}>{pct === null ? "—" : `${pct}%`}</span>
-      <span className="ml-auto text-[11px] text-base-content/55">{column.lots.length} lot · {min(column.loadMin)} min</span>
+      <span className={`font-extrabold ${pct === null ? "text-base-content/40" : textClass}`}>
+        {pct === null ? "—" : `${pct}%`}
+      </span>
+      <span className="ml-auto text-[11px] text-base-content/60">{num(plan.usedMin)}{plan.capacityMin ? ` / ${num(plan.capacityMin)}` : ""} min</span>
     </div>
   </td>;
 }

@@ -40,7 +40,7 @@ const Planning_In_Gate = () => {
   const [queueLayout, setQueueLayout] = useState<"list" | "lines">("list");
   const showLines = view === "day" && Boolean(saved && gate);
   const gateMachines = useGateMachines(showLines);
-  const lineBoard = useLineBoard({ gate, lots: activeQueueLots, capacity: saved?.snapshot.capacity?.[gate]?.[date], machines: gateMachines, enabled: showLines });
+  const lineBoard = useLineBoard({ gate, lots: activeQueueLots, capacity: saved?.snapshot.capacity?.[gate]?.[date], machines: gateMachines, allocations, enabled: showLines });
   const orderHistory = useInGateOrderHistory(gate, date, historyOpen, historyRefreshToken);
   // The queue follows the Capacity Leveling revision of the chosen gate (FVAC r3).
   const gateRevision = gateRevisionOf(saved, gate);
@@ -93,7 +93,7 @@ const Planning_In_Gate = () => {
     setClickedGate(next);
     startGateSwitch(() => setSelectedGate(next));
   };
-  return <div className="planning-summary-gate flex flex-col gap-4 w-full">
+  return <div className="planning-summary-gate flex flex-col gap-2.5 w-full">
     <InGateHeader snapshotOnly busy={loading || exporting || finished.loading || monthly.loading} exportDisabled={!saved || Boolean(error) || !visible.length}
       monthStatus={monthly.loading ? "Loading observed output…" : monthly.error ? (monthly.data ? "Showing last checked output" : "Observed output unavailable") : undefined}
       view={view} onViewChange={changeView} month={month} thisMonth={today.slice(0, 7)} onMonthChange={setMonth}
@@ -117,16 +117,15 @@ const Planning_In_Gate = () => {
           {loading ? "Loading saved arrivals…" : error ? "Saved arrivals are unavailable. Observed output can still be viewed." : "No saved plan available. Showing observed output only."}
           {error && <button type="button" className="btn btn-xs ml-2" onClick={reload}>Retry plan</button>}
         </div>}
-        {showLines && saved && <LineSummary board={lineBoard} plan={{
-          label: planLabel,
-          title: gateRevision
-            ? `Saved ${dayjs(gateRevision.savedAt).isValid() ? dayjs(gateRevision.savedAt).format("DD/MM HH:mm") : gateRevision.savedAt} · ${gateRevision.savedByName}\nLot status as at this save`
-            : "Follows Summary Gate live",
-          order: hasSavedCurrentOrder && currentOrder && !isCurrentScopeReset ? {
-            label: `Order r${currentOrder.revision}`,
-            title: `In Gate order r${currentOrder.revision} · saved by ${currentOrder.updatedBy} · ${dayjs(currentOrder.updatedAt).format("YYYY-MM-DD HH:mm")}`,
-          } : undefined,
-        }} />}
+        {/* The gate name only; the plan revision and order revision are on hover and in History. */}
+        {showLines && saved && <LineSummary board={lineBoard} gate={gate} title={[
+          gateRevision
+            ? `${planLabel} · saved ${dayjs(gateRevision.savedAt).isValid() ? dayjs(gateRevision.savedAt).format("DD/MM HH:mm") : gateRevision.savedAt} · ${gateRevision.savedByName}\nLot status as at this save`
+            : `${planLabel} · follows Summary Gate live`,
+          hasSavedCurrentOrder && currentOrder && !isCurrentScopeReset
+            ? `In Gate order r${currentOrder.revision} · saved by ${currentOrder.updatedBy} · ${dayjs(currentOrder.updatedAt).format("DD/MM HH:mm")}`
+            : null,
+        ].filter(Boolean).join("\n")} />}
         <div className="rounded-2xl bg-base-100 border border-base-300 shadow-xs overflow-visible">
           {(gates.length > 0 || (view === "day" && saved && gate)) && <div className="flex flex-wrap items-center justify-between gap-3 px-4 pt-4 sm:px-5 sm:pt-5">
             {gates.length > 0 && <div role="group" aria-label="Gate" className="inline-flex h-8 max-w-full items-center gap-0.5 overflow-x-auto rounded-lg border border-base-300 bg-base-100 p-0.5">
@@ -222,7 +221,6 @@ const Planning_In_Gate = () => {
               {(saved.snapshot.undatedArrivalCount > 0 || saved.snapshot.orphanMoves.length > 0) && <p className="text-xs text-warning">Some arrivals have missing dates or unmatched overrides. Review this plan in Capacity Leveling.</p>}
               {queueLayout === "lines" ? <LineBoard
                 key={JSON.stringify([gate, date])}
-                isToday={date === today}
                 board={lineBoard}
                 search={tableSearch}
               /> : <ApiWorkListTable

@@ -206,7 +206,7 @@ export function ApiWorkListTable({
               const previous = visible[index - 1];
               const showSection = !compactFinished && (!previous?.lot || rowShiftGroup(previous.lot, allocations.get(previous.lot.id)) !== group);
               return <QueueRow key={lot.id} lot={lot} sequence={sequence} color={color} showSection={showSection}
-                section={shiftName(allocation, lot)} sectionClass={day ? "bg-[#fef3c7] text-[#8a5a00] border-[#f5c542]" : night ? "bg-[#e9e3fb] text-[#5a3fc0] border-[#c4b5fd]" : over ? "bg-[#fee2e2] text-[#b91c1c] border-[#fca5a5]" : "bg-base-200/70 text-base-content/60 border-base-300"}
+                section={shiftName(allocation, lot)} sectionClass={day ? "bg-amber-50 text-[#8a5a00]" : night ? "bg-violet-50 text-[#5a3fc0]" : over ? "bg-rose-50 text-rose-700" : "bg-base-200/50 text-base-content/60"}
                 compactFinished={compactFinished} evidence={row.evidence} allocation={allocation} route={routing.routes.get(lot.id)} routeLoading={routing.loading}
                 routeUnavailable={Boolean(routing.error)} onRoute={() => setRouteLot(lot)}
                 activeQueueLots={activeQueueLots} canEdit={canEdit}
@@ -389,7 +389,7 @@ function QueueRow({
     : `inset 4px 0 0 ${color}`;
 
   return <>
-    {showSection && <tr className={`h-9 border-y ${sectionClass}`} style={{ boxShadow: `inset 4px 0 0 ${color}` }}><td colSpan={compactFinished ? 5 : 10} className="px-3 py-1.5 text-[11px] font-extrabold uppercase tracking-wider"><span className="inline-block h-2.5 w-2.5 mr-2 rounded-xs" style={{ backgroundColor: color }} />{section}</td></tr>}
+    {showSection && <tr className={`border-y border-base-300 ${sectionClass}`}><td colSpan={compactFinished ? 5 : 10} className="px-3 py-1.5 text-[11px] font-extrabold uppercase tracking-wide">{section}</td></tr>}
     <tr
       data-plan-row={!evidence ? true : undefined}
       data-finished-row={evidence ? true : undefined}

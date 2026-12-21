@@ -6,31 +6,22 @@ import { PRIORITY_STYLE } from "./priorityStyle";
 const shiftText = (shift?: ShiftCapacity) =>
   shift?.open ? `MC ${shift.mc ?? "—"}${shift.manpower ? ` · ${shift.manpower} man` : ""}${shift.otOn ? " · OT" : ""}` : "OFF";
 
-interface PlanInfo {
-  /** The Capacity Leveling revision the queue follows, e.g. FVAC r17. */
-  label: string;
-  /** When and by whom it was saved, shown on hover. */
-  title: string;
-  /** The saved In Gate order, when there is one. */
-  order?: { label: string; title: string };
-}
-
-/** The gate's day at a glance, above the Queue: lines open, each shift, and lots by SO priority. */
-export function LineSummary({ board, plan }: { board: LineBoardData; plan: PlanInfo }) {
+/**
+ * The gate's day at a glance, above the Queue: lines open, each shift, and lots by SO priority.
+ * `title` (on hover over the gate) tells which plan revision and In Gate order the queue follows.
+ */
+export function LineSummary({ board, gate, title }: { board: LineBoardData; gate: string; title: string }) {
   const { setup, lines, closed, placed, so, countOf, capacity } = board;
   const day = capacity?.shifts?.day;
   const night = capacity?.shifts?.night;
   return <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2 rounded-2xl border border-base-300 bg-base-100 px-4 py-3 text-xs tabular-nums shadow-xs sm:px-5">
     <div className="flex flex-wrap items-center gap-x-5 gap-y-1.5">
-      <span className="inline-flex items-baseline gap-2">
-        <span className="cursor-help text-sm font-extrabold text-base-content" title={plan.title}>{plan.label}</span>
-        {plan.order && <span className="cursor-help font-bold text-emerald-700" title={plan.order.title}>{plan.order.label}</span>}
-      </span>
+      <span className="cursor-help text-sm font-extrabold text-base-content" title={title}>{gate}</span>
       <span className="inline-flex items-baseline gap-1.5">
         <span className="text-lg font-extrabold leading-none text-base-content">{lines.length}</span>
         <span className="font-semibold text-base-content/50">/ {setup.options.length} lines</span>
       </span>
-      <span className="h-4 w-px bg-slate-300" aria-hidden />
+      <Divider />
       <ShiftInfo code="D/S" hours="08:00–20:00" text={shiftText(day)} open={Boolean(day?.open)} />
       <ShiftInfo code="N/S" hours="20:00–08:00" text={shiftText(night)} open={Boolean(night?.open)} />
       {closed.length > 0 && <span className="text-base-content/45" title="Machines not running in the capacity setting">Off: {closed.map((option) => option.label).join(", ")}</span>}
@@ -50,6 +41,8 @@ export function LineSummary({ board, plan }: { board: LineBoardData; plan: PlanI
     </p>}
   </div>;
 }
+
+const Divider = () => <span className="h-4 w-px bg-slate-300" aria-hidden />;
 
 /** One shift: the same colour key as the Queue table (D/S amber square, N/S purple dot). */
 function ShiftInfo({ code, hours, text, open }: { code: "D/S" | "N/S"; hours: string; text: string; open: boolean }) {

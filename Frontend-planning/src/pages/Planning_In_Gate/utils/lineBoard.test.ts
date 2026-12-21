@@ -2,7 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import type { CapacityDay, LotItem, ShiftCapacity } from "../../Capacity_Leveling/types";
-import { activeLines, assignLotsToLines, formatClock, lineClock, lineDayMin, lineOptions, lineSetup, lotPriority, soPairKey, soPairs, type SoPriority } from "./lineBoard.ts";
+import { activeLines, boardShiftOf, buildLineBoard, lineGroups, lineOptions, lineSetup, lotPriority, soPairKey, soPairs, type BoardShift, type SoPriority } from "./lineBoard.ts";
 
 const lot = (id: string, dueDate: string, loadMin: number | null = 100, extra: Partial<LotItem> = {}) =>
   ({ id, label: id, dueDate, mustOut: dueDate, loadMin, fixedMcNos: null, ...extra }) as LotItem;
@@ -56,52 +56,77 @@ test("options: lines without machines open by each shift's MC; a preview pick re
   assert.equal(lineOptions(undefined, [{ mcNo: "M1", mcType: null }]).options[0].open, false);
 });
 
-test("Urgent, then High, then Top go first; other lots keep queue order; each lot to the line free soonest", () => {
-  const lines = lineSetup(day({ mc: 2 }, { mc: 2 })).lines;
+const linesOf = (capacity: CapacityDay, machines?: { mcNo: string; mcType: string | null }[]) => activeLines(lineOptions(capacity, machines).options, null);
+const allDay = () => "day" as const;
+const ids = (slices: { item: { lot: LotItem } }[]) => slices.map((part) => part.item.lot.id);
+
+test("Urgent, then High, then Top go first; other lots keep queue order; each lot to the line with least work", () => {
+  const lines = linesOf(day({ mc: 2 }, { mc: 2 }));
   const priority: Record<string, SoPriority | null> = { plan: "Next Plan", top: "Top", week: "Next Week", urgent: "Urgent", high: "High", none: null };
-  const columns = assignLotsToLines(
+  const columns = buildLineBoard(
     ["plan", "top", "week", "urgent", "high", "none"].map((id) => lot(id, "2027-01-10", id === "urgent" ? 300 : 100)),
-    lines,
-    (item) => priority[item.id],
+    lines, allDay, (item) => priority[item.id],
   );
   assert.deepEqual(columns.map((column) => column.lots.map((placed) => placed.lot.id)), [
     ["urgent", "week"],
     ["high", "top", "plan", "none"],
   ]);
-  assert.deepEqual(columns.map((column) => column.loadMin), [400, 400]);
+  assert.deepEqual(columns.map((column) => column.plan.day.usedMin), [400, 400]);
   assert.equal(columns[0].lots[0].priority, "Urgent");
-  assert.equal(columns[1].lots[1].startMin, 100);
+});
+
+test("shifts follow the List: a lot stays in its D/S, N/S or over-capacity shift; priority orders only within a shift", () => {
+  const lines = linesOf(day({ mc: 2 }, { mc: 1 }));
+  const shift: Record<string, BoardShift> = { a: "day", b: "night", urgent: "night", c: "day", over: "over", zero: "other" };
+  const columns = buildLineBoard(
+    ["a", "b", "urgent", "c", "over", "zero"].map((id) => lot(id, "2027-01-10", id === "zero" ? null : 100, { sheets: 200 })),
+    lines, (item) => shift[item.id], (item) => (item.id === "urgent" ? "Urgent" : null),
+  );
+  assert.deepEqual(columns.map((column) => ids(column.plan.day.slices)), [["a"], ["c"]]);
+  // Line 2 does not run N/S, so both N/S lots go to line 1, the Urgent one first.
+  assert.deepEqual(columns.map((column) => ids(column.plan.night.slices)), [["urgent", "b"], []]);
+  assert.deepEqual(columns.flatMap((column) => ids(column.plan.over)), ["over"]);
+  assert.deepEqual(columns.flatMap((column) => ids(column.plan.other)), ["zero"]);
+  assert.deepEqual([columns[0].plan.day.slices[0].sheets, columns[0].plan.day.slices[0].min, columns[0].plan.day.slices[0].secPerSheet], [200, 100, 30]);
+  assert.equal(boardShiftOf({ status: "night" }), "night");
+  assert.equal(boardShiftOf({ status: "no_load" }), "other");
+  assert.equal(boardShiftOf(undefined), "other");
 });
 
 test("fixed machines win when open, and are flagged when none is open", () => {
-  const lines = lineSetup(day({ mc: 2, mcNos: ["M1", "M2"] }, { mc: 2 })).lines;
-  const columns = assignLotsToLines([
+  const lines = linesOf(day({ mc: 2, mcNos: ["M1", "M2"] }, { mc: 2 }));
+  const columns = buildLineBoard([
     lot("a", "2027-01-10", 100),
     lot("b", "2027-01-10", 100, { fixedMcNos: ["M1"] }),
     lot("c", "2027-01-10", 100, { fixedMcNos: ["M9"] }),
-  ], lines);
+  ], lines, allDay);
   assert.deepEqual(columns.map((column) => column.lots.map((placed) => placed.lot.id)), [["a", "b"], ["c"]]);
   assert.equal(columns[1].lots[0].fixedNotOpen, true);
 });
 
+test("machine types: a typed lot goes only to lines of its type; lines split into one group per type", () => {
+  const lines = linesOf(
+    day({ mc: 3, mcNos: ["Q1", "P1", "P2"] }, { mc: 3, mcNos: ["Q1", "P1", "P2"] }),
+    [{ mcNo: "Q1", mcType: "Q-CURE" }, { mcNo: "P1", mcType: "P-TYPE" }, { mcNo: "P2", mcType: "P-TYPE" }],
+  );
+  const columns = buildLineBoard([
+    lot("q1", "2027-01-10", 100, { mcType: "Q" }),
+    lot("q2", "2027-01-10", 100, { mcType: "Q" }),
+    lot("p1", "2027-01-10", 100, { mcType: "P" }),
+    lot("x", "2027-01-10", 100, { mcType: "Z" }),
+  ], lines, allDay);
+  assert.deepEqual(columns.map((column) => column.lots.map((placed) => placed.lot.id)), [["q1", "q2"], ["p1"], ["x"]]);
+  assert.deepEqual(lineGroups(lines), [{ title: "Q-CURE", indexes: [0] }, { title: "P-TYPE", indexes: [1, 2] }]);
+  assert.deepEqual(lineGroups([{ mcType: null }, {}]), [{ title: null, indexes: [0, 1] }]);
+});
+
 test("a lot with no load keeps its line free", () => {
-  const lines = lineSetup(day({ mc: 1 }, { mc: 1 })).lines;
-  const [column] = assignLotsToLines([lot("a", "2027-01-10", null), lot("b", "2027-01-10", 50)], lines);
-  assert.equal(column.loadMin, 50);
+  const [column] = buildLineBoard([lot("a", "2027-01-10", null), lot("b", "2027-01-10", 50)], linesOf(day({ mc: 1 }, { mc: 1 })), allDay);
+  assert.equal(column.plan.day.usedMin, 50);
   assert.equal(column.lots[0].loadMin, null);
 });
 
 test("per-line shift minutes: shift capacity / its MC, 0 where the line does not run", () => {
   const { options } = lineOptions(day({ mc: 2, capacityMin: 1000 }, { mc: 1, capacityMin: 450 }));
   assert.deepEqual(options.map((option) => option.shiftMin), [{ day: 500, night: 450 }, { day: 500, night: 0 }]);
-});
-
-test("clock: work minutes spread over each 12-hour shift from 08:00; null past the day", () => {
-  const both = { day: 600, night: 600 };
-  assert.equal(formatClock(lineClock(0, both)!), "08:00");
-  assert.equal(formatClock(lineClock(300, both)!), "14:00");
-  assert.equal(formatClock(lineClock(900, both)!), "02:00");
-  assert.equal(lineClock(1300, both), null);
-  assert.equal(formatClock(lineClock(0, { day: 0, night: 600 })!), "20:00");
-  assert.equal(lineDayMin({ day: 600, night: null }), null);
 });
