@@ -77,7 +77,7 @@ export default function usePlanningInGate() {
   }, []);
   const view: InGateView = params.get("view") === "month" ? "month" : "day";
   const [workMode, setWorkMode] = useState<WorkMode>("view");
-  const [outputScope, setOutputScope] = useState<MonthOutputScope>("all");
+  const [outputScope, setOutputScope] = useState<MonthOutputScope>("plan");
   // Monthly "In Plan only": empty = each gate's current plan, YYYY-MM-DD = the plan at the end of that day.
   const [unit, setUnit] = useState<CountUnit>("lots");
   const [search, setSearch] = useState("");

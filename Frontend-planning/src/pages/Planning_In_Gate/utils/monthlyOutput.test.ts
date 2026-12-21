@@ -1,7 +1,7 @@
 /// <reference types="node" />
 import test from "node:test";
 import assert from "node:assert/strict";
-import { computeMonthlyKpis, observedMonth, observedTotals, validateMonthlyOutput, validateOutputLots } from "./monthlyOutput.ts";
+import { observedMonth, planVsActual, observedTotals, validateMonthlyOutput, validateOutputLots } from "./monthlyOutput.ts";
 import type { OutputGroup, OutputSelection } from "./monthlyOutput.ts";
 
 const row: OutputGroup = { gate: "GATE_A", product: "PRODUCT_A", date: "2026-11-12", shift: "N/S", lots: 2, pcs: 100, sheets: 10.2 };
@@ -53,7 +53,10 @@ test("detail pages must match the selected gate, date, product, snapshot and des
   assert.throws(() => validateOutputLots(page, selection, "10"));
 });
 
-test("monthly KPIs compute daily average across active output days and count past days below plan", () => {
+const planDay = (date: string, plan: number | null, ds: number | null = 0, ns: number | null = 0) =>
+  ({ date, plan, shifts: { ds, ns, hasDs: (ds ?? 1) > 0, hasNs: (ns ?? 1) > 0 } });
+
+test("plan vs actual sums the days before today and counts past days below plan", () => {
   const actual = observedMonth([
     { ...row, date: "2026-11-20", shift: "D/S", lots: 6, pcs: 600, sheets: 60 },
     { ...row, date: "2026-11-20", shift: "N/S", lots: 6, pcs: 600, sheets: 60 },
@@ -62,32 +65,59 @@ test("monthly KPIs compute daily average across active output days and count pas
     { ...row, date: "2026-11-24", shift: "D/S", lots: 3, pcs: 300, sheets: 30 },
   ], "lots");
   const days = [
-    { date: "2026-11-19", plan: 5 },  // past, planned, no output
-    { date: "2026-11-20", plan: 10 }, // past, 12 >= 10 -> OK
-    { date: "2026-11-21", plan: 10 }, // past, 7 < 10 -> below
-    { date: "2026-11-22", plan: 0 },  // past, off / no plan
-    { date: "2026-11-23", plan: 8 },  // past, 6 < 8 -> below
-    { date: "2026-11-24", plan: 10 }, // today -> excluded from below plan
-    { date: "2026-11-25", plan: 10 }, // future -> excluded from below plan
+    planDay("2026-11-19", 5, 5, 0),   // past, planned, no output
+    planDay("2026-11-20", 10, 5, 5),  // past, 12 >= 10 -> met
+    planDay("2026-11-21", 10, 6, 4),  // past, 7 < 10 -> below
+    planDay("2026-11-22", 0),         // past, no plan
+    planDay("2026-11-23", 8, 4, 4),   // past, 6 < 8 -> below
+    planDay("2026-11-24", 10, 5, 5),  // today -> not counted
+    planDay("2026-11-25", 10, 5, 5),  // future -> not counted
   ];
-  const metrics = computeMonthlyKpis(actual, days, "2026-11-24", true);
-  assert.equal(metrics.activeOutputDays, 4);
-  assert.equal(metrics.dailyAverage, 7);
-  assert.equal(metrics.belowPlanDays, 2);
-  assert.equal(metrics.comparedPlanDays, 3);
-  assert.equal(metrics.noOutputPlanDays, 1);
-  assert.deepEqual(metrics.belowPlanDates, ["2026-11-21", "2026-11-23"]);
+  const all = planVsActual(days, actual.dates, "2026-11-24", true);
+  assert.equal(all.plan, 33);
+  assert.equal(all.actual, 25);
+  assert.equal(all.diff, -8);
+  assert.equal(all.monthPlan, 53);
+  assert.equal(all.fromDate, "2026-11-19");
+  assert.equal(all.toDate, "2026-11-23");
+  assert.equal(all.belowPlanDays, 2);
+  assert.equal(all.comparedPlanDays, 3);
+  assert.equal(all.noOutputPlanDays, 1);
+  assert.deepEqual(all.belowPlanDates, ["2026-11-21", "2026-11-23"]);
 
-  const noPlan = computeMonthlyKpis(actual, days, "2026-11-24", false);
-  assert.equal(noPlan.dailyAverage, 7);
+  // Day shift only: 19 no output, 20 6>=5, 21 7>=6, 23 plan 4 with no D/S output.
+  const ds = planVsActual(days, actual.dates, "2026-11-24", true, "ds");
+  assert.equal(ds.plan, 20);
+  assert.equal(ds.actual, 13);
+  assert.equal(ds.belowPlanDays, 0);
+  assert.equal(ds.comparedPlanDays, 2);
+  assert.equal(ds.noOutputPlanDays, 2);
+
+  const ns = planVsActual(days, actual.dates, "2026-11-24", true, "ns");
+  assert.equal(ns.plan, 13);
+  assert.equal(ns.actual, 12);
+  assert.equal(ns.belowPlanDays, 0);
+  assert.equal(ns.noOutputPlanDays, 1); // 21: N/S planned, nothing observed
+
+  const noPlan = planVsActual(days, actual.dates, "2026-11-24", false);
+  assert.equal(noPlan.plan, null);
+  assert.equal(noPlan.diff, null);
+  assert.equal(noPlan.actual, 25);
   assert.equal(noPlan.comparedPlanDays, 0);
-  assert.equal(noPlan.belowPlanDays, 0);
+});
 
+test("plan vs actual keeps unknown quantities unknown and handles a month not started", () => {
   const unknownQty = observedMonth([{ ...row, date: "2026-11-21", pcs: null }], "pcs");
-  const unknownMetrics = computeMonthlyKpis(unknownQty, [{ date: "2026-11-21", plan: 100 }], "2026-11-24", true);
-  assert.equal(unknownMetrics.activeOutputDays, 1);
-  assert.equal(unknownMetrics.dailyAverage, null);
-  assert.equal(unknownMetrics.comparedPlanDays, 0);
+  const unknown = planVsActual([planDay("2026-11-21", 100, 100, 0)], unknownQty.dates, "2026-11-24", true);
+  assert.equal(unknown.actual, null);
+  assert.equal(unknown.diff, null);
+  assert.equal(unknown.comparedPlanDays, 0);
+
+  const ahead = planVsActual([planDay("2026-12-01", 4, 4, 0)], new Map(), "2026-11-24", true);
+  assert.equal(ahead.plan, null);
+  assert.equal(ahead.actual, null);
+  assert.equal(ahead.monthPlan, 4);
+  assert.equal(ahead.fromDate, null);
 });
 
 test("validators enforce the matching plan scope when In Plan only is active", () => {

@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo, useState, useTransition } from "react";
 import dayjs from "dayjs";
 import { AlertCircle, Clock, History, RotateCcw } from "lucide-react";
 import "../../Planning_Summary_Gate/gateTheme.css";
@@ -21,7 +21,7 @@ const Planning_In_Gate = () => {
   const { requirePlanner } = useAuth();
   const {
     today, category, view, date, setDate, month, setMonth, unit, setUnit, search, setSearch,
-    workMode, setWorkMode, outputScope, setOutputScope, tvMode, setTvMode, exporting,
+    workMode, setWorkMode, outputScope, setOutputScope, tvMode: tvSetting, setTvMode, exporting,
     saved, loading, error, reload, finished, monthly,
     gates, gate, setSelectedGate, gateRows, dayPlanLots, savedPlanLots, scheduledDates, queue, visible,
     allocations, monthAllocations, planNightCardIds, finishedRows,
@@ -69,9 +69,19 @@ const Planning_In_Gate = () => {
     return map;
   }, [gateRows]);
 
+  // Switching gate re-renders a large monthly table: the tab moves at once and the content follows as a transition.
+  const [gateSwitching, startGateSwitch] = useTransition();
+  const [clickedGate, setClickedGate] = useState<string | null>(null);
+  const shownGate = gateSwitching && clickedGate ? clickedGate : gate;
+  const switchGate = (next: string) => {
+    setClickedGate(next);
+    startGateSwitch(() => setSelectedGate(next));
+  };
+  // The month view has no TV mode button, so it never opens in TV mode.
+  const tvMode = tvSetting && view !== "month";
   return <div className={`planning-summary-gate flex flex-col gap-4 w-full ${tvMode ? "fixed inset-0 z-[100] overflow-y-auto bg-base-200 p-4 sm:p-6" : ""}`}>
     <InGateHeader snapshotOnly busy={loading || exporting || finished.loading || monthly.loading} exportDisabled={!saved || Boolean(error) || !visible.length}
-      monthStatus={monthly.loading ? "Loading observed output…" : monthly.error ? (monthly.data ? "Showing last checked output" : "Observed output unavailable") : outputScope === "plan" && saved ? `Saved arrivals · Output in the current plan only` : "Saved arrivals · All observed gate output"}
+      monthStatus={monthly.loading ? "Loading observed output…" : monthly.error ? (monthly.data ? "Showing last checked output" : "Observed output unavailable") : undefined}
       view={view} onViewChange={changeView} month={month} thisMonth={today.slice(0, 7)} onMonthChange={setMonth}
       unit={unit} onUnitChange={setUnit} category={category} onCategoryChange={changeCategory}
       date={date} todayStr={today} onDateChange={setDate} orderBy="plan" onOrderByChange={() => {}}
@@ -95,9 +105,9 @@ const Planning_In_Gate = () => {
         </div>}
         <div className="rounded-2xl bg-base-100 border border-base-300 shadow-xs overflow-visible">
           {gates.length > 0 && <div role="group" aria-label="Gate" className="flex overflow-x-auto gap-1 px-4 pt-3 rounded-t-2xl bg-[#316be8]">
-            {gates.map(item => <button key={item.gate} type="button" aria-pressed={gate === item.gate}
-              onClick={() => setSelectedGate(item.gate)}
-              className={`shrink-0 rounded-t-lg px-5 py-2 text-left ${gate === item.gate ? "bg-base-100 text-[#316be8]" : "text-white hover:bg-white/10"}`}>
+            {gates.map(item => <button key={item.gate} type="button" aria-pressed={shownGate === item.gate}
+              onClick={() => switchGate(item.gate)}
+              className={`shrink-0 rounded-t-lg px-5 py-2 text-left ${shownGate === item.gate ? "bg-base-100 text-[#316be8]" : "text-white hover:bg-white/10"}`}>
               <div className="text-sm font-bold">{item.gate}</div><div className="text-xs">{countText(item.gate)}</div>
             </button>)}
           </div>}
@@ -108,7 +118,7 @@ const Planning_In_Gate = () => {
               Saved gates: {saved.revisions.map(revision => `${revision.gate} r${revision.revision}`).join(", ")}
             </div>
           </div>
-          : view === "month" ?<ApiMonthlySummary key={JSON.stringify([gateRevision?.revision ?? 0, category, gate, month])} rows={gateRows} snapshot={saved?.snapshot} month={month} today={today} unit={unit} search={tableSearch} planName={gateRevision ? planLabel : undefined} planScope={saved ? "current" : undefined} gate={gate} category={category} output={monthly} outputScope={outputScope} onOutputScopeChange={setOutputScope} allocations={monthAllocations} tvMode={tvMode} /> : saved ?
+          : view === "month" ? <div aria-busy={gateSwitching || undefined} className={`transition-opacity ${gateSwitching ? "opacity-50" : ""}`}><ApiMonthlySummary key={JSON.stringify([gateRevision?.revision ?? 0, category, gate, month])} rows={gateRows} snapshot={saved?.snapshot} month={month} today={today} unit={unit} search={tableSearch} planName={gateRevision ? planLabel : undefined} planScope={saved ? "current" : undefined} gate={gate} category={category} output={monthly} outputScope={outputScope} onOutputScopeChange={setOutputScope} allocations={monthAllocations} tvMode={tvMode} /></div> : saved ?
             <div className="p-4 sm:p-5 flex flex-col gap-3">
               {/* Clean Unified Queue Header */}
               <div className="flex flex-wrap items-center justify-between gap-3 pb-2 border-b border-base-200">

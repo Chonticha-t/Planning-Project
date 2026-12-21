@@ -6,11 +6,13 @@ import {
   LabelList,
   Line,
   ReferenceArea,
+  Rectangle,
   ResponsiveContainer,
   Tooltip,
   XAxis,
   YAxis,
 } from "recharts";
+import type { RectangleProps } from "recharts";
 import type { MonthDay } from "../types";
 
 export interface ChartDay {
@@ -33,7 +35,17 @@ interface MonthlyChartProps {
   compareOutputToPlan?: boolean;
 }
 
+/** D/S part of the stack: round its top too when the day has no N/S on it. */
+const DsBar = (props: RectangleProps & { payload?: ChartDay }) =>
+  <Rectangle {...props} radius={props.payload?.ns ? [0, 0, 2, 2] : [3, 3, 2, 2]} />;
+
 const compact = (n: number) => (n >= 10_000 ? `${Math.round(n / 1000)}k` : n >= 1000 ? `${(n / 1000).toFixed(1)}k` : `${n}`);
+
+/** "D/S 20 · N/S 15 · Total 35" with D/S and N/S in their chart colours. */
+const ShiftText = ({ text }: { text: string }) => <>{text.split(" · ").map((part, i) => {
+  const color = part.startsWith("D/S") ? "text-[#c98a00]" : part.startsWith("N/S") ? "text-[#6d4fd8]" : "";
+  return <span key={i}>{i > 0 && " · "}<span className={color ? `font-semibold ${color}` : ""}>{part}</span></span>;
+})}</>;
 
 const ChartTooltip = ({ active, payload }: { active?: boolean; payload?: { payload?: ChartDay }[] }) => {
   const day = active ? payload?.[0]?.payload : undefined;
@@ -51,12 +63,12 @@ const ChartTooltip = ({ active, payload }: { active?: boolean; payload?: { paylo
       </div>
       {day.actualText && (
         <div className="text-base-content/80">
-          <span className="font-semibold">Observed:</span> {day.actualText}
+          <span className="font-semibold">Actual:</span> <ShiftText text={day.actualText} />
         </div>
       )}
       {day.planText && (
         <div className="text-base-content/75">
-          <span className="font-semibold">Plan:</span> {day.planText}
+          <span className="font-semibold">Plan:</span> <ShiftText text={day.planText} />
         </div>
       )}
     </div>
@@ -127,7 +139,7 @@ export const MonthlyChart: React.FC<MonthlyChartProps> = ({ data, onPick, compar
           />
           <Tooltip content={<ChartTooltip />} cursor={{ fill: "currentColor", fillOpacity: 0.04 }} />
           {today && <ReferenceArea x1={today.label} x2={today.label} fill="#4f46e5" fillOpacity={0.08} stroke="none" />}
-          <Bar dataKey="ds" stackId="out" fill="#f5c542" radius={[0, 0, 2, 2]} cursor="pointer" isAnimationActive={false} onClick={pick} />
+          <Bar dataKey="ds" stackId="out" fill="#f5c542" radius={[0, 0, 2, 2]} cursor="pointer" isAnimationActive={false} onClick={pick} shape={DsBar} />
           <Bar dataKey="ns" stackId="out" fill="#6d4fd8" radius={[3, 3, 0, 0]} cursor="pointer" isAnimationActive={false} onClick={pick}>
             <LabelList dataKey="totalOk" fill="currentColor" {...label} />
             <LabelList dataKey="totalBelow" fill="#e11d48" {...label} />

@@ -349,9 +349,8 @@ export const InGateHeader: React.FC<InGateHeaderProps> = ({
       {/* Right controls */}
       <div className="flex flex-wrap items-center gap-2 text-xs ml-auto shrink-0">
         {isMonth ? (
-          <span className="text-base-content/60 whitespace-nowrap text-xs">
-            {monthStatus ?? (snapshotOnly ? "Saved plan · Actual unavailable" : `Actual = scan out · updated ${dayjs().format("DD/MM HH:mm")}`)}
-          </span>
+          // Month view: a note only while loading or on an error.
+          monthStatus && <span className="text-base-content/60 whitespace-nowrap text-xs">{monthStatus}</span>
         ) : (
           <div role="group" aria-label="Work mode" className={PILL_GROUP}>
             {MODE_OPTIONS.map(({ value, label, title }) => (
@@ -369,7 +368,7 @@ export const InGateHeader: React.FC<InGateHeaderProps> = ({
           </div>
         )}
 
-        <button
+        {!isMonth && <button
           type="button"
           aria-pressed={tvMode}
           onClick={() => onTvModeChange(!tvMode)}
@@ -382,7 +381,7 @@ export const InGateHeader: React.FC<InGateHeaderProps> = ({
         >
           {tvMode ? <Minimize2 size={13} /> : <Maximize2 size={13} />}
           <span>TV mode</span>
-        </button>
+        </button>}
 
         <button
           type="button"
