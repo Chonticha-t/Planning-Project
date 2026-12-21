@@ -16,6 +16,7 @@ import { ResetInGateOrderModal } from "../components/ResetInGateOrderModal";
 import { useDebouncedValue } from "../hooks/useDebouncedValue";
 import { gateRevisionLabel, gateRevisionOf } from "../utils/savedPlan";
 import { SavedPlanSkeleton } from "../components/SavedPlanSkeleton";
+import { LineBoard } from "../components/LineBoard";
 
 const Planning_In_Gate = () => {
   const { requirePlanner } = useAuth();
@@ -24,7 +25,7 @@ const Planning_In_Gate = () => {
     workMode, setWorkMode, outputScope, setOutputScope, exporting,
     saved, loading, error, reload, finished, monthly,
     gates, gate, setSelectedGate, gateRows, dayPlanLots, savedPlanLots, scheduledDates, queue, visible,
-    allocations, monthAllocations, planNightCardIds, finishedRows,
+    allocations, monthAllocations, planNightCardIds, finishedRows, activeQueueLots,
     changeCategory, changeView, countText, refresh, exportPlan,
     hasUnsavedChanges, saving, currentOrder, hasSavedCurrentOrder, isCurrentScopeReset, canResetOrder,
     pendingDiff, historyRefreshToken,
@@ -33,6 +34,7 @@ const Planning_In_Gate = () => {
   const [historyOpen, setHistoryOpen] = useState(false);
   const [resetModalOpen, setResetModalOpen] = useState(false);
   const [pendingReorder, setPendingReorder] = useState<StagedReorder | null>(null);
+  const [queueLayout, setQueueLayout] = useState<"list" | "lines">("list");
   const orderHistory = useInGateOrderHistory(gate, date, historyOpen, historyRefreshToken);
   // The queue follows the Capacity Leveling revision of the chosen gate (FVAC r3).
   const gateRevision = gateRevisionOf(saved, gate);
@@ -152,6 +154,13 @@ const Planning_In_Gate = () => {
 
                 {/* Right: Planned Date Dropdown + Action Buttons */}
                 <div className="flex flex-wrap items-center gap-2">
+                  <div role="group" aria-label="Queue layout" className="join">
+                    {(["list", "lines"] as const).map(layout => <button key={layout} type="button" aria-pressed={queueLayout === layout}
+                      onClick={() => setQueueLayout(layout)}
+                      className={`join-item btn btn-xs h-8 px-3 text-xs font-bold ${queueLayout === layout ? "btn-primary" : "bg-base-100 border-base-300"}`}>
+                      {layout === "list" ? "List" : "Lines"}
+                    </button>)}
+                  </div>
                   {scheduledDates.length > 0 && (
                     <PlannedDateDropdown
                       date={date}
@@ -216,7 +225,13 @@ const Planning_In_Gate = () => {
                 </div>
               )}
               {(saved.snapshot.undatedArrivalCount > 0 || saved.snapshot.orphanMoves.length > 0) && <p className="text-xs text-warning">Some arrivals have missing dates or unmatched overrides. Review this plan in Capacity Leveling.</p>}
-              <ApiWorkListTable
+              {queueLayout === "lines" ? <LineBoard
+                gate={gate}
+                date={date}
+                lots={activeQueueLots}
+                capacity={saved.snapshot.capacity?.[gate]?.[date]}
+                search={tableSearch}
+              /> : <ApiWorkListTable
                 key={JSON.stringify([gateRevision?.revision ?? 0, category, gate, date])}
                 planOrder={dayPlanLots}
                 savedPlanLots={savedPlanLots}
@@ -237,7 +252,7 @@ const Planning_In_Gate = () => {
                 onMoveDown={(lot, filter) => handleStageMove(lot, "down", filter)}
                 onMoveToTop={(lot, filter) => handleStageMove(lot, "top", filter)}
                 onDragReorder={handleDragReorder}
-              />
+              />}
             </div> : null}
         </div>
         {saved && (

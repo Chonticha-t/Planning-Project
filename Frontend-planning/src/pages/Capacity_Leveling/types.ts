@@ -122,6 +122,10 @@ export interface ShiftCapacity {
   otOn: boolean;
   capacityMin: number | null;
   isDefaultMc?: boolean;
+  /** Lines/machines (MC, or the Daily MC) this open shift runs with. Absent on a closed shift or an older API. */
+  mc?: number;
+  /** People per line entered for this shift, when any. */
+  manpower?: number | null;
   /** Per-machine-type shift capacity in minutes (e.g. AT-FVAC: { Q, P }) when mc_types is set without Daily MC override. */
   mcTypeCapacityMin?: Record<string, number> | null;
   /** Explicitly chosen machines for this shift (machines_classify.mc_no), when configured without Daily MC override. */

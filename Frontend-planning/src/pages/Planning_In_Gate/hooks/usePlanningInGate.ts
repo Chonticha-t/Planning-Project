@@ -533,7 +533,7 @@ export default function usePlanningInGate() {
     workMode, setWorkMode, outputScope: effectiveOutputScope, setOutputScope, exporting,
     saved, loading, error, reload, finished, monthly,
     gates, gate, setSelectedGate, gateRows, dayPlanLots, savedPlanLots, scheduledDates, queue, visible,
-    allocations, monthAllocations, planNightCardIds, finishedRows,
+    allocations, monthAllocations, planNightCardIds, finishedRows, activeQueueLots,
     changeCategory, changeView, countText, refresh, exportPlan,
     hasUnsavedChanges, saving, currentOrder, hasSavedCurrentOrder, isCurrentScopeReset, canResetOrder,
     pendingDiff, historyRefreshToken,

@@ -268,6 +268,9 @@ const effectiveShift = (shift, { isWorkingDay, special, mcOverride, code, gate }
     otOn,
     capacityMin,
     isDefaultMc,
+    // Lines (MC) and people this shift runs with, for display (Planning In Gate's line board).
+    mc,
+    manpower: shift.manpower ?? null,
     ...(mcTypeCapacityMin ? { mcTypeCapacityMin } : {}),
     ...(mcNos ? { mcNos } : {}),
   };
