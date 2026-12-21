@@ -102,6 +102,8 @@ const useSOBalance = () => {
   const [loading, setLoading] = useState(false);
   // False until the first table response arrives: before that summary is empty, not zero
   const [hasLoaded, setHasLoaded] = useState(false);
+  // True when the newest table request failed; the summary cards then stop their loading skeleton
+  const [loadFailed, setLoadFailed] = useState(false);
   const [dbVersion, setDbVersion] = useState(0);
 
   const activeFilterRef = useRef<PlanningFilter>(EMPTY_FILTER);
@@ -219,6 +221,7 @@ const useSOBalance = () => {
           const nextSummary = computeSummaryFromRows(tableData);
           setSummary(nextSummary);
           setHasLoaded(true);
+          setLoadFailed(false);
           const maxUpdated = nextSummary
             .map((s) => s.updated_at)
             .filter(Boolean)
@@ -233,6 +236,7 @@ const useSOBalance = () => {
         }
       } catch (err) {
         if (axios.isCancel(err)) return;
+        if (!silent) setLoadFailed(true);
         console.error(err);
         if (!silent) {
           toast.error("Failed to fetch data. Please check that the backend is running.");
@@ -310,7 +314,7 @@ const useSOBalance = () => {
     };
   }, [fetchData]);
 
-  return { rows, summary, products, lastUpdatedAt, recalcMeta, loading, hasLoaded, fetchData, dbVersion };
+  return { rows, summary, products, lastUpdatedAt, recalcMeta, loading, hasLoaded, loadFailed, fetchData, dbVersion };
 };
 
 export default useSOBalance;

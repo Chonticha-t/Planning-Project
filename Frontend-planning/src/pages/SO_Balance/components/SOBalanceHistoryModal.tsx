@@ -10,11 +10,11 @@ import {
   ArrowUpRight,
   ArrowRight,
   Info,
-  Loader2,
   Package,
   FileText,
 } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
+import { Skeleton, SkeletonRegion, SkeletonTable } from "@/components/Skeleton";
 import { SO_BALANCE_HISTORY_API } from "../hooks/api";
 import {
   computeLatestLinesTotal,
@@ -407,10 +407,28 @@ const SOBalanceHistoryModal: React.FC<SOBalanceHistoryModalProps> = ({
             {/* Body */}
             <div className="flex flex-1 min-h-0 flex-col gap-3.5 overflow-y-auto p-5">
               {loading ? (
-                <div className="flex flex-col items-center justify-center gap-3 py-16 text-base-content/60">
-                  <Loader2 size={28} className="animate-spin text-primary" />
-                  <span className="text-sm">Loading SO Balance history...</span>
-                </div>
+                // History is cleared before each fetch, so this is always a first load
+                <SkeletonRegion label="Loading SO Balance history…" className="flex flex-col gap-3.5">
+                  {/* Summary strip */}
+                  <div className="flex items-center gap-4 rounded-xl border border-base-300 bg-base-200/50 px-4 py-3">
+                    <Skeleton className="h-3 w-40" />
+                    <Skeleton className="h-3 w-44" />
+                  </div>
+                  {/* Line cards: header + a few revision rows */}
+                  {[0, 1].map((card) => (
+                    <div key={card} className="overflow-hidden rounded-xl border border-base-300 bg-base-100">
+                      <div className="flex items-center justify-between gap-2 border-b border-base-300 bg-base-200/40 px-3.5 py-2.5">
+                        <div className="flex items-center gap-2">
+                          <Skeleton className="h-4 w-4" />
+                          <Skeleton className="h-3 w-28" />
+                          <Skeleton className="h-3 w-24" />
+                        </div>
+                        <Skeleton className="h-3 w-24" />
+                      </div>
+                      <SkeletonTable rows={3} cols={5} bordered={false} rowHeight="h-9" label="" />
+                    </div>
+                  ))}
+                </SkeletonRegion>
               ) : error ? (
                 <div className="flex items-center gap-3 rounded-xl border border-error/20 bg-error/10 p-4 text-sm text-error">
                   <Info size={18} />

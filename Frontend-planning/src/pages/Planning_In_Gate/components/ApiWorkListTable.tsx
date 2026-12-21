@@ -16,6 +16,7 @@ const ROUTE_BADGE_STYLE: Record<RouteBadgeTone, { pill: string; dot: string }> =
   none: { pill: "border-base-300/80 bg-base-100 text-base-content/50", dot: "bg-base-300" },
 };
 import { LiveRouteDetails } from "./LiveRouteDetails";
+import { Skeleton } from "@/components/Skeleton";
 import type { FinishedEvidence, FinishedState } from "../hooks/useFinishedToday";
 import { buildWorkRows } from "../utils/finishedPlan";
 
@@ -89,6 +90,7 @@ export function ApiWorkListTable({
   const pendingCount = work.queue.filter(row => row.lot?.kind === "lot").length;
   const allLotCount = work.all.filter(row => !row.lot || row.lot.kind === "lot").length;
   const countAvailable = Boolean(finished.checkedAt);
+  const firstFinishedLoad = compactFinished && finished.loading && !countAvailable;
   const finishedCount = countAvailable ? finished.rows.length : "—";
   const activeQueueLots = useMemo(
     () => work.queue.map((row) => row.lot).filter((lot): lot is LotItem => Boolean(lot)),
@@ -219,7 +221,15 @@ export function ApiWorkListTable({
                 onDragOver={handleDragOver}
                 onDrop={handleDrop} />;
             })}
-            {!display.length && <tr><td colSpan={compactFinished ? 5 : 10} className="py-10 text-center text-base-content/50">{filter === "finished" ? countAvailable ? "No next-gate SCAN IN evidence found for this gate and date in latest WIP." : "Finished today is not available yet." : query ? "No lots match your search." : "No pending saved arrivals for this gate and day."}</td></tr>}
+            {/* Finished today, first check: skeleton rows in the table's own columns until evidence arrives. */}
+            {!display.length && firstFinishedLoad && Array.from({ length: 5 }, (_, r) => <tr key={`skeleton-${r}`} aria-hidden className="h-14 border-b border-base-300">
+              <td className="px-2 border-r border-base-200"><Skeleton className="mx-auto h-3 w-5" /></td>
+              <td className="px-3 border-r border-base-200"><Skeleton className="h-3.5 w-32" /><Skeleton className="mt-1.5 h-2.5 w-20" /></td>
+              <td className="px-2.5 border-r border-base-200"><Skeleton className="mx-auto h-5 w-24 rounded-full" /></td>
+              <td className="px-3 border-r border-base-200"><Skeleton className="h-3 w-3/4" /></td>
+              <td className="px-2.5"><Skeleton className="mx-auto h-3 w-12" /></td>
+            </tr>)}
+            {!display.length && !firstFinishedLoad && <tr><td colSpan={compactFinished ? 5 : 10} className="py-10 text-center text-base-content/50">{filter === "finished" ? countAvailable ? "No next-gate SCAN IN evidence found for this gate and date in latest WIP." : "Finished today is not available yet." : query ? "No lots match your search." : "No pending saved arrivals for this gate and day."}</td></tr>}
           </>
         </tbody>
       </table>

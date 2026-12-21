@@ -95,6 +95,7 @@ import { PlanUpdatesPopover, type PlanUpdatesInitialFocus, type UpdateLotsSelect
 import { DraftChangesPopover, type GateDraftDetail, type DraftMovedItem, type DraftReorderedDay, type DraftSyncedItem } from "../components/DraftChangesPopover";
 import { GateHistoryModal } from "../components/GateHistoryModal";
 import { useAuth } from "@/context/AuthContext";
+import { Skeleton, SkeletonRegion } from "@/components/Skeleton";
 import { useEditingPresence } from "../hooks/useEditingPresence";
 import { EditingPresence } from "../components/EditingPresence";
 import {
@@ -2782,9 +2783,43 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
       )}
 
       {!data && loading && (
-        <div className="rounded-2xl border border-base-300 bg-base-100 p-8 text-center text-sm text-base-content/60">
-          Loading gate capacity and work from Summary Gate...
-        </div>
+        // First load only: placeholders shaped like GateLoadGrid (gates × days) and the board below it
+        <SkeletonRegion label="Loading gate capacity and work from Summary Gate…" className="flex flex-col gap-3">
+          <div className="flex flex-col gap-2.5 rounded-2xl border border-base-content/9 bg-base-100 p-4 shadow-xs">
+            <div className="flex flex-wrap items-center gap-3">
+              <Skeleton className="h-4 w-36" />
+              <Skeleton className="h-7 w-40" />
+              <Skeleton className="ml-auto h-6 w-48 rounded-full" />
+            </div>
+            <div className="flex flex-col gap-1">
+              <div className="flex gap-1">
+                <Skeleton className="h-8 w-[72px] shrink-0" />
+                {Array.from({ length: 12 }, (_, d) => <Skeleton key={d} className="h-8 min-w-0 flex-1" />)}
+              </div>
+              {Array.from({ length: 3 }, (_, r) => (
+                <div key={r} className="flex items-center gap-1">
+                  <Skeleton className="h-4 w-[72px] shrink-0" />
+                  {Array.from({ length: 12 }, (_, d) => <Skeleton key={d} className="h-14 min-w-0 flex-1" />)}
+                </div>
+              ))}
+            </div>
+          </div>
+          <div className="flex flex-col gap-3 rounded-2xl border border-base-content/9 bg-base-100 p-4 shadow-xs">
+            <div className="flex flex-wrap items-center gap-2">
+              {Array.from({ length: 3 }, (_, i) => <Skeleton key={i} className="h-8 w-20 rounded-lg" />)}
+              <Skeleton className="ml-auto h-8 w-32 rounded-lg" />
+            </div>
+            <div className="flex gap-2 overflow-hidden">
+              {Array.from({ length: 6 }, (_, c) => (
+                <div key={c} className="flex min-w-0 flex-1 flex-col gap-2 rounded-xl border border-base-200 p-2">
+                  <Skeleton className="h-4 w-2/3" />
+                  <Skeleton className="h-2 w-full rounded-full" />
+                  {Array.from({ length: 3 - (c % 2) }, (_, k) => <Skeleton key={k} className="h-16 w-full" />)}
+                </div>
+              ))}
+            </div>
+          </div>
+        </SkeletonRegion>
       )}
 
       {data && (

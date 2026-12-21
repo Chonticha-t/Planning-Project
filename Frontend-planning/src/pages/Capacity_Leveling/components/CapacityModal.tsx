@@ -23,6 +23,7 @@ import {
 
 import { useAuth } from "@/context/AuthContext";
 import { useConfirm } from "@/components/ConfirmDialog";
+import { Skeleton, SkeletonRegion, SkeletonTable } from "@/components/Skeleton";
 import type {
   CapacityResourceGroup,
   GateShiftConfig,
@@ -399,6 +400,62 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
 
   if (!configsByGroup) {
     keysRef.current = { save: () => {}, close: () => closeAnimated(), resetOpen: false };
+    if (!loadError) {
+      // First load: the full-size dialog with placeholders for its tabs, gate list and settings table.
+      return (
+        <div
+          className={`planning-summary-gate fixed inset-0 z-50 flex items-center justify-center bg-slate-950/40 p-3 sm:p-6 ${closing ? "cap-backdrop-out" : "cap-backdrop-in"}`}
+          style={DIALOG_VARS}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Capacity Configuration"
+            className={`flex h-[min(860px,94vh)] w-full max-w-[1240px] flex-col overflow-hidden rounded-xl border border-slate-200 bg-white text-slate-800 shadow-2xl ${closing ? "cap-dialog-out" : "cap-dialog-in"}`}
+          >
+            <header className="shrink-0 border-b border-slate-200 bg-white">
+              <div className="flex items-center justify-between gap-3 px-5 pt-4">
+                <div className="flex min-w-0 items-center gap-3">
+                  <div className="flex h-9 w-9 items-center justify-center rounded-lg border border-slate-200 bg-slate-50 text-slate-600">
+                    <Sliders size={16} />
+                  </div>
+                  <h1 className="min-w-0 text-[18px] font-semibold leading-tight text-slate-900">Capacity Configuration</h1>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => closeAnimated()}
+                  aria-label="Close"
+                  title="Close (Esc)"
+                  className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-slate-400 hover:bg-slate-100 hover:text-slate-700 cursor-pointer"
+                >
+                  <X size={17} />
+                </button>
+              </div>
+              <div aria-hidden className="mt-3 flex gap-5 px-5 pb-2.5 pt-1">
+                {Array.from({ length: 3 }, (_, i) => <Skeleton key={i} className="h-4 w-28" />)}
+              </div>
+            </header>
+            <SkeletonRegion label="Loading capacity settings…" className="flex min-h-0 flex-1 overflow-hidden">
+              <div className="w-[220px] shrink-0 space-y-4 border-r border-slate-200 bg-slate-50/60 px-4 py-3">
+                {Array.from({ length: 3 }, (_, g) => (
+                  <div key={g} className="space-y-2">
+                    <Skeleton className="h-3 w-16" />
+                    {Array.from({ length: 3 }, (_, i) => <Skeleton key={i} className="h-7 w-full" />)}
+                  </div>
+                ))}
+              </div>
+              <div className="flex min-w-0 flex-1 flex-col gap-4 p-5">
+                <div className="flex items-center gap-3">
+                  <Skeleton className="h-5 w-32" />
+                  <Skeleton className="ml-auto h-8 w-36" />
+                </div>
+                <SkeletonTable rows={8} cols={3} label="" rowHeight="h-11" />
+              </div>
+            </SkeletonRegion>
+          </div>
+        </div>
+      );
+    }
     return (
       <div className={`planning-summary-gate fixed inset-0 z-50 flex items-center justify-center bg-slate-950/40 p-4 ${closing ? "cap-backdrop-out" : "cap-backdrop-in"}`}>
         <div
@@ -413,22 +470,17 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
             </div>
             <div className="text-[18px] font-semibold text-slate-900">Capacity Configuration</div>
           </div>
-          <div
-            className={`flex items-center gap-2 text-[13px] ${loadError ? "text-rose-700" : "text-slate-500"}`}
-            role={loadError ? "alert" : "status"}
-          >
-            {loadError ? <AlertTriangle size={15} className="shrink-0" /> : <Loader2 size={15} className="shrink-0 animate-spin" />}
-            {loadError ?? "Loading capacity settings…"}
+          <div className="flex items-center gap-2 text-[13px] text-rose-700" role="alert">
+            <AlertTriangle size={15} className="shrink-0" />
+            {loadError}
           </div>
           <div className="flex justify-end gap-2">
             <button type="button" onClick={() => closeAnimated()} className={BTN_SECONDARY}>
               Close
             </button>
-            {loadError && (
-              <button type="button" onClick={() => void loadAllConfigs()} className={BTN_PRIMARY}>
-                Try again
-              </button>
-            )}
+            <button type="button" onClick={() => void loadAllConfigs()} className={BTN_PRIMARY}>
+              Try again
+            </button>
           </div>
         </div>
       </div>

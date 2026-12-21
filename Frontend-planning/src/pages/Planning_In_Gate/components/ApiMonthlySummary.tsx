@@ -10,6 +10,7 @@ import { formatGateQuantity } from "../../Planning_Summary_Gate/utils/gateUnits"
 import { planShiftTotals, savedMonth, type PlanShiftSummary } from "../utils/savedPlan";
 import { MonthlyChart, type ChartDay } from "./MonthlyChart";
 import { Maximize2, Minimize2 } from "lucide-react";
+import { Skeleton } from "@/components/Skeleton";
 
 interface Props {
   rows: LotItem[];
@@ -275,6 +276,8 @@ export function ApiMonthlySummary({
       ? `Observed output below planned arrivals on: ${kpiMetrics.belowPlanDates.join(", ")}`
       : `All ${kpiMetrics.comparedPlanDays} observed past planned day(s) met or exceeded planned arrivals`
     : undefined;
+  // First load of observed output: skeletons stand in for the numbers (a refresh keeps the old ones).
+  const firstOutputLoad = output.loading && !output.data;
   const kpis = [
     {
       title: "Observed output (month)",
@@ -368,13 +371,14 @@ export function ApiMonthlySummary({
         </div>
       )}
     </div>
-    {output.loading && <p role="status" className="text-sm text-base-content/60">Loading observed output…</p>}
+    {output.loading && !firstOutputLoad && <p role="status" className="text-sm text-base-content/60">Loading observed output…</p>}
     {output.error && <div role="alert" className="rounded-lg border border-error/30 bg-error/10 p-3 text-sm">{output.error}{output.data && " Showing the last checked results."}<button type="button" className="btn btn-xs ml-2" onClick={output.reload}>Retry output</button></div>}
-    <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
+    <div className="grid grid-cols-2 lg:grid-cols-5 gap-3" aria-busy={firstOutputLoad || undefined}>
+      {firstOutputLoad && <span role="status" className="sr-only">Loading observed output…</span>}
       {kpis.map(kpi => <div key={kpi.title} title={kpi.titleAttr} className="rounded-xl border border-base-300 px-4 py-3">
         <div className="text-[11px] font-bold uppercase tracking-wider text-base-content/60">{kpi.title}</div>
-        <div className={`mt-0.5 text-2xl font-extrabold tabular-nums leading-tight ${kpi.highlightError ? "text-rose-600" : ""}`}>{kpi.title.startsWith('By shift') ? <><span className="text-[#c98a00]">{show(actual.ds, actual.hasDs)}</span><small className="text-sm text-base-content/60"> D/S · </small><span className="text-[#6d4fd8]">{show(actual.ns, actual.hasNs)}</span><small className="text-sm text-base-content/60"> N/S</small></> : kpi.value}</div>
-        <div className="text-xs text-base-content/60">{kpi.sub}</div>
+        {firstOutputLoad ? <><Skeleton className="mt-1.5 mb-1 h-6 w-20" /><Skeleton className="h-3 w-28" /></> : <><div className={`mt-0.5 text-2xl font-extrabold tabular-nums leading-tight ${kpi.highlightError ? "text-rose-600" : ""}`}>{kpi.title.startsWith('By shift') ? <><span className="text-[#c98a00]">{show(actual.ds, actual.hasDs)}</span><small className="text-sm text-base-content/60"> D/S · </small><span className="text-[#6d4fd8]">{show(actual.ns, actual.hasNs)}</span><small className="text-sm text-base-content/60"> N/S</small></> : kpi.value}</div>
+        <div className="text-xs text-base-content/60">{kpi.sub}</div></>}
       </div>)}
     </div>
     <MonthlyChart compareOutputToPlan={Boolean(snapshot)} data={chart} onPick={date => setSelected({ date, mode: actual.dates.has(date) ? "actual" : "plan", asOf: output.data?.checkedAt })} />
@@ -463,7 +467,11 @@ export function ApiMonthlySummary({
         </tr></thead>
         <tbody>
           {products.map(renderProductRow)}
-          {!products.length && <tr><td colSpan={tableDays.length * 6 + 1} className="py-10 text-center text-base-content/50">{output.loading ? "Loading monthly output…" : "No saved arrivals or observed output match this month and filter."}</td></tr>}
+          {!products.length && firstOutputLoad && Array.from({ length: 6 }, (_, r) => <tr key={`skeleton-${r}`} aria-hidden>
+            <td className="sticky left-0 z-10 bg-base-100 px-3 py-2.5 border-b border-base-200"><Skeleton className="h-3 w-28" /></td>
+            {tableDays.map(day => <td key={day.date} colSpan={6} className={`px-1.5 py-2.5 border-b border-base-200 ${DAY_GUTTER}`}><Skeleton className="h-3 w-full" /></td>)}
+          </tr>)}
+          {!products.length && !firstOutputLoad && <tr><td colSpan={tableDays.length * 6 + 1} className="py-10 text-center text-base-content/50">{output.loading ? "Loading monthly output…" : "No saved arrivals or observed output match this month and filter."}</td></tr>}
         </tbody>
       </table>
     </div>

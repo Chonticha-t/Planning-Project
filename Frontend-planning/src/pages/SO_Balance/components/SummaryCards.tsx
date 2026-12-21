@@ -6,7 +6,7 @@ import type { PlanningSummaryRow } from "../types";
 import { toDMY } from "../utils/soBalanceUtils";
 
 interface SummaryCardsProps {
-  /** No data yet (first load): show a dash, not zeros from the empty summary */
+  /** No data yet (first load): show skeleton values, not zeros from the empty summary */
   loading?: boolean;
   summary: PlanningSummaryRow[];
   lastUpdatedAt?: string;
@@ -69,7 +69,11 @@ const SummaryCards = ({
     "-";
   const hasUpdated = updatedAt !== "-";
 
-  const show = (text: string) => (loading ? "–" : text);
+  // First load: a skeleton bar in place of each number, so the cards keep their layout
+  const placeholder = (width: string) => (
+    <span aria-hidden className={`skeleton inline-block h-[0.85em] rounded-md align-middle ${width}`} />
+  );
+  const show = (text: string, width = "w-20") => (loading ? placeholder(width) : text);
   // "2Z (3)" once loaded, plain "2Z" while loading
   const withCount = (label: string, count: number) => (loading ? label : `${label} (${fmt(count)})`);
 
@@ -77,7 +81,11 @@ const SummaryCards = ({
   const metricSize = "text-[11.5px]! xl:text-[12.5px]!";
 
   return (
-    <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-[minmax(0,0.9fr)_minmax(0,1.15fr)_minmax(0,1.28fr)_minmax(0,0.92fr)_minmax(0,0.75fr)] 2xl:grid-cols-5 gap-2.5">
+    <div
+      aria-busy={loading || undefined}
+      className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-[minmax(0,0.9fr)_minmax(0,1.15fr)_minmax(0,1.28fr)_minmax(0,0.92fr)_minmax(0,0.75fr)] 2xl:grid-cols-5 gap-2.5"
+    >
+      {loading && <span role="status" className="sr-only">Loading summary…</span>}
       {/* ── Total SO ── */}
       <KpiCard className={cardBorder}>
         <KpiHeader icon={Package} tone="blue" title="Total SO" />
@@ -179,12 +187,16 @@ const SummaryCards = ({
       {/* ── Last Calculated ── */}
       <KpiCard className={cardBorder}>
         <KpiHeader icon={Clock} tone="blue" title="Last Calculated" />
-        <KpiValue value={hasUpdated ? updatedAt.slice(11, 16) : "-"} />
+        <KpiValue value={loading && !hasUpdated ? placeholder("w-16") : hasUpdated ? updatedAt.slice(11, 16) : "-"} />
         <KpiFooter layout="flex">
-          <KpiMetric label="Date" value={hasUpdated ? toDMY(updatedAt) : "No data yet"} valueClass={`text-base-content ${metricSize}`} />
+          <KpiMetric
+            label="Date"
+            value={loading && !hasUpdated ? placeholder("w-20") : hasUpdated ? toDMY(updatedAt) : "No data yet"}
+            valueClass={`text-base-content ${metricSize}`}
+          />
           <KpiMetric
             label="Day"
-            value={hasUpdated ? dayjs(updatedAt.slice(0, 10)).format("dddd") : "-"}
+            value={loading && !hasUpdated ? placeholder("w-14") : hasUpdated ? dayjs(updatedAt.slice(0, 10)).format("dddd") : "-"}
             align="right"
             valueClass={`text-base-content ${metricSize}`}
           />

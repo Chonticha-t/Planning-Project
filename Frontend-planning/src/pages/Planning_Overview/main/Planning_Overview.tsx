@@ -136,7 +136,7 @@ const Planning_Overview: React.FC = () => {
 
       {!isFullscreen && (
         <div className="shrink-0">
-          <OverviewKpiCards kpi={kpi} horizon={horizon} rangeText={rangeLabel(start, end)} endText={shortDate(end)} />
+          <OverviewKpiCards loading={loading && !data} kpi={kpi} horizon={horizon} rangeText={rangeLabel(start, end)} endText={shortDate(end)} />
         </div>
       )}
 

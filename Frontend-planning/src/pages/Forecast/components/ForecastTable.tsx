@@ -1,5 +1,6 @@
 import React from "react";
 import { ChevronDown, ChevronRight } from "lucide-react";
+import { Skeleton } from "@/components/Skeleton";
 import { formatQty } from "../utils/forecastUtils";
 import type {
   TableGroupMode,
@@ -7,6 +8,8 @@ import type {
   AggregatedForecastRow,
   ForecastUnit,
 } from "../types";
+
+const SKELETON_ROWS = 8;
 
 interface ForecastTableProps {
   tableGroupMode: TableGroupMode;
@@ -140,15 +143,37 @@ export const ForecastTable: React.FC<ForecastTableProps> = ({
           </thead>
 
           <tbody className="divide-y divide-base-200/70">
-            {tableRows.length === 0 ? (
+            {loading && weeks.length === 0 ? (
+              // First load (no weeks yet): skeleton rows; a refresh keeps the old rows on screen.
+              // Without weeks the header has only the name and Total columns, so the week cells
+              // are drawn inside the first cell, after the name.
+              Array.from({ length: SKELETON_ROWS }, (_, r) => (
+                <tr key={`skeleton-${r}`}>
+                  <td colSpan={hasExpandedCustomer ? 2 : 1} className="py-3 pl-2 pr-4">
+                    {r === 0 && (
+                      <span role="status" className="sr-only">
+                        Loading forecast data…
+                      </span>
+                    )}
+                    <div className="flex items-center gap-6">
+                      <Skeleton className="h-3 shrink-0" style={{ width: 90 + ((r * 17) % 40) }} />
+                      {Array.from({ length: 10 }, (_, k) => (
+                        <Skeleton key={k} className="h-3 flex-1" style={{ maxWidth: `${36 + ((r * 7 + k * 13) % 36)}px` }} />
+                      ))}
+                    </div>
+                  </td>
+                  <td className="sticky right-0 z-10 bg-base-100 py-3 pl-4 pr-2 border-l border-base-300">
+                    <Skeleton className="ml-auto h-3 w-14" />
+                  </td>
+                </tr>
+              ))
+            ) : tableRows.length === 0 ? (
               <tr>
                 <td
                   colSpan={weeks.length + (hasExpandedCustomer ? 3 : 2)}
                   className="py-10 text-center text-xs text-base-content/35"
                 >
-                  {loading
-                    ? "Loading forecast data..."
-                    : "No forecast data available"}
+                  No forecast data available
                 </td>
               </tr>
             ) : tableGroupMode === "Customer" ? (

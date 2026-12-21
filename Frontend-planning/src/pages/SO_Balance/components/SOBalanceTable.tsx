@@ -17,6 +17,7 @@ import {
   Undo2,
   X,
 } from "lucide-react";
+import { DATA_GRID_SKELETON } from "@/components/skeletonConfig";
 import { SORT_OPTIONS, type PlanningRow, type PlanningStatus } from "../types";
 import type { StockSkipMode } from "./StockSkipModal";
 import {
@@ -37,6 +38,7 @@ export type TableScopeFilter = "all" | "opr" | "pending";
 
 interface SOBalanceTableProps {
   rows: PlanningRow[];
+  /** First load only (no data yet): shows skeleton rows. Refreshes keep the old rows on screen. */
   loading?: boolean;
   sortModel: GridSortModel;
   onSortModelChange: (model: GridSortModel) => void;
@@ -652,6 +654,7 @@ const RecalcCountdownBadge = memo(({ recalcMeta }: { recalcMeta?: RecalcMeta | n
 
 const SOBalanceTable = ({
   rows,
+  loading = false,
   sortModel,
   onSortModelChange,
   onViewHistory,
@@ -928,7 +931,7 @@ const SOBalanceTable = ({
           rows={displayRows}
           columns={columns}
           columnGroupingModel={columnGroupingModel}
-          loading={false}
+          loading={loading}
           getRowId={(r) =>
             r.__isReturnSubRow ? `${r.prd_name}|${r.due_date}|__po_return__` : `${r.prd_name}|${r.due_date}`
           }
@@ -941,7 +944,7 @@ const SOBalanceTable = ({
           columnGroupHeaderHeight={GROUP_HEADER_H}
           disableRowSelectionOnClick
           disableColumnMenu
-          slots={{ loadingOverlay: () => null }}
+          slotProps={{ loadingOverlay: DATA_GRID_SKELETON }}
           sortModel={sortModel}
           onSortModelChange={onSortModelChange}
           showColumnVerticalBorder

@@ -4,6 +4,7 @@ import dayjs from "dayjs";
 import { ArrowRight, History, Search, Send, X } from "lucide-react";
 import type { OrderDiff, OrderHistoryEntry, SavedPlanInfo } from "../types";
 import { CapacityEffect, MoveLine } from "./HistoryParts";
+import { Skeleton } from "@/components/Skeleton";
 import type { LotItem } from "../../Capacity_Leveling/types";
 
 type Filter = "all" | "up" | "down";
@@ -136,6 +137,9 @@ export const HistoryPanel: React.FC<HistoryPanelProps> = ({
     </button>
   );
 
+  // First load only: a refresh keeps the entries already shown.
+  const firstLoad = loading && entries.length === 0;
+
   return createPortal(
     <div className="planning-summary-gate fixed inset-0 z-[110] flex justify-end">
       <div className="absolute inset-0 bg-slate-900/15 transition-opacity" onClick={onClose} />
@@ -200,9 +204,7 @@ export const HistoryPanel: React.FC<HistoryPanelProps> = ({
               {error}
             </div>
           )}
-          {loading && entries.length === 0 && (
-            <div className="mb-3 text-center text-xs text-base-content/50">Loading order history…</div>
-          )}
+          {firstLoad && <span role="status" className="sr-only">Loading order history…</span>}
           <ol className="relative space-y-5 border-l-2 border-base-200 ml-2.5 pl-5">
             {/* Pending (Unsaved) */}
             {pending && pendingShown.length > 0 && (
@@ -225,6 +227,21 @@ export const HistoryPanel: React.FC<HistoryPanelProps> = ({
             )}
 
             {/* Planning In Gate Order History Entries (from in_gate_order_history) */}
+            {firstLoad && Array.from({ length: 3 }, (_, i) => (
+              <li key={`skeleton-${i}`} aria-hidden className="relative">
+                <span className="absolute -left-[27px] top-1.5 h-3.5 w-3.5 rounded-full border-2 border-base-100 bg-base-300 shadow-xs" />
+                <div className="flex flex-col gap-2.5 rounded-xl border border-base-300/80 bg-base-100 p-3.5 shadow-2xs">
+                  <div className="flex items-center gap-1.5">
+                    <Skeleton className="h-5 w-16" />
+                    <Skeleton className="h-5 w-14" />
+                    <Skeleton className="ml-auto h-3 w-24" />
+                  </div>
+                  <Skeleton className="h-3 w-4/5" />
+                  <Skeleton className="h-3 w-2/3" />
+                </div>
+              </li>
+            ))}
+
             {visible.map((e) => (
               <li key={e.id} className="relative">
                 <span className="absolute -left-[27px] top-1.5 h-3.5 w-3.5 rounded-full border-2 border-base-100 bg-[#316be8] shadow-xs" />
@@ -380,7 +397,7 @@ export const HistoryPanel: React.FC<HistoryPanelProps> = ({
           {filtering && visible.length === 0 && pendingShown.length === 0 && totalSavedMovesCount === 0 && (
             <div className="py-12 text-center text-xs text-base-content/50">No moves match this filter.</div>
           )}
-          {!filtering && entries.length === 0 && !pending && totalSavedMovesCount === 0 && (
+          {!firstLoad && !filtering && entries.length === 0 && !pending && totalSavedMovesCount === 0 && (
             <p className="mt-4 text-center text-xs text-base-content/50">
               {snapshotLots
                 ? "No reorder history recorded for this gate and date yet."

@@ -15,6 +15,7 @@ import { PlannedDateDropdown } from "../components/PlannedDateDropdown";
 import { ResetInGateOrderModal } from "../components/ResetInGateOrderModal";
 import { useDebouncedValue } from "../hooks/useDebouncedValue";
 import { gateRevisionLabel, gateRevisionOf } from "../utils/savedPlan";
+import { SavedPlanSkeleton } from "../components/SavedPlanSkeleton";
 
 const Planning_In_Gate = () => {
   const { requirePlanner } = useAuth();
@@ -80,7 +81,7 @@ const Planning_In_Gate = () => {
     {saved && error && <div role="alert" className="rounded-xl border border-warning/30 bg-warning/10 p-3 text-sm">
       {error} Showing the last loaded plan. <button type="button" className="btn btn-xs ml-2" onClick={reload}>Retry plan</button>
     </div>}
-    {!saved && loading && view === "day" ? <div role="status" className="p-8 text-center">Loading saved plan…</div>
+    {!saved && loading && view === "day" ? <SavedPlanSkeleton />
       : !saved && error && view === "day" ? <div role="alert" className="rounded-xl border border-error/30 bg-error/10 p-5">
         <p>{error}</p><button type="button" className="btn btn-sm mt-3" onClick={reload}>Retry</button>
       </div>
