@@ -72,7 +72,7 @@ const dayTone = (day: { date: string; off: boolean }, workToday: string) =>
   day.date === workToday ? "bg-[#316be8]/[0.06]" : day.off ? "bg-base-200/60" : "";
 
 /** Grey gutter that separates one day's block from the next. */
-const DAY_GUTTER = "border-l-2 border-l-base-content/25";
+const DAY_GUTTER = "border-l-2 border-l-base-content/15";
 /** Thai colour of each weekday (Sun red … Sat purple), as a light header tint. */
 const DAY_COLORS = [
   "bg-red-500/15 text-black",
