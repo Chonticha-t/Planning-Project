@@ -19,6 +19,9 @@ function App() {
   const [themeColors, setThemeColors] = useState<ThemeColors>(() => getThemeColors());
 
   useEffect(() => {
+    // Sync after next-themes' child effect applies the saved/resolved data-theme
+    // (before this effect runs, <html data-theme="system"> falls back to calm-day).
+    setThemeColors(getThemeColors());
     // flushSync: ให้ MUI อัปเดตสีในเฟรมเดียวกับที่ daisyUI เปลี่ยน data-theme
     // ไม่งั้นจะมี 1 เฟรมที่ MUI ยังเป็นสีธีมเก่า → เห็นเป็นกระพริบ
     const ob = observeThemeChanges(() =>
