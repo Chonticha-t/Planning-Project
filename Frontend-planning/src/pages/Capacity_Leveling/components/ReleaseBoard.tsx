@@ -221,6 +221,7 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
   const [fixedMcOnlyFilter, setFixedMcOnlyFilter] = useState(false);
   const [notesOnlyFilter, setNotesOnlyFilter] = useState(false);
   const [tf2OnlyFilter, setTf2OnlyFilter] = useState(false);
+  const [atTf2OnlyFilter, setAtTf2OnlyFilter] = useState(false);
   const [pendingOnlyFilter, setPendingOnlyFilter] = useState(false);
   const [removedOnlyFilter, setRemovedOnlyFilter] = useState(false);
   const [newOnlyFilter, setNewOnlyFilter] = useState(false);
@@ -243,6 +244,25 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
     () => lots.filter((lot) => lot.hasTf2 === true).length,
     [lots]
   );
+
+  const atTf2InGateCount = useMemo(
+    () => lots.filter((lot) => lot.hasAtTf2 === true).length,
+    [lots]
+  );
+
+  const boardGateGroup = gateGroupKey(boardGate);
+  const showTf2Filter = boardGateGroup !== "AUTO" || tf2InGateCount > 0;
+  const showAtTf2Filter = boardGateGroup === "AUTO" || atTf2InGateCount > 0;
+  const effectiveTf2OnlyFilter = showTf2Filter && tf2OnlyFilter;
+  const effectiveAtTf2OnlyFilter = showAtTf2Filter && atTf2OnlyFilter;
+
+  useEffect(() => {
+    if (!showTf2Filter && tf2OnlyFilter) setTf2OnlyFilter(false);
+  }, [showTf2Filter, tf2OnlyFilter]);
+
+  useEffect(() => {
+    if (!showAtTf2Filter && atTf2OnlyFilter) setAtTf2OnlyFilter(false);
+  }, [showAtTf2Filter, atTf2OnlyFilter]);
 
   const isPendingLot = useCallback(
     (lot: LotItem) =>
@@ -406,8 +426,12 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
         return false;
       }
 
-      if (tf2OnlyFilter && !lot.hasTf2) {
-        return false;
+      if (effectiveTf2OnlyFilter || effectiveAtTf2OnlyFilter) {
+        const matchesTf2 = effectiveTf2OnlyFilter && lot.hasTf2 === true;
+        const matchesAtTf2 = effectiveAtTf2OnlyFilter && lot.hasAtTf2 === true;
+        if (!matchesTf2 && !matchesAtTf2) {
+          return false;
+        }
       }
 
       if (pendingOnlyFilter && !isPendingLot(lot)) {
@@ -424,7 +448,7 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
 
       return true;
     });
-  }, [lots, searchQuery, gateStateFilter, shiftFilter, shiftAllocations, boardMcTypes, mcTypeFilter, fixedMcOnlyFilter, notesOnlyFilter, hasLotNote, tf2OnlyFilter, pendingOnlyFilter, isPendingLot, removedOnlyFilter, isRemovedWipLot, newOnlyFilter, isNewLot]);
+  }, [lots, searchQuery, gateStateFilter, shiftFilter, shiftAllocations, boardMcTypes, mcTypeFilter, fixedMcOnlyFilter, notesOnlyFilter, hasLotNote, effectiveTf2OnlyFilter, effectiveAtTf2OnlyFilter, pendingOnlyFilter, isPendingLot, removedOnlyFilter, isRemovedWipLot, newOnlyFilter, isNewLot]);
 
   const filteredPastLots = useMemo(() => {
     if (pastLots.length === 0) return [];
@@ -455,20 +479,24 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
       }
       if (fixedMcOnlyFilter && !lot.fixedMcNos?.length) return false;
       if (notesOnlyFilter && !hasLotNote(lot)) return false;
-      if (tf2OnlyFilter && !lot.hasTf2) return false;
+      if (effectiveTf2OnlyFilter || effectiveAtTf2OnlyFilter) {
+        const matchesTf2 = effectiveTf2OnlyFilter && lot.hasTf2 === true;
+        const matchesAtTf2 = effectiveAtTf2OnlyFilter && lot.hasAtTf2 === true;
+        if (!matchesTf2 && !matchesAtTf2) return false;
+      }
       if (pendingOnlyFilter && !isPendingLot(lot)) return false;
       if (removedOnlyFilter && !isRemovedWipLot(lot)) return false;
       if (newOnlyFilter && !isNewLot(lot)) return false;
       return true;
     });
-  }, [pastLots, searchQuery, gateStateFilter, boardMcTypes, mcTypeFilter, fixedMcOnlyFilter, notesOnlyFilter, hasLotNote, tf2OnlyFilter, pendingOnlyFilter, isPendingLot, removedOnlyFilter, isRemovedWipLot, newOnlyFilter, isNewLot]);
+  }, [pastLots, searchQuery, gateStateFilter, boardMcTypes, mcTypeFilter, fixedMcOnlyFilter, notesOnlyFilter, hasLotNote, effectiveTf2OnlyFilter, effectiveAtTf2OnlyFilter, pendingOnlyFilter, isPendingLot, removedOnlyFilter, isRemovedWipLot, newOnlyFilter, isNewLot]);
 
   useEffect(() => {
     if (filteredPastLots.length === 0) setShowPastDays(false);
     else if (removedOnlyFilter || pendingOnlyFilter) setShowPastDays(true);
   }, [filteredPastLots.length, removedOnlyFilter, pendingOnlyFilter]);
 
-  const isFiltered = searchQuery.trim() !== "" || gateStateFilter !== "ALL" || shiftFilter !== "ALL" || (Boolean(boardMcTypes) && mcTypeFilter !== "ALL") || fixedMcOnlyFilter || notesOnlyFilter || tf2OnlyFilter || pendingOnlyFilter || removedOnlyFilter || newOnlyFilter;
+  const isFiltered = searchQuery.trim() !== "" || gateStateFilter !== "ALL" || shiftFilter !== "ALL" || (Boolean(boardMcTypes) && mcTypeFilter !== "ALL") || fixedMcOnlyFilter || notesOnlyFilter || effectiveTf2OnlyFilter || effectiveAtTf2OnlyFilter || pendingOnlyFilter || removedOnlyFilter || newOnlyFilter;
   const clearAllFilters = useCallback(() => {
     setSearchQuery("");
     setGateStateFilter("ALL");
@@ -477,6 +505,7 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
     setFixedMcOnlyFilter(false);
     setNotesOnlyFilter(false);
     setTf2OnlyFilter(false);
+    setAtTf2OnlyFilter(false);
     setPendingOnlyFilter(false);
     setRemovedOnlyFilter(false);
     setNewOnlyFilter(false);
@@ -586,6 +615,7 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
     setFixedMcOnlyFilter(false);
     setNotesOnlyFilter(false);
     setTf2OnlyFilter(false);
+    setAtTf2OnlyFilter(false);
     setPendingOnlyFilter(false);
     setRemovedOnlyFilter(false);
     setNewOnlyFilter(false);
@@ -1336,34 +1366,68 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
       )}
 
       {/* TF-2 Filter Toggle */}
-      <button
-        type="button"
-        aria-pressed={tf2OnlyFilter}
-        onClick={() => setTf2OnlyFilter((prev) => !prev)}
-        title={
-          tf2OnlyFilter
-            ? "Showing only TF-2 routed products (click to show all)"
-            : `Filter board to TF-2 routed products at ${boardGate} (${tf2InGateCount})`
-        }
-        className={`inline-flex h-7 shrink-0 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-semibold transition-colors cursor-pointer tabular-nums ${
-          tf2OnlyFilter
-            ? "bg-[#0284c7] border-[#0284c7] text-white"
-            : "bg-base-200/40 border-base-content/9 text-base-content/75 hover:bg-base-200"
-        }`}
-      >
-        <span>TF-2</span>
-        {tf2InGateCount > 0 && (
-          <span
-            className={`inline-flex items-center rounded px-1.5 py-0.5 text-[10px] font-bold leading-none ${
-              tf2OnlyFilter
-                ? "bg-white/20 text-white"
-                : "bg-slate-200 text-slate-700"
-            }`}
-          >
-            {tf2InGateCount}
-          </span>
-        )}
-      </button>
+      {showTf2Filter && (
+        <button
+          type="button"
+          aria-pressed={effectiveTf2OnlyFilter}
+          onClick={() => setTf2OnlyFilter((prev) => !prev)}
+          title={
+            effectiveTf2OnlyFilter
+              ? "Showing only TF-2 routed products (click to show all)"
+              : `Filter board to TF-2 routed products at ${boardGate} (${tf2InGateCount})`
+          }
+          className={`inline-flex h-7 shrink-0 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-semibold transition-colors cursor-pointer tabular-nums ${
+            effectiveTf2OnlyFilter
+              ? "bg-[#0284c7] border-[#0284c7] text-white"
+              : "bg-base-200/40 border-base-content/9 text-base-content/75 hover:bg-base-200"
+          }`}
+        >
+          <span>TF-2</span>
+          {tf2InGateCount > 0 && (
+            <span
+              className={`inline-flex items-center rounded px-1.5 py-0.5 text-[10px] font-bold leading-none ${
+                effectiveTf2OnlyFilter
+                  ? "bg-white/20 text-white"
+                  : "bg-slate-200 text-slate-700"
+              }`}
+            >
+              {tf2InGateCount}
+            </span>
+          )}
+        </button>
+      )}
+
+      {/* AT-TF-2 Filter Toggle */}
+      {showAtTf2Filter && (
+        <button
+          type="button"
+          aria-pressed={effectiveAtTf2OnlyFilter}
+          onClick={() => setAtTf2OnlyFilter((prev) => !prev)}
+          title={
+            effectiveAtTf2OnlyFilter
+              ? "Showing only AT-TF-2 routed products (click to show all)"
+              : `Filter board to AT-TF-2 routed products at ${boardGate} (${atTf2InGateCount})`
+          }
+          className={`inline-flex h-7 shrink-0 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-semibold transition-colors cursor-pointer tabular-nums ${
+            effectiveAtTf2OnlyFilter
+              ? "bg-[#0284c7] border-[#0284c7] text-white"
+              : "bg-base-200/40 border-base-content/9 text-base-content/75 hover:bg-base-200"
+          }`}
+        >
+          <span>AT-TF-2</span>
+          {atTf2InGateCount > 0 && (
+            <span
+              className={`inline-flex items-center rounded px-1.5 py-0.5 text-[10px] font-bold leading-none ${
+                effectiveAtTf2OnlyFilter
+                  ? "bg-white/20 text-white"
+                  : "bg-slate-200 text-slate-700"
+              }`}
+            >
+              {atTf2InGateCount}
+            </span>
+          )}
+        </button>
+      )}
 
       {/* Pending Filter Toggle */}
       <button

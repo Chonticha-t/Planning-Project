@@ -1521,3 +1521,52 @@ test("moving a card directly to Night Shift when Day Shift still has room moves 
   assert.equal(draftSummary.length, 1);
   assert.equal(draftSummary[0].reorderedDays, 1);
 });
+
+test("buildBoardLots preserves hasTf2 and hasAtTf2 independently from arrival rows and source cards", () => {
+  const source = data([
+    card({
+      id: "LOT:L-GEN@2026-11-16|FADL",
+      workKey: "LOT:L-GEN@2026-11-16",
+      gate: "FADL",
+      prdName: "GEN-PRD",
+      lotNo: "L-GEN",
+      processGroup: "EFPC_GEN",
+      hasTf2: true,
+      hasAtTf2: false,
+    }),
+    card({
+      id: "LOT:L-AUTO@2026-11-16|AT-FADL",
+      workKey: "LOT:L-AUTO@2026-11-16",
+      gate: "AT-FADL",
+      prdName: "AUTO-PRD",
+      lotNo: "L-AUTO",
+      processGroup: "EFPC_AUTO",
+      hasTf2: false,
+      hasAtTf2: false,
+    }),
+    card({
+      id: "LOT:L-AUTO2@2026-11-16|AT-FADL",
+      workKey: "LOT:L-AUTO2@2026-11-16",
+      gate: "AT-FADL",
+      prdName: "AUTO-PRD-2",
+      lotNo: "L-AUTO2",
+      processGroup: "EFPC_AUTO",
+      hasTf2: false,
+      hasAtTf2: true,
+    }),
+  ]);
+  source.gates.push({ gate: "AT-FADL", group: "FPC", standardShiftMin: { day: 475, night: 475 } });
+  source.arrivalRows = source.arrivalRows.map((row) =>
+    row.prd_name === "AUTO-PRD" ? { ...row, route_has_at_tf2: true } : row
+  );
+
+  const board = buildBoardLots(source, source.cards.map(toLotItem), "ALL");
+  assert.deepEqual(
+    board.map((lot) => [lot.label, lot.hasTf2, lot.hasAtTf2]),
+    [
+      ["L-GEN", true, false],
+      ["L-AUTO", false, true],
+      ["L-AUTO2", false, true],
+    ]
+  );
+});

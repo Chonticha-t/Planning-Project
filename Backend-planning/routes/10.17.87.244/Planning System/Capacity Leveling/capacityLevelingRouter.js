@@ -190,7 +190,8 @@ const ROUTE_RUNTIME_SQL = `
   SELECT prd_name, gate_name,
          (MAX(pcs_lot / NULLIF(COALESCE(NULLIF(uph, 0), uph_wc), 0)) FILTER (WHERE rem_proc_in_gate = 1))::float8 AS runtime_per_hr,
          (MAX(pcs_lot) FILTER (WHERE rem_proc_in_gate = 1))::float8 AS pcs_lot,
-         BOOL_OR(UPPER(TRIM(proc_disp)) = 'TF-2') AS has_tf2
+         BOOL_OR(UPPER(TRIM(proc_disp)) = 'TF-2') AS has_tf2,
+         BOOL_OR(UPPER(TRIM(proc_disp)) = 'AT-TF-2') AS has_at_tf2
   FROM planning.prd_routing_master
   WHERE prd_name = ANY($1::text[])
   GROUP BY prd_name, gate_name`;

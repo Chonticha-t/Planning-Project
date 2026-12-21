@@ -109,6 +109,8 @@ export interface LotItem {
   routeRuntimeMin?: number | null;
   /** True when the product's routing in prd_routing_master includes process TF-2. */
   hasTf2?: boolean;
+  /** True when the product's routing in prd_routing_master includes process AT-TF-2. */
+  hasAtTf2?: boolean;
   /** Normalized machine type key (e.g. "Q" or "P" on AT-FVAC) from planning.prd_process_resource. */
   mcType?: string | null;
   /** Fixed machine numbers for this product & gate from planning.prd_process_machine. */
@@ -165,6 +167,7 @@ export interface GateArrivalRow extends PlanningSummaryGateRow {
   route_pcs_lot?: number | null;
   route_load_reason?: LoadReason | null;
   route_has_tf2?: boolean;
+  route_has_at_tf2?: boolean;
   /** Normalized machine type key (e.g. "Q" or "P" on AT-FVAC) from planning.prd_process_resource. */
   route_mc_type?: string | null;
   /** Fixed machine numbers for this product & gate from planning.prd_process_machine. */
