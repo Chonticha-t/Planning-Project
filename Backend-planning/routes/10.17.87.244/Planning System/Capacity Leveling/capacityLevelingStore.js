@@ -11,7 +11,8 @@ const { HISTORY_LIMIT } = require("./capacityLevelingHistory");
 const REVISION_COLUMNS = `r.gate_name, r.revision_no, r.save_mode, r.restored_from_revision_no, r.baseline_revision_no,
   r.note, r.saved_by, r.saved_by_name, to_char(r.saved_at, 'YYYY-MM-DD HH24:MI') AS saved_at,
   r.card_count, r.moved_count, (r.view_data IS NOT NULL) AS has_snapshot,
-  to_char(r.released_through_date, 'YYYY-MM-DD') AS released_through_date`;
+  to_char(r.released_through_date, 'YYYY-MM-DD') AS released_through_date,
+  r.view_data->'boardShiftOverrides' AS board_shift_overrides`;
 // The newest revision of every gate is that gate's current plan.
 const CURRENT_SQL = `SELECT DISTINCT ON (r.gate_name) ${REVISION_COLUMNS}
   FROM planning.capacity_leveling_revision r
@@ -222,10 +223,31 @@ function buildBoardState(pieces) {
       position: card.manual_position });
     groups.set(key, group);
   }
+  const nightByGroup = new Map();
+  for (const piece of pieces) {
+    const overrides = piece.revision?.board_shift_overrides;
+    if (!Array.isArray(overrides)) continue;
+    for (const item of overrides) {
+      if (!item || typeof item.gate !== "string" || typeof item.date !== "string" || !Array.isArray(item.nightCardIds)) continue;
+      if (item.gate !== piece.revision.gate_name) continue;
+      const ids = item.nightCardIds.filter((id) => typeof id === "string" && id.length > 0);
+      if (ids.length > 0) nightByGroup.set(`${item.gate}|${item.date}`, ids);
+    }
+  }
   const boardCardOrder = [...groups.values()]
     .sort((a, b) => a.gate.localeCompare(b.gate) || a.date.localeCompare(b.date))
-    .map(({ gate, date, items }) => ({ gate, date,
-      cardIds: [...new Set(items.sort((a, b) => a.position - b.position || a.id.localeCompare(b.id)).map((item) => item.id))] }));
+    .map(({ gate, date, items }) => {
+      const cardIds = [...new Set(items.sort((a, b) => a.position - b.position || a.id.localeCompare(b.id)).map((item) => item.id))];
+      const cardIdSet = new Set(cardIds);
+      const rawNight = nightByGroup.get(`${gate}|${date}`);
+      const nightCardIds = rawNight ? [...new Set(rawNight.filter((id) => cardIdSet.has(id)))] : [];
+      return {
+        gate,
+        date,
+        cardIds,
+        ...(nightCardIds.length > 0 ? { nightCardIds } : {}),
+      };
+    });
   const moveHistory = Object.create(null);
   for (const change of changes) {
     const id = `${change.card_key}|${change.gate_name}`;
@@ -389,6 +411,7 @@ function createMemoryTables() {
     baseline_revision_no: r.baselineRevisionNo, note: r.note || null, saved_by: r.savedBy, saved_by_name: r.savedByName,
     saved_at: r.savedAtText, card_count: r.cardCount, moved_count: r.movedCount, has_snapshot: r.view !== null,
     released_through_date: r.releasedThroughDate ?? null,
+    board_shift_overrides: r.view ? (JSON.parse(r.view).boardShiftOverrides ?? null) : null,
   });
   const ofRevision = (row, gate, revisionNo) => row.gate_name === gate && row.revisionNo === revisionNo;
   const latest = () => [...t.revisions.reduce((map, r) => (r.revisionNo > (map.get(r.gate)?.revisionNo ?? 0)

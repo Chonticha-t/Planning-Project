@@ -1076,14 +1076,38 @@ const parsePlanPayload = (body, today) => {
         throw new ValidationError("Board order contains an invalid or repeated gate/day.");
       }
       seenGroups.add(key);
+      const groupCardSet = new Set();
       const cardIds = group.cardIds.map((id) => {
         if (typeof id !== "string" || !id || id.length > 2048 || seenCards.has(id) || seenCards.size >= 50000) {
           throw new ValidationError("Board order contains an invalid or repeated card.");
         }
         seenCards.add(id);
+        groupCardSet.add(id);
         return id;
       });
-      return { gate: group.gate, date: group.date, cardIds };
+      let nightCardIds;
+      if (group.nightCardIds !== undefined) {
+        if (!Array.isArray(group.nightCardIds) || group.nightCardIds.length > 5000) {
+          throw new ValidationError("Board night shift order is invalid.");
+        }
+        const seenNight = new Set();
+        nightCardIds = [];
+        for (const id of group.nightCardIds) {
+          if (typeof id !== "string" || !groupCardSet.has(id)) {
+            throw new ValidationError("Board night shift order contains an invalid card.");
+          }
+          if (!seenNight.has(id)) {
+            seenNight.add(id);
+            nightCardIds.push(id);
+          }
+        }
+      }
+      return {
+        gate: group.gate,
+        date: group.date,
+        cardIds,
+        ...(nightCardIds && nightCardIds.length > 0 ? { nightCardIds } : {}),
+      };
     });
   }
   return { baseVersion, note, moves, boardCardOrder };
@@ -1193,7 +1217,22 @@ const resolveBoardCardOrder = (groups, cards, today, strict = false, { includePa
     if (strict === true && cardIds.length !== group.cardIds.length) {
       throw new ValidationError("Board cards or arrival dates changed. Reload before saving their order.");
     }
-    return cardIds.length ? [{ gate: group.gate, date: group.date, cardIds }] : [];
+    const cardIdSet = new Set(cardIds);
+    let nightCardIds = [];
+    if (Array.isArray(group.nightCardIds)) {
+      const seenNight = new Set();
+      for (const id of group.nightCardIds) {
+        if (typeof id === "string" && cardIdSet.has(id) && !seenNight.has(id)) {
+          seenNight.add(id);
+          nightCardIds.push(id);
+        } else if (strict === true && !seenNight.has(id)) {
+          throw new ValidationError("Board cards or arrival dates changed. Reload before saving their order.");
+        }
+      }
+    }
+    return cardIds.length
+      ? [{ gate: group.gate, date: group.date, cardIds, ...(nightCardIds.length ? { nightCardIds } : {}) }]
+      : [];
   });
 };
 

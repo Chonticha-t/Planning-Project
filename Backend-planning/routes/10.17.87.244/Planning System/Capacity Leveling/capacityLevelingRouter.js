@@ -20,7 +20,7 @@ const { buildLevelingView } = require("./capacityLevelingView");
 const { buildSavedMoveHistory } = require("./capacityLevelingHistory");
 const { createPlanStore } = require("./capacityLevelingStore");
 const {
-  cardRowsById, buildRevisionCards, cardsSignature, newChanges, restoreChanges, gateView, baselineRowsFor,
+  cardRowsById, buildRevisionCards, cardsSignature, shiftOverridesSignature, newChanges, restoreChanges, gateView, baselineRowsFor,
 } = require("./capacityLevelingPlanMerge");
 const {
   LEVELING_GATES, SHIFTS, MC_TYPE_GATES, LINE_MP_GATES, ValidationError,
@@ -1269,7 +1269,8 @@ const createCapacityLevelingRouter = ({ pool, verifyPlanner, loadCalendar, cache
           const releasedChanged = (cur?.released_through_date ?? null) !== nextReleasedThroughDate;
           // A normal save that changes nothing keeps the gate on its current revision.
           if (cur && entry.mode === "normal" && !releasedChanged
-            && cardsSignature(revisionCards) === cardsSignature(state.gateCards.get(entry.gate) ?? [])) {
+            && cardsSignature(revisionCards) === cardsSignature(state.gateCards.get(entry.gate) ?? [])
+            && shiftOverridesSignature(order.filter(onGate)) === shiftOverridesSignature((state?.boardCardOrder ?? []).filter(onGate))) {
             unchanged.push(entry.gate);
             continue;
           }

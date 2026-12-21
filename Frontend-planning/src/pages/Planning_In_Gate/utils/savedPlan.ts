@@ -56,7 +56,8 @@ export function validateSnapshot(value: unknown): asserts value is LevelingData 
       && (row.current_gate == null || typeof row.current_gate === "string"))
     || !value.gates.every(gate => object(gate) && typeof gate.gate === "string" && ["FPC", "SMT"].includes(String(gate.group)))
     || !value.boardCardOrder.every(group => object(group) && typeof group.gate === "string" && date(group.date)
-      && Array.isArray(group.cardIds) && group.cardIds.every(id => typeof id === "string"))) {
+      && Array.isArray(group.cardIds) && group.cardIds.every(id => typeof id === "string")
+      && (group.nightCardIds === undefined || (Array.isArray(group.nightCardIds) && group.nightCardIds.every(id => typeof id === "string"))))) {
     throw new Error("This saved plan has an unsupported or incomplete snapshot. Save a new plan in Capacity Leveling.");
   }
   const keys = new Set(value.cards.map(card => JSON.stringify([card.workKey, card.gate])));

@@ -23,7 +23,7 @@ const Planning_In_Gate = () => {
     workMode, setWorkMode, outputScope, setOutputScope, tvMode, setTvMode, exporting,
     saved, loading, error, reload, finished, monthly,
     gates, gate, setSelectedGate, gateRows, dayPlanLots, savedPlanLots, scheduledDates, queue, visible,
-    allocations, monthAllocations, finishedRows,
+    allocations, monthAllocations, planNightCardIds, finishedRows,
     changeCategory, changeView, countText, refresh, exportPlan,
     hasUnsavedChanges, saving, currentOrder, hasSavedCurrentOrder, isCurrentScopeReset, canResetOrder,
     pendingDiff, historyRefreshToken,
@@ -269,6 +269,8 @@ const Planning_In_Gate = () => {
             data={saved?.snapshot}
             before={pendingReorder.before}
             after={pendingReorder.after}
+            beforeNightCardIds={planNightCardIds}
+            afterNightCardIds={planNightCardIds}
             beforePositions={pendingReorder.beforePositions}
             afterPositions={pendingReorder.afterPositions}
             movingIds={pendingReorder.movingIds}

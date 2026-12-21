@@ -86,6 +86,7 @@ export function computeOrderDiff(
   beforeLots: readonly LotItem[],
   afterLots: readonly LotItem[],
   excludeIds?: ReadonlySet<string>,
+  nightCardIds?: ReadonlySet<string>,
 ): OrderDiff | null {
   const isActive = (lot: LotItem) => !lot.passedGate && !excludeIds?.has(lot.id);
   const activeBefore = beforeLots.filter(isActive);
@@ -109,8 +110,8 @@ export function computeOrderDiff(
 
   if (!moves.length) return null;
 
-  const beforeShifts = allocateBoardShifts(snapshot, [...beforeLots], { excludePassed: true });
-  const afterShifts = allocateBoardShifts(snapshot, [...afterLots], { excludePassed: true });
+  const beforeShifts = allocateBoardShifts(snapshot, [...beforeLots], { excludePassed: true, nightCardIds });
+  const afterShifts = allocateBoardShifts(snapshot, [...afterLots], { excludePassed: true, nightCardIds });
   const pushedOut: string[] = [];
   const nowFit: string[] = [];
 

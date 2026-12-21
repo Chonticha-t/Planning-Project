@@ -37,7 +37,17 @@ import {
   classifyPlanUpdates,
 } from "../utils/levelingCalculations";
 import { allocateBoardShifts, allocatePreviewMoveShifts } from "../utils/boardShiftAllocation";
-import { applyBoardCardOrder, readBoardCardOrder, reorderBoardCards, type BoardCardOrder } from "../utils/boardCardOrder";
+import {
+  applyBoardCardOrder,
+  flattenBoardNightCardIds,
+  moveBoardCardsToShift,
+  readBoardCardOrder,
+  readBoardNightCards,
+  reorderBoardCardsWithShift,
+  sameNightSet,
+  type BoardCardOrder,
+  type BoardNightCardMap,
+} from "../utils/boardCardOrder";
 import { appendMoveHistory, mergeMoveHistory, reorderMoveHistory } from "../utils/moveHistory";
 import { buildGateSaveEntries, carryDraftToNewCards, draftCompareDate, gateMode, passedKeptMessage, summarizeGateDrafts } from "../utils/gateDraft";
 import {
@@ -121,6 +131,8 @@ type UndoEntry =
       redoLabel: string;
       beforeOrder: string[] | null;
       afterOrder: string[] | null;
+      beforeNight: string[] | null;
+      afterNight: string[] | null;
     };
 
 interface CapacityLevelingProps {
@@ -160,6 +172,9 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
   const [boardCardOrder, setBoardCardOrder] = useState<BoardCardOrder>(new Map());
   const boardCardOrderRef = useRef<BoardCardOrder>(boardCardOrder);
   boardCardOrderRef.current = boardCardOrder;
+  const [boardNightCards, setBoardNightCards] = useState<BoardNightCardMap>(new Map());
+  const boardNightCardsRef = useRef<BoardNightCardMap>(boardNightCards);
+  boardNightCardsRef.current = boardNightCards;
   const [undoStack, setUndoStack] = useState<UndoEntry[]>([]);
   const [redoStack, setRedoStack] = useState<UndoEntry[]>([]);
   const undoStackRef = useRef<UndoEntry[]>([]);
@@ -248,11 +263,16 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
     targetDate: string;
   } | null>(null);
   const [pendingReorder, setPendingReorder] = useState<{
+    mode: "card" | "shift";
     movingIds: string[];
-    targetId: string;
-    position: "before" | "after";
+    targetId?: string;
+    position?: "before" | "after";
+    targetDate: string;
+    targetShift: Shift | null;
     before: LotItem[];
     after: LotItem[];
+    beforeNightCardIds: ReadonlySet<string>;
+    afterNightCardIds: ReadonlySet<string>;
   } | null>(null);
   const handleCancelReorder = useCallback(() => setPendingReorder(null), []);
 
@@ -390,6 +410,7 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
         sharedDraftSeqRef.current.clear();
         setDraftMetaByGate({});
         setBoardCardOrder(new Map());
+        setBoardNightCards(new Map());
         setPassedDraftNotices([]);
         setUndoStack([]);
         setRedoStack([]);
@@ -415,7 +436,7 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
           return nextKeys;
         });
         setBoardCardOrder((prev) => {
-          const nextOrder = new Map<string, string[]>();
+          const nextOrder = new Map<string, readonly string[]>();
           for (const [key, ids] of prev) {
             const [orderGate] = JSON.parse(key) as [string, string];
             if (!sharedGateSet.has(orderGate) && !dropDraftGates.has(orderGate)) {
@@ -426,6 +447,19 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
             nextOrder.set(key, ids);
           }
           return nextOrder;
+        });
+        setBoardNightCards((prev) => {
+          const nextNight = new Map<string, ReadonlySet<string>>();
+          for (const [key, ids] of prev) {
+            const [orderGate] = JSON.parse(key) as [string, string];
+            if (!sharedGateSet.has(orderGate) && !dropDraftGates.has(orderGate)) {
+              nextNight.set(key, ids);
+            }
+          }
+          for (const [key, ids] of sharedApplied.boardNightCards) {
+            nextNight.set(key, ids);
+          }
+          return nextNight;
         });
         setPassedDraftNotices(sharedApplied.passedDraftLots);
       } else {
@@ -732,6 +766,7 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
       draftHistoryRef.current.delete(lot.id);
     }
     setBoardCardOrder((current) => new Map([...current].filter(([key]) => !chosenSet.has((JSON.parse(key) as [string, string])[0]))));
+    setBoardNightCards((current) => new Map([...current].filter(([key]) => !chosenSet.has((JSON.parse(key) as [string, string])[0]))));
     setLiveGates(new Set([...previous.reset, ...chosen]), new Set([...previous.sync].filter((gate) => !chosenSet.has(gate))));
     void load(true, "keep", chosenSet).then((ok) => {
       if (ok) {
@@ -826,12 +861,23 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
 
   const rangeDates = useMemo(() => new Set(grid.map((day) => day.date)), [grid]);
   const savedBoardCardOrder = useMemo(() => readBoardCardOrder(data?.boardCardOrder), [data]);
+  const savedBoardNightCards = useMemo(() => readBoardNightCards(data?.boardCardOrder), [data]);
   // Gates after Reset to Required start from the default order; the others from their saved order.
   const effectiveBoardCardOrder = useMemo(
     () => new Map([
       ...[...savedBoardCardOrder].filter(([key]) => !resetGates.has((JSON.parse(key) as [string, string])[0])),
       ...boardCardOrder,
     ]), [savedBoardCardOrder, boardCardOrder, resetGates]
+  );
+  const effectiveBoardNightCards = useMemo(
+    () => new Map([
+      ...[...savedBoardNightCards].filter(([key]) => !resetGates.has((JSON.parse(key) as [string, string])[0])),
+      ...boardNightCards,
+    ]), [savedBoardNightCards, boardNightCards, resetGates]
+  );
+  const effectiveNightCardIds = useMemo(
+    () => flattenBoardNightCardIds(effectiveBoardNightCards),
+    [effectiveBoardNightCards]
   );
   const allCategoryBoardLots = useMemo(
     () => data ? applyBoardCardOrder(buildBoardLots(data, lots, "ALL"), effectiveBoardCardOrder) : [],
@@ -872,8 +918,14 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
 
   // Allocate shifts on ALL lots (matching Planning In Gate) because gate capacity is shared across categories.
   const baseShiftAllocations = useMemo(
-    () => data ? allocateBoardShifts(data, allCategoryBoardLots, { excludePassed: true }) : new Map<string, BoardShiftAllocation>(),
-    [data, allCategoryBoardLots]
+    () =>
+      data
+        ? allocateBoardShifts(data, allCategoryBoardLots, {
+            excludePassed: true,
+            nightCardIds: effectiveNightCardIds,
+          })
+        : new Map<string, BoardShiftAllocation>(),
+    [data, allCategoryBoardLots, effectiveNightCardIds]
   );
 
   // Dragging across columns changes the target often; the heavy preview follows it at lower priority,
@@ -884,7 +936,7 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
     () => new Map<string, { grid: DayGateLoad[]; shifts: Map<string, BoardShiftAllocation> }>(),
     // A new, empty cache whenever anything except the target date changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [data, grid, lots, allCategoryBoardLots, category, effectiveBoardCardOrder, activeMovingLots]
+    [data, grid, lots, allCategoryBoardLots, category, effectiveBoardCardOrder, effectiveNightCardIds, activeMovingLots]
   );
   const movePreview = useMemo(() => {
     if (!data || !previewTarget) return null;
@@ -893,11 +945,19 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
     const ids = new Set(activeMovingLots.flatMap((lot) => lot.sourceIds || [lot.id]));
     const entry = {
       grid: computeMovePreview(data, grid, lots, activeMovingLots, previewTarget, category).previewGrid,
-      shifts: allocatePreviewMoveShifts(data, lots, ids, previewTarget, effectiveBoardCardOrder, baseShiftAllocations),
+      shifts: allocatePreviewMoveShifts(
+        data,
+        lots,
+        ids,
+        previewTarget,
+        effectiveBoardCardOrder,
+        baseShiftAllocations,
+        effectiveNightCardIds
+      ),
     };
     previewCache.set(previewTarget, entry);
     return entry;
-  }, [previewCache, previewTarget, data, lots, grid, category, effectiveBoardCardOrder, activeMovingLots, baseShiftAllocations]);
+  }, [previewCache, previewTarget, data, lots, grid, category, effectiveBoardCardOrder, effectiveNightCardIds, activeMovingLots, baseShiftAllocations]);
 
   const shiftAllocations = movePreview?.shifts ?? baseShiftAllocations;
   const displayGrid = movePreview?.grid ?? grid;
@@ -923,24 +983,50 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
   }, [saveModalOpen, category, data, lots, kpis]);
   const draftChangesCount = useMemo(() => {
     const movedLots = lots.filter((lot) => lot.plannedDate !== draftCompareDate(lot, resetGates)).length;
-    return movedLots + boardCardOrder.size;
-  }, [lots, resetGates, boardCardOrder]);
+    const orderKeys = new Set([...boardCardOrder.keys(), ...boardNightCards.keys()]);
+    return movedLots + orderKeys.size;
+  }, [lots, resetGates, boardCardOrder, boardNightCards]);
   // Unsaved changes per gate: drives the gate dots on the board and the gate choice in Save.
   const gateDrafts = useMemo(() => {
     if (!data) return [];
-    const boardLotsForOrder = boardCardOrder.size > 0 ? buildBoardLots(data, lots) : [];
-    return summarizeGateDrafts(lots, boardLotsForOrder, savedBoardCardOrder, effectiveBoardCardOrder,
-      boardCardOrder.keys(), gateNames, resetGates, syncGates);
-  }, [data, lots, boardCardOrder, savedBoardCardOrder, effectiveBoardCardOrder, gateNames, resetGates, syncGates]);
+    const hasOrderEdits = boardCardOrder.size > 0 || boardNightCards.size > 0;
+    const boardLotsForOrder = hasOrderEdits ? buildBoardLots(data, lots) : [];
+    return summarizeGateDrafts(
+      lots,
+      boardLotsForOrder,
+      savedBoardCardOrder,
+      effectiveBoardCardOrder,
+      boardCardOrder.keys(),
+      gateNames,
+      resetGates,
+      syncGates,
+      savedBoardNightCards,
+      effectiveBoardNightCards,
+      boardNightCards.keys()
+    );
+  }, [
+    data,
+    lots,
+    boardCardOrder,
+    boardNightCards,
+    savedBoardCardOrder,
+    effectiveBoardCardOrder,
+    savedBoardNightCards,
+    effectiveBoardNightCards,
+    gateNames,
+    resetGates,
+    syncGates,
+  ]);
   const dirtyGates = useMemo(() => new Set(gateDrafts.map((item) => item.gate)), [gateDrafts]);
   const gateDraftDetails = useMemo<GateDraftDetail[]>(() => {
     if (!data || gateDrafts.length === 0) return [];
-    const boardForOrder = boardCardOrder.size > 0 ? buildBoardLots(data, lots) : [];
+    const hasOrderEdits = boardCardOrder.size > 0 || boardNightCards.size > 0;
+    const boardForOrder = hasOrderEdits ? buildBoardLots(data, lots) : [];
     const groupKey = (gate: string, date: string) => JSON.stringify([gate, date]);
 
     const reorderedByGate = new Map<string, DraftReorderedDay[]>();
-    if (boardCardOrder.size > 0) {
-      const localKeys = new Set(boardCardOrder.keys());
+    if (hasOrderEdits) {
+      const localKeys = new Set([...boardCardOrder.keys(), ...boardNightCards.keys()]);
       const sequence = (ordered: LotItem[]) => {
         const groups = new Map<string, string[]>();
         for (const lot of ordered) {
@@ -955,7 +1041,12 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
       const savedSeq = sequence(applyBoardCardOrder(boardForOrder, savedBoardCardOrder));
       const effectiveSeq = sequence(applyBoardCardOrder(boardForOrder, effectiveBoardCardOrder));
       for (const [key, ids] of effectiveSeq) {
-        if (ids.join("\u0000") === (savedSeq.get(key) ?? []).join("\u0000")) continue;
+        const idSet = new Set(ids);
+        const savedNight = new Set([...(savedBoardNightCards.get(key) ?? [])].filter((id) => idSet.has(id)));
+        const effectiveNight = new Set([...(effectiveBoardNightCards.get(key) ?? [])].filter((id) => idSet.has(id)));
+        const orderSame = ids.join("\u0000") === (savedSeq.get(key) ?? []).join("\u0000");
+        const nightSame = sameNightSet(savedNight, effectiveNight);
+        if (orderSame && nightSame) continue;
         const [gate, date] = JSON.parse(key) as [string, string];
         const list = reorderedByGate.get(gate) ?? [];
         list.push({ gate, date, cardCount: ids.length });
@@ -1073,8 +1164,11 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
     gateDrafts,
     lots,
     boardCardOrder,
+    boardNightCards,
     savedBoardCardOrder,
     effectiveBoardCardOrder,
+    savedBoardNightCards,
+    effectiveBoardNightCards,
     resetGates,
     plannedIndex,
     syncLotsByGate,
@@ -1084,11 +1178,33 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
   const isDraftModified = useMemo(() => {
     if (resetGates.size > 0 || syncGates.size > 0) return true;
     if (lots.some((lot) => lot.plannedDate !== lot.savedDate)) return true;
-    if (!data || boardCardOrder.size === 0) return false;
+    if (!data || (boardCardOrder.size === 0 && boardNightCards.size === 0)) return false;
     const board = buildBoardLots(data, lots);
     const saved = applyBoardCardOrder(board, savedBoardCardOrder);
-    return applyBoardCardOrder(board, effectiveBoardCardOrder).some((lot, index) => lot.id !== saved[index].id);
-  }, [lots, data, boardCardOrder, savedBoardCardOrder, effectiveBoardCardOrder, resetGates, syncGates]);
+    if (applyBoardCardOrder(board, effectiveBoardCardOrder).some((lot, index) => lot.id !== saved[index].id)) {
+      return true;
+    }
+    const localNightKeys = new Set([...boardCardOrder.keys(), ...boardNightCards.keys()]);
+    for (const key of localNightKeys) {
+      const [gate, date] = JSON.parse(key) as [string, string];
+      const dayIds = new Set(board.filter((lot) => lot.gate === gate && lot.plannedDate === date).map((lot) => lot.id));
+      const savedNight = new Set([...(savedBoardNightCards.get(key) ?? [])].filter((id) => dayIds.has(id)));
+      const effectiveNight = new Set([...(effectiveBoardNightCards.get(key) ?? [])].filter((id) => dayIds.has(id)));
+      if (!sameNightSet(savedNight, effectiveNight)) return true;
+    }
+    return false;
+  }, [
+    lots,
+    data,
+    boardCardOrder,
+    boardNightCards,
+    savedBoardCardOrder,
+    effectiveBoardCardOrder,
+    savedBoardNightCards,
+    effectiveBoardNightCards,
+    resetGates,
+    syncGates,
+  ]);
 
   // Warn before closing or reloading browser tab when there are unsaved draft edits
   useEffect(() => {
@@ -1125,6 +1241,9 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
         draftHistoryRef.current.delete(lot.id);
       }
       setBoardCardOrder(
+        (prev) => new Map([...prev].filter(([key]) => (JSON.parse(key) as [string, string])[0] !== gate))
+      );
+      setBoardNightCards(
         (prev) => new Map([...prev].filter(([key]) => (JSON.parse(key) as [string, string])[0] !== gate))
       );
       setUndoStack((prev) => prev.filter((step) => step.gate !== gate));
@@ -1253,6 +1372,7 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
         });
       } else {
         const nextIds = direction === "undo" ? step.beforeOrder : step.afterOrder;
+        const nextNightIds = direction === "undo" ? step.beforeNight : step.afterNight;
         const key = JSON.stringify([step.gate, step.date]);
         setBoardCardOrder((prev) => {
           const next = new Map(prev);
@@ -1260,11 +1380,18 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
           else next.set(key, nextIds);
           return next;
         });
+        setBoardNightCards((prev) => {
+          const next = new Map(prev);
+          if (nextNightIds === null) next.delete(key);
+          else next.set(key, new Set(nextNightIds));
+          return next;
+        });
         void pushSharedDraftOp(step.gate, {
           type: "reorder",
           baseRevision,
           date: step.date,
           cardIds: nextIds,
+          nightCardIds: nextNightIds && nextNightIds.length > 0 ? nextNightIds : null,
           summary: direction === "undo" ? `undid ${step.undoLabel}` : `redid ${step.redoLabel}`,
         });
       }
@@ -1515,10 +1642,12 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
           boardCardOrderRef.current,
           event.gate,
           event.draft,
-          currentData.today
+          currentData.today,
+          boardNightCardsRef.current
         );
         setLots(applied.lots);
         setBoardCardOrder(applied.boardCardOrder);
+        setBoardNightCards(applied.boardNightCards);
         if (event.opType === "discard") {
           setJustAddedLotKeys((prev) => new Set([...prev].filter((key) => key.split("|")[0] !== event.gate)));
           setUndoStack((prev) => prev.filter((step) => step.gate !== event.gate));
@@ -1564,6 +1693,9 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
       });
       setJustAddedLotKeys((prev) => new Set([...prev].filter((key) => !savedGates.has(key.split("|")[0]))));
       setBoardCardOrder(
+        (prev) => new Map([...prev].filter(([key]) => !savedGates.has((JSON.parse(key) as [string, string])[0])))
+      );
+      setBoardNightCards(
         (prev) => new Map([...prev].filter(([key]) => !savedGates.has((JSON.parse(key) as [string, string])[0])))
       );
       setUndoStack((prev) => prev.filter((step) => !savedGates.has(step.gate)));
@@ -1631,20 +1763,148 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
     const board = buildBoardLots(data, lots);
     const passedIds = new Set(board.filter((lot) => lot.passedGate).map((lot) => lot.id));
     if (passedIds.has(targetId) || movingIds.some((id) => passedIds.has(id))) return;
-    const next = reorderBoardCards(board, effectiveBoardCardOrder, movingIds, targetId, position);
-    if (next === effectiveBoardCardOrder) return;
-    const target = board.find((lot) => lot.id === targetId)!;
+    const target = board.find((lot) => lot.id === targetId);
+    if (!target) return;
+    const targetAlloc = baseShiftAllocations.get(target.sourceIds?.[0] ?? target.id)?.status;
+    const targetShift: Shift | null =
+      targetAlloc === "night" ? "night" : targetAlloc === "day" ? "day" : null;
+    const result = reorderBoardCardsWithShift(
+      board,
+      effectiveBoardCardOrder,
+      effectiveBoardNightCards,
+      movingIds,
+      targetId,
+      position,
+      targetShift
+    );
+    if (!result.changed) return;
     const sameDay = (lot: LotItem) => lot.gate === target.gate && lot.plannedDate === target.plannedDate;
+    const key = JSON.stringify([target.gate, target.plannedDate]);
+    const beforeNightCardIds = new Set(effectiveBoardNightCards.get(key) ?? []);
+    const afterNightCardIds = new Set(result.nightCards.get(key) ?? []);
     setDraggedLot(null);
     setHoverTargetDate(null);
     // Leveling (moving/reordering cards) requires a planner login.
     void requirePlanner(() => {
       setSelectedLotId(null);
-      setPendingReorder({ movingIds, targetId, position,
+      setPendingReorder({
+        mode: "card",
+        movingIds,
+        targetId,
+        position,
+        targetDate: target.plannedDate,
+        targetShift,
         before: applyBoardCardOrder(board, effectiveBoardCardOrder).filter(sameDay),
-        after: applyBoardCardOrder(board, next).filter(sameDay) });
+        after: applyBoardCardOrder(board, result.order).filter(sameDay),
+        beforeNightCardIds,
+        afterNightCardIds,
+      });
     });
-  }, [saving, loading, readOnly, data, lots, effectiveBoardCardOrder, requirePlanner]);
+  }, [
+    saving,
+    loading,
+    readOnly,
+    data,
+    lots,
+    baseShiftAllocations,
+    effectiveBoardCardOrder,
+    effectiveBoardNightCards,
+    requirePlanner,
+  ]);
+
+  const handleStageMoveToShift = useCallback(
+    (movingIds: string[], targetDate: string, targetShift: Shift) => {
+      if (saving || loading || readOnly || !data || movingIds.length === 0) return;
+      const board = buildBoardLots(data, lots);
+      const passedIds = new Set(board.filter((lot) => lot.passedGate).map((lot) => lot.id));
+      if (movingIds.some((id) => passedIds.has(id))) return;
+      const firstMoving = board.find((lot) => lot.id === movingIds[0]);
+      if (!firstMoving || firstMoving.plannedDate !== targetDate) return;
+      const dayCap = activeCapacity[firstMoving.gate]?.[targetDate];
+      if (!dayCap || dayCap.off || !dayCap.shifts?.[targetShift]?.open) {
+        toast.error(`${targetShift === "night" ? "Night" : "Day"} Shift is closed on ${dayjs(targetDate).format("DD/MM")}`);
+        return;
+      }
+      const result = moveBoardCardsToShift(
+        board,
+        effectiveBoardCardOrder,
+        effectiveBoardNightCards,
+        movingIds,
+        targetShift,
+        baseShiftAllocations
+      );
+      if (!result.changed) {
+        if (targetShift === "day") {
+          const movingSet = new Set(movingIds);
+          const movingNonDay = board.filter(
+            (lot) =>
+              movingSet.has(lot.id) &&
+              baseShiftAllocations.get(lot.sourceIds?.[0] ?? lot.id)?.status !== "day"
+          );
+          if (movingNonDay.length > 0) {
+            const needMin = Math.round(
+              movingNonDay.reduce((sum, lot) => sum + (lot.loadMin ?? 0), 0)
+            );
+            const dayUsedMin = Math.round(
+              allCategoryBoardLots
+                .filter((lot) => !lot.passedGate && lot.gate === firstMoving.gate && lot.plannedDate === targetDate)
+                .reduce(
+                  (sum, lot) => sum + (baseShiftAllocations.get(lot.sourceIds?.[0] ?? lot.id)?.dayMin ?? 0),
+                  0
+                )
+            );
+            const dayCapMin = dayCap.shifts?.day?.capacityMin ?? 0;
+            const leftMin = Math.max(0, Math.round(dayCapMin - dayUsedMin));
+            const lotSubject = movingNonDay.length === 1 ? "Lot takes" : `${movingNonDay.length} lots take`;
+            toast.error(
+              <div className="leading-snug">
+                <div className="font-semibold text-[12.5px] tabular-nums">
+                  Day Shift full — {lotSubject} {needMin.toLocaleString()} min, only {leftMin.toLocaleString()} min free
+                </div>
+                <div className="text-[11.5px] opacity-75 mt-0.5">
+                  Drop above a Day card to swap, or add OT/MC
+                </div>
+              </div>,
+              { id: "day-shift-full", duration: 4000 }
+            );
+          }
+        }
+        return;
+      }
+      const sameDay = (lot: LotItem) => lot.gate === firstMoving.gate && lot.plannedDate === targetDate;
+      const key = JSON.stringify([firstMoving.gate, targetDate]);
+      const beforeNightCardIds = new Set(effectiveBoardNightCards.get(key) ?? []);
+      const afterNightCardIds = new Set(result.nightCards.get(key) ?? []);
+      setDraggedLot(null);
+      setHoverTargetDate(null);
+      void requirePlanner(() => {
+        setSelectedLotId(null);
+        setPendingReorder({
+          mode: "shift",
+          movingIds,
+          targetDate,
+          targetShift,
+          before: applyBoardCardOrder(board, effectiveBoardCardOrder).filter(sameDay),
+          after: applyBoardCardOrder(board, result.order).filter(sameDay),
+          beforeNightCardIds,
+          afterNightCardIds,
+        });
+      });
+    },
+    [
+      saving,
+      loading,
+      readOnly,
+      data,
+      lots,
+      allCategoryBoardLots,
+      activeCapacity,
+      effectiveBoardCardOrder,
+      effectiveBoardNightCards,
+      baseShiftAllocations,
+      requirePlanner,
+    ]
+  );
 
   const dayPositions = useMemo(() => {
     const groups = new Map<string, LotItem[]>();
@@ -1680,7 +1940,7 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
       void requirePlanner();
       return;
     }
-    const { movingIds, targetId, position, before } = pendingReorder;
+    const { mode, movingIds, targetId, position, targetShift, before } = pendingReorder;
     const board = buildBoardLots(data, lots);
     const ordered = applyBoardCardOrder(board, effectiveBoardCardOrder);
     const currentDay = ordered.filter((lot) => lot.gate === before[0].gate && lot.plannedDate === before[0].plannedDate);
@@ -1691,44 +1951,106 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
       toast.error("Plan changed — please try again");
       return;
     }
-    const next = reorderBoardCards(board, effectiveBoardCardOrder, movingIds, targetId, position);
-    if (next === effectiveBoardCardOrder) {
+    const result =
+      mode === "shift" && targetShift
+        ? moveBoardCardsToShift(
+            board,
+            effectiveBoardCardOrder,
+            effectiveBoardNightCards,
+            movingIds,
+            targetShift,
+            baseShiftAllocations
+          )
+        : targetId && position
+          ? reorderBoardCardsWithShift(
+              board,
+              effectiveBoardCardOrder,
+              effectiveBoardNightCards,
+              movingIds,
+              targetId,
+              position,
+              targetShift
+            )
+          : { order: effectiveBoardCardOrder, nightCards: effectiveBoardNightCards, changed: false };
+    if (!result.changed) {
       setPendingReorder(null);
       return;
     }
+    const gate = before[0].gate;
+    const date = before[0].plannedDate;
+    const groupKey = JSON.stringify([gate, date]);
+    const prevNightSet = effectiveBoardNightCards.get(groupKey) ?? new Set<string>();
+    const nextNightSet = result.nightCards.get(groupKey) ?? new Set<string>();
+    const changedShiftIds = new Set(
+      movingIds.filter((id) => prevNightSet.has(id) !== nextNightSet.has(id))
+    );
+    const shiftNote =
+      changedShiftIds.size > 0 && targetShift
+        ? (targetShift === "night" ? "Moved to Night Shift" : "Moved to Day Shift")
+        : undefined;
     const timestamp = Date.now();
     const reorderEventId = `mh-order-${timestamp}-${++moveSequenceRef.current}`;
-    const history = reorderMoveHistory(ordered, applyBoardCardOrder(board, next), movingIds,
-      { id: reorderEventId, changedAt: new Date(timestamp).toISOString(),
-        changedBy: `${user?.full_name || user?.username || "Planner"} · Draft` });
-    const dayStr = dayjs(before[0].plannedDate).format("DD/MM");
-    let undoLabel = `${movingIds.length} lots · ${dayStr} (revert order)`;
-    let redoLabel = `${movingIds.length} lots · ${dayStr} (reorder)`;
+    const history = reorderMoveHistory(
+      ordered,
+      applyBoardCardOrder(board, result.order),
+      movingIds,
+      {
+        id: reorderEventId,
+        changedAt: new Date(timestamp).toISOString(),
+        changedBy: `${user?.full_name || user?.username || "Planner"} · Draft`,
+        ...(shiftNote ? { note: shiftNote } : {}),
+      },
+      changedShiftIds
+    );
+    const dayStr = dayjs(date).format("DD/MM");
+    let undoLabel = `${movingIds.length} lots · ${dayStr} (${mode === "shift" && targetShift ? `revert ${targetShift === "night" ? "N/S" : "D/S"}` : "revert order"})`;
+    let redoLabel = `${movingIds.length} lots · ${dayStr} (${mode === "shift" && targetShift ? (targetShift === "night" ? "to N/S" : "to D/S") : "reorder"})`;
     if (movingIds.length === 1) {
       const movedId = movingIds[0];
       const beforePos = before.findIndex((item) => item.id === movedId) + 1;
       const afterPos = pendingReorder.after.findIndex((item) => item.id === movedId) + 1;
       const movedLot = before.find((item) => item.id === movedId);
       const lotLabel = movedLot?.label ?? "1 lot";
-      if (beforePos > 0 && afterPos > 0) {
+      if (mode === "shift" && targetShift && beforePos === afterPos) {
+        undoLabel = `${lotLabel} · ${dayStr} (${targetShift === "night" ? "N/S → D/S" : "D/S → N/S"})`;
+        redoLabel = `${lotLabel} · ${dayStr} (${targetShift === "night" ? "D/S → N/S" : "N/S → D/S"})`;
+      } else if (beforePos > 0 && afterPos > 0) {
         undoLabel = `${lotLabel} · ${dayStr} (pos ${afterPos} → ${beforePos})`;
         redoLabel = `${lotLabel} · ${dayStr} (pos ${beforePos} → ${afterPos})`;
       }
     }
-    const gate = before[0].gate;
-    const date = before[0].plannedDate;
-    const groupKey = JSON.stringify([gate, date]);
-    const beforeOrder = boardCardOrder.get(groupKey) ?? null;
-    const afterOrder = next.get(groupKey) ?? null;
+    const beforeOrder = boardCardOrder.has(groupKey) ? [...(boardCardOrder.get(groupKey) ?? [])] : null;
+    const afterOrder = result.order.has(groupKey) ? [...(result.order.get(groupKey) ?? [])] : null;
+    const beforeNight = boardNightCards.has(groupKey) ? [...(boardNightCards.get(groupKey) ?? [])] : null;
+    const afterNightList = [...nextNightSet];
     const baseRevision = data.revisions.find((item) => item.gate === gate)?.revision ?? 0;
 
     setUndoStack((prev) => [
       ...prev.slice(-(MAX_UNDO_STEPS - 1)),
-      { kind: "reorder", id: reorderEventId, gate, date, undoLabel, redoLabel, beforeOrder, afterOrder },
+      {
+        kind: "reorder",
+        id: reorderEventId,
+        gate,
+        date,
+        undoLabel,
+        redoLabel,
+        beforeOrder,
+        afterOrder,
+        beforeNight,
+        afterNight: afterNightList,
+      },
     ]);
     setRedoStack([]);
-    setBoardCardOrder((current) => new Map([...current,
-      ...[...next].filter(([key, ids]) => ids !== effectiveBoardCardOrder.get(key))]));
+    setBoardCardOrder((current) => {
+      const nextMap = new Map(current);
+      if (afterOrder) nextMap.set(groupKey, afterOrder);
+      return nextMap;
+    });
+    setBoardNightCards((current) => {
+      const nextMap = new Map(current);
+      nextMap.set(groupKey, new Set(afterNightList));
+      return nextMap;
+    });
     setLots((current) => appendMoveHistory(current, history));
     setPendingReorder(null);
     void pushSharedDraftOp(gate, {
@@ -1736,9 +2058,26 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
       baseRevision,
       date,
       cardIds: afterOrder,
+      nightCardIds: afterNightList.length > 0 ? afterNightList : null,
       summary: `reordered ${redoLabel}`,
     });
-  }, [saving, loading, readOnly, data, lots, boardCardOrder, effectiveBoardCardOrder, pendingReorder, user, canEditPlanning, requirePlanner, pushSharedDraftOp]);
+  }, [
+    saving,
+    loading,
+    readOnly,
+    data,
+    lots,
+    boardCardOrder,
+    boardNightCards,
+    effectiveBoardCardOrder,
+    effectiveBoardNightCards,
+    baseShiftAllocations,
+    pendingReorder,
+    user,
+    canEditPlanning,
+    requirePlanner,
+    pushSharedDraftOp,
+  ]);
 
   // Stage the whole group without changing dates until the confirmation succeeds.
   const handleStageMoveLots = useCallback(
@@ -2032,6 +2371,7 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
             revisionOf,
             (gate) => gateMode(gate, resetGatesRef.current, syncGatesRef.current),
             (gate) => syncLotsByGateRef.current[gate],
+            effectiveBoardNightCards,
           ).map((entry) => (
             releasedThroughDate !== undefined ? { ...entry, releasedThroughDate } : entry
           ));
@@ -2043,6 +2383,7 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
             draftHistoryRef.current.delete(lot.id);
           }
           const remainingOrder = new Map([...boardCardOrder].filter(([key]) => !chosen.has((JSON.parse(key) as [string, string])[0])));
+          const remainingNight = new Map([...boardNightCards].filter(([key]) => !chosen.has((JSON.parse(key) as [string, string])[0])));
           const without = (set: ReadonlySet<string>) => new Set([...set].filter((gate) => !chosen.has(gate)));
           setLiveGates(without(resetGatesRef.current), without(syncGatesRef.current));
           setDraftMetaByGate((prev) => {
@@ -2062,6 +2403,7 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
           const passedWarning = passedKeptMessage(result.passedKept ?? []);
           if (passedWarning) toast(passedWarning, { id: "save-passed-kept", duration: 6000 });
           setBoardCardOrder(remainingOrder);
+          setBoardNightCards(remainingNight);
           await load(true, "keep", chosen);
           setUndoStack((prev) => prev.filter((step) => !chosen.has(step.gate)));
           setRedoStack((prev) => prev.filter((step) => !chosen.has(step.gate)));
@@ -2086,7 +2428,7 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
         }
       });
     },
-    [data, saving, requirePlanner, lots, today, load, effectiveBoardCardOrder, readOnly, boardCardOrder, setLiveGates]
+    [data, saving, requirePlanner, lots, today, load, effectiveBoardCardOrder, effectiveBoardNightCards, readOnly, boardCardOrder, boardNightCards, setLiveGates]
   );
 
   // After a restore in gate History: that gate drops its draft and reloads on its new revision.
@@ -2097,6 +2439,7 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
       draftHistoryRef.current.delete(lot.id);
     }
     setBoardCardOrder((current) => new Map([...current].filter(([key]) => (JSON.parse(key) as [string, string])[0] !== gate)));
+    setBoardNightCards((current) => new Map([...current].filter(([key]) => (JSON.parse(key) as [string, string])[0] !== gate)));
     const without = (set: ReadonlySet<string>) => new Set([...set].filter((item) => item !== gate));
     setLiveGates(without(resetGatesRef.current), without(syncGatesRef.current));
     setUndoStack([]);
@@ -2378,6 +2721,7 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
                 onToggleSelection={handleToggleSelection}
                 onMoveLots={handleStageMoveLots}
                 onReorderLots={handleStageReorder}
+                onMoveToShift={handleStageMoveToShift}
                 dayPositions={dayPositions}
                 draggedLot={draggedLot}
                 onDragStart={setDraggedLot}
@@ -2443,6 +2787,8 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
             before={pendingReorder.before}
             after={pendingReorder.after}
             movingIds={pendingReorder.movingIds}
+            beforeNightCardIds={pendingReorder.beforeNightCardIds}
+            afterNightCardIds={pendingReorder.afterNightCardIds}
             onConfirm={handleConfirmReorder}
             onCancel={handleCancelReorder}
           />}

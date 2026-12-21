@@ -103,6 +103,7 @@ export const reorderMoveHistory = (
   after: LotItem[],
   movingIds: readonly string[],
   metadata: Pick<MoveHistoryEntry, "id" | "changedAt" | "changedBy"> & { note?: string },
+  changedShiftIds?: ReadonlySet<string>,
 ): Map<string, MoveHistoryEntry> => {
   const ranks = (board: LotItem[]) => {
     const counts = new Map<string, number>();
@@ -120,7 +121,8 @@ export const reorderMoveHistory = (
   for (const lot of before) {
     const fromPosition = from.get(lot.id);
     const toPosition = to.get(lot.id);
-    if (!moving.has(lot.id) || !fromPosition || !toPosition || fromPosition === toPosition) continue;
+    const shiftChanged = Boolean(changedShiftIds?.has(lot.id));
+    if (!moving.has(lot.id) || !fromPosition || !toPosition || (fromPosition === toPosition && !shiftChanged)) continue;
     const entry: MoveHistoryEntry = { ...metadata, id: `${metadata.id}-${lot.id}`, kind: "reorder",
       fromDate: lot.plannedDate, toDate: lot.plannedDate, fromPosition, toPosition,
       note: metadata.note || "Reordered within the same day" };

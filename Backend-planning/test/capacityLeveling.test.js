@@ -3277,3 +3277,65 @@ test("attachProductMachineMeta normalizes Q-CURE/P-TYPE and attaches fixed machi
     assert.deepEqual(data.cards[0].fixedMcNos, ["D-13-64", "D-13-65"]);
   });
 });
+
+test("boardCardOrder nightCardIds persist across /save, /load, /current, shift-only saves, and /restore", async () => {
+  const rowA = work({ lot_no: "L-A", pri: 1, gate_name: "FVAC", arrive_by: "2026-11-16" });
+  const rowB = work({ lot_no: "L-B", pri: 2, gate_name: "FVAC", arrive_by: "2026-11-16" });
+  const pool = fakePool([
+    [/CURRENT_DATE::text/, [{ today: "2026-11-12" }]],
+    [/planning_summary_gate/, [rowA, rowB]],
+  ]);
+  const idA = JSON.stringify(["FVAC", "2026-11-16", "lot", "L-A"]);
+  const idB = JSON.stringify(["FVAC", "2026-11-16", "lot", "L-B"]);
+
+  await withApi(pool, async (api) => {
+    // Reject nightCardIds not in cardIds
+    const bad = await api("/save", {
+      method: "POST",
+      body: saveBody({
+        boardCardOrder: [{ gate: "FVAC", date: "2026-11-16", cardIds: [idA, idB], nightCardIds: [JSON.stringify(["FVAC", "2026-11-16", "lot", "GHOST"])] }],
+      }),
+    });
+    assert.equal(bad.status, 400);
+
+    // Save r1: L-B explicitly placed in Night Shift (order stays [L-A, L-B])
+    const s1 = await (await api("/save", {
+      method: "POST",
+      body: saveBody({
+        boardCardOrder: [{ gate: "FVAC", date: "2026-11-16", cardIds: [idA, idB], nightCardIds: [idB] }],
+      }),
+    })).json();
+    assert.deepEqual(s1.data.saved, [{ gate: "FVAC", revision: 1 }]);
+
+    // Reload from /load and /current -> nightCardIds preserved
+    const loaded = (await (await api("/load?startdate=2026-11-12&stopdate=2026-11-20&refresh=true")).json()).data;
+    assert.deepEqual(loaded.boardCardOrder, [{ gate: "FVAC", date: "2026-11-16", cardIds: [idA, idB], nightCardIds: [idB] }]);
+    const current = (await (await api("/current?refresh=true")).json()).data;
+    assert.deepEqual(current.boardCardOrder, [{ gate: "FVAC", date: "2026-11-16", cardIds: [idA, idB], nightCardIds: [idB] }]);
+    assert.deepEqual(current.snapshot.boardCardOrder, [{ gate: "FVAC", date: "2026-11-16", cardIds: [idA, idB], nightCardIds: [idB] }]);
+
+    // Save r2: move L-B back to Day Shift with the SAME cardIds order -> MUST save (not unchanged!)
+    const s2 = await (await api("/save", {
+      method: "POST",
+      body: saveBody({
+        base: { FVAC: 1 },
+        boardCardOrder: [{ gate: "FVAC", date: "2026-11-16", cardIds: [idA, idB] }],
+      }),
+    })).json();
+    assert.deepEqual(s2.data.saved, [{ gate: "FVAC", revision: 2 }]);
+    const loaded2 = (await (await api("/load?startdate=2026-11-12&stopdate=2026-11-20&refresh=true")).json()).data;
+    assert.deepEqual(loaded2.boardCardOrder, [{ gate: "FVAC", date: "2026-11-16", cardIds: [idA, idB] }]);
+    const cardB = loaded2.cards.find((c) => c.lotNo === "L-B");
+    assert.equal(cardB.moveHistory[0].kind, "reorder");
+    assert.equal(cardB.moveHistory[0].revision, 2);
+
+    // Restore r1 -> nightCardIds [idB] comes back
+    const restored = await (await api("/gates/FVAC/revisions/1/restore", {
+      method: "POST",
+      body: { baseRevision: 2, note: "bring back night shift" },
+    })).json();
+    assert.equal(restored.data.revision, 3);
+    const loaded3 = (await (await api("/load?startdate=2026-11-12&stopdate=2026-11-20&refresh=true")).json()).data;
+    assert.deepEqual(loaded3.boardCardOrder, [{ gate: "FVAC", date: "2026-11-16", cardIds: [idA, idB], nightCardIds: [idB] }]);
+  });
+});

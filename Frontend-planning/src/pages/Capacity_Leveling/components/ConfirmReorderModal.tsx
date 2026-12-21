@@ -23,6 +23,8 @@ interface ConfirmReorderModalProps {
   before: LotItem[];
   after: LotItem[];
   movingIds: string[];
+  beforeNightCardIds?: ReadonlySet<string>;
+  afterNightCardIds?: ReadonlySet<string>;
   beforePositions?: ReadonlyMap<string, number>;
   afterPositions?: ReadonlyMap<string, number>;
   onConfirm: () => void;
@@ -60,6 +62,8 @@ export const ConfirmReorderModal: React.FC<ConfirmReorderModalProps> = ({
   before,
   after,
   movingIds,
+  beforeNightCardIds,
+  afterNightCardIds,
   beforePositions,
   afterPositions,
   onConfirm,
@@ -99,10 +103,10 @@ export const ConfirmReorderModal: React.FC<ConfirmReorderModalProps> = ({
   const { beforeShifts, afterShifts } = useMemo(() => {
     if (!data) return { beforeShifts: null, afterShifts: null };
     return {
-      beforeShifts: allocateBoardShifts(data, before, { excludePassed: true }),
-      afterShifts: allocateBoardShifts(data, after, { excludePassed: true }),
+      beforeShifts: allocateBoardShifts(data, before, { excludePassed: true, nightCardIds: beforeNightCardIds }),
+      afterShifts: allocateBoardShifts(data, after, { excludePassed: true, nightCardIds: afterNightCardIds }),
     };
-  }, [data, before, after]);
+  }, [data, before, after, beforeNightCardIds, afterNightCardIds]);
 
   const rows = useMemo(() => {
     const beforePos = beforePositions ?? new Map(before.map((lot, idx) => [lot.id, idx + 1]));

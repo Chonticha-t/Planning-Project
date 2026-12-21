@@ -399,7 +399,15 @@ export interface SharedDraftMoveOpItem {
 
 export type SharedDraftOpPayload =
   | { type: "move"; baseRevision: number; tabId?: string | null; summary?: string; moves: SharedDraftMoveOpItem[] }
-  | { type: "reorder"; baseRevision: number; tabId?: string | null; summary?: string; date: string; cardIds: string[] | null }
+  | {
+      type: "reorder";
+      baseRevision: number;
+      tabId?: string | null;
+      summary?: string;
+      date: string;
+      cardIds: string[] | null;
+      nightCardIds?: string[] | null;
+    }
   | { type: "sync"; baseRevision: number; tabId?: string | null; summary?: string; syncLots?: string[] }
   | { type: "reset"; baseRevision: number; tabId?: string | null; summary?: string }
   | { type: "discard"; tabId?: string | null; summary?: string };

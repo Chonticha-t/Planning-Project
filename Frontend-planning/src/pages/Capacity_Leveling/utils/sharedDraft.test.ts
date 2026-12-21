@@ -221,3 +221,38 @@ test("an Input WIP change by another planner names who, what and which gate", ()
   assert.equal(needWipEventMessage({ action: "restore", gate: "FADL", restoreAll: true, by: "tong", byName: "Tong" }),
     "Tong restored all Input WIP to FADL");
 });
+
+test("applyGateSharedDraft syncs nightOrder and clears saved night placements when a peer moves cards back to Day", () => {
+  const lotA = makeLot({ id: "w1|FVAC", gate: "FVAC" });
+  const baselineById = new Map([[lotA.id, lotA]]);
+  const key = JSON.stringify(["FVAC", "2026-12-08"]);
+
+  const withNight = applyGateSharedDraft(
+    [lotA],
+    baselineById,
+    new Map(),
+    "FVAC",
+    makeDraft({
+      boardOrder: { "2026-12-08": ["card-a", "card-b"] },
+      nightOrder: { "2026-12-08": ["card-b"] },
+    }),
+    "2026-12-04",
+  );
+  assert.deepEqual([...(withNight.boardNightCards.get(key) ?? [])], ["card-b"]);
+
+  // Peer moves card-b back to Day: boardOrder still present, nightOrder empty -> explicit empty Set overrides saved night
+  const clearedNight = applyGateSharedDraft(
+    withNight.lots,
+    baselineById,
+    withNight.boardCardOrder,
+    "FVAC",
+    makeDraft({
+      boardOrder: { "2026-12-08": ["card-b", "card-a"] },
+      nightOrder: {},
+    }),
+    "2026-12-04",
+    withNight.boardNightCards,
+  );
+  assert.equal(clearedNight.boardNightCards.has(key), true);
+  assert.equal(clearedNight.boardNightCards.get(key)?.size, 0);
+});

@@ -198,6 +198,8 @@ export interface BoardCardOrderGroup {
   gate: string;
   date: string;
   cardIds: string[];
+  /** Cards explicitly placed in Night Shift on this gate/date (subset of cardIds). */
+  nightCardIds?: string[];
 }
 
 export interface GateHistoryRevision extends GateRevisionInfo {
