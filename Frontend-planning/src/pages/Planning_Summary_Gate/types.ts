@@ -60,21 +60,15 @@ export interface PlanningSummaryGateRow {
   route_steps?: GateRouteStepNode[];
 }
 
-export interface GateKpiSummary {
+export interface GateFlowSummary {
   gate_name: string;
   gate_order: number;
   in_gate_count: number;
   in_gate_qty: number;
-  coming_3d_count: number;
+  coming_count: number;
   need_wip_count: number;
   must_out_today_count: number;
-  on_schedule_today_count?: number;
   hold_count: number;
-  late_count: number;
-}
-
-export interface GateFlowSummary extends Omit<GateKpiSummary, "coming_3d_count"> {
-  coming_count: number;
   quantities: GateQuantitySummary;
 }
 
@@ -117,18 +111,14 @@ export interface MatrixDayCell {
   dateDisplay: string;
   isToday: boolean;
   isHoliday: boolean;
-  isLate: boolean;
   lotsCount: number;
   needCount: number;
-  inGateCount: number;
-  comingCount: number;
   quantities: GateQuantitySummary;
 }
 
 export interface MatrixGateRow {
   gate_name: string;
   gate_order: number;
-  lateCell: MatrixDayCell;
   todayCell: MatrixDayCell;
   days: MatrixDayCell[];
 }
@@ -143,7 +133,6 @@ export interface GateDailyChartData {
   total: number | null;
   needCount: number;
   isHoliday: boolean;
-  isLate?: boolean;
   isToday?: boolean;
 }
 

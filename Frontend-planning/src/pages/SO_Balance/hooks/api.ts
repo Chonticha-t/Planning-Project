@@ -11,9 +11,6 @@ export const SO_BALANCE_SUMMARY_API = `${API_BASE_URL}/summary`;
 // 🔽 รายชื่อ product สำหรับ dropdown
 export const SO_BALANCE_DISTINCT_PRODUCT_API = `${API_BASE_URL}/distinct_product`;
 
-// 🕒 เช็คเวลาอัปเดตล่าสุดของตาราง so_balance สำหรับ Auto Refresh
-export const SO_BALANCE_LAST_UPDATED_API = `${API_BASE_URL}/last_updated`;
-
 // 💱 อัตราแลกเปลี่ยนรายเดือน (GET ดึงข้อมูล, POST บันทึกเข้า DB)
 export const SO_BALANCE_EXCHANGE_RATE_API = `${API_BASE_URL}/exchange_rate`;
 

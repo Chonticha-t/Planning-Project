@@ -160,17 +160,6 @@ router.get("/stream", (req, res) => {
   });
 });
 
-// GET /api_p1/planning/test_notify — สำหรับทดสอบสั่งให้หน้าเว็บอัปเดตข้อมูลทันทีโดยไม่ต้องแก้ DB
-router.get("/test_notify", (req, res) => {
-  setNoCache(res);
-  broadcastChange();
-  return res.json({
-    status: "OK",
-    message: `Broadcasted update event to ${sseClients.size} client(s).`,
-    clients_count: sseClients.size,
-  });
-});
-
 // Helper แปลง query parameter ให้เป็น string ที่ปลอดภัยเสมอ (กันกรณีส่งซ้ำเป็น array เช่น ?status=a&status=b)
 const asStr = (val) => {
   if (Array.isArray(val)) return String(val[0] ?? "").trim();
@@ -454,44 +443,6 @@ router.get("/distinct_product", async (req, res) => {
       status: "ERROR",
       data: [],
       message: err.message,
-    });
-  }
-});
-
-// GET /api_p1/planning/last_updated — เช็คเวลาอัปเดตล่าสุดและผลรวมข้อมูลสำหรับทำ Real-time AJAX Refresh
-router.get("/last_updated", async (req, res) => {
-  setNoCache(res);
-  try {
-    const queryStr = `
-      SELECT
-        to_char(MAX(updated_at), 'YYYY-MM-DD HH24:MI:SS.US') AS updated_at,
-        COUNT(*)::int                                        AS total_rows,
-        COALESCE(SUM(so_bal), 0)::float8                     AS total_po_bal,
-        COALESCE(SUM(unmovement), 0)::float8                 AS total_unmovement,
-        COALESCE(SUM(f_g), 0)::float8                        AS total_fg,
-        COALESCE(SUM(net_required_pcs), 0)::float8           AS total_net_required
-      FROM planning.so_balance
-    `;
-
-    const { rows } = await query(queryStr);
-
-    return res.json({
-      status: "OK",
-      data: rows[0] ?? {
-        updated_at: null,
-        total_rows: 0,
-        total_po_bal: 0,
-        total_unmovement: 0,
-        total_fg: 0,
-        total_net_required: 0,
-      },
-      message: "Last updated timestamp fetched.",
-    });
-  } catch (err) {
-    console.error("Database error:", err);
-    return res.status(500).json({
-      status: "ERROR",
-      message: "Internal Server Error",
     });
   }
 });

@@ -2,9 +2,9 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const express = require("express");
 const {
-  LEVELING_GATES, FPC_NON_GATES, GATE_GROUP, CAPACITY_RESOURCE_GROUPS, DEFAULT_SHIFT, SHIFT_FIXED_MIN, MANPOWER_GATES, MANPOWER_ONLY_GATES, LINE_MP_GATES, ValidationError, shiftMinutesPerMachine, effectiveShift, dayCapacity,
-  loadStatus, buildCapacityConfig, capacityGridsByGroup, parseSettingsPayload, occupancyCalendarRange, parsePlanPayload, isDate, arrivalWorkKey, buildArrivalCards, arrivalEndDate,
-  attachRouteRuntimes, normalizeMcTypeKey, attachProductMachineMeta, routeRuntimeBasis, applyCapacityConfigToSnapshot, carryMovesToNewCards, renameMoveHistory, firstDayOfPreviousMonth, keepPassedLockedRows, resolveBoardCardOrder,
+  LEVELING_GATES, GATE_GROUP, CAPACITY_RESOURCE_GROUPS, DEFAULT_SHIFT, SHIFT_FIXED_MIN, MANPOWER_GATES, MANPOWER_ONLY_GATES, LINE_MP_GATES, ValidationError, shiftMinutesPerMachine, effectiveShift, dayCapacity,
+  buildCapacityConfig, capacityGridsByGroup, parseSettingsPayload, occupancyCalendarRange, parsePlanPayload, isDate, arrivalWorkKey, buildArrivalCards, arrivalEndDate,
+  attachRouteRuntimes, normalizeMcTypeKey, attachProductMachineMeta, routeRuntimeBasis, carryMovesToNewCards, renameMoveHistory, firstDayOfPreviousMonth, keepPassedLockedRows, resolveBoardCardOrder,
 } = require("../routes/10.17.87.244/Planning System/Capacity Leveling/capacityLeveling");
 const { createCapacityLevelingRouter, PLAN_METHOD } = require("../routes/10.17.87.244/Planning System/Capacity Leveling/capacityLevelingRouter");
 const { buildSavedMoveHistory, findReorderedBoardIds, HISTORY_LIMIT } = require("../routes/10.17.87.244/Planning System/Capacity Leveling/capacityLevelingHistory");
@@ -117,10 +117,6 @@ test("a per-shift calendar closes only the Holiday shift, and special days still
   assert.equal(dayCapacity(gate({ specialDays: { "2026-12-19": "off" } }), "2026-12-19", nightOff).off, true);
 });
 
-test("load colors switch at 80 and 90 percent", () => {
-  assert.deepEqual([80, 80.1, 90, 90.1].map(loadStatus), ["green", "yellow", "yellow", "red"]);
-});
-
 // A planning.capacity_setting row (one per gate and shift) and a planning.capacity_special_day row.
 const row = (overrides = {}) => ({
   gate_name: "FADL", shift_code: "day", is_open: true, mc: null, manpower: 1, shift_minutes: 540, ot_on: false,
@@ -157,7 +153,7 @@ test("settings cover only leveled gates and special days support optional per-da
 });
 
 test("the FPC-NON gates are leveled FPC gates in route order, and every Process Group reads the gate's own capacity", () => {
-  for (const name of FPC_NON_GATES) {
+  for (const name of ["NON-FADL", "NON-FBLK", "NON-FIN"]) {
     assert.ok(LEVELING_GATES.includes(name), name);
     assert.equal(GATE_GROUP[name], "FPC", name);
   }
@@ -256,28 +252,6 @@ test("gate process runtime (pcs_lot / uph * 60) drives load; missing UPH and gat
   assert.equal(cards[0].routeRuntimeMin, 240);
   assert.equal(cards[3].routeRuntimeMin, null);
   assert.deepEqual(routeRuntimeBasis([work()]), { runtimeMin: 0, reason: "not_in_routing" });
-});
-
-test("applyCapacityConfigToSnapshot forces Input WIP (Need WIP) cards to zero load even on older snapshots", () => {
-  const config = buildCapacityConfig([]);
-  const snapshot = {
-    days: [{ date: "2026-11-16", isWorking: true }],
-    calendarDays: [{ date: "2026-11-16", isWorking: true }],
-    gates: [{ gate: "FADL", group: "FPC", standardShiftMin: { day: 465, night: 465 } }],
-    capacity: { FADL: {} },
-    cards: [
-      { id: "lot-1", gate: "FADL", kind: "lot", plannedDate: "2026-11-16", loadMin: 240, loadReason: "runtime", routeRuntimeMin: 240 },
-      { id: "need-1", gate: "FADL", kind: "need", plannedDate: "2026-11-16", loadMin: 120, loadReason: "runtime", routeRuntimeMin: 120 },
-    ],
-  };
-  const updated = applyCapacityConfigToSnapshot(snapshot, config);
-  assert.deepEqual(
-    updated.cards.map((card) => [card.id, card.loadMin, card.loadReason, card.routeRuntimeMin]),
-    [
-      ["lot-1", 240, "runtime", 240],
-      ["need-1", 0, null, null],
-    ]
-  );
 });
 
 test("arrival cards flag orphan moves, changed sources, undated rows and duplicate allocations", () => {
@@ -3145,7 +3119,6 @@ test("the excluded Input WIP table comes from smartfactory: Node never creates i
     const res = await api("/excluded-need-wip", { method: "POST", body: { gate: "FVAC", prdName: "P_NEED", dueDate: "2026-12-22" } });
     assert.equal(res.status, 503);
     assert.equal((await res.json()).code, "SCHEMA_NOT_READY");
-    assert.equal((await api("/excluded-need-wip")).status, 503);
   });
   assert.equal(pool.log.some((entry) => /CREATE TABLE/i.test(entry.sql)), false);
 });

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { formatGateName, formatGateTransition, formatLotLocation } from "./gatePresentation.ts";
+import { formatGateName } from "./gatePresentation.ts";
 import { FPC_AUTO_GATES, FPC_NON_GATES, fpcLineOf, gateInCategory, matchesGateCategory } from "./gateUnits.ts";
 
 test("gate labels ignore case, surrounding spaces and non-breaking spaces", () => {
@@ -24,20 +24,6 @@ test("every FPC-AUTO gate has an AUTO label that differs from its GEN twin", () 
     assert.match(auto, /\(AUTO\)$/, gate);
     assert.notEqual(auto, gen, gate);
   }
-});
-
-test("transitions name a missing end instead of showing an empty arrow", () => {
-  assert.equal(formatGateTransition("FVAC", "AT-FADL"), "VAC → LAM (AUTO)");
-  assert.equal(formatGateTransition(null, "FADL"), "ไม่ทราบต้นทาง → LAM");
-  assert.equal(formatGateTransition("FIN", "  "), "FIN → ไม่ทราบปลายทาง");
-});
-
-test("lot locations handle Need WIP, unknown and the routing pseudo gates in any case", () => {
-  assert.equal(formatLotLocation("FVAC", true), "ยังไม่มี Lot", "Need WIP wins over a gate");
-  assert.equal(formatLotLocation(null, false), "ไม่ทราบตำแหน่ง");
-  assert.equal(formatLotLocation("pre_ffpc", false), "ก่อนเข้า FFPC");
-  assert.equal(formatLotLocation("AFTER_WH", false), "หลังคลังตาม routing");
-  assert.equal(formatLotLocation("AT-FIN", false), "FIN (AUTO)");
 });
 
 test("GEN and AUTO gates never leak into each other's Process Group", () => {
@@ -73,7 +59,6 @@ test("every FPC-NON gate has a NON label that differs from its GEN twin", () => 
     assert.notEqual(non, formatGateName(gate.replace(/^NON-/, "")), gate);
   }
   assert.equal(formatGateName(" non-fblk "), "FBLK (NON)");
-  assert.equal(formatGateTransition("NON-FADL", "NON-FBLK"), "LAM (NON) → FBLK (NON)");
 });
 
 test("FPC-NON gates show only under FPC-NON, which also keeps the shared FFPC and W/H", () => {

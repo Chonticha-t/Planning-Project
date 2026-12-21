@@ -83,9 +83,7 @@ export interface PlanningSummaryKPI {
   urgent_count?: number;
   high_count?: number;
   wip_count?: number;
-  hold_count?: number;
   pending_count?: number;
-  last_updated?: string;
 }
 
 export interface DistinctFilters {
@@ -93,10 +91,8 @@ export interface DistinctFilters {
   lot_nos?: string[];
   statuses: string[];
   priorities?: string[];
-  processes?: string[];
   gate_names?: string[];
   lot_statuses: string[];
-  factories: string[];
 }
 
 export interface ApiResponse<T> {

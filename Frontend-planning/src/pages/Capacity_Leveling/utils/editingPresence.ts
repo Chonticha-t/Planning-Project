@@ -56,15 +56,6 @@ export const uniqueScopes = (scopes: EditingScope[]): EditingScope[] => {
   return unique.sort((a, b) => a.gate.localeCompare(b.gate) || a.kind.localeCompare(b.kind) || (a.date ?? "").localeCompare(b.date ?? ""));
 };
 
-export const scopesOverlap = (a: EditingScope, b: EditingScope): boolean =>
-  a.gate === b.gate && (a.kind === "capacity" || b.kind === "capacity" || !a.date || !b.date || a.date === b.date);
-
-export const conflictingEditors = (editors: EditingUser[], ownScopes: EditingScope[], username?: string): EditingUser[] =>
-  editors.filter(editor => editor.username !== username && editor.scopes.some(scope => ownScopes.some(own => scopesOverlap(scope, own))));
-
-export const describeScope = (scope: EditingScope): string =>
-  scope.kind === "capacity" ? `Capacity · ${scope.gate}` : `Plan · ${scope.gate}${scope.date ? ` · ${scope.date.split("-").reverse().join("/")}` : ""}`;
-
 export const peerColorForUser = (username: string): PeerColor => {
   let hash = 2166136261;
   for (let i = 0; i < username.length; i++) {

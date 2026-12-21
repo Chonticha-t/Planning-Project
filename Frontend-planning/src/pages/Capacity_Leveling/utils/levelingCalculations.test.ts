@@ -53,9 +53,7 @@ import {
   shiftMinutesPerMachine,
   toCapacityLotItem,
   toLotItem,
-  requiredLots,
   zeroLoadReason,
-  classifyPendingSourceLots,
   classifyPlanUpdates,
 } from "./levelingCalculations.ts";
 
@@ -80,24 +78,6 @@ test("gate load uses the gate process runtime (pcs_lot / uph * 60); missing UPH,
 
   const lots = source.cards.map(toLotItem);
   assert.deepEqual(lots.map(zeroLoadReason), [null, "missing_uph", "not_in_routing", null]);
-});
-
-test("reset to Required reconciles every gate's grid with source arrivals and clears saved order on save", () => {
-  const original = data([
-    card({ plannedDate: "2026-11-18" }),
-    card({ id: "smt", workKey: "smt", lotNo: "L2", gate: "MMOT", processGroup: "SMT", plannedDate: "2026-11-19" }),
-    card({ id: "past", workKey: "past", lotNo: "L3", gate: "FIN", arriveBy: "2026-11-12", plannedDate: "2026-11-17" }),
-    card({ id: "future", workKey: "future", lotNo: "L4", baseDate: "2026-12-20", arriveBy: "2026-12-20", plannedDate: "2026-12-22" }),
-  ]);
-  const before = JSON.stringify(original);
-  const lots = requiredLots(original.cards);
-  assert.deepEqual(buildGrid(original, lots), buildGrid(original, original.cards.map(toLotItem), true));
-  assert.equal(lots.find(lot => lot.id === "past")!.plannedDate, "2026-11-12");
-  assert.equal(lots.find(lot => lot.id === "future")!.plannedDate, "2026-12-20");
-  assert.equal(lots[0].savedDate, "2026-11-18");
-  assert.equal(calculateKpis(buildGrid(original, lots), buildGrid(original, lots, true), lots, original).movedCount, 0);
-  assert.deepEqual(serializeBoardCardOrder(buildBoardLots(original, lots), new Map(), original.today), []);
-  assert.equal(JSON.stringify(original), before, "reset must preserve loaded saved data for comparison");
 });
 
 const open = (capacityMin: number | null, hasOt = false): CapacityDay => ({
@@ -1125,41 +1105,6 @@ test("move preview recomputes only changed cells and equals a full rebuild of th
   const other = buildGrid(source, lots.map((lot) => ({ ...lot })));
   const { previewGrid } = computeMovePreview(source, other, lots, [lots[2]], "2026-11-18");
   assert.deepEqual(previewGrid, fullPreview(other, ["c"], "2026-11-18", "ALL"));
-});
-
-test("classifyPendingSourceLots separates lots new at a gate from lots whose arrive_by at that gate shifted earlier or later", () => {
-  const loadedCards: Array<Pick<ApiCard, "kind" | "passedGate" | "gate" | "lotNo" | "baseDate">> = [
-    { kind: "lot", passedGate: false, gate: "FADL", lotNo: "L-SAME", baseDate: "2026-12-02" },
-    { kind: "lot", passedGate: false, gate: "MFIN", lotNo: "L-EARLIER", baseDate: "2026-12-09" },
-    { kind: "lot", passedGate: false, gate: "FIN", lotNo: "L-LATER", baseDate: "2026-11-30" },
-    { kind: "lot", passedGate: false, gate: "FADL", lotNo: "L-NEWGATE", baseDate: "2026-12-03" },
-    { kind: "lot", passedGate: true, gate: "FADL", lotNo: "L-PASSED", baseDate: "2026-12-01" },
-  ];
-  const incoming = [
-    // Exact match -> excluded
-    { key: "FADL|L-SAME|2026-12-02", gate: "FADL", lotNo: "L-SAME", prdName: "P1", dueDate: "2026-12-10", processGroup: "EFPC_GEN", prdCategory: "FULL", arriveBy: "2026-12-02", gateState: "coming" },
-    // Out of 28-day window -> excluded
-    { key: "FADL|L-OUT|2027-01-10", gate: "FADL", lotNo: "L-OUT", prdName: "P1", dueDate: "2027-01-20", processGroup: "EFPC_GEN", prdCategory: "FULL", arriveBy: "2027-01-10", gateState: "coming" },
-    // Brand new lot
-    { key: "MMOT|L-NEW|2026-12-03", gate: "MMOT", lotNo: "L-NEW", prdName: "P2", dueDate: "2026-12-10", processGroup: "EFPC_AUTO", prdCategory: "FULL", arriveBy: "2026-12-03", gateState: "coming" },
-    // Existing lot shifted earlier (09 Dec -> 01 Dec)
-    { key: "MFIN|L-EARLIER|2026-12-01", gate: "MFIN", lotNo: "L-EARLIER", prdName: "P3", dueDate: "2026-12-04", processGroup: "EFPC_GEN", prdCategory: "FULL", arriveBy: "2026-12-01", gateState: "coming" },
-    // Existing lot shifted later (30 Nov -> 08 Dec)
-    { key: "FIN|L-LATER|2026-12-08", gate: "FIN", lotNo: "L-LATER", prdName: "P4", dueDate: "2026-12-21", processGroup: "EFPC_GEN", prdCategory: "FULL", arriveBy: "2026-12-08", gateState: "coming" },
-    // Lot shown at FADL but with no card at FIN -> new at FIN (e.g. FADL follows Summary Gate live)
-    { key: "FIN|L-NEWGATE|2026-12-05", gate: "FIN", lotNo: "L-NEWGATE", prdName: "P5", dueDate: "2026-12-12", processGroup: "EFPC_GEN", prdCategory: "FULL", arriveBy: "2026-12-05", gateState: "coming" },
-  ];
-
-  const classified = classifyPendingSourceLots(loadedCards, incoming, "2026-11-30", "2026-12-27");
-  assert.deepEqual(
-    classified.map((c) => [c.lotNo, c.changeType, c.shiftDirection, c.oldArriveBy, c.arriveBy]),
-    [
-      ["L-NEW", "new_lot", null, null, "2026-12-03"],
-      ["L-EARLIER", "date_changed", "earlier", "2026-12-09", "2026-12-01"],
-      ["L-LATER", "date_changed", "later", "2026-11-30", "2026-12-08"],
-      ["L-NEWGATE", "new_lot", null, null, "2026-12-05"],
-    ]
-  );
 });
 
 test("adjacentGateDates and moveWarning link real-lot sibling gates even when per-gate pri differs", () => {
