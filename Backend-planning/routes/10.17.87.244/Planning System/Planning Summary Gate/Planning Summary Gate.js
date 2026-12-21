@@ -216,9 +216,7 @@ const VIEW_SNAPSHOT_SQL = `
     to_char(start_by_no_skip, 'YYYY-MM-DD') AS start_by_no_skip,
     to_char(arrive_by_no_skip, 'YYYY-MM-DD') AS arrive_by_no_skip,
     to_char(must_out_no_skip, 'YYYY-MM-DD') AS must_out_no_skip,
-    is_hold,
-    is_late,
-    on_time
+    is_hold
   FROM (${ROUTED_SUMMARY_GATE_SQL}) planning_summary_gate
   ORDER BY gate_order ASC, pri ASC
 `;
@@ -284,54 +282,6 @@ router.get("/view", async (req, res) => {
       status: "ERROR",
       data: null,
       message: "Unable to load planning gate data. Please try again.",
-    });
-  }
-});
-
-// 2. GET /summary: Summary KPIs per Gate
-router.get("/summary", async (req, res) => {
-  setNoCache(res);
-  const prd_category = asStr(req.query.prd_category);
-  const mustOutColumn = asStr(req.query.skip_holidays) === "false"
-    ? "COALESCE(must_out_no_skip, must_out)"
-    : "must_out";
-
-  try {
-    const params = [];
-    const sumConds = [`(${mustOutColumn} IS NULL OR ${mustOutColumn} >= CURRENT_DATE)`];
-    if (prd_category) {
-      params.push(prd_category);
-      sumConds.push(`prd_category = $${params.length}`);
-    }
-    const where = `WHERE ${sumConds.join(" AND ")}`;
-
-    const sql = `
-      SELECT
-        gate_name,
-        MIN(gate_order) AS gate_order,
-        COUNT(*) FILTER (WHERE gate_state = 'in_gate')::int AS in_gate_count,
-        COALESCE(SUM(qty) FILTER (WHERE gate_state = 'in_gate'), 0)::float8 AS in_gate_qty,
-        COUNT(*) FILTER (WHERE is_coming_3d = TRUE)::int AS coming_3d_count,
-        COUNT(*) FILTER (WHERE gate_state = 'need_wip')::int AS need_wip_count,
-        COUNT(*) FILTER (WHERE ${mustOutColumn} = CURRENT_DATE)::int AS must_out_today_count,
-        COUNT(*) FILTER (WHERE is_hold = TRUE)::int AS hold_count,
-        COUNT(*) FILTER (WHERE is_late = TRUE)::int AS late_count
-      FROM (${ROUTED_SUMMARY_GATE_SQL}) planning_summary_gate
-      ${where}
-      GROUP BY gate_name
-      ORDER BY MIN(gate_order) ASC
-    `;
-
-    const result = await pool_smart.query(sql, params);
-    return res.json({
-      status: "OK",
-      data: result.rows,
-    });
-  } catch {
-    return res.status(503).json({
-      status: "ERROR",
-      data: [],
-      message: "Unable to load planning gate summary. Please try again.",
     });
   }
 });

@@ -35,12 +35,8 @@ export type {
   PlanUpdateBadgeTone,
   PlanUpdateCategory,
   PlanUpdateItem,
-  SourceNeedWipInput as SourceCheckNeedWip,
 } from "../utils/levelingCalculations";
 import type { SourceNeedWipInput } from "../utils/levelingCalculations";
-
-export type PendingLotChangeType = "new_lot" | "date_changed";
-export type DateShiftDirection = "earlier" | "later" | "changed";
 
 export interface SourceCheckLot {
   key: string;
@@ -53,12 +49,6 @@ export interface SourceCheckLot {
   prdCategory: string | null;
   arriveBy: string;
   gateState: string | null;
-}
-
-export interface PendingSourceLot extends SourceCheckLot {
-  changeType: PendingLotChangeType;
-  oldArriveBy: string | null;
-  shiftDirection: DateShiftDirection | null;
 }
 
 export interface SourceCheckData {

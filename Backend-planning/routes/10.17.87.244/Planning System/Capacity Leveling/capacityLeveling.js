@@ -10,7 +10,6 @@ const LEVELING_GATES = [
   "FVAC", "AT-FVAC", "FADL", "AT-FADL", "NON-FADL", "NON-FBLK", "FIN", "AT-FIN", "NON-FIN",
   "MMOT", "MBLK", "MFIN",
 ];
-const FPC_NON_GATES = new Set(["NON-FADL", "NON-FBLK", "NON-FIN"]);
 const GATE_GROUP = {
   FVAC: "FPC", "AT-FVAC": "FPC", FADL: "FPC", "AT-FADL": "FPC", FIN: "FPC", "AT-FIN": "FPC",
   "NON-FADL": "FPC", "NON-FBLK": "FPC", "NON-FIN": "FPC",
@@ -301,9 +300,6 @@ const capacityGridsByGroup = (config, days, options) => {
   const combined = capacityGrid(config, days, options);
   return { combined, byGroup: Object.fromEntries(CAPACITY_RESOURCE_GROUPS.map((group) => [group, combined])) };
 };
-
-// Green up to 80%, yellow up to 90%, red above.
-const loadStatus = (pct) => (pct > 90 ? "red" : pct > 80 ? "yellow" : "green");
 
 // MC per machine type of a gate listed in MC_TYPE_GATES, in its type order, or null.
 const mcTypesFromRow = (row) => {
@@ -855,150 +851,6 @@ const renameMoveHistory = (history, renamed) => {
   return next;
 };
 
-const enrichSnapshotWithLiveStatus = (snapshotData, liveRows) => {
-  if (!snapshotData || !Array.isArray(snapshotData.arrivalRows) || !Array.isArray(snapshotData.cards)) {
-    return snapshotData;
-  }
-  const arrivalRows = mergeLiveStatusIntoLockedRows(snapshotData.arrivalRows, liveRows);
-  const byCard = new Map();
-  for (const row of arrivalRows) {
-    if (row.gate_state === "passed") continue;
-    const key = `${row.workKey}|${row.gate_name}`;
-    const list = byCard.get(key) || [];
-    list.push(row);
-    byCard.set(key, list);
-  }
-  const cards = snapshotData.cards.map((card) => {
-    const rows = byCard.get(`${card.workKey}|${card.gate}`);
-    if (!rows || !rows.length) return card;
-    const activeRow = rows.find((item) => item.gate_state === "in_gate") || rows[0];
-    const savedGateState = rows.some((item) => (item.saved_gate_state ?? item.gate_state) === "in_gate")
-      ? "in_gate"
-      : (rows[0].saved_gate_state ?? card.savedGateState ?? card.gateState);
-    return {
-      ...card,
-      status: activeRow.status ?? card.status,
-      gateState: activeRow.gate_state ?? card.gateState,
-      savedGateState,
-      currentGate: activeRow.current_gate !== undefined ? activeRow.current_gate : card.currentGate,
-      currentProc: activeRow.proc_disp !== undefined ? activeRow.proc_disp : card.currentProc,
-      isHold: rows.some((item) => item.is_hold === true),
-      passedGate: rows.every((item) => item.passed_gate === true),
-    };
-  });
-  return { ...snapshotData, arrivalRows, cards };
-};
-
-const applyCapacityConfigToSnapshot = (snapshotData, config, extraCalendarDays = []) => {
-  if (!snapshotData || !Array.isArray(snapshotData.cards) || !snapshotData.capacity || typeof snapshotData.capacity !== "object") {
-    return snapshotData;
-  }
-  const isWorkingByDate = new Map();
-  for (const source of [snapshotData.calendarDays, snapshotData.days, extraCalendarDays]) {
-    if (!Array.isArray(source)) continue;
-    for (const entry of source) {
-      if (entry && isDate(entry.date) && typeof entry.isWorking === "boolean") {
-        isWorkingByDate.set(entry.date, entry);
-      }
-    }
-  }
-  const dateSet = new Set();
-  for (const day of snapshotData.days ?? []) {
-    if (day && isDate(day.date)) dateSet.add(day.date);
-  }
-  for (const gateCap of Object.values(snapshotData.capacity)) {
-    if (!gateCap || typeof gateCap !== "object") continue;
-    for (const date of Object.keys(gateCap)) {
-      if (isDate(date)) dateSet.add(date);
-    }
-  }
-  for (const card of snapshotData.cards) {
-    if (card && isDate(card.plannedDate)) dateSet.add(card.plannedDate);
-  }
-  const daysForCapacity = [...dateSet]
-    .filter((date) => isWorkingByDate.has(date))
-    .sort()
-    .map((date) => {
-      const { isWorking, shifts } = isWorkingByDate.get(date);
-      return { date, isWorking, ...(shifts ? { shifts } : {}) };
-    });
-
-  const configByGate = new Map(config.map((item) => [item.gate, item]));
-  const gates = Array.isArray(snapshotData.gates)
-    ? snapshotData.gates.map((item) => {
-        const cfg = configByGate.get(item.gate);
-        if (!cfg) return item;
-        return {
-          ...item,
-          standardShiftMin: Object.fromEntries(
-            SHIFTS.map((code) => [code, shiftMinutesPerMachine(cfg.shifts[code], code, false)])
-          ),
-        };
-      })
-    : snapshotData.gates;
-
-  const updateGrid = (existingGrid, options) => {
-    const freshGrid = capacityGrid(config, daysForCapacity, options);
-    const next = { ...existingGrid };
-    for (const cfg of config) {
-      next[cfg.gate] = { ...(existingGrid[cfg.gate] ?? {}), ...freshGrid[cfg.gate] };
-    }
-    return next;
-  };
-  const capacity = updateGrid(snapshotData.capacity);
-  const requiredCapacity = snapshotData.requiredCapacity && typeof snapshotData.requiredCapacity === "object"
-    ? updateGrid(snapshotData.requiredCapacity, { includeOt: false })
-    : snapshotData.requiredCapacity;
-  // Every Process Group reads the gate's own capacity (capacityGridsByGroup).
-  const byGroup = (grid) => Object.fromEntries(CAPACITY_RESOURCE_GROUPS.map((group) => [group, grid]));
-  const capacityByGroup = snapshotData.capacityByGroup ? byGroup(capacity) : undefined;
-  const requiredCapacityByGroup = snapshotData.requiredCapacityByGroup && requiredCapacity
-    ? byGroup(requiredCapacity) : undefined;
-
-  const cards = snapshotData.cards.map((card) => {
-    const gateCfg = configByGate.get(card.gate);
-    if (!gateCfg) return card;
-    const standardShiftMin = Object.fromEntries(
-      SHIFTS.map((code) => [code, shiftMinutesPerMachine(gateCfg.shifts[code], code, false)])
-    );
-    let loadMin;
-    if (card.kind !== "lot") {
-      loadMin = 0;
-    } else if (card.loadReason === "missing_uph" || card.loadReason === "not_in_routing") {
-      loadMin = 0;
-    } else if (typeof card.routeRuntimeMin === "number" && Number.isFinite(card.routeRuntimeMin)) {
-      loadMin = round2(card.routeRuntimeMin);
-    } else {
-      loadMin = typeof card.loadMin === "number" && Number.isFinite(card.loadMin) ? round2(card.loadMin) : 0;
-    }
-    return card.kind === "need"
-      ? { ...card, standardShiftMin, loadMin: 0, loadReason: null, routeRuntimeMin: null }
-      : { ...card, standardShiftMin, loadMin };
-  });
-
-  let calendarDays = snapshotData.calendarDays;
-  if (Array.isArray(snapshotData.calendarDays) && Array.isArray(extraCalendarDays) && extraCalendarDays.length > 0) {
-    const merged = new Map();
-    for (const entry of [...snapshotData.calendarDays, ...extraCalendarDays]) {
-      if (entry && isDate(entry.date) && typeof entry.isWorking === "boolean") {
-        merged.set(entry.date, { date: entry.date, isWorking: entry.isWorking });
-      }
-    }
-    calendarDays = [...merged.keys()].sort().map((date) => merged.get(date));
-  }
-
-  return {
-    ...snapshotData,
-    gates,
-    capacity,
-    requiredCapacity,
-    ...(capacityByGroup ? { capacityByGroup } : {}),
-    ...(requiredCapacityByGroup ? { requiredCapacityByGroup } : {}),
-    cards,
-    calendarDays,
-  };
-};
-
 // Summary Gate uses arrival as the boundary: completion is leadDays working days later.
 const arrivalEndDate = (arrival, leadDays, calendar) => {
   if (!isDate(arrival) || !Number.isInteger(leadDays) || leadDays < 1 || leadDays > 366) return null;
@@ -1181,11 +1033,11 @@ const resolveBoardCardOrder = (groups, cards, today, strict = false, { includePa
 };
 
 module.exports = {
-  LEVELING_GATES, FPC_NON_GATES, GATE_GROUP, CAPACITY_RESOURCE_GROUPS, SHIFTS, SHIFT_FIXED_MIN, MC_TYPE_GATES, MANPOWER_GATES, MANPOWER_ONLY_GATES, SPECIAL_ACTIONS, DEFAULT_SHIFT,
+  LEVELING_GATES, GATE_GROUP, CAPACITY_RESOURCE_GROUPS, SHIFTS, SHIFT_FIXED_MIN, MC_TYPE_GATES, MANPOWER_GATES, MANPOWER_ONLY_GATES, SPECIAL_ACTIONS, DEFAULT_SHIFT,
   ValidationError, isDate, dateRange, shiftMinutesPerMachine, manpowerFactor, effectiveShift, dayCapacity, capacityGrid, capacityGridsByGroup,
-  loadStatus, buildCapacityConfig, parseSettingsPayload, sameShift, fitMcNos,
+  buildCapacityConfig, parseSettingsPayload, sameShift, fitMcNos,
   workKey, occupancyCalendarRange, parsePlanPayload, parseGateSavePayload, arrivalWorkKey, buildArrivalCards, arrivalEndDate, resolveBoardCardOrder,
   carryMovesToNewCards, renameMoveHistory, consolidateLotArrivals, consolidateLotMoves,
-  mergeLiveStatusIntoLockedRows, firstDayOfPreviousMonth, keepPassedLockedRows, enrichSnapshotWithLiveStatus, applyCapacityConfigToSnapshot,
+  mergeLiveStatusIntoLockedRows, firstDayOfPreviousMonth, keepPassedLockedRows,
   ROUTE_GATE_ALIASES, attachRouteRuntimes, normalizeMcTypeKey, attachProductMachineMeta, routeRuntimeBasis, dropUnroutedFromSnapshot,
 };

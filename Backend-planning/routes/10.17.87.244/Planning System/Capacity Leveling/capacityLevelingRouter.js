@@ -1368,16 +1368,6 @@ const createCapacityLevelingRouter = ({ pool, verifyPlanner, loadCalendar, cache
   });
 
   // Excluded Need WIP (Input WIP) items: planners can remove unwanted Need WIP cards from a gate board and restore them anytime.
-  router.get("/excluded-need-wip", async (_req, res) => {
-    res.set("Cache-Control", "no-store");
-    try {
-      const items = await excludedNeedWipStore.list(pool);
-      return res.json({ status: "OK", data: { items } });
-    } catch (error) {
-      return fail(res, error, "Unable to load excluded Input WIP list.");
-    }
-  });
-
   router.post("/excluded-need-wip", verifyPlanner, async (req, res) => {
     res.set("Cache-Control", "no-store");
     try {

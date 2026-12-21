@@ -159,7 +159,7 @@ const summarizeGateQuantities = (rows) => {
         : "other";
     const identity = actualLot
       ? ["lot", row.gate_name, lot]
-      : [need ? "need" : "unidentified", row.gate_name, row.prd_name, row.item, row.po_no, row.due_date, row.pri, row.arrive_by, need ? null : index];
+      : [need ? "need" : "unidentified", row.gate_name, row.prd_name, row.item, row.due_date, row.pri, row.arrive_by, need ? null : index];
     const key = JSON.stringify(identity);
     const piece = nonNegative(row.qty);
     const parsedRate = nonNegative(row.pcs_per_sheet);
@@ -372,9 +372,6 @@ const toTableDisplayRow = (row, routeSteps) => ({
   start_by: row.start_by,
   arrive_by: row.arrive_by,
   must_out: row.must_out,
-  is_hold: row.is_hold,
-  is_late: row.is_late,
-  on_time: row.on_time,
   route_steps: routeSteps,
 });
 
@@ -454,7 +451,6 @@ const buildGateViewPayload = (sourceRows, options = {}) => {
           (r.prd_name && r.prd_name.toLowerCase().includes(q)) ||
           (r.lot_no && r.lot_no.toLowerCase().includes(q)) ||
           (r.item && r.item.toLowerCase().includes(q)) ||
-          (r.po_no && r.po_no.toLowerCase().includes(q)) ||
           (r.status && r.status.toLowerCase().includes(q)) ||
           [
             r.current_gate,
@@ -503,11 +499,7 @@ const buildGateViewPayload = (sourceRows, options = {}) => {
       coming_count: quantities.coming.lot,
       need_wip_count: quantities.needCount,
       must_out_today_count: rows.filter((row) => row.must_out === todayStr).length,
-      on_schedule_today_count: rows.filter(
-        (row) => row.must_out === todayStr && row.on_time === true && !row.is_late && !row.is_hold && row.lot_status !== "HOLD"
-      ).length,
       hold_count: rows.filter((row) => row.is_hold || row.lot_status === "HOLD").length,
-      late_count: 0,
     };
   });
 
@@ -524,21 +516,14 @@ const buildGateViewPayload = (sourceRows, options = {}) => {
       const quantities = summarizeGateQuantities(buckets.get(date.dateStr) || []);
       return {
         ...date,
-        isLate: false,
         quantities,
         lotsCount: quantities.total.lot,
         needCount: quantities.needCount,
-        inGateCount: quantities.in_gate.lot,
-        comingCount: quantities.coming.lot,
       };
     };
     return {
       gate_name: gate,
       gate_order: index + 1,
-      lateCell: {
-        ...makeCell({ dateStr: "late", dayName: "LATE", dateDisplay: "Overdue", isToday: false, isHoliday: false }),
-        isLate: true,
-      },
       todayCell: makeCell({
         dateStr: todayStr,
         dayName: "TODAY",

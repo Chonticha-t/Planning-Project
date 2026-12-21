@@ -86,13 +86,8 @@ function hookHarness(today = "2026-01-01") {
       if (name === "dayjs") return dayjs;
       if (name === "../utils/gateUnits") return gateUnits;
       if (name === "./useGateToday") return { useGateToday: () => today };
-      if (name === "../gatePresentation") return {
-        formatGateName: gate => gate || "",
-        formatGateTransition: (gate, next) => `${gate || ""} → ${next || ""}`,
-      };
       if (name === "./api") return {
-        PLANNING_SUMMARY_GATE_TABLE_API: "table", PLANNING_SUMMARY_GATE_VIEW_API: "view",
-        PLANNING_SUMMARY_GATE_SUMMARY_API: "summary", PLANNING_SUMMARY_GATE_CALENDAR_API: "calendar",
+        PLANNING_SUMMARY_GATE_VIEW_API: "view", PLANNING_SUMMARY_GATE_CALENDAR_API: "calendar",
       };
       throw new Error("Unexpected hook dependency");
     },
@@ -257,8 +252,8 @@ test("overview cards reconcile with schedule and trend across inclusive arrival 
       for (const summary of current.gateFlowList) {
         const matrix = current.matrixRows.find(row => row.gate_name === summary.gate_name);
         const cells = [matrix.todayCell, ...matrix.days];
-        assert.equal(summary.in_gate_count, cells.reduce((sum, cell) => sum + cell.inGateCount, 0));
-        assert.equal(summary.coming_count, cells.reduce((sum, cell) => sum + cell.comingCount, 0));
+        assert.equal(summary.in_gate_count, cells.reduce((sum, cell) => sum + cell.quantities.in_gate.lot, 0));
+        assert.equal(summary.coming_count, cells.reduce((sum, cell) => sum + cell.quantities.coming.lot, 0));
         assert.equal(summary.need_wip_count, cells.reduce((sum, cell) => sum + cell.needCount, 0));
       }
       const selected = current.gateFlowList.find(row => row.gate_name === current.filters.selectedGate);

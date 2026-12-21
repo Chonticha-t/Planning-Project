@@ -25,22 +25,6 @@ export const sameMcNos = (a: readonly string[] | null | undefined, b: readonly s
   return left.length === right.length && left.every((value, index) => value === right[index]);
 };
 
-/**
- * The list after `mcNo` is clicked: a chosen machine is removed; another is added at the end while
- * fewer machines than MC are chosen, and otherwise nothing changes.
- */
-export const toggleMcNo = (
-  list: readonly string[] | null | undefined,
-  mcNo: string,
-  mcLines: number | null | undefined
-): string[] | null => {
-  const current = fitMcNos(list, mcLines) ?? [];
-  const next = current.includes(mcNo)
-    ? current.filter((value) => value !== mcNo)
-    : current.length < mcSlotCount(mcLines) ? [...current, mcNo] : current;
-  return next.length ? next : null;
-};
-
 export const machinesOfGate = (machines: readonly CapacityMachine[], gate: string) =>
   machines.filter((machine) => machine.gate === gate);
 

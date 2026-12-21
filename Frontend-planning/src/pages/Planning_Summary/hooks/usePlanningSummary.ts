@@ -45,7 +45,6 @@ export const INITIAL_KPI: PlanningSummaryKPI = {
   urgent_count: 0,
   high_count: 0,
   wip_count: 0,
-  hold_count: 0,
   pending_count: 0,
 };
 
@@ -62,9 +61,7 @@ export const computeKPIFromRows = (rows: PlanningSummaryRow[]): PlanningSummaryK
   let urgent_count = 0;
   let high_count = 0;
   let wip_count = 0;
-  let hold_count = 0;
   let pending_count = 0;
-  let last_updated = "";
 
   for (const r of rows) {
     if (r.prd_name) products.add(r.prd_name);
@@ -80,12 +77,7 @@ export const computeKPIFromRows = (rows: PlanningSummaryRow[]): PlanningSummaryK
 
     const lStatus = (r.lot_status || "").toUpperCase().trim();
     if (lStatus === "WIP") wip_count += 1;
-    else if (lStatus === "HOLD") hold_count += 1;
     else if (lStatus === "PENDING") pending_count += 1;
-
-    if (r.updated_at && (!last_updated || r.updated_at > last_updated)) {
-      last_updated = r.updated_at;
-    }
   }
 
   return {
@@ -98,9 +90,7 @@ export const computeKPIFromRows = (rows: PlanningSummaryRow[]): PlanningSummaryK
     urgent_count,
     high_count,
     wip_count,
-    hold_count,
     pending_count,
-    ...(last_updated ? { last_updated } : {}),
   };
 };
 
@@ -113,10 +103,8 @@ export const usePlanningSummary = () => {
     lot_nos: [],
     statuses: [],
     priorities: [],
-    processes: [],
     gate_names: [],
     lot_statuses: [],
-    factories: [],
   });
   const [loading, setLoading] = useState(false);
   const [dbVersion, setDbVersion] = useState(0);
