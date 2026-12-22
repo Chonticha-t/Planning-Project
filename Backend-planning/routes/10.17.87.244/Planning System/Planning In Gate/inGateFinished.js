@@ -3,6 +3,10 @@ const isDay = value => typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v
 
 // Lots planned on this day in the current Capacity Leveling plan (v2 tables): the cards of
 // each gate's newest revision.
+// A log row is not believed while Summary Gate, rebuilt after that scan, still has the lot coming to or in
+// the gate: the log can name a gate the lot has not reached (AT-FVAC logged from a scan the routing puts in
+// AT-FADL), or the lot came back. Capacity Leveling applies the same rule (mergeLiveStatusIntoLockedRows), so
+// the lot stays in both queues. The 10 minutes let Summary Gate (every 5) catch up with a real finish.
 const FINISHED_LOG_SQL = `WITH current_revision AS (
   SELECT DISTINCT ON (r.gate_name) r.gate_name, r.revision_no
   FROM planning.capacity_leveling_revision r
@@ -28,6 +32,12 @@ SELECT g.prd_name, g.lot_no, g.gate_name, g.next_gate, g.source_process, g.scan_
         SELECT 1 FROM planned_on_day p
         WHERE p.lot_no = g.lot_no AND p.gate_name = g.gate_name
       )
+    )
+    AND NOT EXISTS (
+      SELECT 1 FROM planning.planning_summary_gate s
+      WHERE TRIM(s.lot_no) = g.lot_no AND s.gate_name = g.gate_name
+        AND s.gate_state IN ('coming', 'in_gate')
+        AND s.updated_at > g.source_in_date + INTERVAL '10 minutes'
     )
   ORDER BY g.source_in_date DESC, g.lot_no LIMIT 5001`;
 

@@ -77,6 +77,14 @@ test("API reads all observed lots from gate_output_log in a parameterized read-o
     assert.equal(queries.at(-1)[0], "RELEASE");
   });
 });
+test("a logged lot that Summary Gate still has coming to or in the gate is not finished", async () => {
+  await withApi(async (api, queries) => {
+    await api(date);
+    const sql = queries.find(([text]) => text.includes("FROM planning.gate_output_log"))[0].replace(/\s+/g, " ");
+    // Applies to both kinds of rows (finished that day, planned that day): it stands outside their OR group.
+    assert.match(sql, /p\.gate_name = g\.gate_name \) \) AND NOT EXISTS \( SELECT 1 FROM planning\.planning_summary_gate s WHERE TRIM\(s\.lot_no\) = g\.lot_no AND s\.gate_name = g\.gate_name AND s\.gate_state IN \('coming', 'in_gate'\) AND s\.updated_at > g\.source_in_date \+ INTERVAL '10 minutes' \)/);
+  });
+});
 test("finished endpoint reports unavailable without a legacy fallback when the v2 plan tables are missing", async () => {
   const queries = [];
   const pool = {

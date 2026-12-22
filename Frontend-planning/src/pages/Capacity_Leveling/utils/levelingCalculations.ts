@@ -789,6 +789,11 @@ const projectGrid = (
 export const requiredGridSignature = (lots: LotItem[]) =>
   lots.map((lot) => `${lot.workKey}\u0000${lot.gate}\u0000${lot.leadDays}\u0000${lot.totalProcInGate}`).join("\u0001");
 
+/** Which check a cell's % is on a gate that has both (AT-FIN): the higher one. Null on every other gate. */
+export const cellPctCheck = (cell: GateCell | undefined): "Lines" | "People" | null =>
+  !cell?.people || cell.linePct === undefined ? null
+    : cell.people.pct !== null && cell.people.pct > cell.linePct ? "People" : "Lines";
+
 /** Load % of a cell, or null when it is off or MC is not configured. */
 export const cellPct = (cell: GateCell | undefined, preview = false): number | null => {
   if (!cell || cell.off || !cell.configured || cell.capacityMin === 0 || cell.missingPlanning > 0) return null;

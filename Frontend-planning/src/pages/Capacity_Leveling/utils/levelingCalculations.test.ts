@@ -30,7 +30,7 @@ import {
 import type { ApiCard, CapacityDay, GateArrivalRow, LevelingData, ShiftConfig } from "../types";
 import {
   adjacentGateDates,
-  buildGrid,
+  buildGrid, cellPctCheck,
   buildBoardLots,
   boardCounts,
   boardCountLabel,
@@ -484,10 +484,13 @@ test("AT-FIN with manpower entered shows the higher of the line % and the people
   assert.deepEqual(cell.people, { loadMin: 5379.76, capacityMin: 5580, pct: 96 });
   assert.equal(cell.pct, 96);
   assert.equal(dot, "red");
+  assert.equal(cellPctCheck(cell), "People");
+  assert.equal(cellPctCheck({ ...cell, linePct: 97 }), "Lines");
 
   // No manpower entered: line % only.
   const lineOnly = build();
   assert.equal(lineOnly.cell.people, undefined);
+  assert.equal(cellPctCheck(lineOnly.cell), null);
   assert.equal(lineOnly.cell.pct, 83);
   assert.equal(lineOnly.dot, "yellow");
 });

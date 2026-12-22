@@ -88,7 +88,8 @@ export function ApiWorkListTable({
   const work = useMemo(() => buildWorkRows(planOrder, savedPlanLots, finished.rows), [planOrder, savedPlanLots, finished.rows]);
   const display = useMemo(() => work[filter].filter(row => !query || [row.lot?.product, row.lot?.label, row.evidence?.product, row.evidence?.lotNo]
     .some(value => value?.toLowerCase().includes(query))), [work, filter, query]);
-  const summary = useMemo(() => summarizeActivePlan(planOrder, capacity?.capacityMin), [planOrder, capacity?.capacityMin]);
+  const summary = useMemo(() => summarizeActivePlan(planOrder, capacity?.capacityMin, capacity?.peopleCapacityMin),
+    [planOrder, capacity?.capacityMin, capacity?.peopleCapacityMin]);
   const currentPage = Math.min(page, Math.max(0, Math.ceil(display.length / PAGE_SIZE) - 1));
   const visible = display.slice(currentPage * PAGE_SIZE, (currentPage + 1) * PAGE_SIZE);
   const routing = useLotRouting(visible.flatMap(row => row.lot ? [row.lot] : []));
@@ -195,7 +196,12 @@ export function ApiWorkListTable({
               <td className="text-center border-r border-base-200">{unavailable}</td>
               <td className="text-center font-extrabold border-r border-base-200">{summary.lotCount}</td>
               <td className="px-2.5 text-right font-bold border-r border-base-200" title="Saved daily planning load; not remaining runtime">{summary.totalLoad === null ? unavailable : summary.totalLoad.toLocaleString()}</td>
-              <td className="px-3 border-r border-base-200"><CapacityBar pct={summary.pct} /></td>
+              <td className="px-3 border-r border-base-200">{summary.people
+                ? <div className="flex flex-col gap-1 py-1.5">
+                    <CapacityBar label="Lines" pct={summary.pct} />
+                    <CapacityBar label="People" pct={summary.people.pct} />
+                  </div>
+                : <CapacityBar pct={summary.pct} />}</td>
               <td className="text-center">{unavailable}</td>
             </tr>}
             {visible.map((row, index) => {
@@ -290,10 +296,13 @@ function PlannedAllocation({ allocation }: { allocation?: BoardShiftAllocation }
   );
 }
 
-function CapacityBar({ pct }: { pct: number | null }) {
+/** `label` names the check when a gate has two (AT-FIN: Lines and People, as on the Capacity Leveling board). */
+function CapacityBar({ pct, label }: { pct: number | null; label?: string }) {
+  const name = label && <span className="w-10 shrink-0 text-left text-[10px] font-semibold text-base-content/60">{label}</span>;
   if (pct === null) {
     return (
       <div className="flex items-center gap-2" title="Planning load relative to saved capacity; not actual utilization">
+        {name}
         <div className="relative flex h-2 w-18 shrink-0 items-center rounded-full bg-slate-200/85">
           <span className="absolute -right-px top-1/2 h-3 w-[1.5px] -translate-y-1/2 bg-slate-700" />
         </div>
@@ -310,8 +319,9 @@ function CapacityBar({ pct }: { pct: number | null }) {
   return (
     <div
       className="flex items-center gap-2"
-      title={`Planning load: ${pct}% · ${status === "red" ? "Over capacity (>100%)" : status === "yellow" ? "High load (86–100%)" : "Normal load (≤85%)"}`}
+      title={`${label ? `${label} load` : "Planning load"}: ${pct}% · ${status === "red" ? "Over capacity (>100%)" : status === "yellow" ? "High load (86–100%)" : "Normal load (≤85%)"}`}
     >
+      {name}
       <div className="relative flex h-2 w-18 shrink-0 items-center rounded-full bg-slate-200/85">
         <div
           className={`h-full rounded-full transition-all ${barColor}`}

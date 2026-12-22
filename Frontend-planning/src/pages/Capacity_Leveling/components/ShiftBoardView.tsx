@@ -15,6 +15,7 @@ import type {
 } from "../types";
 import {
   cellPct,
+  cellPctCheck,
   formatMinutes,
   isMoved,
   loadStatus,
@@ -842,6 +843,7 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
         const colLots = lotsByDate.get(col.date) ?? EMPTY_LOTS;
         const cell = col.gates[boardGate];
         const colPct = cellPct(cell);
+        const pctCheck = colPct === null ? null : cellPctCheck(cell);
         const colCap = data.capacity?.[boardGate]?.[col.date];
         const colHasOt = Boolean(colCap?.hasOt);
 
@@ -1107,7 +1109,11 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
                 </div>
                 {/* A gate with machine types (AT-FVAC) shows only each type's %, below. */}
                 {!(mcTypesOf(boardGate) && cell?.mcTypeBreakdown) && !(today && col.date < today && colPct === null) && (
-                  <span className={`text-xs font-bold tabular-nums ${pctColorClass}`}>
+                  <span
+                    className={`shrink-0 text-xs font-bold tabular-nums ${pctColorClass}`}
+                    title={pctCheck ? `Lines ${cell?.linePct ?? "—"}% · People ${cell?.people?.pct ?? "—"}% (the higher one is shown)` : undefined}
+                  >
+                    {pctCheck && <span className="mr-1 text-[10px] font-semibold">{pctCheck}</span>}
                     {colPct === null ? "—" : `${colPct}%`}
                   </span>
                 )}
