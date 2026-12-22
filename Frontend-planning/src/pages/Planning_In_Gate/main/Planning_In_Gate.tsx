@@ -230,6 +230,8 @@ const Planning_In_Gate = () => {
                 search={tableSearch}
                 allocations={allocations}
                 capacity={saved.snapshot.capacity?.[gate]?.[date]}
+                date={date}
+                isToday={date === today}
                 finished={{
                   ...finished,
                   rows: finishedRows,

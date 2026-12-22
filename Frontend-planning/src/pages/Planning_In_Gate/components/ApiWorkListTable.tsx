@@ -18,7 +18,7 @@ const ROUTE_BADGE_STYLE: Record<RouteBadgeTone, { pill: string; dot: string }> =
 import { LiveRouteDetails } from "./LiveRouteDetails";
 import { Skeleton } from "@/components/Skeleton";
 import type { FinishedEvidence, FinishedState } from "../hooks/useFinishedToday";
-import { buildWorkRows } from "../utils/finishedPlan";
+import { buildWorkRows, finishedTabLabel, finishedWhen } from "../utils/finishedPlan";
 
 const unavailable = <span className="text-base-content/40" title="Not available in the saved plan">—</span>;
 const PAGE_SIZE = 100;
@@ -45,6 +45,9 @@ interface Props {
   allocations: ReadonlyMap<string, BoardShiftAllocation>;
   capacity?: CapacityDay;
   finished: FinishedState;
+  /** The day shown (YYYY-MM-DD) and whether it is today: a lot that finished on another day shows that date. */
+  date: string;
+  isToday: boolean;
   canEdit?: boolean;
   onMoveUp?: (lot: LotItem, filter: "queue" | "all") => void;
   onMoveDown?: (lot: LotItem, filter: "queue" | "all") => void;
@@ -60,6 +63,8 @@ export function ApiWorkListTable({
   allocations,
   capacity,
   finished,
+  date,
+  isToday,
   canEdit = false,
   onMoveUp,
   onMoveDown,
@@ -138,7 +143,7 @@ export function ApiWorkListTable({
     <div className="flex flex-wrap items-center justify-between gap-2.5 px-0.5 pt-0.5">
       <div className="flex flex-wrap items-center gap-2.5">
         <div className="inline-flex items-center gap-0.5 rounded-lg bg-base-200/80 p-0.5 border border-base-300">
-          {([['all', `All lots (${countAvailable ? allLotCount : "—"})`], ['queue', `In queue (${pendingCount})`], ['finished', `Finished today (${finishedCount})`]] as const).map(([value, text]) =>
+          {([['all', `All lots (${countAvailable ? allLotCount : "—"})`], ['queue', `In queue (${pendingCount})`], ['finished', `${finishedTabLabel(isToday)} (${finishedCount})`]] as const).map(([value, text]) =>
             <button key={value} type="button" aria-pressed={filter === value} onClick={() => { setFilter(value); setPage(0); }}
               className={`rounded-md px-3 py-1 text-xs font-bold transition-all cursor-pointer ${filter === value ? "bg-base-100 text-[#316be8] shadow-xs" : "text-base-content/60 hover:text-base-content"}`}>{text}</button>)}
         </div>
@@ -194,7 +199,7 @@ export function ApiWorkListTable({
               <td className="text-center">{unavailable}</td>
             </tr>}
             {visible.map((row, index) => {
-              if (!row.lot && row.evidence) return <OutsidePlanFinishedRow key={row.key} record={row.evidence} sequence={row.sequence} ambiguous={row.matchStatus === "ambiguous"} compactFinished={compactFinished} />;
+              if (!row.lot && row.evidence) return <OutsidePlanFinishedRow key={row.key} record={row.evidence} sequence={row.sequence} ambiguous={row.matchStatus === "ambiguous"} compactFinished={compactFinished} date={date} />;
               if (!row.lot) return null;
               const { lot, sequence } = row;
               const allocation = allocations.get(lot.id);
@@ -207,7 +212,7 @@ export function ApiWorkListTable({
               const showSection = !compactFinished && (!previous?.lot || rowShiftGroup(previous.lot, allocations.get(previous.lot.id)) !== group);
               return <QueueRow key={lot.id} lot={lot} sequence={sequence} color={color} showSection={showSection}
                 section={shiftName(allocation, lot)} sectionClass={day ? "bg-amber-50 text-[#8a5a00]" : night ? "bg-violet-50 text-[#5a3fc0]" : over ? "bg-rose-50 text-rose-700" : "bg-base-200/50 text-base-content/60"}
-                compactFinished={compactFinished} evidence={row.evidence} allocation={allocation} route={routing.routes.get(lot.id)} routeLoading={routing.loading}
+                compactFinished={compactFinished} evidence={row.evidence} date={date} allocation={allocation} route={routing.routes.get(lot.id)} routeLoading={routing.loading}
                 routeUnavailable={Boolean(routing.error)} onRoute={() => setRouteLot(lot)}
                 activeQueueLots={activeQueueLots} canEdit={canEdit}
                 onMoveUp={onMoveUp ? (item) => onMoveUp(item, reorderFilter) : undefined}
@@ -229,7 +234,7 @@ export function ApiWorkListTable({
               <td className="px-3 border-r border-base-200"><Skeleton className="h-3 w-3/4" /></td>
               <td className="px-2.5"><Skeleton className="mx-auto h-3 w-12" /></td>
             </tr>)}
-            {!display.length && !firstFinishedLoad && <tr><td colSpan={compactFinished ? 5 : 10} className="py-10 text-center text-base-content/50">{filter === "finished" ? countAvailable ? "No next-gate SCAN IN evidence found for this gate and date in latest WIP." : "Finished today is not available yet." : query ? "No lots match your search." : "No pending saved arrivals for this gate and day."}</td></tr>}
+            {!display.length && !firstFinishedLoad && <tr><td colSpan={compactFinished ? 5 : 10} className="py-10 text-center text-base-content/50">{filter === "finished" ? countAvailable ? "No next-gate SCAN IN evidence found for this gate and date in latest WIP." : `${finishedTabLabel(isToday)} is not available yet.` : query ? "No lots match your search." : "No pending saved arrivals for this gate and day."}</td></tr>}
           </>
         </tbody>
       </table>
@@ -243,14 +248,14 @@ export function ApiWorkListTable({
   </div>;
 }
 
-function OutsidePlanFinishedRow({ record, sequence, ambiguous, compactFinished }: { record: FinishedEvidence; sequence: number; ambiguous: boolean; compactFinished: boolean }) {
+function OutsidePlanFinishedRow({ record, sequence, ambiguous, compactFinished, date }: { record: FinishedEvidence; sequence: number; ambiguous: boolean; compactFinished: boolean; date: string }) {
   return <tr data-finished-row className="h-14 border-b border-base-300 bg-base-200/25" style={{ boxShadow: "inset 4px 0 0 #94a3b8" }}>
     <td className="px-2 text-center border-r border-base-200"><div className="inline-flex items-center gap-1"><Check size={13} className="text-base-content/40" /><span className="text-xs font-bold">{sequence}</span></div></td>
     <td className="px-3 py-1.5 border-r border-base-200"><div className="font-bold text-sm break-words">{record.product}</div><div className="text-xs text-base-content/55">{record.lotNo}</div></td>
     <td className="px-2.5 text-center border-r border-base-200">
       <span className="rounded-md bg-base-200 px-2.5 py-0.5 text-xs font-bold text-base-content/70">Finished</span>
       <div className="mt-1 text-[11px] tabular-nums" title={`Next gate SCAN IN: ${record.scannedAt}`}>
-        {record.scannedAt.slice(11, 19)}
+        {finishedWhen(record, date)}
         {record.shift && <span className="ml-1 text-[10px] font-semibold text-base-content/55">{record.shift}</span>}
       </div>
     </td>
@@ -333,6 +338,7 @@ function QueueRow({
   routeLoading,
   routeUnavailable,
   evidence,
+  date,
   compactFinished,
   onRoute,
   activeQueueLots = [],
@@ -360,6 +366,7 @@ function QueueRow({
   routeUnavailable: boolean;
   onRoute: () => void;
   evidence?: FinishedEvidence;
+  date: string;
   compactFinished: boolean;
   activeQueueLots?: LotItem[];
   canEdit?: boolean;
@@ -426,7 +433,7 @@ function QueueRow({
         </div>
       </td>
       <td className="px-3 py-1.5 border-r border-base-200"><div className="font-bold text-sm break-words">{lot.product}</div><div className="mt-0.5 text-xs font-semibold text-base-content/55">{lot.kind === "unidentified" ? "No lot identity" : lot.label}</div>{evidence && <div className="text-[10px] text-base-content/50">Plan: {lot.plannedDate}</div>}</td>
-      <td className="px-2.5 text-center border-r border-base-200"><span title={evidence ? `Next gate SCAN IN: ${evidence.scannedAt}` : "Status captured when this plan was saved"} className={`inline-flex rounded-md px-2.5 py-0.5 text-xs font-bold ${evidence || lot.passedGate ? "bg-base-200 text-base-content/70" : lot.isHold ? "bg-[#fdecb3] text-[#8a5a00]" : lot.gateState === "in_gate" ? "bg-[#316be8] text-white" : "bg-base-200 text-base-content/70"}`}>{evidence ? "Finished" : lot.passedGate ? "Passed gate" : planStatus(lot)}</span>{evidence && <div className="mt-1 text-[11px] tabular-nums">{evidence.scannedAt.slice(11, 19)}{evidence.shift && <span className="ml-1 text-[10px] font-semibold text-base-content/55">{evidence.shift}</span>}</div>}</td>
+      <td className="px-2.5 text-center border-r border-base-200"><span title={evidence ? `Next gate SCAN IN: ${evidence.scannedAt}` : "Status captured when this plan was saved"} className={`inline-flex rounded-md px-2.5 py-0.5 text-xs font-bold ${evidence || lot.passedGate ? "bg-base-200 text-base-content/70" : lot.isHold ? "bg-[#fdecb3] text-[#8a5a00]" : lot.gateState === "in_gate" ? "bg-[#316be8] text-white" : "bg-base-200 text-base-content/70"}`}>{evidence ? "Finished" : lot.passedGate ? "Passed gate" : planStatus(lot)}</span>{evidence && <div className="mt-1 text-[11px] tabular-nums">{finishedWhen(evidence, date)}{evidence.shift && <span className="ml-1 text-[10px] font-semibold text-base-content/55">{evidence.shift}</span>}</div>}</td>
     {!compactFinished && <><td className="px-2.5 text-right font-bold text-xs border-r border-base-200">{formatGateQuantity(lot.sheets, "sheet")}</td>
       <td className="px-2.5 text-right font-bold text-xs border-r border-base-200">{formatGateQuantity(lot.qty, "piece")}</td></>}
       <td className="px-3 text-center border-r border-base-200">{(() => {

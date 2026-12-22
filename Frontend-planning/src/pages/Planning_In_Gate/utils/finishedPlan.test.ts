@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import type { LotItem } from "../../Capacity_Leveling/types";
 import type { FinishedEvidence } from "../hooks/useFinishedToday";
 import { allocateBoardShifts } from "../../Capacity_Leveling/utils/boardShiftAllocation.ts";
-import { buildWorkRows, indexFinishedPlans, matchFinishedPlan } from "./finishedPlan.ts";
+import { buildWorkRows, finishedTabLabel, finishedWhen, indexFinishedPlans, matchFinishedPlan } from "./finishedPlan.ts";
 
 const lot = (extra: Partial<LotItem> = {}): LotItem => ({
   id: "saved-card", workKey: "work", gate: "GATE-A", label: "LOT-A", product: "PRODUCT-A",
@@ -133,4 +133,19 @@ test("queue renumbers sequences after finished or passed-gate lots while keeping
   assert.deepEqual(rows.queue.map(row => row.sequence), [1, 2]);
   assert.deepEqual(rows.all.map(row => row.lot?.id), ["first", "saved-card", "passed", "last"]);
   assert.equal(rows.finished[0].sequence, 2);
+});
+
+test("the finished tab says today only on today", () => {
+  assert.equal(finishedTabLabel(true), "Finished today");
+  assert.equal(finishedTabLabel(false), "Finished");
+});
+
+test("finished time carries its work date when it is not the chosen day", () => {
+  assert.equal(finishedWhen({ scannedAt: "2026-12-23T11:52:23.000", workDate: "2026-12-23" }, "2026-12-23"), "11:52:23");
+  assert.equal(finishedWhen({ scannedAt: "2026-12-21T11:52:23.000", workDate: "2026-12-21" }, "2026-12-23"), "21/12 11:52:23");
+  // A night shift after midnight belongs to the evening it started.
+  assert.equal(finishedWhen({ scannedAt: "2026-12-23T02:18:04.000", workDate: "2026-12-22" }, "2026-12-22"), "02:18:04");
+  assert.equal(finishedWhen({ scannedAt: "2026-12-23T02:18:04.000", workDate: "2026-12-22" }, "2026-12-23"), "22/12 02:18:04");
+  // Without a work date the scan's own date decides.
+  assert.equal(finishedWhen({ scannedAt: "2026-12-19T16:17:59.000" }, "2026-12-23"), "19/12 16:17:59");
 });

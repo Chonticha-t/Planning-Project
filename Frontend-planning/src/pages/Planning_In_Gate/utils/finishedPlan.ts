@@ -65,3 +65,18 @@ export function buildWorkRows(planOrder: readonly LotItem[], savedPlanLots: read
   all.push(...finished.filter(row => !included.has(row.key)));
   return { queue, finished, all };
 }
+
+/** The finished tab says "today" only on today; another day lists that day's planned lots finished at any time. */
+export const finishedTabLabel = (isToday: boolean) => (isToday ? "Finished today" : "Finished");
+
+/**
+ * When a lot finished, for the Status column: the time alone when it finished on the chosen day,
+ * with its work date (dd/mm) in front when it finished on another day (early or late against the plan).
+ * The work date is the factory's: a night shift after midnight still belongs to the evening it started.
+ */
+export function finishedWhen(evidence: Pick<FinishedEvidence, "scannedAt" | "workDate">, selectedDate: string): string {
+  const time = evidence.scannedAt.slice(11, 19);
+  const day = /^\d{4}-\d{2}-\d{2}/.test(evidence.workDate ?? "") ? evidence.workDate! : evidence.scannedAt.slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || day === selectedDate) return time;
+  return `${day.slice(8, 10)}/${day.slice(5, 7)} ${time}`;
+}

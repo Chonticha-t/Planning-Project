@@ -6,6 +6,8 @@ import type { LineBoardData } from "../hooks/useLineBoard";
 import { PRIORITY_STYLE } from "./priorityStyle";
 
 const num = (value: number) => Math.round(value).toLocaleString();
+/** Sheets round up, as the List shows them (`formatGateQuantity`): a part sheet is still a sheet. */
+const sheetNum = (value: number) => Math.ceil(value).toLocaleString();
 const shortDate = (value: string) => (/^\d{4}-\d{2}-\d{2}/.test(value) ? `${value.slice(8, 10)}/${value.slice(5, 7)}` : value || "—");
 const sum = (slices: readonly ShiftSlice[], pick: (slice: ShiftSlice) => number | null) =>
   slices.reduce((total, slice) => total + (pick(slice) ?? 0), 0);
@@ -142,7 +144,7 @@ function LotCell({ part, dimmed }: { part: ShiftSlice; dimmed: boolean }) {
       <span className="shrink-0">Due {shortDate(lot.dueDate)}</span>
     </div>
     <div className="text-[11px] text-base-content/55">
-      {part.sheets !== null && `${num(part.sheets)} sht · `}
+      {part.sheets !== null && `${sheetNum(part.sheets)} sht · `}
       {part.min === null ? <span className="text-rose-600">No UPH</span> : `${num(part.min)} min`}
     </div>
   </td>;
@@ -155,9 +157,9 @@ function TotalCell({ plan, running }: { plan: ShiftPlan; running: boolean }) {
   const barClass = status === "red" ? "bg-rose-500" : status === "yellow" ? "bg-amber-500" : "bg-emerald-500";
   const textClass = status === "red" ? "text-rose-600" : status === "yellow" ? "text-amber-700" : "text-emerald-700";
   const lots = plan.slices.length;
-  const sheets = sum(plan.slices, (slice) => slice.sheets);
+  const sheets = sum(plan.slices, (slice) => (slice.sheets === null ? null : Math.ceil(slice.sheets)));
   return <td className="border-r border-slate-300 px-3 py-2 last:border-r-0"
-    title={`% MC run: minutes planned / minutes this line works in the shift\n${lots} lot${sheets ? ` · ${num(sheets)} sheets` : ""}`}>
+    title={`% MC run: minutes planned / minutes this line works in the shift\n${lots} lot${sheets ? ` · ${sheetNum(sheets)} sheets` : ""}`}>
     <div className="flex items-center gap-2">
       <div className="relative flex h-2 w-14 shrink-0 items-center rounded-full bg-slate-200/85">
         <div className={`h-full rounded-full ${barClass}`} style={{ width: `${pct === null ? 0 : Math.min(100, pct)}%` }} />
