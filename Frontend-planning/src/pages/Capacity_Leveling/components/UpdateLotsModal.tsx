@@ -29,6 +29,7 @@ import {
   type RemovedNeedWipDetail,
   type RemovedWipLotDetail,
 } from "../hooks/api";
+import { groupRemovedNeedMoves } from "../utils/removedNeedMoves";
 
 export interface UpdateLotsSelection {
   gates: string[];
@@ -1700,13 +1701,9 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
                       const info = formatRemovedNeedReason(d);
                       const label = <span className="font-normal text-slate-500">Reason:</span>;
                       if (d.reasonCode === "due_moved" && d.movedToDates.length > 0) {
-                        // Where the due was, then each SO and the due it moved to
-                        // (a date that moved closer is red).
-                        // One row per SO / PO and its new due date, so every row reads on its own.
-                        const moveRows =
-                          d.moves && d.moves.length > 0
-                            ? d.moves
-                            : d.movedToDates.map((dueDate) => ({ soNo: "", poNo: "", dueDate }));
+                        // Where the due was, then one row per SO / PO with all of its destination
+                        // due dates (and qty) on the right (pulled-in dates are red).
+                        const groupedRows = groupRemovedNeedMoves(d.moves, d.movedToDates);
                         return (
                           <div className="text-[11.5px] leading-snug">
                             <div className={`font-semibold ${info.cls}`}>
@@ -1714,10 +1711,10 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
                               <span className="font-normal text-slate-500">from</span>{" "}
                               <span className="font-mono font-medium text-slate-600">{fmtPlanDate(item.dueDate)}</span>
                             </div>
-                            <div className="mt-1 grid w-fit grid-cols-[auto_auto_auto] items-center gap-x-2 gap-y-0.5 border-l-2 border-slate-200 pl-2">
-                              {moveRows.map((row, idx) => (
-                                <React.Fragment key={`${row.soNo}-${row.poNo}-${row.dueDate}-${idx}`}>
-                                  <span className="font-mono text-slate-700">
+                            <div className="mt-1 grid w-fit grid-cols-[auto_auto_minmax(0,1fr)] items-baseline gap-x-2 gap-y-0.5 border-l-2 border-slate-200 pl-2">
+                              {groupedRows.map((row, idx) => (
+                                <React.Fragment key={`${row.soNo}-${row.poNo}-${idx}`}>
+                                  <span className="font-mono whitespace-nowrap text-slate-700">
                                     {row.soNo ? (
                                       <>
                                         SO {row.soNo}
@@ -1728,12 +1725,28 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
                                     )}
                                   </span>
                                   <span className="text-slate-400" aria-hidden>→</span>
-                                  <span
-                                    className={`font-mono font-bold ${
-                                      isDuePulledIn(item.dueDate, row.dueDate) ? PULLED_IN_DUE_CLASS : "text-blue-700"
-                                    }`}
-                                  >
-                                    {fmtPlanDate(row.dueDate)}
+                                  <span className="font-mono">
+                                    {row.targets.map((target, tIdx) => (
+                                      <React.Fragment key={`${target.dueDate}-${tIdx}`}>
+                                        {tIdx > 0 && <span className="text-slate-400">, </span>}
+                                        <span className="whitespace-nowrap">
+                                          <span
+                                            className={`font-bold ${
+                                              isDuePulledIn(item.dueDate, target.dueDate)
+                                                ? PULLED_IN_DUE_CLASS
+                                                : "text-blue-700"
+                                            }`}
+                                          >
+                                            {fmtPlanDate(target.dueDate)}
+                                          </span>
+                                          {target.poBal !== undefined && (
+                                            <span className="font-normal text-slate-500">
+                                              {" "}({fmtWholePcs(target.poBal)})
+                                            </span>
+                                          )}
+                                        </span>
+                                      </React.Fragment>
+                                    ))}
                                   </span>
                                 </React.Fragment>
                               ))}

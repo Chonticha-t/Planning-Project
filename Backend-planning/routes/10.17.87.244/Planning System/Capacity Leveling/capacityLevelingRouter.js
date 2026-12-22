@@ -1573,32 +1573,54 @@ const createCapacityLevelingRouter = ({ pool, verifyPlanner, loadCalendar, cache
           .catch(() => ({ rows: [] })),
         pool
           .query(
-            `SELECT TRIM(h.prd_name) AS prd_name,
-                    to_char(h.due_date, 'YYYY-MM-DD') AS old_due_date,
-                    ARRAY_AGG(DISTINCT to_char(c2.due_date, 'YYYY-MM-DD') ORDER BY to_char(c2.due_date, 'YYYY-MM-DD')) AS moved_to_dates,
-                    JSONB_AGG(DISTINCT jsonb_build_object(
-                      'soNo', TRIM(h.so_no),
-                      'poNo', TRIM(h.po_no),
-                      'dueDate', to_char(c2.due_date, 'YYYY-MM-DD')
-                    )) AS moves
-             FROM planning.so_balance_history_so_no h
-             JOIN unnest($1::text[], $2::date[]) AS req(prd_name, due_date)
-               ON TRIM(h.prd_name) = req.prd_name
-              AND h.due_date = req.due_date
-             JOIN smart.smart_pln_po_so_no c2
-               ON c2.prd_name = h.prd_name
-              AND c2.so_no = h.so_no
-              AND c2.po_no = h.po_no
-              AND c2.due_date <> h.due_date
-             WHERE NOT EXISTS (
-               SELECT 1
-               FROM smart.smart_pln_po_so_no c1
-               WHERE c1.prd_name = h.prd_name
-                 AND c1.due_date = h.due_date
-                 AND c1.so_no = h.so_no
-                 AND c1.po_no = h.po_no
+            `WITH hist AS (
+               SELECT DISTINCT
+                      h.prd_name,
+                      h.due_date AS old_due_date,
+                      h.so_no,
+                      h.po_no
+               FROM planning.so_balance_history_so_no h
+               JOIN unnest($1::text[], $2::date[]) AS req(prd_name, due_date)
+                 ON TRIM(h.prd_name) = req.prd_name
+                AND h.due_date = req.due_date
+               WHERE NOT EXISTS (
+                 SELECT 1
+                 FROM smart.smart_pln_po_so_no c1
+                 WHERE c1.prd_name = h.prd_name
+                   AND c1.due_date = h.due_date
+                   AND c1.so_no = h.so_no
+                   AND c1.po_no = h.po_no
+               )
+             ),
+             moved AS (
+               SELECT TRIM(hist.prd_name) AS prd_name,
+                      to_char(hist.old_due_date, 'YYYY-MM-DD') AS old_due_date,
+                      TRIM(hist.so_no) AS so_no,
+                      TRIM(COALESCE(hist.po_no, '')) AS po_no,
+                      to_char(c2.due_date, 'YYYY-MM-DD') AS new_due_date,
+                      SUM(COALESCE(c2.po_bal, 0))::float8 AS po_bal
+               FROM hist
+               JOIN smart.smart_pln_po_so_no c2
+                 ON c2.prd_name = hist.prd_name
+                AND c2.so_no = hist.so_no
+                AND c2.po_no = hist.po_no
+                AND c2.due_date <> hist.old_due_date
+               GROUP BY TRIM(hist.prd_name), hist.old_due_date, TRIM(hist.so_no), TRIM(COALESCE(hist.po_no, '')), c2.due_date
              )
-             GROUP BY TRIM(h.prd_name), h.due_date`,
+             SELECT prd_name,
+                    old_due_date,
+                    ARRAY_AGG(DISTINCT new_due_date ORDER BY new_due_date) AS moved_to_dates,
+                    JSONB_AGG(
+                      jsonb_build_object(
+                        'soNo', so_no,
+                        'poNo', po_no,
+                        'dueDate', new_due_date,
+                        'poBal', po_bal
+                      )
+                      ORDER BY new_due_date, so_no, po_no
+                    ) AS moves
+             FROM moved
+             GROUP BY prd_name, old_due_date`,
             [prdDuePrds, prdDueDates]
           )
           .catch(() => ({ rows: [] })),
@@ -1631,7 +1653,14 @@ const createCapacityLevelingRouter = ({ pool, verifyPlanner, loadCalendar, cache
           `${r.prd_name}|${r.old_due_date}`,
           (Array.isArray(r.moves) ? r.moves : [])
             .filter((m) => m && m.soNo && m.dueDate)
-            .map((m) => ({ soNo: String(m.soNo), poNo: m.poNo ? String(m.poNo) : "", dueDate: String(m.dueDate) }))
+            .map((m) => ({
+              soNo: String(m.soNo),
+              poNo: m.poNo ? String(m.poNo) : "",
+              dueDate: String(m.dueDate),
+              ...(m.poBal !== null && m.poBal !== undefined && Number.isFinite(Number(m.poBal))
+                ? { poBal: Number(m.poBal) }
+                : {}),
+            }))
             .sort((a, b) => {
               for (const k of ["dueDate", "soNo", "poNo"]) {
                 if (a[k] < b[k]) return -1;

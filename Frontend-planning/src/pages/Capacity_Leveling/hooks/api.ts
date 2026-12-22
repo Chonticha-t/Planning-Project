@@ -598,12 +598,19 @@ export type RemovedNeedWipReasonCode =
   | "so_closed"
   | "no_shortage";
 
+export interface RemovedNeedWipMove {
+  soNo: string;
+  poNo?: string;
+  dueDate: string;
+  poBal?: number;
+}
+
 export interface RemovedNeedWipDetail {
   reasonCode: RemovedNeedWipReasonCode;
   lotCount: number;
   movedToDates: string[];
-  /** due_moved only: each SO / PO of the old due date and the due date it moved to. */
-  moves?: { soNo: string; poNo?: string; dueDate: string }[];
+  /** due_moved only: each SO / PO of the old due date and the due date (plus qty) it currently has. */
+  moves?: RemovedNeedWipMove[];
 }
 
 export const fetchRemovedNeedWipDetails = async (
