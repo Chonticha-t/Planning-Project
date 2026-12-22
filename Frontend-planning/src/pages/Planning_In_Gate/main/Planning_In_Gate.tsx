@@ -40,7 +40,7 @@ const Planning_In_Gate = () => {
   const [queueLayout, setQueueLayout] = useState<"list" | "lines">("list");
   const showLines = view === "day" && Boolean(saved && gate);
   const gateMachines = useGateMachines(showLines);
-  const lineBoard = useLineBoard({ gate, lots: activeQueueLots, capacity: saved?.snapshot.capacity?.[gate]?.[date], machines: gateMachines, allocations, enabled: showLines });
+  const lineBoard = useLineBoard({ gate, lots: activeQueueLots, capacity: saved?.snapshot.capacity?.[gate]?.[date], machines: gateMachines, allocations });
   const orderHistory = useInGateOrderHistory(gate, date, historyOpen, historyRefreshToken);
   // The queue follows the Capacity Leveling revision of the chosen gate (FVAC r3).
   const gateRevision = gateRevisionOf(saved, gate);
@@ -223,6 +223,9 @@ const Planning_In_Gate = () => {
                 key={JSON.stringify([gate, date])}
                 board={lineBoard}
                 search={tableSearch}
+                activeQueueLots={activeQueueLots}
+                canEdit={workMode === "edit"}
+                onDragReorder={(movingLotId, targetLotId, position) => handleDragReorder(movingLotId, targetLotId, position, "queue")}
               /> : <ApiWorkListTable
                 key={JSON.stringify([gateRevision?.revision ?? 0, category, gate, date])}
                 planOrder={dayPlanLots}

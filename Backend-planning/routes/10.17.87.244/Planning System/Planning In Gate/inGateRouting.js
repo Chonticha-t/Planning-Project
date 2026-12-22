@@ -56,10 +56,10 @@ function parseItems(body) {
   });
 }
 
-function createInGateRoutingRouter({ pool, finishedCache, monthlyCache, loadCalendar }) {
+function createInGateRoutingRouter({ pool, finishedCache, monthlyCache }) {
   const router = express.Router();
-  // SO priority (Planning Summary's rule) for the line board; read-only and available in Viewer mode.
-  if (loadCalendar) router.post("/priority", createPriorityHandler({ pool, loadCalendar }));
+  // SO priority read directly from planning.planning_summary; read-only and available in Viewer mode.
+  router.post("/priority", createPriorityHandler({ pool }));
   router.use("/output", createMonthlyOutputRouter({ pool, cache: monthlyCache }));
   // Finished evidence is read-only and available in Viewer mode.
   router.get("/finished", createFinishedHandler({ pool, cache: finishedCache }));

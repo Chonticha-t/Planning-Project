@@ -1,17 +1,15 @@
 import type { ShiftCapacity } from "../../Capacity_Leveling/types";
-import { LEADING_PRIORITIES } from "../utils/lineBoard";
 import type { LineBoardData } from "../hooks/useLineBoard";
-import { PRIORITY_STYLE } from "./priorityStyle";
 
 const shiftText = (shift?: ShiftCapacity) =>
   shift?.open ? `MC ${shift.mc ?? "—"}${shift.manpower ? ` · ${shift.manpower} man` : ""}${shift.otOn ? " · OT" : ""}` : "OFF";
 
 /**
- * The gate's day at a glance, above the Queue: lines open, each shift, and lots by SO priority.
+ * The gate's day at a glance, above the Queue: lines open, each shift, and total lots.
  * `title` (on hover over the gate) tells which plan revision and In Gate order the queue follows.
  */
 export function LineSummary({ board, gate, title }: { board: LineBoardData; gate: string; title: string }) {
-  const { setup, lines, closed, placed, so, countOf, capacity } = board;
+  const { setup, lines, closed, placed, capacity } = board;
   const day = capacity?.shifts?.day;
   const night = capacity?.shifts?.night;
   return <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2 rounded-2xl border border-base-300 bg-base-100 px-4 py-3 text-xs tabular-nums shadow-xs sm:px-5">
@@ -27,17 +25,10 @@ export function LineSummary({ board, gate, title }: { board: LineBoardData; gate
       {closed.length > 0 && <span className="text-base-content/45" title="Machines not running in the capacity setting">Off: {closed.map((option) => option.label).join(", ")}</span>}
     </div>
     <div className="flex flex-wrap items-center gap-2">
-      <span className="mr-1 font-semibold text-base-content/60"><span className="font-extrabold text-base-content">{placed.length}</span> lots</span>
-      {LEADING_PRIORITIES.map((priority) => {
-        const count = countOf(priority);
-        return <span key={priority} className={`inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-[11px] font-extrabold uppercase tracking-wide ${
-          count && !so.loading ? PRIORITY_STYLE[priority]?.badge : "bg-base-200 text-base-content/35"}`}>
-          {priority}<span className="tabular-nums">{so.loading ? "…" : count}</span>
-        </span>;
-      })}
+      <span className="font-semibold text-base-content/60"><span className="font-extrabold text-base-content">{placed.length}</span> lots</span>
     </div>
-    {(so.error || setup.assumed) && <p className="basis-full text-[11px] text-amber-700">
-      {so.error ?? "Line count unavailable from the server. Restart the backend to read MC per shift; showing 1 line."}
+    {setup.assumed && <p className="basis-full text-[11px] text-amber-700">
+      Line count unavailable from the server. Restart the backend to read MC per shift; showing 1 line.
     </p>}
   </div>;
 }

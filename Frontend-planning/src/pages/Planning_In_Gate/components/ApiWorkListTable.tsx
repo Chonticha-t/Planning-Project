@@ -15,7 +15,8 @@ const ROUTE_BADGE_STYLE: Record<RouteBadgeTone, { pill: string; dot: string }> =
   check: { pill: "border-amber-300 bg-amber-50 text-amber-800", dot: "bg-amber-500" },
   none: { pill: "border-base-300/80 bg-base-100 text-base-content/50", dot: "bg-base-300" },
 };
-import { LiveRouteDetails } from "./LiveRouteDetails";
+import { ProductWipRoutingModal } from "../../Capacity_Leveling/components/ProductWipRoutingModal";
+import { prefetchProductWipRouting } from "../../Capacity_Leveling/hooks/api";
 import { Skeleton } from "@/components/Skeleton";
 import type { FinishedEvidence, FinishedState } from "../hooks/useFinishedToday";
 import { buildWorkRows, finishedTabLabel, finishedWhen } from "../utils/finishedPlan";
@@ -177,6 +178,12 @@ export function ApiWorkListTable({
           : <span>Some scans have unresolved routing or category and are excluded from the corresponding totals.</span>}
       </div>
     )}
+    {routing.error && (
+      <div className="text-xs text-amber-700" role="alert">
+        {routing.error}{" "}
+        <button type="button" className="link font-semibold" onClick={routing.retry}>Retry routing</button>
+      </div>
+    )}
     <div className="overflow-x-auto rounded-xl border border-base-300">
       <table className={`w-full ${compactFinished ? "min-w-[620px]" : "min-w-[980px]"} table-fixed text-sm text-base-content tabular-nums`}>
         <colgroup>{(compactFinished ? [7, 28, 18, 35, 12] : [5.5, 12.5, 9.5, 8.5, 8.5, 17, 7.5, 7.5, 13.5, 10]).map((width, i) => <col key={i} style={{ width: `${width}%` }} />)}</colgroup>
@@ -250,7 +257,13 @@ export function ApiWorkListTable({
       <button type="button" className="btn btn-sm" disabled={currentPage === 0} onClick={() => setPage(currentPage - 1)}>Previous</button>
       <button type="button" className="btn btn-sm" disabled={(currentPage + 1) * PAGE_SIZE >= display.length} onClick={() => setPage(currentPage + 1)}>Next</button>
     </div>}
-    {routeLot && <LiveRouteDetails lot={routeLot} route={routing.routes.get(routeLot.id)} loading={routing.loading} error={routing.error} retry={routing.retry} onClose={() => setRouteLot(null)} />}
+    <ProductWipRoutingModal
+      isOpen={Boolean(routeLot)}
+      prdName={routeLot?.product ?? ""}
+      lotNo={routeLot?.kind === "lot" ? routeLot.label.trim() || null : null}
+      highlightGate={routeLot?.gate}
+      onClose={() => setRouteLot(null)}
+    />
   </div>;
 }
 
@@ -449,8 +462,9 @@ function QueueRow({
       <td className="px-3 text-center border-r border-base-200">{(() => {
         const badge = routeBadge(route, routeLoading, routeUnavailable);
         const style = ROUTE_BADGE_STYLE[badge.tone];
-        const hint = badge.tone === "before" ? ROUTING_MESSAGES.outside_displayed_routing : "Inspect routing and current WIP";
-        return <button type="button" draggable={false} onDragStart={(e) => e.stopPropagation()} onClick={onRoute} title={hint} className={`inline-flex max-w-full items-center gap-2 rounded-full border px-3 py-1 hover:border-[#316be8]/50 text-xs ${style.pill}`}><span className={`h-2.5 w-2.5 shrink-0 rounded-full ${style.dot}`} /><span className="truncate">{badge.prefix && <span className="font-semibold text-base-content/45">{badge.prefix} · </span>}{badge.label}</span></button>;
+        const lotNo = lot.kind === "lot" ? lot.label.trim() || null : null;
+        const hint = badge.tone === "before" ? ROUTING_MESSAGES.outside_displayed_routing : "Click to view Routing WIP";
+        return <button type="button" draggable={false} onDragStart={(e) => e.stopPropagation()} onMouseEnter={() => lot.product && prefetchProductWipRouting(lot.product, lotNo)} onClick={onRoute} title={hint} className={`inline-flex max-w-full items-center gap-2 rounded-full border px-3 py-1 hover:border-[#316be8]/50 text-xs cursor-pointer ${style.pill}`}><span className={`h-2.5 w-2.5 shrink-0 rounded-full ${style.dot}`} /><span className="truncate">{badge.prefix && <span className="font-semibold text-base-content/45">{badge.prefix} · </span>}{badge.label}</span></button>;
       })()}</td>
       <td className="px-2.5 text-center font-extrabold text-xs border-r border-base-200">{lot.kind === "lot" ? 1 : unavailable}</td>
       {!compactFinished && <><td className="px-2.5 text-right text-xs font-bold border-r border-base-200" title="Saved daily planning load; not runtime or ETA">{lot.kind === "lot" && lot.loadMin !== null ? lot.loadMin.toLocaleString() : unavailable}</td>

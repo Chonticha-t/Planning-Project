@@ -1,8 +1,7 @@
 import { useMemo } from "react";
 import type { BoardShiftAllocation, CapacityDay, LotItem } from "../../Capacity_Leveling/types";
 import type { CapacityMachine } from "../../Capacity_Leveling/utils/mcNos";
-import { activeLines, boardShiftOf, buildLineBoard, lineOptions, lotPriority, type SoPriority } from "../utils/lineBoard";
-import { useSoPriorities } from "./useSoPriorities";
+import { activeLines, boardShiftOf, buildLineBoard, lineOptions } from "../utils/lineBoard";
 
 interface Options {
   gate: string;
@@ -12,27 +11,23 @@ interface Options {
   machines: readonly CapacityMachine[];
   /** The List view's shift of each lot (allocateBoardShifts), so both views agree. */
   allocations: ReadonlyMap<string, BoardShiftAllocation>;
-  enabled: boolean;
 }
 
 /**
- * The gate's lines for the day and the lots placed on them, in the List's shifts and order, each
- * tagged with its SO priority. Shared by the summary card above the Queue and the Lines table, so both
- * show the same numbers.
+ * The gate's lines for the day and the lots placed on them, in the List's shifts and order.
+ * Shared by the summary card above the Queue and the Lines table, so both show the same numbers.
  */
-export function useLineBoard({ gate, lots, capacity, machines, allocations, enabled }: Options) {
+export function useLineBoard({ gate, lots, capacity, machines, allocations }: Options) {
   const gateMachines = useMemo(() => machines.filter((machine) => machine.gate === gate), [machines, gate]);
   const setup = useMemo(() => lineOptions(capacity, gateMachines), [capacity, gateMachines]);
   const lines = useMemo(() => activeLines(setup.options, null), [setup.options]);
-  const so = useSoPriorities(lots, enabled);
   const columns = useMemo(
-    () => buildLineBoard(lots, lines, (lot) => boardShiftOf(allocations.get(lot.id)), (lot) => lotPriority(lot, so.priorities)),
-    [lots, lines, allocations, so.priorities],
+    () => buildLineBoard(lots, lines, (lot) => boardShiftOf(allocations.get(lot.id))),
+    [lots, lines, allocations],
   );
   const closed = useMemo(() => setup.options.filter((option) => !option.open), [setup.options]);
   const placed = useMemo(() => columns.flatMap((column) => column.lots), [columns]);
-  const countOf = (priority: SoPriority) => placed.filter((item) => item.priority === priority).length;
-  return { setup, lines, columns, closed, placed, so, countOf, capacity };
+  return { setup, lines, columns, closed, placed, capacity };
 }
 
 export type LineBoardData = ReturnType<typeof useLineBoard>;

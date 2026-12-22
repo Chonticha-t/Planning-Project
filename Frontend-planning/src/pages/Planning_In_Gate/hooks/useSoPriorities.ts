@@ -2,23 +2,30 @@ import { useEffect, useMemo, useState } from "react";
 import axios from "axios";
 import { getApiBaseUrl } from "@/utils/apiConfig";
 import type { LotItem } from "../../Capacity_Leveling/types";
-import { isSoPriority, soPairKey, soPairs, type SoPriority } from "../utils/lineBoard";
+import { isSoPriority, soPairKey, soPairs, type SoPriority, type SoPriorityTarget } from "../utils/lineBoard";
 
 interface PriorityResult {
   product: string;
   dueDate: string;
+  lotNo?: string | null;
   priority: string | null;
 }
 
 /**
- * SO priority (Planning Summary's rule: working days to Ship to P1) for every SO the lots are
- * planned for, read in one batch while the line board is shown.
+ * Per-lot priority read directly from planning.planning_summary so the line board matches
+ * Planning Summary exactly (FFPC lots are Normal / untagged; PRE_FFPC and Need WIP keep their priority).
  */
 export function useSoPriorities(lots: readonly LotItem[], enabled: boolean) {
   const items = useMemo(() => {
-    const pairs = new Map<string, { product: string; dueDate: string }>();
-    for (const lot of lots) for (const pair of soPairs(lot)) pairs.set(soPairKey(pair.product, pair.dueDate), pair);
-    return [...pairs.values()].sort((a, b) => soPairKey(a.product, a.dueDate).localeCompare(soPairKey(b.product, b.dueDate)));
+    const pairs = new Map<string, SoPriorityTarget>();
+    for (const lot of lots) {
+      for (const pair of soPairs(lot)) {
+        pairs.set(soPairKey(pair.product, pair.dueDate, pair.lotNo), pair);
+      }
+    }
+    return [...pairs.values()].sort((a, b) =>
+      soPairKey(a.product, a.dueDate, a.lotNo).localeCompare(soPairKey(b.product, b.dueDate, b.lotNo)),
+    );
   }, [lots]);
   const requestKey = JSON.stringify(items);
   const [state, setState] = useState<{ key: string; priorities: Map<string, SoPriority | null>; error?: string }>(
@@ -27,7 +34,7 @@ export function useSoPriorities(lots: readonly LotItem[], enabled: boolean) {
 
   useEffect(() => {
     if (!enabled) return;
-    const body = JSON.parse(requestKey) as { product: string; dueDate: string }[];
+    const body = JSON.parse(requestKey) as SoPriorityTarget[];
     if (!body.length) return;
     const controller = new AbortController();
     axios.post<{ data: { results: PriorityResult[] } }>(
@@ -37,7 +44,7 @@ export function useSoPriorities(lots: readonly LotItem[], enabled: boolean) {
       const results = response.data?.data?.results;
       if (!Array.isArray(results)) throw new Error("Invalid priority response");
       const priorities = new Map<string, SoPriority | null>(results.map((row) =>
-        [soPairKey(row.product, row.dueDate), isSoPriority(row.priority) ? row.priority : null]));
+        [soPairKey(row.product, row.dueDate, row.lotNo), isSoPriority(row.priority) ? row.priority : null]));
       setState({ key: requestKey, priorities });
     }).catch(() => {
       if (!controller.signal.aborted) setState({ key: requestKey, priorities: new Map(), error: "SO priority is unavailable. Showing queue order." });

@@ -11,14 +11,27 @@ const day = (dayShift: Partial<ShiftCapacity>, night: Partial<ShiftCapacity>, ca
   off: false, hasOt: false, capacityMin, shifts: { day: shift(dayShift), night: shift(night) },
 });
 
-test("a card's priority is the most pressing of its SOs", () => {
-  const card = lot("a", "2026-12-30", 100, {
-    product: "P", allocations: [{ prd_name: "P", due_date: "2026-12-30" }, { prd_name: "P", due_date: "2026-12-25" }] as LotItem["allocations"],
+test("a card's priority is looked up per lot and picks the most pressing of its SOs", () => {
+  const card = lot("L1", "2026-12-30", 100, {
+    kind: "lot",
+    product: "P",
+    allocations: [{ prd_name: "P", due_date: "2026-12-30" }, { prd_name: "P", due_date: "2026-12-25" }] as LotItem["allocations"],
   });
-  assert.deepEqual(soPairs(card).map((pair) => pair.dueDate), ["2026-12-30", "2026-12-25"]);
-  const priorities = new Map<string, SoPriority | null>([[soPairKey("P", "2026-12-30"), "Top"], [soPairKey("P", "2026-12-25"), "High"]]);
+  assert.deepEqual(soPairs(card), [
+    { product: "P", dueDate: "2026-12-30", lotNo: "L1" },
+    { product: "P", dueDate: "2026-12-25", lotNo: "L1" },
+  ]);
+  const priorities = new Map<string, SoPriority | null>([
+    [soPairKey("P", "2026-12-30", "L1"), "Top"],
+    [soPairKey("P", "2026-12-25", "L1"), "High"],
+    [soPairKey("P", "2026-12-25", "L-NORMAL"), null],
+    [soPairKey("P", "2026-12-25", null), "Urgent"],
+  ]);
   assert.equal(lotPriority(card, priorities), "High");
-  assert.equal(lotPriority(lot("b", "2026-12-31", 100, { product: "Q" }), priorities), null);
+  // Same product & due date, but FFPC lot is Normal (null) while Need WIP is Urgent.
+  assert.equal(lotPriority(lot("L-NORMAL", "2026-12-25", 100, { kind: "lot", product: "P" }), priorities), null);
+  assert.equal(lotPriority(lot("need-1", "2026-12-25", 0, { kind: "need", product: "P" }), priorities), "Urgent");
+  assert.equal(lotPriority(lot("b", "2026-12-31", 100, { kind: "lot", product: "Q" }), priorities), null);
 });
 
 test("lines: most MC of the open shifts, named by chosen machines and padded", () => {

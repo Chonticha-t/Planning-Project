@@ -13,13 +13,23 @@ interface ProductWipRoutingModalProps {
   isOpen: boolean;
   prdName: string;
   lotNo?: string | null;
+  /** Optional gate name to highlight matching routing steps (e.g. from Planning In Gate). */
+  highlightGate?: string | null;
   onClose: () => void;
 }
+
+const canonicalGateName = (name?: string | null): string => {
+  const normalized = (name ?? "").trim().toUpperCase();
+  if (normalized === "MMOT1") return "MMOT";
+  if (normalized === "MBLK1") return "MBLK";
+  return normalized;
+};
 
 export const ProductWipRoutingModal: React.FC<ProductWipRoutingModalProps> = ({
   isOpen,
   prdName,
   lotNo,
+  highlightGate,
   onClose,
 }) => {
   const [data, setData] = useState<ProductWipRoutingData | null>(null);
@@ -79,6 +89,7 @@ export const ProductWipRoutingModal: React.FC<ProductWipRoutingModalProps> = ({
   }, [data, onlyWithWip, query]);
 
   const allRows = useMemo(() => data?.rows ?? [], [data]);
+  const targetGate = canonicalGateName(highlightGate);
   const activeStepCount = useMemo(() => allRows.filter((r) => r.lotCount > 0).length, [allRows]);
   const visibleRows = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -88,6 +99,7 @@ export const ProductWipRoutingModal: React.FC<ProductWipRoutingModalProps> = ({
       return (
         r.procDisp.toLowerCase().includes(q) ||
         r.factoryDesc.toLowerCase().includes(q) ||
+        r.gateName.toLowerCase().includes(q) ||
         String(r.seq).includes(q)
       );
     });
@@ -118,6 +130,9 @@ export const ProductWipRoutingModal: React.FC<ProductWipRoutingModalProps> = ({
                   {data?.totalLots ?? 0} Lots
                 </span>
               </div>
+              {lotNo && (
+                <div className="mt-1 font-mono text-[11.5px] font-semibold text-slate-600">{lotNo}</div>
+              )}
             </div>
             <button
               type="button"
@@ -191,6 +206,8 @@ export const ProductWipRoutingModal: React.FC<ProductWipRoutingModalProps> = ({
                 <tbody className="divide-y divide-slate-100">
                   {visibleRows.map((row) => {
                     const isExpanded = expandedSeq === row.seq && row.lotCount > 0;
+                    const rowGate = canonicalGateName(row.gateName);
+                    const isTargetGate = Boolean(targetGate && rowGate === targetGate);
                     return (
                       <React.Fragment key={row.seq}>
                         <tr
@@ -210,8 +227,13 @@ export const ProductWipRoutingModal: React.FC<ProductWipRoutingModalProps> = ({
                             {row.seq}
                           </td>
                           <td className="py-2 px-3">
-                            <div className="flex items-center gap-2">
+                            <div className="flex items-center gap-1.5 flex-wrap">
                               <span className="font-semibold text-slate-900">{row.procDisp}</span>
+                              {isTargetGate && (
+                                <span className="rounded bg-sky-100 px-1.5 py-0.5 text-[9.5px] font-bold text-sky-800 leading-none">
+                                  {highlightGate}
+                                </span>
+                              )}
                               {row.isCurrentLot && (
                                 <span className="rounded bg-[#4f46e5] px-1.5 py-0.5 text-[9.5px] font-bold text-white leading-none">
                                   Current

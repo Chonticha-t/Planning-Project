@@ -27,23 +27,34 @@ const PRIORITIES: readonly string[] = ["Urgent", "High", "Top", "Next Week", "Ne
 
 export const isSoPriority = (value: unknown): value is SoPriority => typeof value === "string" && PRIORITIES.includes(value);
 
-export const soPairKey = (product: string, dueDate: string) => JSON.stringify([product.trim(), dueDate.slice(0, 10)]);
+export const soPairKey = (product: string, dueDate: string, lotNo?: string | null) =>
+  JSON.stringify([product.trim(), dueDate.slice(0, 10), lotNo?.trim() || null]);
 
-/** The SOs a card is planned for: one (product, due date) pair per allocation, else the card's own. */
-export function soPairs(lot: Pick<LotItem, "product" | "dueDate" | "allocations">): { product: string; dueDate: string }[] {
+export interface SoPriorityTarget {
+  product: string;
+  dueDate: string;
+  lotNo: string | null;
+}
+
+/** The Planning Summary rows a card represents: one (product, due date, lotNo) per allocation, else the card's own. */
+export function soPairs(lot: Pick<LotItem, "product" | "dueDate" | "allocations" | "kind" | "label">): SoPriorityTarget[] {
+  const lotNo = lot.kind === "lot" ? lot.label?.trim() || null : null;
   const pairs = (lot.allocations ?? [])
     .filter((row) => row.prd_name && row.due_date)
-    .map((row) => ({ product: row.prd_name.trim(), dueDate: row.due_date.slice(0, 10) }));
-  if (!pairs.length && lot.product && lot.dueDate) pairs.push({ product: lot.product.trim(), dueDate: lot.dueDate.slice(0, 10) });
-  const seen = new Map(pairs.map((pair) => [soPairKey(pair.product, pair.dueDate), pair]));
+    .map((row) => ({ product: row.prd_name.trim(), dueDate: row.due_date.slice(0, 10), lotNo }));
+  if (!pairs.length && lot.product && lot.dueDate) pairs.push({ product: lot.product.trim(), dueDate: lot.dueDate.slice(0, 10), lotNo });
+  const seen = new Map(pairs.map((pair) => [soPairKey(pair.product, pair.dueDate, pair.lotNo), pair]));
   return [...seen.values()];
 }
 
-/** A card's priority: the most pressing of its SOs. Null when none is known. */
-export function lotPriority(lot: Pick<LotItem, "product" | "dueDate" | "allocations">, priorities: ReadonlyMap<string, SoPriority | null>): SoPriority | null {
+/** A card's priority: the most pressing of its Planning Summary rows. Null when Normal or unknown. */
+export function lotPriority(
+  lot: Pick<LotItem, "product" | "dueDate" | "allocations" | "kind" | "label">,
+  priorities: ReadonlyMap<string, SoPriority | null>,
+): SoPriority | null {
   let best: SoPriority | null = null;
   for (const pair of soPairs(lot)) {
-    const priority = priorities.get(soPairKey(pair.product, pair.dueDate)) ?? null;
+    const priority = priorities.get(soPairKey(pair.product, pair.dueDate, pair.lotNo)) ?? null;
     if (!priority) continue;
     if (!best || PRIORITIES.indexOf(priority) < PRIORITIES.indexOf(best)) best = priority;
   }

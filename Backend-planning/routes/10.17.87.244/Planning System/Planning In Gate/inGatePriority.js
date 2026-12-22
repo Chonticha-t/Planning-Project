@@ -1,21 +1,45 @@
-const { priorityForDayLeft } = require("../WorkingDayCalendar/workingCalendar");
-
-// SO priority for Planning In Gate's line board, counted the way Planning Summary counts it: working
-// days from today to the SO's Ship to P1 (priorityForDayLeft: Urgent < 0, High <= 3, Top <= 7,
-// Next Week <= 14, else Next Plan). Ship to P1 is read from planning.planning_summary by product and
-// SO due date, the pair every In Gate card carries. Read only.
+// SO priority for Planning In Gate's line board, read directly from planning.planning_summary so it
+// matches Planning Summary exactly: lots already inside FFPC have priority "Normal" (no badge),
+// while PRE_FFPC lots and Need WIP rows carry Urgent / High / Top / Next Week / Next Plan. Read only.
 
 const MAX_ITEMS = 5000;
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
+const PRIORITY_RANK = ["Urgent", "High", "Top", "Next Week", "Next Plan"];
 
-const SHIP_DATE_SQL = `SELECT prd_name, to_char(due_date, 'YYYY-MM-DD') AS due_date,
-    to_char(MIN(ship_to_p1), 'YYYY-MM-DD') AS ship_to_p1
+const PRIORITY_SQL = `SELECT
+    prd_name,
+    to_char(due_date, 'YYYY-MM-DD') AS due_date,
+    NULLIF(TRIM(COALESCE(lot_no, '')), '') AS lot_no,
+    priority,
+    day_left::int4 AS day_left,
+    to_char(ship_to_p1, 'YYYY-MM-DD') AS ship_to_p1
   FROM planning.planning_summary
-  WHERE (prd_name, due_date) IN (SELECT * FROM unnest($1::text[], $2::date[]))
-    AND ship_to_p1 IS NOT NULL
-  GROUP BY prd_name, due_date`;
+  WHERE (
+      (prd_name, due_date) IN (SELECT * FROM unnest($1::text[], $2::date[]))
+      OR (cardinality($3::text[]) > 0 AND TRIM(lot_no) = ANY($3::text[]))
+    )
+    AND (status IS NULL OR LOWER(TRIM(status)) <> 'ready')`;
 
-const pairKey = (product, dueDate) => JSON.stringify([product, dueDate]);
+const normalizeLotNo = (value) => {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  return trimmed || null;
+};
+
+const itemKey = (product, dueDate, lotNo = null) => JSON.stringify([product, dueDate, normalizeLotNo(lotNo)]);
+const productLotKey = (product, lotNo) => JSON.stringify([product, normalizeLotNo(lotNo)]);
+
+function normalizePriority(value) {
+  if (typeof value !== "string") return null;
+  const upper = value.trim().toUpperCase();
+  if (!upper || upper === "NORMAL") return null;
+  if (upper === "URGENT" || upper === "P1") return "Urgent";
+  if (upper === "HIGH" || upper === "P2") return "High";
+  if (upper.includes("TOP")) return "Top";
+  if (upper === "NEXT WEEK") return "Next Week";
+  if (upper === "NEXT PLAN") return "Next Plan";
+  return null;
+}
 
 function parsePriorityItems(body) {
   if (!Array.isArray(body?.items) || body.items.length < 1 || body.items.length > MAX_ITEMS) throw new Error("INVALID_REQUEST");
@@ -23,45 +47,104 @@ function parsePriorityItems(body) {
   for (const item of body.items) {
     const product = typeof item?.product === "string" ? item.product.trim() : "";
     const dueDate = typeof item?.dueDate === "string" ? item.dueDate.slice(0, 10) : "";
-    if (!product || product.length > 150 || !DATE.test(dueDate)) throw new Error("INVALID_REQUEST");
-    seen.set(pairKey(product, dueDate), { product, dueDate });
+    if (item?.lotNo !== undefined && item?.lotNo !== null && typeof item.lotNo !== "string") {
+      throw new Error("INVALID_REQUEST");
+    }
+    const lotNo = normalizeLotNo(item?.lotNo);
+    if (!product || product.length > 150 || !DATE.test(dueDate) || (lotNo && lotNo.length > 100)) {
+      throw new Error("INVALID_REQUEST");
+    }
+    seen.set(itemKey(product, dueDate, lotNo), { product, dueDate, lotNo });
   }
   return [...seen.values()];
 }
 
-/** The date range the calendar must cover: today and every Ship to P1. */
-function calendarRange(today, shipRows) {
-  const dates = [today, ...shipRows.map((row) => row.ship_to_p1)].sort();
-  return [dates[0], dates[dates.length - 1]];
+function pickMostPressingRow(rows) {
+  if (!rows || rows.length === 0) return null;
+  let bestRow = rows[0];
+  let bestPriority = normalizePriority(bestRow.priority);
+  let bestRank = bestPriority ? PRIORITY_RANK.indexOf(bestPriority) : Number.POSITIVE_INFINITY;
+  for (let i = 1; i < rows.length; i += 1) {
+    const row = rows[i];
+    const priority = normalizePriority(row.priority);
+    const rank = priority ? PRIORITY_RANK.indexOf(priority) : Number.POSITIVE_INFINITY;
+    if (rank < bestRank) {
+      bestRow = row;
+      bestPriority = priority;
+      bestRank = rank;
+    }
+  }
+  return {
+    shipToP1: bestRow.ship_to_p1 ?? null,
+    dayLeft: bestRow.day_left === null || bestRow.day_left === undefined ? null : Number(bestRow.day_left),
+    priority: bestPriority,
+  };
 }
 
-/** Each pair's Ship to P1, working days left and priority; null where Planning Summary has no ship date. */
-function resolvePriorities(items, shipRows, calendar, today) {
-  const ship = new Map(shipRows.map((row) => [pairKey(row.prd_name, row.due_date), row.ship_to_p1]));
-  return items.map(({ product, dueDate }) => {
-    const shipToP1 = ship.get(pairKey(product, dueDate)) ?? null;
-    if (!shipToP1) return { product, dueDate, shipToP1: null, dayLeft: null, priority: null };
-    const dayLeft = calendar.dayLeft(today, shipToP1);
-    return { product, dueDate, shipToP1, dayLeft, priority: priorityForDayLeft(dayLeft) };
+/**
+ * Resolve each requested (product, dueDate, lotNo) directly from planning.planning_summary rows.
+ * Physical lots match by (prd_name, due_date, lot_no) first, falling back to (prd_name, lot_no) if
+ * Planning Summary moved the lot's due date after the Capacity Leveling snapshot was saved.
+ * Need WIP items (lotNo === null) match (prd_name, due_date, lot_no IS NULL).
+ */
+function resolvePriorities(items, summaryRows) {
+  const byExact = new Map();
+  const byProductLot = new Map();
+  for (const row of summaryRows) {
+    const prd = typeof row.prd_name === "string" ? row.prd_name.trim() : "";
+    const due = typeof row.due_date === "string" ? row.due_date.slice(0, 10) : "";
+    const lot = normalizeLotNo(row.lot_no);
+    if (!prd || !due) continue;
+    const exactKey = itemKey(prd, due, lot);
+    const list = byExact.get(exactKey);
+    if (list) list.push(row);
+    else byExact.set(exactKey, [row]);
+    if (lot) {
+      const plKey = productLotKey(prd, lot);
+      const plList = byProductLot.get(plKey);
+      if (plList) plList.push(row);
+      else byProductLot.set(plKey, [row]);
+    }
+  }
+
+  return items.map(({ product, dueDate, lotNo = null }) => {
+    const normalizedLot = normalizeLotNo(lotNo);
+    const exactRows = byExact.get(itemKey(product, dueDate, normalizedLot));
+    const matchedRows = exactRows?.length
+      ? exactRows
+      : normalizedLot
+        ? byProductLot.get(productLotKey(product, normalizedLot))
+        : null;
+    const picked = pickMostPressingRow(matchedRows);
+    if (!picked) {
+      return { product, dueDate, lotNo: normalizedLot, shipToP1: null, dayLeft: null, priority: null };
+    }
+    return { product, dueDate, lotNo: normalizedLot, ...picked };
   });
 }
 
-/** POST /priority { items: [{ product, dueDate }] }. `loadCalendar` is the cached gate calendar loader. */
-function createPriorityHandler({ pool, loadCalendar }) {
+/** POST /priority { items: [{ product, dueDate, lotNo? }] }. */
+function createPriorityHandler({ pool }) {
   return async (req, res) => {
     res.set("Cache-Control", "no-store");
     let items;
     try { items = parsePriorityItems(req.body); }
-    catch { return res.status(400).json({ status: "ERROR", code: "INVALID_REQUEST", message: `Provide 1 to ${MAX_ITEMS} items with a product and a due date (YYYY-MM-DD).` }); }
+    catch { return res.status(400).json({ status: "ERROR", code: "INVALID_REQUEST", message: `Provide 1 to ${MAX_ITEMS} items with a product, due date (YYYY-MM-DD), and optional lotNo.` }); }
     try {
       const today = (await pool.query("SELECT CURRENT_DATE::text AS today")).rows[0].today;
-      const shipRows = (await pool.query(SHIP_DATE_SQL, [items.map((item) => item.product), items.map((item) => item.dueDate)])).rows;
-      let results = items.map((item) => ({ ...item, shipToP1: null, dayLeft: null, priority: null }));
-      if (shipRows.length) {
-        const [start, end] = calendarRange(today, shipRows);
-        const loaded = await loadCalendar(start, end);
-        results = resolvePriorities(items, shipRows, loaded.calendar ?? loaded, today);
+      const pairMap = new Map();
+      const lotSet = new Set();
+      for (const item of items) {
+        pairMap.set(JSON.stringify([item.product, item.dueDate]), item);
+        if (item.lotNo) lotSet.add(item.lotNo);
       }
+      const uniquePairs = [...pairMap.values()];
+      const summaryRows = (await pool.query(PRIORITY_SQL, [
+        uniquePairs.map((item) => item.product),
+        uniquePairs.map((item) => item.dueDate),
+        [...lotSet],
+      ])).rows;
+      const results = resolvePriorities(items, summaryRows);
       return res.json({ status: "OK", data: { today, results } });
     } catch (error) {
       if (error?.code === "42P01" || error?.code === "42703") {
@@ -72,4 +155,4 @@ function createPriorityHandler({ pool, loadCalendar }) {
   };
 }
 
-module.exports = { createPriorityHandler, parsePriorityItems, resolvePriorities, calendarRange, SHIP_DATE_SQL };
+module.exports = { createPriorityHandler, parsePriorityItems, resolvePriorities, normalizePriority, PRIORITY_SQL };

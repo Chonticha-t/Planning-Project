@@ -2,60 +2,76 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const express = require("express");
 const { createInGateRoutingRouter } = require("../routes/10.17.87.244/Planning System/Planning In Gate/inGateRouting");
-const { parsePriorityItems, resolvePriorities, calendarRange } = require("../routes/10.17.87.244/Planning System/Planning In Gate/inGatePriority");
-const { createCalendarIndex } = require("../routes/10.17.87.244/Planning System/WorkingDayCalendar/workingCalendar");
+const { parsePriorityItems, resolvePriorities, normalizePriority } = require("../routes/10.17.87.244/Planning System/Planning In Gate/inGatePriority");
 
-const TODAY = "2026-12-21";
-// Working days Mon–Sat; Sundays are holidays (both shifts).
-const calendarRows = (start, end) => {
-  const rows = [];
-  for (let time = Date.parse(`${start}T00:00:00Z`); time <= Date.parse(`${end}T00:00:00Z`); time += 86400000) {
-    const day = new Date(time);
-    const wDate = `${String(day.getUTCDate()).padStart(2, "0")}/${String(day.getUTCMonth() + 1).padStart(2, "0")}/${day.getUTCFullYear()}`;
-    const result = day.getUTCDay() === 0 ? "Holiday" : "Working day";
-    rows.push({ w_date: wDate, w_w: "D/S", w_result: result }, { w_date: wDate, w_w: "N/S", w_result: result });
-  }
-  return rows;
-};
-const fakeCalendar = async (start, end) => ({ calendar: createCalendarIndex(calendarRows(start, end), start, end), maxAgeMs: 0 });
+const TODAY = "2026-12-22";
 
-const shipRows = [
-  { prd_name: "P-LATE", due_date: "2026-12-25", ship_to_p1: "2026-12-18" },
-  { prd_name: "P-HIGH", due_date: "2026-12-26", ship_to_p1: "2026-12-23" },
-  { prd_name: "P-TOP", due_date: "2026-12-31", ship_to_p1: "2026-12-28" },
-  { prd_name: "P-WEEK", due_date: "2027-01-08", ship_to_p1: "2027-01-05" },
-  { prd_name: "P-PLAN", due_date: "2027-01-31", ship_to_p1: "2027-01-25" },
+const summaryRows = [
+  // Already inside FFPC: Planning Summary stores priority = "Normal" → no badge
+  { prd_name: "SYG-176L-0A", due_date: "2027-01-05", lot_no: "261059901", priority: "Normal", day_left: null, ship_to_p1: "2026-12-18" },
+  // Same product & due date, still PRE_FFPC: Planning Summary stores priority = "Urgent"
+  { prd_name: "SYG-176L-0A", due_date: "2027-01-05", lot_no: "261059999", priority: "Urgent", day_left: -3, ship_to_p1: "2026-12-18" },
+  // Need WIP row (lot_no = null)
+  { prd_name: "SYG-176L-0A", due_date: "2027-01-05", lot_no: null, priority: "High", day_left: 2, ship_to_p1: "2026-12-24" },
+  { prd_name: "P-TOP", due_date: "2026-12-31", lot_no: "LOT-TOP", priority: "Top", day_left: 6, ship_to_p1: "2026-12-28" },
+  { prd_name: "P-WEEK", due_date: "2027-01-08", lot_no: "LOT-WEEK", priority: "Next Week", day_left: 10, ship_to_p1: "2027-01-05" },
+  { prd_name: "P-MOVED", due_date: "2027-01-12", lot_no: "LOT-MOVED", priority: "High", day_left: 1, ship_to_p1: "2026-12-23" },
 ];
 
-test("priority follows Planning Summary: working days to Ship to P1", async () => {
-  const items = shipRows.map((row) => ({ product: row.prd_name, dueDate: row.due_date }));
-  const [start, end] = calendarRange(TODAY, shipRows);
-  const { calendar } = await fakeCalendar(start, end);
-  const results = resolvePriorities([...items, { product: "P-NONE", dueDate: "2026-12-30" }], shipRows, calendar, TODAY);
-  assert.deepEqual(results.map((row) => [row.product, row.priority]), [
-    ["P-LATE", "Urgent"], ["P-HIGH", "High"], ["P-TOP", "Top"], ["P-WEEK", "Next Week"], ["P-PLAN", "Next Plan"], ["P-NONE", null],
+test("priority matches planning_summary per lot: FFPC Normal gets null, PRE_FFPC & Need WIP keep their priority", () => {
+  const results = resolvePriorities([
+    { product: "SYG-176L-0A", dueDate: "2027-01-05", lotNo: "261059901" },
+    { product: "SYG-176L-0A", dueDate: "2027-01-05", lotNo: "261059999" },
+    { product: "SYG-176L-0A", dueDate: "2027-01-05", lotNo: null },
+    { product: "P-TOP", dueDate: "2026-12-31", lotNo: "LOT-TOP" },
+    { product: "P-WEEK", dueDate: "2027-01-08", lotNo: "LOT-WEEK" },
+    // Lot whose due date changed in Planning Summary falls back to (prd_name, lot_no)
+    { product: "P-MOVED", dueDate: "2027-01-09", lotNo: "LOT-MOVED" },
+    { product: "P-NONE", dueDate: "2026-12-30", lotNo: "LOT-NONE" },
+  ], summaryRows);
+  assert.deepEqual(results.map((row) => [row.product, row.lotNo, row.priority]), [
+    ["SYG-176L-0A", "261059901", null],
+    ["SYG-176L-0A", "261059999", "Urgent"],
+    ["SYG-176L-0A", null, "High"],
+    ["P-TOP", "LOT-TOP", "Top"],
+    ["P-WEEK", "LOT-WEEK", "Next Week"],
+    ["P-MOVED", "LOT-MOVED", "High"],
+    ["P-NONE", "LOT-NONE", null],
   ]);
-  // Sunday 27/12 is not counted: Mon 21 → Mon 28 is 6 working days.
-  assert.equal(results[2].dayLeft, 6);
+  assert.equal(normalizePriority("P1"), "Urgent");
+  assert.equal(normalizePriority("P2"), "High");
+  assert.equal(normalizePriority("Normal"), null);
 });
 
-test("items are validated and repeated pairs sent once", () => {
-  assert.deepEqual(parsePriorityItems({ items: [{ product: " A ", dueDate: "2026-12-25T00:00:00" }, { product: "A", dueDate: "2026-12-25" }] }),
-    [{ product: "A", dueDate: "2026-12-25" }]);
+test("items are validated and repeated (product, dueDate, lotNo) entries sent once", () => {
+  assert.deepEqual(
+    parsePriorityItems({
+      items: [
+        { product: " A ", dueDate: "2026-12-25T00:00:00", lotNo: " L1 " },
+        { product: "A", dueDate: "2026-12-25", lotNo: "L1" },
+        { product: "A", dueDate: "2026-12-25", lotNo: null },
+      ],
+    }),
+    [
+      { product: "A", dueDate: "2026-12-25", lotNo: "L1" },
+      { product: "A", dueDate: "2026-12-25", lotNo: null },
+    ],
+  );
   assert.throws(() => parsePriorityItems({ items: [] }));
   assert.throws(() => parsePriorityItems({ items: [{ product: "A", dueDate: "25/12/2026" }] }));
+  assert.throws(() => parsePriorityItems({ items: [{ product: "A", dueDate: "2026-12-25", lotNo: 123 }] }));
 });
 
-test("POST /priority reads ship dates with parameters and needs no planner login", async () => {
+test("POST /priority reads planning_summary directly with parameters and needs no planner login", async () => {
   const queries = [];
   const pool = { query: async (sql, params) => {
     queries.push([sql, params]);
     if (sql.includes("CURRENT_DATE")) return { rows: [{ today: TODAY }] };
-    return { rows: shipRows.slice(0, 2) };
+    return { rows: summaryRows.slice(0, 3) };
   } };
   const app = express();
   app.use(express.json());
-  app.use(createInGateRoutingRouter({ pool, loadCalendar: fakeCalendar }));
+  app.use(createInGateRoutingRouter({ pool }));
   const server = app.listen(0, "127.0.0.1");
   await new Promise((resolve) => server.once("listening", resolve));
   try {
@@ -65,10 +81,16 @@ test("POST /priority reads ship dates with parameters and needs no planner login
       });
       return { status: response.status, body: await response.json() };
     };
-    const ok = await post({ items: [{ product: "P-LATE", dueDate: "2026-12-25" }, { product: "P-HIGH", dueDate: "2026-12-26" }] });
+    const ok = await post({
+      items: [
+        { product: "SYG-176L-0A", dueDate: "2027-01-05", lotNo: "261059901" },
+        { product: "SYG-176L-0A", dueDate: "2027-01-05", lotNo: "261059999" },
+        { product: "SYG-176L-0A", dueDate: "2027-01-05", lotNo: null },
+      ],
+    });
     assert.equal(ok.status, 200);
-    assert.deepEqual(ok.body.data.results.map((row) => row.priority), ["Urgent", "High"]);
-    assert.deepEqual(queries[1][1], [["P-LATE", "P-HIGH"], ["2026-12-25", "2026-12-26"]]);
+    assert.deepEqual(ok.body.data.results.map((row) => row.priority), [null, "Urgent", "High"]);
+    assert.deepEqual(queries[1][1], [["SYG-176L-0A"], ["2027-01-05"], ["261059901", "261059999"]]);
     assert.equal((await post({ items: [{ product: "X", dueDate: "bad" }] })).status, 400);
   } finally {
     server.closeAllConnections();
