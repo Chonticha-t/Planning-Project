@@ -57,7 +57,8 @@ export const summarizeGateDrafts = (
   for (const lot of lots) {
     if (lot.plannedDate !== draftCompareDate(lot, resetGates)) entry(lot.gate).movedCards++;
   }
-  const localKeys = new Set([...localOrderKeys, ...localNightKeys]);
+  const manualOrderKeys = new Set(localOrderKeys);
+  const localKeys = new Set([...manualOrderKeys, ...localNightKeys]);
   if (localKeys.size > 0) {
     const sequence = (ordered: LotItem[]) => {
       const groups = new Map<string, string[]>();
@@ -71,7 +72,7 @@ export const summarizeGateDrafts = (
       return groups;
     };
     const saved = sequence(applyBoardCardOrder(boardLots, savedOrder));
-    const effective = sequence(applyBoardCardOrder(boardLots, effectiveOrder));
+    const effective = sequence(applyBoardCardOrder(boardLots, effectiveOrder, manualOrderKeys));
     for (const [key, ids] of effective) {
       const idSet = new Set(ids);
       const savedNight = new Set([...(savedNightCards?.get(key) ?? [])].filter((id) => idSet.has(id)));
@@ -168,8 +169,9 @@ export const buildGateSaveEntries = (
   mode: (gate: string) => GateSaveModeInput,
   syncLots?: (gate: string) => readonly string[] | undefined,
   effectiveNightCards?: BoardNightCardMap,
+  manualOrderKeys?: ReadonlySet<string>,
 ): GateSaveEntry[] => {
-  const order = serializeBoardCardOrder(boardLots, effectiveOrder, today, effectiveNightCards);
+  const order = serializeBoardCardOrder(boardLots, effectiveOrder, today, effectiveNightCards, manualOrderKeys);
   return gates.map((gate) => {
     const gateSaveMode = mode(gate);
     const chosenSyncLots = gateSaveMode === "sync" ? syncLots?.(gate) : undefined;

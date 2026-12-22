@@ -178,6 +178,7 @@ export const allocatePreviewMoveShifts = (
   boardCardOrder: BoardCardOrder,
   baseShiftAllocations: ReadonlyMap<string, BoardShiftAllocation>,
   nightCardIds?: ReadonlySet<string>,
+  manualOrderKeys?: ReadonlySet<string>,
 ): Map<string, BoardShiftAllocation> => {
   if (!movingSourceIds.size) return new Map(baseShiftAllocations);
 
@@ -206,6 +207,7 @@ export const allocatePreviewMoveShifts = (
   const subsetBoard = applyBoardCardOrder(
     buildBoardLots({ ...data, arrivalRows: affectedRows }, affectedLots, "ALL"),
     boardCardOrder,
+    manualOrderKeys,
   );
   const updatedShifts = allocateBoardShifts(data, subsetBoard, { excludePassed: true, nightCardIds });
   const merged = new Map(baseShiftAllocations);

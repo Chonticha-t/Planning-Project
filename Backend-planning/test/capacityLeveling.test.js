@@ -3394,3 +3394,58 @@ test("TF-2 and AT-TF-2 routing flags propagate independently through route runti
   assert.match(routeQuery.sql, /BOOL_OR\(UPPER\(TRIM\(proc_disp\)\) = 'TF-2'\) AS has_tf2/);
   assert.match(routeQuery.sql, /BOOL_OR\(UPPER\(TRIM\(proc_disp\)\) = 'AT-TF-2'\) AS has_at_tf2/);
 });
+
+test("Update Lots (full sync and selective syncLots) preserves saved_gate_state on existing lots while Reset clears it", async () => {
+  const rowBase = { gate_name: "FVAC", arrive_by: "2026-11-16", must_out: "2026-11-18", due_date: "2026-11-22", lead_days: 1 };
+  const initialRows = [
+    work({ ...rowBase, lot_no: "LOT-IG", gate_state: "in_gate", current_gate: "FVAC", proc_disp: "FVAC", rem_proc_in_gate: 5, pri: 1 }),
+    work({ ...rowBase, lot_no: "LOT-C", gate_state: "coming", current_gate: "FFPC", proc_disp: "FFPC", rem_proc_in_gate: 2, pri: 2 }),
+  ];
+  let liveRows = initialRows;
+  const pool = fakePool([
+    [/CURRENT_DATE::text/, () => [{ today: "2026-11-12" }]],
+    [/FROM planning\.capacity_setting/, () => [row({ gate_name: "FVAC", mc: 2 })]],
+    [/planning_summary_gate/, () => liveRows],
+  ]);
+
+  await withApi(pool, async (api) => {
+    const saveV1 = await api("/save", {
+      method: "POST",
+      body: saveBody({ boardCardOrder: [{ gate: "FVAC", date: "2026-11-16", cardIds: initialRows.map((item) => orderId(item)) }] }),
+    });
+    assert.equal(saveV1.status, 200);
+
+    // Live WIP updates: LOT-C advances from coming -> in_gate and LOT-NEW arrives as in_gate.
+    liveRows = [
+      work({ ...rowBase, lot_no: "LOT-IG", gate_state: "in_gate", current_gate: "FVAC", proc_disp: "FVAC", rem_proc_in_gate: 3, pri: 1 }),
+      work({ ...rowBase, lot_no: "LOT-C", gate_state: "in_gate", current_gate: "FVAC", proc_disp: "FVAC", rem_proc_in_gate: 4, pri: 2 }),
+      work({ ...rowBase, lot_no: "LOT-NEW", gate_state: "in_gate", current_gate: "FVAC", proc_disp: "FVAC", rem_proc_in_gate: 6, pri: 3 }),
+    ];
+
+    // Full sync (?sync=FVAC) preserves saved_gate_state for existing lots so LOT-C still promotes,
+    // while brand-new LOT-NEW has no saved_gate_state.
+    const fullSync = (await (await api("/load?startdate=2026-11-12&stopdate=2026-11-20&sync=FVAC")).json()).data;
+    const fullC = fullSync.arrivalRows.find((r) => r.lot_no === "LOT-C");
+    const fullIg = fullSync.arrivalRows.find((r) => r.lot_no === "LOT-IG");
+    const fullNew = fullSync.arrivalRows.find((r) => r.lot_no === "LOT-NEW");
+    assert.equal(fullC.gate_state, "in_gate");
+    assert.equal(fullC.saved_gate_state, "coming");
+    assert.equal(fullIg.saved_gate_state, "in_gate");
+    assert.equal(fullNew.saved_gate_state, undefined);
+
+    // Selective syncLots also preserves saved_gate_state on synced existing lots.
+    const syncParam = encodeURIComponent(JSON.stringify({ FVAC: ["LOT-C", "LOT-NEW"] }));
+    const selective = (await (await api(`/load?startdate=2026-11-12&stopdate=2026-11-20&syncLots=${syncParam}`)).json()).data;
+    const selC = selective.arrivalRows.find((r) => r.lot_no === "LOT-C");
+    const selNew = selective.arrivalRows.find((r) => r.lot_no === "LOT-NEW");
+    assert.equal(selC.gate_state, "in_gate");
+    assert.equal(selC.saved_gate_state, "coming");
+    assert.equal(selNew.saved_gate_state, undefined);
+
+    // Reset to Required (?reset=FVAC) does NOT preserve saved_gate_state.
+    const reset = (await (await api("/load?startdate=2026-11-12&stopdate=2026-11-20&reset=FVAC")).json()).data;
+    const resetC = reset.arrivalRows.find((r) => r.lot_no === "LOT-C");
+    assert.equal(resetC.gate_state, "in_gate");
+    assert.equal(resetC.saved_gate_state, undefined);
+  });
+});

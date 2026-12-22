@@ -880,13 +880,17 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
     () => flattenBoardNightCardIds(effectiveBoardNightCards),
     [effectiveBoardNightCards]
   );
+  const manualOrderKeys = useMemo(
+    () => new Set(boardCardOrder.keys()),
+    [boardCardOrder]
+  );
   const allCategoryBoardLots = useMemo(
-    () => data ? applyBoardCardOrder(buildBoardLots(data, lots, "ALL"), effectiveBoardCardOrder) : [],
-    [data, lots, effectiveBoardCardOrder]
+    () => data ? applyBoardCardOrder(buildBoardLots(data, lots, "ALL"), effectiveBoardCardOrder, manualOrderKeys) : [],
+    [data, lots, effectiveBoardCardOrder, manualOrderKeys]
   );
   const allBoardLots = useMemo(
-    () => !data ? [] : category === "ALL" ? allCategoryBoardLots : applyBoardCardOrder(buildBoardLots(data, lots, category), effectiveBoardCardOrder),
-    [data, lots, category, effectiveBoardCardOrder, allCategoryBoardLots]
+    () => !data ? [] : category === "ALL" ? allCategoryBoardLots : applyBoardCardOrder(buildBoardLots(data, lots, category), effectiveBoardCardOrder, manualOrderKeys),
+    [data, lots, category, effectiveBoardCardOrder, manualOrderKeys, allCategoryBoardLots]
   );
   // Includes cards whose lot already passed the gate: the board shows them marked as passed.
   const gateLots = useMemo(
@@ -937,7 +941,7 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
     () => new Map<string, { grid: DayGateLoad[]; shifts: Map<string, BoardShiftAllocation> }>(),
     // A new, empty cache whenever anything except the target date changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [data, grid, lots, allCategoryBoardLots, category, effectiveBoardCardOrder, effectiveNightCardIds, activeMovingLots]
+    [data, grid, lots, allCategoryBoardLots, category, effectiveBoardCardOrder, manualOrderKeys, effectiveNightCardIds, activeMovingLots]
   );
   const movePreview = useMemo(() => {
     if (!data || !previewTarget) return null;
@@ -953,12 +957,13 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
         previewTarget,
         effectiveBoardCardOrder,
         baseShiftAllocations,
-        effectiveNightCardIds
+        effectiveNightCardIds,
+        manualOrderKeys
       ),
     };
     previewCache.set(previewTarget, entry);
     return entry;
-  }, [previewCache, previewTarget, data, lots, grid, category, effectiveBoardCardOrder, effectiveNightCardIds, activeMovingLots, baseShiftAllocations]);
+  }, [previewCache, previewTarget, data, lots, grid, category, effectiveBoardCardOrder, manualOrderKeys, effectiveNightCardIds, activeMovingLots, baseShiftAllocations]);
 
   const shiftAllocations = movePreview?.shifts ?? baseShiftAllocations;
   const displayGrid = movePreview?.grid ?? grid;
@@ -1040,7 +1045,7 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
         return groups;
       };
       const savedSeq = sequence(applyBoardCardOrder(boardForOrder, savedBoardCardOrder));
-      const effectiveSeq = sequence(applyBoardCardOrder(boardForOrder, effectiveBoardCardOrder));
+      const effectiveSeq = sequence(applyBoardCardOrder(boardForOrder, effectiveBoardCardOrder, manualOrderKeys));
       for (const [key, ids] of effectiveSeq) {
         const idSet = new Set(ids);
         const savedNight = new Set([...(savedBoardNightCards.get(key) ?? [])].filter((id) => idSet.has(id)));
@@ -1168,6 +1173,7 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
     boardNightCards,
     savedBoardCardOrder,
     effectiveBoardCardOrder,
+    manualOrderKeys,
     savedBoardNightCards,
     effectiveBoardNightCards,
     resetGates,
@@ -1182,7 +1188,7 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
     if (!data || (boardCardOrder.size === 0 && boardNightCards.size === 0)) return false;
     const board = buildBoardLots(data, lots);
     const saved = applyBoardCardOrder(board, savedBoardCardOrder);
-    if (applyBoardCardOrder(board, effectiveBoardCardOrder).some((lot, index) => lot.id !== saved[index].id)) {
+    if (applyBoardCardOrder(board, effectiveBoardCardOrder, manualOrderKeys).some((lot, index) => lot.id !== saved[index].id)) {
       return true;
     }
     const localNightKeys = new Set([...boardCardOrder.keys(), ...boardNightCards.keys()]);
@@ -1201,6 +1207,7 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
     boardNightCards,
     savedBoardCardOrder,
     effectiveBoardCardOrder,
+    manualOrderKeys,
     savedBoardNightCards,
     effectiveBoardNightCards,
     resetGates,
@@ -1794,7 +1801,8 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
       movingIds,
       targetId,
       position,
-      targetShift
+      targetShift,
+      manualOrderKeys
     );
     if (!result.changed) return;
     const sameDay = (lot: LotItem) => lot.gate === target.gate && lot.plannedDate === target.plannedDate;
@@ -1813,8 +1821,8 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
         position,
         targetDate: target.plannedDate,
         targetShift,
-        before: applyBoardCardOrder(board, effectiveBoardCardOrder).filter(sameDay),
-        after: applyBoardCardOrder(board, result.order).filter(sameDay),
+        before: applyBoardCardOrder(board, effectiveBoardCardOrder, manualOrderKeys).filter(sameDay),
+        after: applyBoardCardOrder(board, result.order, manualOrderKeys).filter(sameDay),
         beforeNightCardIds,
         afterNightCardIds,
       });
@@ -1829,6 +1837,7 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
     notifyPastDayReorderBlocked,
     baseShiftAllocations,
     effectiveBoardCardOrder,
+    manualOrderKeys,
     effectiveBoardNightCards,
     requirePlanner,
   ]);
@@ -1925,7 +1934,8 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
         effectiveBoardNightCards,
         movingIds,
         targetShift,
-        baseShiftAllocations
+        baseShiftAllocations,
+        manualOrderKeys
       );
       if (!result.changed) {
         if (movingNotInTarget.length > 0) {
@@ -1935,8 +1945,8 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
       }
       const sameDay = (lot: LotItem) => lot.gate === firstMoving.gate && lot.plannedDate === targetDate;
       const key = JSON.stringify([firstMoving.gate, targetDate]);
-      const beforeDay = applyBoardCardOrder(board, effectiveBoardCardOrder).filter(sameDay);
-      const afterDay = applyBoardCardOrder(board, result.order).filter(sameDay);
+      const beforeDay = applyBoardCardOrder(board, effectiveBoardCardOrder, manualOrderKeys).filter(sameDay);
+      const afterDay = applyBoardCardOrder(board, result.order, manualOrderKeys).filter(sameDay);
       const beforeNightCardIds = new Set(effectiveBoardNightCards.get(key) ?? []);
       const afterNightCardIds = new Set(result.nightCards.get(key) ?? []);
       // If dragging Overflow card(s) onto a full Night Shift changes neither position nor shift (still Overflow),
@@ -1983,6 +1993,7 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
       allCategoryBoardLots,
       activeCapacity,
       effectiveBoardCardOrder,
+      manualOrderKeys,
       effectiveBoardNightCards,
       baseShiftAllocations,
       requirePlanner,
@@ -2025,7 +2036,7 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
     }
     const { mode, movingIds, targetId, position, targetShift, before } = pendingReorder;
     const board = buildBoardLots(data, lots);
-    const ordered = applyBoardCardOrder(board, effectiveBoardCardOrder);
+    const ordered = applyBoardCardOrder(board, effectiveBoardCardOrder, manualOrderKeys);
     const currentDay = ordered.filter((lot) => lot.gate === before[0].gate && lot.plannedDate === before[0].plannedDate);
     // Do not apply a confirmation to cards whose order or merged source allocations have changed.
     if (currentDay.length !== before.length || currentDay.some((lot, index) =>
@@ -2042,7 +2053,8 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
             effectiveBoardNightCards,
             movingIds,
             targetShift,
-            baseShiftAllocations
+            baseShiftAllocations,
+            manualOrderKeys
           )
         : targetId && position
           ? reorderBoardCardsWithShift(
@@ -2052,7 +2064,8 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
               movingIds,
               targetId,
               position,
-              targetShift
+              targetShift,
+              manualOrderKeys
             )
           : { order: effectiveBoardCardOrder, nightCards: effectiveBoardNightCards, changed: false };
     if (!result.changed) {
@@ -2075,7 +2088,7 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
     const reorderEventId = `mh-order-${timestamp}-${++moveSequenceRef.current}`;
     const history = reorderMoveHistory(
       ordered,
-      applyBoardCardOrder(board, result.order),
+      applyBoardCardOrder(board, result.order, manualOrderKeys),
       movingIds,
       {
         id: reorderEventId,
@@ -2153,6 +2166,7 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
     boardCardOrder,
     boardNightCards,
     effectiveBoardCardOrder,
+    manualOrderKeys,
     effectiveBoardNightCards,
     baseShiftAllocations,
     pendingReorder,
@@ -2483,6 +2497,7 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
             (gate) => gateMode(gate, resetGatesRef.current, syncGatesRef.current),
             (gate) => syncLotsByGateRef.current[gate],
             effectiveBoardNightCards,
+            manualOrderKeys,
           ).map((entry) => (
             releasedThroughDate !== undefined ? { ...entry, releasedThroughDate } : entry
           ));
@@ -2539,7 +2554,7 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
         }
       });
     },
-    [data, saving, requirePlanner, lots, today, load, effectiveBoardCardOrder, effectiveBoardNightCards, readOnly, boardCardOrder, boardNightCards, setLiveGates]
+    [data, saving, requirePlanner, lots, today, load, effectiveBoardCardOrder, manualOrderKeys, effectiveBoardNightCards, readOnly, boardCardOrder, boardNightCards, setLiveGates]
   );
 
   // After a restore in gate History: that gate drops its draft and reloads on its new revision.
