@@ -33,9 +33,12 @@ const MC_TYPE_GATES = Object.freeze({ "AT-FVAC": Object.freeze(["Q", "P"]) });
 // gate manpower is for information only. Frontend levelingCalculations.ts lists the same gates.
 const MANPOWER_GATES = new Set(["FADL", "AT-FADL"]);
 // Gates whose people per line differ by product (the user's choice for AT-FIN, 2026-12-18): capacity is
-// lines (MC) × minutes, manpower is for information only, and a lot's load counts the product's own
-// people instead: pcs_lot / (uph × mp) × 60, uph being per person (UPH PCAP) and mp the IE sheet's MP
-// in planning.prd_process_resource. A product without mp counts the value here.
+// lines (MC) × minutes, and a lot's line load counts the product's own people:
+// pcs_lot / (uph × mp) × 60, uph being per person (UPH PCAP) and mp the IE sheet's MP in
+// planning.prd_process_resource. A product without mp counts the value here.
+// The shift's manpower there is everyone at the gate in that shift (2026-12-22). When entered it adds a
+// people check: people capacity = manpower × minutes × efficiency against people load = pcs_lot / uph × 60
+// (the lot's line minutes × its mp). The cell shows the higher of the two %. No manpower, no people check.
 // Frontend levelingCalculations.ts lists the same gates.
 const LINE_MP_GATES = Object.freeze({ "AT-FIN": 4 });
 // Gates whose capacity counts manpower instead of MC: manpower × minutes × efficiency (the user's
@@ -112,12 +115,14 @@ const buildRouteIndex = (routeRows) => {
     const pcsLotVal = rawPcsLot != null && rawPcsLot !== "" ? Number(rawPcsLot) : null;
     const validPcsLot = pcsLotVal !== null && Number.isFinite(pcsLotVal) && pcsLotVal > 0;
     const existing = gates.get(key);
+    const mp = Object.hasOwn(LINE_MP_GATES, route.gate_name) ? lineMp(route.gate_name, route.mp) : (existing?.mp ?? null);
     const totalHr = validHr ? (existing?.runtimeHr ?? 0) + hr : (existing?.runtimeHr ?? null);
     const pcsLot = validPcsLot ? Math.max(existing?.pcsLot ?? 0, pcsLotVal) : (existing?.pcsLot ?? null);
     gates.set(key, {
       runtimeHr: totalHr,
       runtimeMin: totalHr !== null ? round2(totalHr * 60) : null,
       pcsLot,
+      mp,
     });
   }
   return { products, gates, tf2Products };
@@ -144,6 +149,8 @@ const attachRouteRuntimes = (rows, routeRows) => {
       route_pcs_lot: route ? route.pcsLot : null,
       route_load_reason: isNeed ? null : (!route ? "not_in_routing" : route.runtimeMin !== null ? "runtime" : "missing_uph"),
       route_has_tf2: index.tf2Products.has(row.prd_name),
+      // People working the lot at once on a LINE_MP_GATES gate, for its people load.
+      ...(route?.mp != null ? { route_mp: route.mp } : {}),
     };
   });
 };
@@ -263,6 +270,9 @@ const effectiveShift = (shift, { isWorkingDay, special, mcOverride, code, gate }
     ? Object.fromEntries(typeKeys.map((type) => [type, round2((shift.mcTypes[type] ?? 0) * shift.efficiency * minPerMc)]))
     : null;
   const mcNos = !hasMcOverride && Array.isArray(shift.mcNos) && shift.mcNos.length > 0 ? shift.mcNos : null;
+  // LINE_MP_GATES: everyone at the gate this shift × minutes, the people check. A Daily MC leaves it as is.
+  const peopleCapacityMin = Object.hasOwn(LINE_MP_GATES, gate) && shift.manpower !== null && shift.manpower !== undefined
+    ? round2(shift.manpower * shift.efficiency * minPerMc) : null;
   return {
     open: true,
     otOn,
@@ -273,6 +283,7 @@ const effectiveShift = (shift, { isWorkingDay, special, mcOverride, code, gate }
     manpower: shift.manpower ?? null,
     ...(mcTypeCapacityMin ? { mcTypeCapacityMin } : {}),
     ...(mcNos ? { mcNos } : {}),
+    ...(peopleCapacityMin !== null ? { peopleCapacityMin } : {}),
   };
 };
 
@@ -298,6 +309,10 @@ const dayCapacity = (gateConfig, date, working, options) => {
       round2(open.reduce((sum, shift) => sum + (shift.mcTypeCapacityMin[type] ?? 0), 0)),
     ]))
     : null;
+  // The people check counts only when every open shift has its manpower entered.
+  const peopleCapacityMin = Object.hasOwn(LINE_MP_GATES, gateConfig.gate) && open.length > 0 &&
+    open.every((shift) => shift.peopleCapacityMin !== undefined)
+    ? round2(open.reduce((sum, shift) => sum + shift.peopleCapacityMin, 0)) : null;
   return {
     off: open.length === 0,
     hasOt: open.some((shift) => shift.otOn),
@@ -305,6 +320,7 @@ const dayCapacity = (gateConfig, date, working, options) => {
     capacityMin: open.length === 0 ? 0 : configured
       ? round2(open.reduce((sum, shift) => sum + shift.capacityMin, 0)) : null,
     ...(mcTypeCapacityMin ? { mcTypeCapacityMin } : {}),
+    ...(peopleCapacityMin !== null ? { peopleCapacityMin } : {}),
     shifts,
   };
 };

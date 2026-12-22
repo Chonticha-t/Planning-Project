@@ -130,6 +130,8 @@ export interface ShiftCapacity {
   mcTypeCapacityMin?: Record<string, number> | null;
   /** Explicitly chosen machines for this shift (machines_classify.mc_no), when configured without Daily MC override. */
   mcNos?: string[] | null;
+  /** LINE_MP_GATES (AT-FIN): everyone at the gate this shift × minutes, when manpower is entered. */
+  peopleCapacityMin?: number;
 }
 
 export interface CapacityDay {
@@ -140,6 +142,8 @@ export interface CapacityDay {
   capacityMin: number | null;
   /** Summed per-machine-type day capacity (e.g. AT-FVAC: { Q, P }) across open shifts. */
   mcTypeCapacityMin?: Record<string, number> | null;
+  /** LINE_MP_GATES (AT-FIN): people capacity of the open shifts, only when every one has manpower entered. */
+  peopleCapacityMin?: number;
   shifts: Record<Shift, ShiftCapacity>;
 }
 
@@ -169,6 +173,8 @@ export interface GateArrivalRow extends PlanningSummaryGateRow {
   route_pcs_lot?: number | null;
   route_load_reason?: LoadReason | null;
   route_has_tf2?: boolean;
+  /** LINE_MP_GATES (AT-FIN): people working the lot at once (prd_process_resource.mp, default 4). */
+  route_mp?: number | null;
   /** Normalized machine type key (e.g. "Q" or "P" on AT-FVAC) from planning.prd_process_resource. */
   route_mc_type?: string | null;
   /** Fixed machine numbers for this product & gate from planning.prd_process_machine. */
@@ -326,6 +332,17 @@ export interface GateCell {
   previewMcTypeBreakdown?: Record<string, GateMcTypeCell>;
   /** Actual lots on a typed gate whose product has no mc_type in prd_process_resource. */
   unassignedMcType?: { loadMin: number; lotCount: number };
+  /** LINE_MP_GATES (AT-FIN) with manpower entered: the people check. People load = Σ line minutes × the lot's MP,
+   *  against people capacity. `pct` then holds the higher of the line % (linePct) and this one. */
+  people?: GatePeopleCell;
+  /** LINE_MP_GATES with a people check: the line % alone (load ÷ line capacity). */
+  linePct?: number;
+}
+
+export interface GatePeopleCell {
+  loadMin: number;
+  capacityMin: number;
+  pct: number | null;
 }
 
 export interface DayGateLoad {

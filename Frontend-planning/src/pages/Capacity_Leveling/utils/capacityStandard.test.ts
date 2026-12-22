@@ -31,10 +31,11 @@ const gate = (name: string, day: Partial<ShiftConfig> = {}, night: Partial<Shift
 });
 
 test("standard machines per gate, the same on Day and Night", () => {
-  // Manpower is 4 on every gate except AT-FADL (3, Man / Line), AT-FIN (2, MP) and FIN, NON-FIN, which keep the default 1.
+  // Manpower is 4 on every gate except AT-FADL (3, Man / Line) and FIN, NON-FIN, which keep the default 1.
+  // AT-FIN's 4 is everyone at the gate: 2 lines × MP 2.
   const expected: Record<string, [number, number]> = {
     FVAC: [6, 4], FADL: [5, 4], FIN: [9, 1],
-    "AT-FVAC": [13, 4], "AT-FADL": [4, 3], "AT-FIN": [2, 2],
+    "AT-FVAC": [13, 4], "AT-FADL": [4, 3], "AT-FIN": [2, 4],
     "NON-FADL": [1, 4], "NON-FBLK": [1, 4], "NON-FIN": [1, 1],
   };
   for (const [name, [mc, manpower]] of Object.entries(expected)) {

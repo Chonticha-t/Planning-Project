@@ -459,6 +459,39 @@ test("load counts arrivals once on arrive_by, not every occupied date or release
   assert.deepEqual([80, 81, 90, 91].map(loadStatus), ["green", "yellow", "yellow", "red"]);
 });
 
+test("AT-FIN with manpower entered shows the higher of the line % and the people %", () => {
+  // The mentor's example: 2 lines and 6 people a shift (lines 1,860, people 5,580 a day);
+  // 20 ICI lots (UPH 1,570, MP 2) and 8 EPP lots (UPH 104, no MP -> 4), 1,000 pcs each.
+  const ici = Array.from({ length: 20 }, (_, i) => card({ id: `ici-${i}`, workKey: `ici-${i}`, lotNo: `ICI-${i}`, gate: "AT-FIN", processGroup: "EFPC_AUTO", loadMin: 19.11 }));
+  const epp = Array.from({ length: 8 }, (_, i) => card({ id: `epp-${i}`, workKey: `epp-${i}`, lotNo: `EPP-${i}`, gate: "AT-FIN", processGroup: "EFPC_AUTO", loadMin: 144.23 }));
+  const build = (peopleCapacityMin?: number) => {
+    const source = data([...ici, ...epp]);
+    source.gates.push({ gate: "AT-FIN", group: "FPC", standardShiftMin: { day: 465, night: 465 } });
+    const day = { ...shiftDay(930, 930), ...(peopleCapacityMin !== undefined ? { peopleCapacityMin } : {}) };
+    source.capacity["AT-FIN"] = { "2026-11-16": day, "2026-11-17": day, "2026-11-18": day, "2026-11-19": day };
+    source.arrivalRows = source.arrivalRows.map((row) => ({
+      ...row,
+      route_runtime_min: row.workKey.startsWith("ici") ? 19.11 : 144.23,
+      ...(row.workKey.startsWith("ici") ? { route_mp: 2 } : {}),
+    }));
+    const grid = buildGrid(source, source.cards.map(toLotItem));
+    return { cell: cellOf(grid, "2026-11-16", "AT-FIN"), dot: grid[0].gateStatusDots["AT-FIN"] };
+  };
+
+  const { cell, dot } = build(5580);
+  assert.equal(cell.loadMin, 1536.04);
+  assert.equal(cell.linePct, 83);
+  assert.deepEqual(cell.people, { loadMin: 5379.76, capacityMin: 5580, pct: 96 });
+  assert.equal(cell.pct, 96);
+  assert.equal(dot, "red");
+
+  // No manpower entered: line % only.
+  const lineOnly = build();
+  assert.equal(lineOnly.cell.people, undefined);
+  assert.equal(lineOnly.cell.pct, 83);
+  assert.equal(lineOnly.dot, "yellow");
+});
+
 test("same Summary Gate helper produces 32 actual lots and 3 separate need items", () => {
   const source = data(Array.from({ length: 32 }, (_, i) => card({ id: `id-${i}`, lotNo: `LOT-${i}`, workKey: `work-${i}` })));
   const first = source.arrivalRows[0];

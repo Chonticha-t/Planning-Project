@@ -4,7 +4,7 @@ import dayjs from "dayjs";
 import { X } from "lucide-react";
 import type { DayGateLoad, GateInfo, GateMcTypeCell, PlanMode, LevelingKpiData, ProcessCategory } from "../types";
 import { formatGateQuantity } from "../../Planning_Summary_Gate/utils/gateUnits";
-import { loadStatus, pctPillClass } from "../utils/levelingCalculations";
+import { LINE_MP_GATES, loadStatus, pctPillClass } from "../utils/levelingCalculations";
 import { dailyGateTotals } from "../utils/dailyGateTotals";
 import { mcTypesOf } from "../utils/mcTypes";
 
@@ -31,6 +31,15 @@ interface HoverBreakdownTooltip {
   unassignedMcType?: { loadMin: number; lotCount: number };
   /** Every machine type together (load ÷ all machines); the cell itself shows the fullest type. */
   allTypes?: { pct: number; loadMin: number; capacityMin: number | null };
+  /** AT-FIN with manpower entered: the line check and the people check side by side. */
+  people?: {
+    linePct: number | null;
+    lineLoadMin: number;
+    lineCapacityMin: number | null;
+    pct: number | null;
+    loadMin: number;
+    capacityMin: number;
+  };
 }
 
 export type GridUnitMode = "pct" | "piece" | "sheet" | "lot";
@@ -110,6 +119,8 @@ const GateLoadGridView: React.FC<GateLoadGridProps> = ({
 
   const handleCellClick = (gateId: string | null, dateStr: string | null) => {
     if (!onSelectCell) return;
+    // The tooltip would stay on top of the AT-FIN summary card.
+    setHoverTooltip(null);
     if (selectedGate === gateId && selectedDate === dateStr) {
       onSelectCell(null, null);
     } else {
@@ -246,6 +257,8 @@ const GateLoadGridView: React.FC<GateLoadGridProps> = ({
                         : gInfo?.mcTypeBreakdown;
 
                     const showCellBreakdown = (el: HTMLElement, pctLabel: string | null) => {
+                      // The selected AT-FIN cell already shows its summary card.
+                      if (selectedGate === gate.id && selectedDate === col.date && Object.prototype.hasOwnProperty.call(LINE_MP_GATES, gate.id)) return;
                       openHoverTooltip(el, {
                         title: `${gate.name} · ${dayjs(col.date).format("DD/MM/YYYY")}`,
                         pctLabel,
@@ -267,33 +280,45 @@ const GateLoadGridView: React.FC<GateLoadGridProps> = ({
                         allTypes: gInfo?.totalPct !== undefined
                           ? { pct: gInfo.totalPct, loadMin: gInfo.loadMin, capacityMin: gInfo.capacityMin }
                           : undefined,
+                        people: gInfo?.people
+                          ? {
+                              linePct: gInfo.linePct ?? null,
+                              lineLoadMin: gInfo.loadMin,
+                              lineCapacityMin: gInfo.capacityMin,
+                              pct: gInfo.people.pct,
+                              loadMin: gInfo.people.loadMin,
+                              capacityMin: gInfo.people.capacityMin,
+                            }
+                          : undefined,
                       });
                     };
 
                     if (!gInfo || gInfo.off || gInfo.capacityMin === 0) {
+                      // A holiday is not clickable (hover still lists any lots left on it); an open day with no capacity is.
+                      const isOff = !gInfo || gInfo.off;
+                      const Cell = isOff ? "div" : "button";
                       return (
                         <td key={col.date} className="p-[3px] align-middle">
-                          <button
-                            type="button"
-                            onClick={() => handleCellClick(gate.id, col.date)}
-                            onMouseEnter={(e) => {
+                          <Cell
+                            {...(isOff ? {} : { type: "button" as const, onClick: () => handleCellClick(gate.id, col.date) })}
+                            onMouseEnter={(e: React.MouseEvent<HTMLElement>) => {
                               if (gInfo && (gInfo.lotCount > 0 || gInfo.needCount > 0)) {
-                                showCellBreakdown(e.currentTarget, !gInfo || gInfo.off ? "OFF" : "No capacity");
+                                showCellBreakdown(e.currentTarget, isOff ? "OFF" : "No capacity");
                               }
                             }}
                             onMouseLeave={() => setHoverTooltip(null)}
-                            className={`w-full h-[54px] min-h-[54px] rounded-[8px] border border-dashed flex flex-col items-center justify-center text-[10.5px] font-bold ${
+                            className={`w-full h-[54px] min-h-[54px] rounded-[8px] border border-dashed flex flex-col items-center justify-center text-[10.5px] font-bold ${isOff ? "cursor-default" : "cursor-pointer"} ${
                               gInfo && gInfo.lotCount > 0
                                 ? "border-rose-300 bg-rose-50 text-rose-700"
                                 : "border-slate-300/55 bg-slate-50/80 text-slate-400"
                             }`}
                           >
-                            <span>{!gInfo || gInfo.off ? "OFF" : "No capacity"}</span>
+                            <span>{isOff ? "OFF" : "No capacity"}</span>
                             {gInfo && gInfo.lotCount > 0 && (
                               <span className="text-[9px] font-semibold">{gInfo.lotCount} lots</span>
                             )}
                             {Boolean(gInfo?.needCount) && <span className="text-[9px]">{gInfo.needCount} Input WIP</span>}
-                          </button>
+                          </Cell>
                         </td>
                       );
                     }
@@ -840,6 +865,33 @@ const GateLoadGridView: React.FC<GateLoadGridProps> = ({
                           </span>
                         </div>
                       )}
+                    </div>
+                  )}
+                  {hoverTooltip.people && (
+                    <div
+                      className="pt-1 mt-0.5 border-t border-base-200 flex flex-col gap-0.5"
+                      title="AT-FIN checks lines and people. The cell shows the higher %."
+                    >
+                      {[
+                        { label: "Lines", pct: hoverTooltip.people.linePct, load: hoverTooltip.people.lineLoadMin, cap: hoverTooltip.people.lineCapacityMin, unit: "line-min" },
+                        { label: "People", pct: hoverTooltip.people.pct, load: hoverTooltip.people.loadMin, cap: hoverTooltip.people.capacityMin, unit: "PPL-min" },
+                      ].map(({ label, pct, load, cap, unit }) => {
+                        const noCapOver = cap === 0 && load > 0;
+                        const st = noCapOver ? "red" : pct !== null ? loadStatus(pct) : null;
+                        const textCls = st === "red" ? "text-rose-600" : st === "yellow" ? "text-amber-700" : "text-slate-700";
+                        return (
+                          <div key={label} className={`flex items-center justify-between gap-2 whitespace-nowrap ${textCls}`}>
+                            <span className="font-semibold">{label}:</span>
+                            <span className="font-bold tabular-nums">
+                              {noCapOver ? "No cap" : pct !== null ? `${pct}%` : "—"}
+                              <span className="font-normal text-slate-500 ml-1">
+                                ({Math.round(load).toLocaleString()}
+                                {cap !== null ? `/${Math.round(cap).toLocaleString()}` : ""} {unit})
+                              </span>
+                            </span>
+                          </div>
+                        );
+                      })}
                     </div>
                   )}
                 </>

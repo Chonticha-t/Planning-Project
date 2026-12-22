@@ -209,6 +209,25 @@ test("AT-FIN load is pcs_lot / (uph × the product's MP) × 60 line-minutes; a b
     work({ lot_no: "L4", prd_name: "ICI", gate_name: "AT-FADL" }),
   ], routeRows);
   assert.deepEqual(rows.map((row) => row.route_runtime_min), [19.11, 60, 60, 60]);
+  // The lot's people (MP) go with the row for the people check; other gates carry none.
+  assert.deepEqual(rows.map((row) => row.route_mp), [2, 4, 4, undefined]);
+});
+
+test("AT-FIN people capacity is the shift's manpower × minutes; without manpower there is no people check", () => {
+  const atFin = (day, night) => ({ gate: "AT-FIN", group: "FPC", shifts: { day: shift(day), night: shift(night) } });
+  // The mentor's example: 2 lines, 6 people a shift, 465 minutes -> lines 1,860, people 5,580 a day.
+  const both = dayCapacity(atFin({ mcLines: 2, manpower: 6 }, { mcLines: 2, manpower: 6 }), "2026-12-21", true);
+  assert.equal(both.capacityMin, 1860);
+  assert.equal(both.peopleCapacityMin, 5580);
+  assert.equal(both.shifts.day.peopleCapacityMin, 2790);
+  // One open shift without manpower: the day has no people check.
+  const partial = dayCapacity(atFin({ mcLines: 2, manpower: 6 }, { mcLines: 2, manpower: null }), "2026-12-21", true);
+  assert.equal(partial.peopleCapacityMin, undefined);
+  // A closed night does not count against it.
+  const dayOnly = dayCapacity(atFin({ mcLines: 2, manpower: 6 }, { enabled: false, manpower: null }), "2026-12-21", true);
+  assert.equal(dayOnly.peopleCapacityMin, 2790);
+  // Other gates never get one.
+  assert.equal(dayCapacity({ ...atFin({ manpower: 6 }, { manpower: 6 }), gate: "AT-FADL" }, "2026-12-21", true).peopleCapacityMin, undefined);
 });
 
 test("gate process runtime (pcs_lot / uph * 60) drives load; missing UPH and gates outside routing add 0 with reason", () => {

@@ -35,6 +35,7 @@ import {
   resolveCapacityForCategory,
   formatPlanLabel,
   classifyPlanUpdates,
+  LINE_MP_GATES,
 } from "../utils/levelingCalculations";
 import { allocateBoardShifts, allocatePreviewMoveShifts } from "../utils/boardShiftAllocation";
 import {
@@ -85,6 +86,7 @@ import { LevelingHeader } from "../components/LevelingHeader";
 import { GateLoadGrid } from "../components/GateLoadGrid";
 import { ReleaseBoard, type BoardJumpTarget } from "../components/ReleaseBoard";
 import { LotDetailSidePanel } from "../components/LotDetailSidePanel";
+import { GateDaySummaryCard } from "../components/GateDaySummaryCard";
 import { ConfirmMoveModal } from "../components/ConfirmMoveModal";
 import { ConfirmExcludeNeedWipModal } from "../components/ConfirmExcludeNeedWipModal";
 import { ConfirmReorderModal } from "../components/ConfirmReorderModal";
@@ -233,6 +235,14 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
 
   const [selectedGridGate, setSelectedGridGate] = useState<string | null>(null);
   const [selectedGridDate, setSelectedGridDate] = useState<string | null>(null);
+  // The AT-FIN Gate Load by Day cell whose summary card is open.
+  const [summaryCell, setSummaryCell] = useState<{ gate: string; date: string } | null>(null);
+  // The cell is unselected too, so one click on it opens the card again.
+  const handleCloseSummary = useCallback(() => {
+    setSummaryCell(null);
+    setSelectedGridGate(null);
+    setSelectedGridDate(null);
+  }, []);
   const [focusedBoardDate, setFocusedBoardDate] = useState<string | null>(null);
   const [boardJumpTarget, setBoardJumpTarget] = useState<BoardJumpTarget | null>(null);
 
@@ -2226,13 +2236,19 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
     (gateId: string | null, dateStr: string | null) => {
       setSelectedGridGate(gateId);
       setSelectedGridDate(dateStr);
+      // AT-FIN (LINE_MP_GATES): a day cell opens its summary card; any other cell closes it.
+      const summary = gateId && dateStr && Object.prototype.hasOwnProperty.call(LINE_MP_GATES, gateId)
+        ? { gate: gateId, date: dateStr }
+        : null;
+      setSummaryCell(summary);
       // The board shows one gate at a time; picking a gate in the grid switches it.
       if (gateId) {
         setBoardGate(gateId);
         setSelectedLotIds(new Set());
       }
       // Grid and board use the same arrival date and process filter.
-      setFocusedBoardDate(dateStr);
+      // Focusing a date scrolls the page down to the board, so a cell that opens the card leaves it to the card's link.
+      setFocusedBoardDate(summary ? null : dateStr);
     },
     []
   );
@@ -2585,6 +2601,14 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
   const handleCloseLotDetail = useCallback(() => setSelectedLotId(null), []);
   const selectedLotGate = selectedLot?.gate;
   const handleOpenLotCapacity = useCallback(() => handleOpenCapacity(selectedLotGate, "standard"), [handleOpenCapacity, selectedLotGate]);
+  const handleSummaryShowOnBoard = useCallback((date: string) => {
+    handleCloseSummary();
+    setFocusedBoardDate(date);
+  }, [handleCloseSummary]);
+  const handleSummaryOpenCapacity = useCallback((gate: string) => {
+    handleCloseSummary();
+    handleOpenCapacity(gate, "standard");
+  }, [handleCloseSummary, handleOpenCapacity]);
   const { beyondRangeCount, pastArrivalCount } = useMemo(() => {
     const first = grid[0]?.date ?? today;
     const last = grid[grid.length - 1]?.date ?? today;
@@ -2904,6 +2928,17 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
               />
             </div>
           )}
+
+          {/* AT-FIN day summary: what the day needs, lines and people against it, and how to make it fit. */}
+          <GateDaySummaryCard
+            gate={summaryCell?.gate ?? null}
+            date={summaryCell?.date ?? null}
+            grid={grid}
+            capacity={activeCapacity}
+            onClose={handleCloseSummary}
+            onOpenCapacity={handleSummaryOpenCapacity}
+            onShowOnBoard={planMode === "planned" ? handleSummaryShowOnBoard : undefined}
+          />
 
           {/* 4. Right Navigation Drawer (details of one card) */}
           <LotDetailSidePanel

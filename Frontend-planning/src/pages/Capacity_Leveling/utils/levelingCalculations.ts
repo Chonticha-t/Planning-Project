@@ -176,6 +176,79 @@ const totalBucketRuntimeMin = (rows: GateArrivalRow[], cards: Map<string, LotIte
   return round2(total);
 };
 
+/**
+ * People load of a LINE_MP_GATES cell (AT-FIN): each distinct lot's line minutes × its MP, i.e. pcs_lot / UPH PCAP × 60.
+ * Same lots and minutes as totalBucketRuntimeMin; a row without route_mp counts the gate's default MP.
+ */
+const totalBucketPeopleMin = (rows: GateArrivalRow[], cards: Map<string, LotItem>, gate: string): number => {
+  const defaultMp = LINE_MP_GATES[gate] ?? 1;
+  const lots = new Map<string, number>();
+  for (const row of rows) {
+    if (isPassedRow(row) || isGateNeedWip(row) || isNeedWipLabel(row.lot_no)) continue;
+    const lotNo = row.lot_no?.trim() ?? "";
+    if (!lotNo) continue;
+    const card = cards.get(siblingKey(row.workKey, row.gate_name));
+    const rowRt = typeof row.route_runtime_min === "number" && Number.isFinite(row.route_runtime_min) && row.route_runtime_min > 0
+      ? row.route_runtime_min
+      : null;
+    const cardRt = typeof card?.loadMin === "number" && Number.isFinite(card.loadMin) && card.loadMin > 0
+      ? card.loadMin
+      : null;
+    const mp = typeof row.route_mp === "number" && Number.isFinite(row.route_mp) && row.route_mp > 0 ? row.route_mp : defaultMp;
+    const peopleMin = (rowRt ?? cardRt ?? 0) * mp;
+    lots.set(lotNo, Math.max(lots.get(lotNo) ?? 0, peopleMin));
+  }
+  let total = 0;
+  for (const mins of lots.values()) total += mins;
+  return round2(total);
+};
+
+/** One distinct lot counted in a grid cell's load: its line minutes and, on a LINE_MP_GATES gate, its MP. */
+export interface CellLotLoad {
+  lotNo: string;
+  prdName: string;
+  lineMin: number;
+  /** People working the lot at once (LINE_MP_GATES only; the gate's default when the product has none). */
+  mp: number | null;
+}
+
+/**
+ * The lots a grid cell counts, with the same rows and minutes as its load (one entry per distinct lot no.,
+ * its largest runtime). Empty when the grid was not built by buildGrid or the cell has no lots.
+ */
+export const cellLotLoads = (grid: DayGateLoad[], date: string, gate: string): CellLotLoad[] => {
+  const source = gridSources.get(grid);
+  const rows = source?.buckets.get(cellKey(date, gate))?.rows;
+  if (!source || !rows) return [];
+  const defaultMp = Object.prototype.hasOwnProperty.call(LINE_MP_GATES, gate) ? LINE_MP_GATES[gate] : null;
+  const lots = new Map<string, CellLotLoad>();
+  for (const row of rows) {
+    if (isPassedRow(row) || isGateNeedWip(row) || isNeedWipLabel(row.lot_no)) continue;
+    const lotNo = row.lot_no?.trim() ?? "";
+    if (!lotNo) continue;
+    const card = source.cards.get(siblingKey(row.workKey, row.gate_name));
+    const rowRt = typeof row.route_runtime_min === "number" && Number.isFinite(row.route_runtime_min) && row.route_runtime_min > 0
+      ? row.route_runtime_min
+      : null;
+    const cardRt = typeof card?.loadMin === "number" && Number.isFinite(card.loadMin) && card.loadMin > 0
+      ? card.loadMin
+      : null;
+    const lineMin = rowRt ?? cardRt ?? 0;
+    const mp = defaultMp === null ? null
+      : typeof row.route_mp === "number" && Number.isFinite(row.route_mp) && row.route_mp > 0 ? row.route_mp : defaultMp;
+    const prev = lots.get(lotNo);
+    if (!prev || lineMin > prev.lineMin) lots.set(lotNo, { lotNo, prdName: row.prd_name, lineMin, mp });
+  }
+  return [...lots.values()];
+};
+
+/** The people check of a cell on a LINE_MP_GATES gate, when its day has people capacity (manpower entered). */
+const emptyPeopleCell = (capacity: CapacityDay | undefined, gate?: string) =>
+  gate && Object.prototype.hasOwnProperty.call(LINE_MP_GATES, gate) &&
+  typeof capacity?.peopleCapacityMin === "number" && Number.isFinite(capacity.peopleCapacityMin)
+    ? { loadMin: 0, capacityMin: capacity.peopleCapacityMin, pct: capacity.peopleCapacityMin > 0 ? 0 : null }
+    : undefined;
+
 /** Why an actual lot adds no load, or null when its load is counted normally (or for Input WIP). */
 export const zeroLoadReason = (lot: Pick<LotItem, "kind" | "label" | "gateState" | "loadReason">) =>
   lotKind(lot as LotItem) === "lot" &&
@@ -213,6 +286,7 @@ const emptyMcTypeBreakdown = (
 
 const emptyCell = (capacity: CapacityDay | undefined, gate?: string): GateCell => {
   const mcTypeBreakdown = emptyMcTypeBreakdown(capacity, gate);
+  const people = emptyPeopleCell(capacity, gate);
   return {
     loadMin: 0,
     capacityMin: capacity ? capacity.capacityMin : null,
@@ -229,6 +303,7 @@ const emptyCell = (capacity: CapacityDay | undefined, gate?: string): GateCell =
     missingPlanning: 0,
     shiftLoadMin: { day: 0, night: 0 },
     ...(mcTypeBreakdown ? { mcTypeBreakdown } : {}),
+    ...(people ? { people } : {}),
   };
 };
 
@@ -531,6 +606,7 @@ const fillCellLoad = (
   const dayShare = totalShift > 0 ? standard!.day / totalShift : 0.5;
   cell.loadMin = totalMin;
   cell.shiftLoadMin = { day: round2(totalMin * dayShare), night: round2(totalMin * (1 - dayShare)) };
+  if (cell.people) cell.people = { ...cell.people, loadMin: totalBucketPeopleMin(rows, cards, gateName) };
 
   // Per-machine-type load breakdown for gates with machine types (e.g. AT-FVAC: Q, P).
   const types = mcTypesOf(gateName);
@@ -599,11 +675,22 @@ const fillCellLoad = (
  * on machines of its own type, so free machines of one type cannot take another type's load: the cell's %
  * is its fullest type's (never below the gate's overall %, which also counts lots of no type), the overall
  * % is kept in totalPct, and a type with load but no machines makes the cell red.
+ * On a LINE_MP_GATES gate with manpower entered (AT-FIN) the cell's % is the higher of the line % (kept in linePct)
+ * and the people % (people.pct); people load with no people capacity makes the cell red.
  */
 const finishCell = (cell: GateCell): DayGateLoad["gateStatusDots"][string] => {
   let typeOverNoCap = false;
+  if (cell.people) {
+    const { loadMin, capacityMin } = cell.people;
+    cell.people.pct = capacityMin > 0 ? Math.round((loadMin / capacityMin) * 100) : null;
+    if (capacityMin === 0 && loadMin > 0) typeOverNoCap = true;
+  }
   if (cell.configured && cell.capacityMin! > 0) {
     cell.pct = Math.round((cell.loadMin / cell.capacityMin!) * 100);
+    if (cell.people) {
+      cell.linePct = cell.pct;
+      if (cell.people.pct !== null && cell.people.pct > cell.pct) cell.pct = cell.people.pct;
+    }
     if (cell.mcTypeBreakdown) {
       cell.totalPct = cell.pct;
       for (const type of Object.values(cell.mcTypeBreakdown)) {
@@ -850,9 +937,10 @@ export const shiftMinutesPerMachine = (cfg: ShiftConfig, code: Shift, otOn = cfg
  *  (FPC-GEN FADL and AT-FADL). A shift with no manpower entered uses MC alone. Backend capacityLeveling.js has the same list. */
 export const MANPOWER_GATES: ReadonlySet<string> = new Set(["FADL", "AT-FADL"]);
 
-/** Gates whose people per line differ by product (AT-FIN): capacity is lines (MC) × minutes and manpower is for
- *  information only; the backend counts each product's own people (prd_process_resource.mp, this default when
- *  blank) in the lot's load: pcs_lot / (uph × mp) × 60. Backend capacityLeveling.js has the same list. */
+/** Gates whose people per line differ by product (AT-FIN): capacity is lines (MC) × minutes; the backend counts each
+ *  product's own people (prd_process_resource.mp, this default when blank) in the lot's load: pcs_lot / (uph × mp) × 60.
+ *  Manpower there is everyone at the gate in the shift: when entered, buildGrid adds a people check (people load = line
+ *  minutes × MP against manpower × minutes) and the cell shows the higher %. Backend capacityLeveling.js has the same list. */
 export const LINE_MP_GATES: Readonly<Record<string, number>> = Object.freeze({ "AT-FIN": 4 });
 
 /** Gates whose capacity counts manpower instead of MC (FIN, NON-FIN, MFIN): manpower × minutes × efficiency. MC and Daily
@@ -875,6 +963,15 @@ export const shiftCapacityMin = (
   const mc = mcOverride !== undefined && mcOverride !== null ? mcOverride : (cfg.mcLines ?? 1);
   const units = MANPOWER_ONLY_GATES.has(gate) ? (cfg.manpower ?? 1) : mc * manpowerFactor(gate, cfg);
   return round2(units * cfg.efficiency * shiftMinutesPerMachine(cfg, code, otOn));
+};
+
+/** AT-FIN (LINE_MP_GATES) people capacity of a shift: manpower × efficiency × minutes, as the backend's peopleCapacityMin.
+ *  0 when the shift is off; null on other gates or when no manpower is entered (no people check). */
+export const shiftPeopleCapacityMin = (cfg: ShiftConfig, code: Shift, gate: string, otOn = cfg.otEnabled): number | null => {
+  if (!Object.prototype.hasOwnProperty.call(LINE_MP_GATES, gate)) return null;
+  if (!cfg.enabled) return 0;
+  if (cfg.manpower === null || cfg.manpower === undefined) return null;
+  return round2(cfg.manpower * cfg.efficiency * shiftMinutesPerMachine(cfg, code, otOn));
 };
 
 export const formatMinutes = (value: number | null) =>

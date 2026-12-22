@@ -5,10 +5,11 @@ import { fitMcNos } from "./mcNos.ts";
 /**
  * Standard Machines: what "Reset to Standard" in Capacity Configuration puts back on a gate (values
  * from the planning team, 2026-12-09). Day and Night take the same values.
- * - Manpower is 4 on every gate except AT-FADL (3, Man / Line = 3), AT-FIN (2, the IE sheet's MP) and FIN, NON-FIN
+ * - Manpower is 4 on every gate except AT-FADL (3, Man / Line = 3) and FIN, NON-FIN
  *   (default 1; MFIN has no standard; 2026-12-16). FADL and AT-FADL capacity count it with MC (MANPOWER_GATES):
- *   5 MC × 4 man and 4 lines × 3 man (2026-12-18). AT-FIN counts 2 lines only (LINE_MP_GATES: each product's MP is in
- *   its load), so its manpower is for information; FIN and NON-FIN count manpower instead of MC (MANPOWER_ONLY_GATES), so at the default
+ *   5 MC × 4 man and 4 lines × 3 man (2026-12-18). AT-FIN counts 2 lines (LINE_MP_GATES: each product's MP is in
+ *   its load); its manpower is everyone at the gate in the shift, for the people check: 2 lines × the IE sheet's MP 2
+ *   = 4 (2026-12-22, was 2 people per line); FIN and NON-FIN count manpower instead of MC (MANPOWER_ONLY_GATES), so at the default
  *   1 man they get one person's minutes; elsewhere manpower is for information only.
  * - AT-FVAC MC is the sum of its machine types (Q 4 + P 9), as it is when typed in by hand.
  * - SMT gates (MMOT, MBLK, MFIN) have no standard yet, so they cannot be reset.
@@ -19,7 +20,7 @@ export const STANDARD_MACHINES: Readonly<Record<string, { mc?: number; mcTypes?:
   FIN: { mc: 9 },
   "AT-FVAC": { mcTypes: { Q: 4, P: 9 }, manpower: 4 },
   "AT-FADL": { mc: 4, manpower: 3 },
-  "AT-FIN": { mc: 2, manpower: 2 },
+  "AT-FIN": { mc: 2, manpower: 4 },
   "NON-FADL": { mc: 1, manpower: 4 },
   "NON-FBLK": { mc: 1, manpower: 4 },
   "NON-FIN": { mc: 1 },
