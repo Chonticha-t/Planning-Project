@@ -79,6 +79,8 @@ export interface PlanningSummaryKPI {
   total_lots: number;
   total_net_required: number;
   total_net_wip: number;
+  /** Shortage left after every allocated lot; null when a filter hides the need wip rows. */
+  still_short: number | null;
   top_count?: number;
   urgent_count?: number;
   high_count?: number;

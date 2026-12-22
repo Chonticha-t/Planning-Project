@@ -44,8 +44,14 @@ const SummaryCards = ({ kpi, loading = false }: SummaryCardsProps) => {
       <KpiCard className={cardBorder}>
         <KpiHeader icon={Target} tone="blue" title="Net Required" />
         <KpiValue value={fmt(kpi.total_net_required)} unit="pcs" tone="blue" />
-        <KpiFooter cols={1}>
+        <KpiFooter>
           <KpiMetric label="Demand Plan" value={`${fmt(kpi.total_products)} products`} />
+          <KpiMetric
+            label="Still short (Need WIP)"
+            value={kpi.still_short === null ? "-" : `${fmt(kpi.still_short)} pcs`}
+            align="right"
+            valueClass="text-rose-600"
+          />
         </KpiFooter>
       </KpiCard>
 

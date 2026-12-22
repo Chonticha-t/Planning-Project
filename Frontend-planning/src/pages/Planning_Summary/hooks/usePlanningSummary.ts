@@ -21,6 +21,7 @@ import {
 } from "../types";
 import { toDMY } from "../../SO_Balance/utils/soBalanceUtils";
 import { skipSuccessMessage } from "../utils/skipNotice";
+import { computeKPIFromRows } from "../utils/summaryKpi";
 
 export const EMPTY_FILTER: PlanningSummaryFilter = {
   prd_name: "",
@@ -41,6 +42,7 @@ export const INITIAL_KPI: PlanningSummaryKPI = {
   total_lots: 0,
   total_net_required: 0,
   total_net_wip: 0,
+  still_short: null,
   top_count: 0,
   urgent_count: 0,
   high_count: 0,
@@ -50,49 +52,6 @@ export const INITIAL_KPI: PlanningSummaryKPI = {
 
 // กำหนด Timeout ของแต่ละ Request เพื่อความเสถียร (เหมือนหน้า PO Balance)
 const AJAX_TIMEOUT_MS = 10_000;
-
-// คำนวณ KPI จากแถวข้อมูลที่ถูก filter โดยตรง (ลดการยิง API ซ้ำซ้อนและทำให้ตารางกับ KPI อัปเดตพร้อมกัน 100%)
-export const computeKPIFromRows = (rows: PlanningSummaryRow[]): PlanningSummaryKPI => {
-  const products = new Set<string>();
-  const lots = new Set<string>();
-  let total_net_required = 0;
-  let total_net_wip = 0;
-  let top_count = 0;
-  let urgent_count = 0;
-  let high_count = 0;
-  let wip_count = 0;
-  let pending_count = 0;
-
-  for (const r of rows) {
-    if (r.prd_name) products.add(r.prd_name);
-    if (r.lot_no && r.lot_no.trim() !== "") lots.add(r.lot_no);
-
-    total_net_required += Number(r.net_required_pcs) || 0;
-    total_net_wip += Number(r.net_wip_qty) || 0;
-
-    const prio = (r.priority || "").toUpperCase().trim();
-    if (prio.includes("TOP")) top_count += 1;
-    else if (prio === "URGENT" || prio === "P1") urgent_count += 1;
-    else if (prio === "HIGH" || prio === "P2") high_count += 1;
-
-    const lStatus = (r.lot_status || "").toUpperCase().trim();
-    if (lStatus === "WIP") wip_count += 1;
-    else if (lStatus === "PENDING") pending_count += 1;
-  }
-
-  return {
-    total_rows: rows.length,
-    total_products: products.size,
-    total_lots: lots.size,
-    total_net_required,
-    total_net_wip,
-    top_count,
-    urgent_count,
-    high_count,
-    wip_count,
-    pending_count,
-  };
-};
 
 // ดึงข้อมูลตาราง + KPI ของหน้า Planning Summary ด้วย SSE (Server-Sent Events) แบบ Real-time เหมือนหน้า PO Balance
 export const usePlanningSummary = () => {
@@ -213,7 +172,7 @@ export const usePlanningSummary = () => {
           if (!silent || nextJson !== lastRowsJsonRef.current) {
             lastRowsJsonRef.current = nextJson;
             setRows(tableData);
-            setKpi(computeKPIFromRows(tableData));
+            setKpi(computeKPIFromRows(tableData, f));
             if (silent) {
               fetchFilterOptions(currentPrefix);
             }
