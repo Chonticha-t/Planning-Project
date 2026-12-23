@@ -137,7 +137,7 @@ export const LevelingHeader: React.FC<LevelingHeaderProps> = ({
 
         <div className="flex items-center gap-2">
           <h1 className="text-sm font-bold text-base-content tracking-normal">
-            Capacity Leveling
+            Planning Leveling
           </h1>
 
           {/* Split Version History + Unsaved Changes pill */}

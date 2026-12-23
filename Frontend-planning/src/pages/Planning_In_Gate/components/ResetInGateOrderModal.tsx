@@ -55,7 +55,7 @@ export const ResetInGateOrderModal = ({
           <p>
             This will reset the queue order for <strong className="text-base-content">{gate}</strong> on{" "}
             <strong className="text-base-content tabular-nums">{date}</strong> back to the original order from{" "}
-            <strong className="text-base-content">Capacity Leveling ({planLabel})</strong>.
+            <strong className="text-base-content">Planning Leveling ({planLabel})</strong>.
           </p>
           <p className="text-base-content/60">
             {hasSavedOrder ? (

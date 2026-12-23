@@ -276,7 +276,7 @@ export const HistoryPanel: React.FC<HistoryPanelProps> = ({
                     </ul>
                   ) : (
                     <p className="border-t border-base-200 pt-2 text-xs text-base-content/55">
-                      Restored to Capacity Leveling plan order.
+                      Restored to Planning Leveling plan order.
                     </p>
                   )}
                   {!filtering && (e.pushedOut.length > 0 || e.nowFit.length > 0) && (
@@ -384,7 +384,7 @@ export const HistoryPanel: React.FC<HistoryPanelProps> = ({
               <li className="relative">
                 <span className="absolute -left-[27px] top-1.5 h-3.5 w-3.5 rounded-full border-2 border-base-100 bg-base-300" />
                 <div className="flex items-center gap-1.5 text-xs font-bold text-base-content/70">
-                  <Send size={12} /> {plan.label} sent from Capacity Leveling
+                  <Send size={12} /> {plan.label} sent from Planning Leveling
                 </div>
                 <div className="text-xs text-base-content/50 mt-0.5">
                   {plan.savedBy} · {dayjs(plan.savedAt).format("DD/MM HH:mm")} · original planning order

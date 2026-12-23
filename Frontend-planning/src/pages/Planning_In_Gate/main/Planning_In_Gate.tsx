@@ -110,7 +110,7 @@ const Planning_In_Gate = () => {
         <p>{error}</p><button type="button" className="btn btn-sm mt-3" onClick={reload}>Retry</button>
       </div>
       : !saved && view === "day" ? <div role="status" className="rounded-xl bg-base-100 border border-base-300 p-8 text-center">
-        No saved plan yet. Save a plan in Capacity Leveling, then refresh this page.
+        No saved plan yet. Save a plan in Planning Leveling, then refresh this page.
       </div>
       : <>
         {view === "month" && !saved && <div role={error ? "alert" : "status"} className="rounded-xl border border-base-300 bg-base-100 p-3 text-sm">
@@ -194,7 +194,7 @@ const Planning_In_Gate = () => {
                     type="button"
                     disabled={!hasUnsavedChanges || saving}
                     onClick={() => void requirePlanner(() => void saveOrder())}
-                    title={hasUnsavedChanges ? "Save queue order for Planning In Gate (independent of Capacity Leveling)" : "No changes to save"}
+                    title={hasUnsavedChanges ? "Save queue order for Planning In Gate (independent of Planning Leveling)" : "No changes to save"}
                     className="btn btn-xs h-8 rounded-lg btn-primary px-4 text-xs font-bold shadow-xs hover:opacity-90 transition-opacity disabled:opacity-30 cursor-pointer flex items-center gap-1.5"
                   >
                     {saving && <span className="loading loading-spinner loading-xs" />}
@@ -206,7 +206,7 @@ const Planning_In_Gate = () => {
           </div>}
           {/* Only gates saved in Capacity Leveling are listed; this category has none yet. */}
           {saved && !gate ? <div role="status" className="p-8 text-center text-sm">
-            No gate in this category has been saved in Capacity Leveling yet. Save the gate there, then refresh this page.
+            No gate in this category has been saved in Planning Leveling yet. Save the gate there, then refresh this page.
             <div className="mt-2 text-xs text-base-content/60">
               Saved gates: {saved.revisions.map(revision => `${revision.gate} r${revision.revision}`).join(", ")}
             </div>
@@ -215,10 +215,10 @@ const Planning_In_Gate = () => {
             <div className="p-4 sm:p-5 flex flex-col gap-3">
               {isCurrentScopeReset && workMode === "edit" && (
                 <div role="status" className="rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs font-medium text-amber-950">
-                  Reset to {planLabel} · Draft not saved. Queue order for <strong>{gate}</strong> ({date}) was restored to Capacity Leveling order. Click <strong>Save order</strong> to apply or <strong>Undo</strong> to cancel.
+                  Reset to {planLabel} · Draft not saved. Queue order for <strong>{gate}</strong> ({date}) was restored to Planning Leveling order. Click <strong>Save order</strong> to apply or <strong>Undo</strong> to cancel.
                 </div>
               )}
-              {(saved.snapshot.undatedArrivalCount > 0 || saved.snapshot.orphanMoves.length > 0) && <p className="text-xs text-warning">Some arrivals have missing dates or unmatched overrides. Review this plan in Capacity Leveling.</p>}
+              {(saved.snapshot.undatedArrivalCount > 0 || saved.snapshot.orphanMoves.length > 0) && <p className="text-xs text-warning">Some arrivals have missing dates or unmatched overrides. Review this plan in Planning Leveling.</p>}
               {queueLayout === "lines" ? <LineBoard
                 key={JSON.stringify([gate, date])}
                 board={lineBoard}

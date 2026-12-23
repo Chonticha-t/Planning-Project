@@ -396,7 +396,7 @@ export default function usePlanningInGate() {
         const diff = computeOrderDiff(saved.snapshot, scope.beforeLots, scope.afterLots, inactiveSet, planNightCardIds);
         const planRevision = gateRevisionOf(saved, scope.gate)?.revision;
         if (!planRevision) {
-          throw new Error(`${scope.gate} has not been saved in Capacity Leveling yet. Save it there before ordering its queue.`);
+          throw new Error(`${scope.gate} has not been saved in Planning Leveling yet. Save it there before ordering its queue.`);
         }
         const result = await saveInGateOrder({
           gate: scope.gate,

@@ -124,7 +124,7 @@ const parseSaveOrderPayload = (body) => {
   }
   // The Capacity Leveling revision of this gate the queue was ordered from (FVAC r3 -> 3).
   if (!Number.isSafeInteger(body.planRevision) || body.planRevision < 1 || body.planRevision > 2147483647) {
-    throw new ValidationError("planRevision must be the gate's saved Capacity Leveling revision.");
+    throw new ValidationError("planRevision must be the gate's saved Planning Leveling revision.");
   }
   const baseRevision = body.baseRevision === undefined ? 0 : body.baseRevision;
   if (!Number.isSafeInteger(baseRevision) || baseRevision < 0 || baseRevision > 2147483647) {
@@ -496,7 +496,7 @@ function createInGateOrderRouter({ pool, verifyPlanner }) {
         return res.status(404).json({
           status: "ERROR",
           code: "PLAN_NOT_FOUND",
-          message: `${payload.gate} r${payload.planRevision} is not a saved Capacity Leveling revision. Reload and try again.`,
+          message: `${payload.gate} r${payload.planRevision} is not a saved Planning Leveling revision. Reload and try again.`,
         });
       }
       const planRevision = planRes.rows[0].revision_no;
@@ -534,7 +534,7 @@ function createInGateOrderRouter({ pool, verifyPlanner }) {
         return res.status(400).json({
           status: "ERROR",
           code: "NO_CHANGES",
-          message: "Queue order is already following the Capacity Leveling plan.",
+          message: "Queue order is already following the Planning Leveling plan.",
         });
       }
 

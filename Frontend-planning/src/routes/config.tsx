@@ -89,8 +89,8 @@ export const routes_planning: AppRoute[] = [
   {
     path: `${BASE}/capacity_leveling`,
     element: <Capacity_Leveling />,
-    label: "CAPACITY LEVELING",
-    Title: "CAPACITY LEVELING",
+    label: "PLANNING LEVELING",
+    Title: "PLANNING LEVELING",
     icon: SlidersHorizontal,
   },
   {
@@ -128,8 +128,8 @@ export const routes_hidden: AppRoute[] = [
   {
     path: `${BASE}/planning_summary_gate/capacity_leveling`,
     element: <Capacity_Leveling />,
-    label: "CAPACITY LEVELING",
-    Title: "CAPACITY LEVELING",
+    label: "PLANNING LEVELING",
+    Title: "PLANNING LEVELING",
     icon: SlidersHorizontal,
   },
   {

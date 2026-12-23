@@ -64,7 +64,7 @@ export function LoginShowcase() {
       ))}
 
       {/* header + KPIs */}
-      <text x={520} y={415} fontSize={15} fontWeight={700} style={f(TEXT)}>Capacity Leveling · Week 47</text>
+      <text x={520} y={415} fontSize={15} fontWeight={700} style={f(TEXT)}>Planning Leveling · Week 47</text>
       <rect x={1145} y={401} width={73} height={19} rx={3} fill={BRAND} />
       <text x={1181.5} y={414.5} fontSize={10.5} fontWeight={700} fill="#fff" textAnchor="middle">Save plan</text>
       {KPIS.map(([label, value, bad], i) => (

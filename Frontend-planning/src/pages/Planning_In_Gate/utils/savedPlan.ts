@@ -58,17 +58,17 @@ export function validateSnapshot(value: unknown): asserts value is LevelingData 
     || !value.boardCardOrder.every(group => object(group) && typeof group.gate === "string" && date(group.date)
       && Array.isArray(group.cardIds) && group.cardIds.every(id => typeof id === "string")
       && (group.nightCardIds === undefined || (Array.isArray(group.nightCardIds) && group.nightCardIds.every(id => typeof id === "string"))))) {
-    throw new Error("This saved plan has an unsupported or incomplete snapshot. Save a new plan in Capacity Leveling.");
+    throw new Error("This saved plan has an unsupported or incomplete snapshot. Save a new plan in Planning Leveling.");
   }
   const keys = new Set(value.cards.map(card => JSON.stringify([card.workKey, card.gate])));
   const gates = new Set(value.gates.map(gate => gate.gate));
   if (keys.size !== value.cards.length || gates.size !== value.gates.length
     || value.cards.some(card => !gates.has(card.gate))) {
-    throw new Error("This saved plan has inconsistent card or gate identities. Save a new plan in Capacity Leveling.");
+    throw new Error("This saved plan has inconsistent card or gate identities. Save a new plan in Planning Leveling.");
   }
   if (value.arrivalRows.some(row => row.gate_state !== "passed" && date(row.arrive_by)
     && !keys.has(JSON.stringify([row.workKey, row.gate_name])))) {
-    throw new Error("This saved plan is missing arrival cards. Save a new plan in Capacity Leveling.");
+    throw new Error("This saved plan is missing arrival cards. Save a new plan in Planning Leveling.");
   }
 }
 
@@ -86,9 +86,9 @@ export async function readLatestSavedPlan(reader: PlanReader, signal?: AbortSign
   if (!object(detail) || !Array.isArray(detail.revisions) || detail.revisions.length === 0
     || !detail.revisions.every(validRevision)
     || new Set(detail.revisions.map(revision => revision.gate)).size !== detail.revisions.length) {
-    throw new Error("The current Capacity Leveling plan is unavailable. Please reload.");
+    throw new Error("The current Planning Leveling plan is unavailable. Please reload.");
   }
-  if (!detail.snapshot) throw new Error("The current Capacity Leveling plan has no board. Please reload.");
+  if (!detail.snapshot) throw new Error("The current Planning Leveling plan has no board. Please reload.");
   validateSnapshot(detail.snapshot);
   return { revisions: detail.revisions, snapshot: detail.snapshot };
 }
