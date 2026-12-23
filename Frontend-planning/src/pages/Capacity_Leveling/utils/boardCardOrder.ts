@@ -10,6 +10,9 @@ const groupKey = (lot: LotItem): string => JSON.stringify([lot.gate, lot.planned
 const isShiftAssignableLot = (lot: LotItem): boolean =>
   !lot.passedGate && lot.kind !== "need" && lot.kind !== "unidentified";
 
+const isActiveInGate = (lot: LotItem): boolean =>
+  !lot.passedGate && lot.gateState === "in_gate";
+
 export const sameNightSet = (a?: ReadonlySet<string>, b?: ReadonlySet<string>): boolean => {
   const sizeA = a?.size ?? 0;
   const sizeB = b?.size ?? 0;
@@ -50,12 +53,13 @@ export const serializeBoardCardOrder = (
   order: BoardCardOrder,
   today: string,
   nightCards?: BoardNightCardMap,
+  manualOrderKeys?: ReadonlySet<string>,
 ): BoardCardOrderGroup[] => {
   const promotedGroups = new Set(
     lots.filter((lot) => lot.promotedToInGate && lot.plannedDate >= today).map(groupKey),
   );
   const groups = new Map<string, BoardCardOrderGroup>();
-  for (const lot of applyBoardCardOrder(lots, order)) {
+  for (const lot of applyBoardCardOrder(lots, order, manualOrderKeys)) {
     const key = groupKey(lot);
     const hasNight = Boolean(nightCards?.get(key)?.size);
     if ((!order.has(key) && !hasNight && !promotedGroups.has(key)) || lot.plannedDate < today) continue;
@@ -74,8 +78,22 @@ export const serializeBoardCardOrder = (
   return [...groups.values()];
 };
 
-/** Preserve source priority until a planner explicitly reorders a gate/day. */
-export const applyBoardCardOrder = (lots: LotItem[], order: BoardCardOrder): LotItem[] => {
+/**
+ * Preserve source priority until a planner explicitly reorders a gate/day.
+ * On a saved day order:
+ * - Active `in_gate` lots that changed from coming -> in_gate (`promotedToInGate`) move to the end
+ *   of the leading active `in_gate` block (ahead of `coming` / `need_wip`), unless the planner
+ *   manually reordered that day in the active draft (`manualOrders` / `manualOrderKeys`).
+ * - Active `in_gate` lots not listed in the day's order (e.g. newly pulled via Update Lots or moved
+ *   from another day) also insert at the end of the leading active `in_gate` block.
+ * - Already-passed (`passedGate`) cards never push the insertion point past active `coming` cards,
+ *   and saved `in_gate` cards intentionally kept below `coming` stay where the planner saved them.
+ */
+export const applyBoardCardOrder = (
+  lots: LotItem[],
+  order: BoardCardOrder,
+  manualOrderKeys?: ReadonlySet<string>,
+): LotItem[] => {
   const groups = new Map<string, LotItem[]>();
   for (const lot of lots) {
     const key = groupKey(lot);
@@ -87,16 +105,30 @@ export const applyBoardCardOrder = (lots: LotItem[], order: BoardCardOrder): Lot
     const ids = order.get(key);
     if (!ids) continue;
     const ranks = new Map(ids.map((id, index) => [id, index]));
-    if (manualOrders.has(ids) || !group.some((lot) => lot.promotedToInGate)) {
+    const isManual = manualOrders.has(ids) || Boolean(manualOrderKeys?.has(key));
+    const shouldPromote = (lot: LotItem): boolean => {
+      if (!isActiveInGate(lot)) return false;
+      if (!ranks.has(lot.id)) return true;
+      return !isManual && Boolean(lot.promotedToInGate);
+    };
+    if (!group.some(shouldPromote)) {
       group.sort((a, b) => (ranks.get(a.id) ?? ids.length) - (ranks.get(b.id) ?? ids.length));
     } else {
-      const promoted = group.filter((lot) => lot.promotedToInGate);
+      const promoted = group.filter(shouldPromote);
       const unchanged = group
-        .filter((lot) => !lot.promotedToInGate)
+        .filter((lot) => !shouldPromote(lot))
         .sort((a, b) => (ranks.get(a.id) ?? ids.length) - (ranks.get(b.id) ?? ids.length));
       let insertAt = 0;
       for (let i = 0; i < unchanged.length; i++) {
-        if (unchanged[i].gateState === "in_gate") insertAt = i + 1;
+        if (unchanged[i].passedGate) {
+          insertAt = i + 1;
+          continue;
+        }
+        if (unchanged[i].gateState === "in_gate") {
+          insertAt = i + 1;
+        } else {
+          break;
+        }
       }
       unchanged.splice(insertAt, 0, ...promoted);
       group.splice(0, group.length, ...unchanged);
@@ -118,11 +150,12 @@ export const reorderBoardCards = (
   movingIds: readonly string[],
   targetId: string,
   position: "before" | "after",
+  manualOrderKeys?: ReadonlySet<string>,
 ): BoardCardOrder => {
   const target = lots.find((lot) => lot.id === targetId);
   const ids = new Set(movingIds);
   if (!target || ids.size === 0 || ids.has(targetId)) return order;
-  const ordered = applyBoardCardOrder(lots, order);
+  const ordered = applyBoardCardOrder(lots, order, manualOrderKeys);
   const moving = ordered.filter((lot) => ids.has(lot.id));
   const key = groupKey(target);
   if (moving.length !== ids.size || moving.some((lot) => groupKey(lot) !== key)) return order;
@@ -156,13 +189,14 @@ export const reorderBoardCardsWithShift = (
   targetId: string,
   position: "before" | "after",
   targetShift: Shift | null = null,
+  manualOrderKeys?: ReadonlySet<string>,
 ): DayPlacementResult => {
   const target = lots.find((lot) => lot.id === targetId);
   const ids = new Set(movingIds);
   if (!target || ids.size === 0 || ids.has(targetId)) {
     return { order, nightCards, changed: false };
   }
-  const ordered = applyBoardCardOrder(lots, order);
+  const ordered = applyBoardCardOrder(lots, order, manualOrderKeys);
   const moving = ordered.filter((lot) => ids.has(lot.id));
   const key = groupKey(target);
   if (moving.length !== ids.size || moving.some((lot) => groupKey(lot) !== key)) {
@@ -215,10 +249,11 @@ export const moveBoardCardsToShift = (
   movingIds: readonly string[],
   targetShift: Shift,
   currentShifts: ReadonlyMap<string, BoardShiftAllocation>,
+  manualOrderKeys?: ReadonlySet<string>,
 ): DayPlacementResult => {
   const ids = new Set(movingIds);
   if (ids.size === 0) return { order, nightCards, changed: false };
-  const ordered = applyBoardCardOrder(lots, order);
+  const ordered = applyBoardCardOrder(lots, order, manualOrderKeys);
   const moving = ordered.filter((lot) => ids.has(lot.id));
   if (moving.length !== ids.size || moving.some((lot) => !isShiftAssignableLot(lot))) {
     return { order, nightCards, changed: false };

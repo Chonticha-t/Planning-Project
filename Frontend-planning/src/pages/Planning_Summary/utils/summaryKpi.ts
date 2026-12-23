@@ -7,7 +7,7 @@ import type { PlanningSummaryFilter, PlanningSummaryKPI, PlanningSummaryRow } fr
 const hidesNeedWip = (rows: PlanningSummaryRow[], filter?: Partial<PlanningSummaryFilter>): boolean => {
   if (!filter) return false;
   if (filter.status && filter.status.toLowerCase() !== "need wip") return true;
-  if (filter.priority || filter.proc_disp || filter.gate_name || filter.lot_status || filter.factory_desc) return true;
+  if (filter.priority || filter.gate_name || filter.lot_status) return true;
   // The search box matches a product or a lot: a lot search returns only that lot's rows.
   const term = (filter.prd_name ?? "").trim().toLowerCase();
   return Boolean(term) && !rows.some((r) => (r.prd_name ?? "").toLowerCase().includes(term));

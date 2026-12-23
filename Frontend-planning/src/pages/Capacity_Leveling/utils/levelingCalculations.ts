@@ -481,6 +481,7 @@ export const buildBoardLots = (data: LevelingData, lots: LotItem[], category: Pr
         : sources.every((item) => item.passedGate === true),
       sourceChanged: sources.some((lot) => lot.sourceChanged),
       hasTf2: rows.some((row) => row.route_has_tf2 === true) || sources.some((lot) => lot.hasTf2 === true),
+      hasAtTf2: rows.some((row) => row.route_has_at_tf2 === true) || sources.some((lot) => lot.hasAtTf2 === true),
       mcType:
         rows.find((row) => typeof row.route_mc_type === "string" && row.route_mc_type)?.route_mc_type ??
         sources.find((lot) => typeof lot.mcType === "string" && lot.mcType)?.mcType ??

@@ -454,6 +454,7 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
         : null,
       fixedStatus ? fixedStatus.detail : null,
       lot.hasTf2 ? "TF-2" : null,
+      lot.hasAtTf2 ? "AT-TF-2" : null,
       isPendingLot ? (pendingReason ? `PENDING (${pendingReason})` : "PENDING") : null,
       isNew ? "NEW (Just pulled from Summary Gate)" : null,
       `${lot.product} · ${lot.label}`,
@@ -488,10 +489,12 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
         : "Click to highlight · Double-click for details",
     ].filter(Boolean);
 
+    const hasTopBadges = Boolean(lot.hasTf2 || lot.hasAtTf2 || isRemovedWip || isPendingLot);
+
     return (
       <div
         key={lot.id}
-        className={`relative shrink-0 ${primaryPeer ? "mt-3.5" : lot.hasTf2 || isRemovedWip || isPendingLot ? "mt-3" : ""}`}
+        className={`relative shrink-0 ${primaryPeer ? "mt-3.5" : hasTopBadges ? "mt-3" : ""}`}
         onDragOver={(e) => onCardDragOver(e, lot)}
         onDrop={(e) => onCardDrop(e, lot)}
       >
@@ -531,7 +534,7 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
             <span className="truncate">{peerTagText}</span>
           </div>
         )}
-        {(lot.hasTf2 || isRemovedWip || isPendingLot) && (
+        {hasTopBadges && (
           <div className="absolute -top-[11px] right-0 z-10 inline-flex items-center gap-0.5">
             {isRemovedWip && (
               <button
@@ -563,6 +566,14 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
                 className="pointer-events-none inline-flex items-center rounded-t bg-[#0284c7] px-1 py-[1.5px] text-[8px] font-bold leading-none tracking-tight text-white"
               >
                 TF-2
+              </div>
+            )}
+            {lot.hasAtTf2 && (
+              <div
+                aria-label="Routing includes AT-TF-2"
+                className="pointer-events-none inline-flex items-center rounded-t bg-[#0284c7] px-1 py-[1.5px] text-[8px] font-bold leading-none tracking-tight text-white"
+              >
+                AT-TF-2
               </div>
             )}
           </div>

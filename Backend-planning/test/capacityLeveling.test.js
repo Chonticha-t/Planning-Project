@@ -4,7 +4,7 @@ const express = require("express");
 const {
   LEVELING_GATES, GATE_GROUP, CAPACITY_RESOURCE_GROUPS, DEFAULT_SHIFT, SHIFT_FIXED_MIN, MANPOWER_GATES, MANPOWER_ONLY_GATES, LINE_MP_GATES, ValidationError, shiftMinutesPerMachine, effectiveShift, dayCapacity,
   buildCapacityConfig, capacityGridsByGroup, parseSettingsPayload, occupancyCalendarRange, parsePlanPayload, isDate, arrivalWorkKey, buildArrivalCards, arrivalEndDate,
-  attachRouteRuntimes, normalizeMcTypeKey, attachProductMachineMeta, routeRuntimeBasis, carryMovesToNewCards, renameMoveHistory, firstDayOfPreviousMonth, keepPassedLockedRows, resolveBoardCardOrder,
+  attachRouteRuntimes, dropUnroutedFromSnapshot, normalizeMcTypeKey, attachProductMachineMeta, routeRuntimeBasis, carryMovesToNewCards, renameMoveHistory, firstDayOfPreviousMonth, keepPassedLockedRows, resolveBoardCardOrder,
 } = require("../routes/10.17.87.244/Planning System/Capacity Leveling/capacityLeveling");
 const { createCapacityLevelingRouter, PLAN_METHOD } = require("../routes/10.17.87.244/Planning System/Capacity Leveling/capacityLevelingRouter");
 const { buildSavedMoveHistory, findReorderedBoardIds, HISTORY_LIMIT } = require("../routes/10.17.87.244/Planning System/Capacity Leveling/capacityLevelingHistory");
@@ -3329,5 +3329,142 @@ test("boardCardOrder nightCardIds persist across /save, /load, /current, shift-o
     assert.equal(restored.data.revision, 3);
     const loaded3 = (await (await api("/load?startdate=2026-11-12&stopdate=2026-11-20&refresh=true")).json()).data;
     assert.deepEqual(loaded3.boardCardOrder, [{ gate: "FVAC", date: "2026-11-16", cardIds: [idA, idB], nightCardIds: [idB] }]);
+  });
+});
+
+test("TF-2 and AT-TF-2 routing flags propagate independently through route runtimes, snapshots and /load", async () => {
+  const routeRows = [
+    { prd_name: "GEN-PRD", gate_name: "FVAC", runtime_per_hr: 2, has_tf2: true, has_at_tf2: false },
+    { prd_name: "GEN-PRD", gate_name: "FADL", runtime_per_hr: 3, has_tf2: false, has_at_tf2: false },
+    { prd_name: "AUTO-PRD", gate_name: "AT-FVAC", runtime_per_hr: 4, has_tf2: false, has_at_tf2: false },
+    { prd_name: "AUTO-PRD", gate_name: "AT-FADL", runtime_per_hr: 5, has_tf2: false, has_at_tf2: true },
+    { prd_name: "PLAIN-PRD", gate_name: "AT-FVAC", runtime_per_hr: 2, has_tf2: false, has_at_tf2: false },
+  ];
+  const rawRows = [
+    work({ lot_no: "L-GEN", prd_name: "GEN-PRD", gate_name: "FADL", process_group: "EFPC_GEN" }),
+    work({ lot_no: "L-AUTO", prd_name: "AUTO-PRD", gate_name: "AT-FVAC", process_group: "EFPC_AUTO" }),
+    work({ lot_no: "L-PLAIN", prd_name: "PLAIN-PRD", gate_name: "AT-FVAC", process_group: "EFPC_AUTO" }),
+  ];
+
+  // Product-level flags propagate across all routed gates of that product.
+  const attached = attachRouteRuntimes(rawRows, routeRows);
+  assert.deepEqual(
+    attached.map((row) => [row.prd_name, row.route_has_tf2, row.route_has_at_tf2]),
+    [
+      ["GEN-PRD", true, false],
+      ["AUTO-PRD", false, true],
+      ["PLAIN-PRD", false, false],
+    ]
+  );
+
+  const { cards } = buildArrivalCards(attached, [], "2026-11-12");
+  assert.deepEqual(
+    cards.map((card) => [card.prdName, card.hasTf2, card.hasAtTf2]),
+    [
+      ["GEN-PRD", true, false],
+      ["AUTO-PRD", false, true],
+      ["PLAIN-PRD", false, false],
+    ]
+  );
+
+  const snapshot = dropUnroutedFromSnapshot({
+    arrivalRows: rawRows,
+    cards: cards.map((card) => ({ ...card, hasTf2: false, hasAtTf2: false })),
+  }, routeRows);
+  assert.deepEqual(
+    snapshot.arrivalRows.map((row) => [row.prd_name, row.route_has_tf2, row.route_has_at_tf2]),
+    [
+      ["GEN-PRD", true, false],
+      ["AUTO-PRD", false, true],
+      ["PLAIN-PRD", false, false],
+    ]
+  );
+  assert.deepEqual(
+    snapshot.cards.map((card) => [card.prdName, card.hasTf2, card.hasAtTf2]),
+    [
+      ["GEN-PRD", true, false],
+      ["AUTO-PRD", false, true],
+      ["PLAIN-PRD", false, false],
+    ]
+  );
+
+  // /load queries BOOL_OR(UPPER(TRIM(proc_disp)) = 'AT-TF-2') AS has_at_tf2 and exposes hasAtTf2.
+  const pool = fakePool([
+    [/CURRENT_DATE::text/, [{ today: "2026-11-12" }]],
+    [/planning_summary_gate/, rawRows],
+    [/prd_routing_master/, routeRows],
+  ]);
+  await withApi(pool, async (api) => {
+    const res = await api("/load?startdate=2026-11-12&stopdate=2026-11-20");
+    assert.equal(res.status, 200);
+    const { data } = await res.json();
+    assert.deepEqual(
+      data.cards.map((card) => [card.prdName, card.hasTf2, card.hasAtTf2]),
+      [
+        ["GEN-PRD", true, false],
+        ["AUTO-PRD", false, true],
+        ["PLAIN-PRD", false, false],
+      ]
+    );
+  });
+  const routeQuery = pool.log.find(
+    (entry) => /FROM planning\.prd_routing_master/.test(entry.sql) && !/planning_summary_gate/.test(entry.sql)
+  );
+  assert.match(routeQuery.sql, /BOOL_OR\(UPPER\(TRIM\(proc_disp\)\) = 'TF-2'\) AS has_tf2/);
+  assert.match(routeQuery.sql, /BOOL_OR\(UPPER\(TRIM\(proc_disp\)\) = 'AT-TF-2'\) AS has_at_tf2/);
+});
+
+test("Update Lots (full sync and selective syncLots) preserves saved_gate_state on existing lots while Reset clears it", async () => {
+  const rowBase = { gate_name: "FVAC", arrive_by: "2026-11-16", must_out: "2026-11-18", due_date: "2026-11-22", lead_days: 1 };
+  const initialRows = [
+    work({ ...rowBase, lot_no: "LOT-IG", gate_state: "in_gate", current_gate: "FVAC", proc_disp: "FVAC", rem_proc_in_gate: 5, pri: 1 }),
+    work({ ...rowBase, lot_no: "LOT-C", gate_state: "coming", current_gate: "FFPC", proc_disp: "FFPC", rem_proc_in_gate: 2, pri: 2 }),
+  ];
+  let liveRows = initialRows;
+  const pool = fakePool([
+    [/CURRENT_DATE::text/, () => [{ today: "2026-11-12" }]],
+    [/FROM planning\.capacity_setting/, () => [row({ gate_name: "FVAC", mc: 2 })]],
+    [/planning_summary_gate/, () => liveRows],
+  ]);
+
+  await withApi(pool, async (api) => {
+    const saveV1 = await api("/save", {
+      method: "POST",
+      body: saveBody({ boardCardOrder: [{ gate: "FVAC", date: "2026-11-16", cardIds: initialRows.map((item) => orderId(item)) }] }),
+    });
+    assert.equal(saveV1.status, 200);
+
+    // Live WIP updates: LOT-C advances from coming -> in_gate and LOT-NEW arrives as in_gate.
+    liveRows = [
+      work({ ...rowBase, lot_no: "LOT-IG", gate_state: "in_gate", current_gate: "FVAC", proc_disp: "FVAC", rem_proc_in_gate: 3, pri: 1 }),
+      work({ ...rowBase, lot_no: "LOT-C", gate_state: "in_gate", current_gate: "FVAC", proc_disp: "FVAC", rem_proc_in_gate: 4, pri: 2 }),
+      work({ ...rowBase, lot_no: "LOT-NEW", gate_state: "in_gate", current_gate: "FVAC", proc_disp: "FVAC", rem_proc_in_gate: 6, pri: 3 }),
+    ];
+
+    // Full sync (?sync=FVAC) preserves saved_gate_state for existing lots so LOT-C still promotes,
+    // while brand-new LOT-NEW has no saved_gate_state.
+    const fullSync = (await (await api("/load?startdate=2026-11-12&stopdate=2026-11-20&sync=FVAC")).json()).data;
+    const fullC = fullSync.arrivalRows.find((r) => r.lot_no === "LOT-C");
+    const fullIg = fullSync.arrivalRows.find((r) => r.lot_no === "LOT-IG");
+    const fullNew = fullSync.arrivalRows.find((r) => r.lot_no === "LOT-NEW");
+    assert.equal(fullC.gate_state, "in_gate");
+    assert.equal(fullC.saved_gate_state, "coming");
+    assert.equal(fullIg.saved_gate_state, "in_gate");
+    assert.equal(fullNew.saved_gate_state, undefined);
+
+    // Selective syncLots also preserves saved_gate_state on synced existing lots.
+    const syncParam = encodeURIComponent(JSON.stringify({ FVAC: ["LOT-C", "LOT-NEW"] }));
+    const selective = (await (await api(`/load?startdate=2026-11-12&stopdate=2026-11-20&syncLots=${syncParam}`)).json()).data;
+    const selC = selective.arrivalRows.find((r) => r.lot_no === "LOT-C");
+    const selNew = selective.arrivalRows.find((r) => r.lot_no === "LOT-NEW");
+    assert.equal(selC.gate_state, "in_gate");
+    assert.equal(selC.saved_gate_state, "coming");
+    assert.equal(selNew.saved_gate_state, undefined);
+
+    // Reset to Required (?reset=FVAC) does NOT preserve saved_gate_state.
+    const reset = (await (await api("/load?startdate=2026-11-12&stopdate=2026-11-20&reset=FVAC")).json()).data;
+    const resetC = reset.arrivalRows.find((r) => r.lot_no === "LOT-C");
+    assert.equal(resetC.gate_state, "in_gate");
+    assert.equal(resetC.saved_gate_state, undefined);
   });
 });

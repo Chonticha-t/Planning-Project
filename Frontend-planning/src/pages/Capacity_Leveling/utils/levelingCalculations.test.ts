@@ -912,6 +912,84 @@ test("locked board keeps unchanged in_gate and coming order while placing newly 
   assert.deepEqual(serializeBoardCardOrder(autoOrdered, new Map(), source.today)[0]?.cardIds, [
     cardId("LOT-B"), cardId("LOT-A"), cardId("LOT-F"), cardId("LOT-D"), cardId("LOT-C"), cardId("LOT-E"),
   ]);
+
+  // Cloned / JSON-restored draft orders (losing WeakSet identity) still keep manual reorders when manualOrderKeys is provided.
+  const dayKey = JSON.stringify(["FADL", "2026-11-16"]);
+  const clonedDraftOrder = new Map([[dayKey, [...(dragged.get(dayKey) ?? [])]]]);
+  const manualKeys = new Set([dayKey]);
+  assert.deepEqual(
+    applyBoardCardOrder(autoOrdered, clonedDraftOrder, manualKeys).map(lot => lot.label),
+    ["LOT-F", "LOT-A", "LOT-B", "LOT-D", "LOT-E", "LOT-C"]
+  );
+  assert.deepEqual(
+    serializeBoardCardOrder(autoOrdered, clonedDraftOrder, source.today, undefined, manualKeys)[0]?.cardIds,
+    [cardId("LOT-F"), cardId("LOT-A"), cardId("LOT-B"), cardId("LOT-D"), cardId("LOT-E"), cardId("LOT-C")]
+  );
+  const draftSummary = summarizeGateDrafts(
+    lots,
+    autoOrdered,
+    savedOrder,
+    clonedDraftOrder,
+    clonedDraftOrder.keys(),
+    ["FADL"]
+  );
+  assert.equal(draftSummary.length, 1);
+  assert.equal(draftSummary[0].reorderedDays, 1);
+});
+
+test("Option 1 promotion ignores passedGate lots, inserts unranked in_gate ahead of coming, and preserves intentionally saved below-coming in_gate lots", () => {
+  const source = priorityData([
+    // P1 & P2 passed FVAC/FADL (passed_gate: true, still carrying gate_state: "in_gate" from baseline)
+    { lot_no: "LOT-P1", gate_state: "in_gate", saved_gate_state: "in_gate", passed_gate: true, pri: 1, saved_pri: 1 },
+    { lot_no: "LOT-SOA1", gate_state: "coming", saved_gate_state: "coming", pri: 2, saved_pri: 2 },
+    { lot_no: "LOT-SOA2", gate_state: "coming", saved_gate_state: "coming", pri: 3, saved_pri: 3 },
+    { lot_no: "LOT-P2", gate_state: "in_gate", saved_gate_state: "in_gate", passed_gate: true, pri: 4, saved_pri: 4 },
+    // Promoted from coming -> in_gate
+    { lot_no: "LOT-NKG", gate_state: "in_gate", saved_gate_state: "coming", current_gate: "FADL", proc_disp: "FADL", rem_proc_in_gate: 10, pri: 5 },
+    { lot_no: "LOT-SYG", gate_state: "in_gate", saved_gate_state: "coming", current_gate: "FADL", proc_disp: "OTHER", rem_proc_in_gate: 5, pri: 6 },
+    // Intentionally saved in_gate placed below coming
+    { lot_no: "LOT-HOLD", gate_state: "in_gate", saved_gate_state: "in_gate", pri: 7, saved_pri: 7 },
+    // Newly pulled via Update Lots (no saved_gate_state, not in savedOrder): one in_gate, one coming
+    { lot_no: "LOT-NEW-IG", gate_state: "in_gate", current_gate: "FADL", proc_disp: "FADL", rem_proc_in_gate: 20, pri: 1 },
+    { lot_no: "LOT-NEW-C", gate_state: "coming", pri: 99 },
+  ]);
+  const names = ["LOT-P1", "LOT-SOA1", "LOT-SOA2", "LOT-P2", "LOT-NKG", "LOT-SYG", "LOT-HOLD", "LOT-NEW-IG", "LOT-NEW-C"];
+  source.cards.forEach((c, idx) => {
+    c.lotNo = names[idx];
+    if (names[idx] === "LOT-P1" || names[idx] === "LOT-P2") c.passedGate = true;
+  });
+  const lots = source.cards.map(toLotItem);
+  const board = buildBoardLots(source, lots);
+  const cardId = (label: string) => JSON.stringify(["FADL", "2026-11-16", "lot", label]);
+
+  // Saved order has P2 (passed, gateState="in_gate") and LOT-HOLD (saved in_gate) below SOA1/SOA2 (coming).
+  const savedOrder = readBoardCardOrder([{
+    gate: "FADL",
+    date: "2026-11-16",
+    cardIds: [
+      cardId("LOT-P1"),
+      cardId("LOT-SOA1"),
+      cardId("LOT-SOA2"),
+      cardId("LOT-P2"),
+      cardId("LOT-NKG"),
+      cardId("LOT-SYG"),
+      cardId("LOT-HOLD"),
+    ],
+  }]);
+
+  const ordered = applyBoardCardOrder(board, savedOrder);
+  const activeLabels = ordered.filter((lot) => !lot.passedGate).map((lot) => lot.label);
+  // Active order: unranked NEW-IG + promoted NKG/SYG jump above SOA1/SOA2 (ignoring P2 and LOT-HOLD);
+  // LOT-HOLD stays where the planner saved it below SOA2; unranked coming NEW-C stays at the end.
+  assert.deepEqual(activeLabels, ["LOT-NEW-IG", "LOT-NKG", "LOT-SYG", "LOT-SOA1", "LOT-SOA2", "LOT-HOLD", "LOT-NEW-C"]);
+
+  // When no lot changed status and no unranked in_gate lot exists, LOT-HOLD stays below SOA1/SOA2 untouched.
+  const staticBoard = board.filter((lot) => ["LOT-P1", "LOT-SOA1", "LOT-SOA2", "LOT-P2", "LOT-HOLD"].includes(lot.label));
+  const staticOrdered = applyBoardCardOrder(staticBoard, savedOrder);
+  assert.deepEqual(
+    staticOrdered.filter((lot) => !lot.passedGate).map((lot) => lot.label),
+    ["LOT-SOA1", "LOT-SOA2", "LOT-HOLD"]
+  );
 });
 
 test("board and grid show the same 32 actual lots and 3 need cards with allocation details retained", () => {
@@ -1556,4 +1634,53 @@ test("moving a card directly to Night Shift when Day Shift still has room moves 
   );
   assert.equal(draftSummary.length, 1);
   assert.equal(draftSummary[0].reorderedDays, 1);
+});
+
+test("buildBoardLots preserves hasTf2 and hasAtTf2 independently from arrival rows and source cards", () => {
+  const source = data([
+    card({
+      id: "LOT:L-GEN@2026-11-16|FADL",
+      workKey: "LOT:L-GEN@2026-11-16",
+      gate: "FADL",
+      prdName: "GEN-PRD",
+      lotNo: "L-GEN",
+      processGroup: "EFPC_GEN",
+      hasTf2: true,
+      hasAtTf2: false,
+    }),
+    card({
+      id: "LOT:L-AUTO@2026-11-16|AT-FADL",
+      workKey: "LOT:L-AUTO@2026-11-16",
+      gate: "AT-FADL",
+      prdName: "AUTO-PRD",
+      lotNo: "L-AUTO",
+      processGroup: "EFPC_AUTO",
+      hasTf2: false,
+      hasAtTf2: false,
+    }),
+    card({
+      id: "LOT:L-AUTO2@2026-11-16|AT-FADL",
+      workKey: "LOT:L-AUTO2@2026-11-16",
+      gate: "AT-FADL",
+      prdName: "AUTO-PRD-2",
+      lotNo: "L-AUTO2",
+      processGroup: "EFPC_AUTO",
+      hasTf2: false,
+      hasAtTf2: true,
+    }),
+  ]);
+  source.gates.push({ gate: "AT-FADL", group: "FPC", standardShiftMin: { day: 475, night: 475 } });
+  source.arrivalRows = source.arrivalRows.map((row) =>
+    row.prd_name === "AUTO-PRD" ? { ...row, route_has_at_tf2: true } : row
+  );
+
+  const board = buildBoardLots(source, source.cards.map(toLotItem), "ALL");
+  assert.deepEqual(
+    board.map((lot) => [lot.label, lot.hasTf2, lot.hasAtTf2]),
+    [
+      ["L-GEN", true, false],
+      ["L-AUTO", false, true],
+      ["L-AUTO2", false, true],
+    ]
+  );
 });

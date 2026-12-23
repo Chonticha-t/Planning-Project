@@ -172,6 +172,7 @@ interface OverviewFilterBarProps {
   onRefresh: () => void;
   onExport: () => void;
   canExport: boolean;
+  exporting?: boolean;
   inline?: boolean;
 }
 
@@ -183,7 +184,7 @@ const PillGroup = <T extends string>({
 }: {
   label: string;
   value: T;
-  options: { value: T; label: string; count?: number; countTone?: "error" }[];
+  options: { value: T; label: string }[];
   onSelect: (value: T) => void;
 }) => (
   <div role="group" aria-label={label} className="inline-flex h-8 items-center gap-0.5 bg-base-200/80 p-0.5 rounded-lg border border-base-content/9">
@@ -195,24 +196,11 @@ const PillGroup = <T extends string>({
           type="button"
           aria-pressed={active}
           onClick={() => onSelect(opt.value)}
-          className={`btn btn-xs h-full min-h-0 rounded-md px-3 gap-1.5 whitespace-nowrap font-bold transition-all ${
+          className={`btn btn-xs h-full min-h-0 rounded-md px-3 whitespace-nowrap font-bold transition-all ${
             active ? "btn-primary shadow-xs" : "btn-ghost text-base-content/70 hover:bg-base-300/50"
           }`}
         >
           {opt.label}
-          {opt.count !== undefined && (
-            <span
-              className={`inline-flex min-w-5 h-4 px-1 items-center justify-center rounded-full text-[10.5px] tabular-nums ${
-                active
-                  ? "bg-primary-content/20 text-primary-content"
-                  : opt.countTone === "error"
-                  ? "bg-error/15 text-error"
-                  : "bg-base-300 text-base-content/70"
-              }`}
-            >
-              {opt.count.toLocaleString("en-US")}
-            </span>
-          )}
         </button>
       );
     })}
@@ -240,6 +228,7 @@ const OverviewFilterBar = ({
   onRefresh,
   onExport,
   canExport,
+  exporting = false,
   inline = false,
 }: OverviewFilterBarProps) => {
   const controls = (
@@ -292,11 +281,11 @@ const OverviewFilterBar = ({
       <button
         type="button"
         onClick={onExport}
-        disabled={!canExport}
+        disabled={!canExport || exporting}
         className="btn btn-sm h-8 min-h-0 bg-emerald-600 hover:bg-emerald-700 text-white border-none rounded-lg text-[13px] gap-1.5 font-medium shadow-xs transition-colors cursor-pointer disabled:bg-base-300 disabled:text-base-content/40"
       >
         <FileSpreadsheet size={15} />
-        Export Excel
+        {exporting ? "Exporting..." : "Export Excel"}
       </button>
     </div>
   );

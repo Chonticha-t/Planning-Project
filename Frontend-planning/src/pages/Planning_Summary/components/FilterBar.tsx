@@ -25,8 +25,6 @@ interface FilterBarProps {
   onChange: (filter: PlanningSummaryFilter) => void;
   onSearch: (filter?: PlanningSummaryFilter) => void;
   onReset: () => void;
-  onExport?: () => void;
-  loading?: boolean;
 }
 
 const SortByDropdown = ({

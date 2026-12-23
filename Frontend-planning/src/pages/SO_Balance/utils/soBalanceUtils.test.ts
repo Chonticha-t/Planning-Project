@@ -10,7 +10,6 @@ import {
   getRecalcCountdown,
   getStockSkipState,
   isOprProduct,
-  isSkipPastDue,
   parseLocalTimestampMs,
   STATUS_LABEL,
   statusText,
@@ -41,8 +40,6 @@ test("stockSkipAction offers Skip only for upcoming OPR rows that have a quantit
   assert.equal(stockSkipAction(row, "2026-12-04"), "skip");
   assert.equal(stockSkipAction({ ...row, status: "production plan" }, "2026-12-04"), "skip");
   assert.equal(stockSkipAction({ ...row, due_date: "2026-12-01" }, "2026-12-04"), null);
-  assert.equal(isSkipPastDue({ ...row, due_date: "2026-12-01" }, "2026-12-04"), true);
-  assert.equal(isSkipPastDue(row, "2026-12-04"), false);
   assert.equal(stockSkipAction({ ...row, prd_name: "CAD-100" }, "2026-12-04"), null);
   assert.equal(stockSkipAction({ ...row, po_bal: 0, status: "so return" }, "2026-12-04"), null);
   assert.equal(stockSkipAction({ ...row, po_bal: 0 }, "2026-12-04"), null);

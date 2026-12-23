@@ -8,16 +8,19 @@ import {
   ThemeProvider as ThemeProvider_mui,
   createTheme,
 } from "@mui/material/styles";
-import { getThemeColors, observeThemeChanges } from "./utils/themeUtils";
+import { getThemeColors, observeThemeChanges, type ThemeColors } from "./utils/themeUtils";
 import AppRoutes from "@/routes/AppRoutes";
 import { ConfirmProvider } from "@/components/ConfirmDialog";
 import { AuthProvider } from "@/context/AuthContext";
 import DevelopmentWatermark from "@/components/DevelopmentWatermark";
+import ErrorBoundary from "@/components/ErrorBoundary";
 
 function App() {
-  const [themeColors, setThemeColors] = useState<any>({});
+  const [themeColors, setThemeColors] = useState<ThemeColors>(() => getThemeColors());
 
   useEffect(() => {
+    // Sync after next-themes' child effect applies the saved/resolved data-theme
+    // (before this effect runs, <html data-theme="system"> falls back to calm-day).
     setThemeColors(getThemeColors());
     // flushSync: ให้ MUI อัปเดตสีในเฟรมเดียวกับที่ daisyUI เปลี่ยน data-theme
     // ไม่งั้นจะมี 1 เฟรมที่ MUI ยังเป็นสีธีมเก่า → เห็นเป็นกระพริบ
@@ -68,7 +71,9 @@ function App() {
         <BrowserRouter>
           <ConfirmProvider>
             <AuthProvider>
-              <AppRoutes />
+              <ErrorBoundary>
+                <AppRoutes />
+              </ErrorBoundary>
               <DevelopmentWatermark />
             </AuthProvider>
           </ConfirmProvider>
@@ -77,11 +82,11 @@ function App() {
             containerStyle={{ zIndex: 99999, top: 20 }}
             toastOptions={{
               duration: 3500,
-              className: "border border-slate-200/80 shadow-lg text-slate-800 cursor-pointer",
+              className: "border border-base-300 shadow-lg bg-base-100 text-base-content cursor-pointer",
               style: {
                 borderRadius: "12px",
-                background: "rgba(255, 255, 255, 0.95)",
-                backdropFilter: "blur(12px)",
+                background: "var(--color-base-100)",
+                color: "var(--color-base-content)",
                 padding: "10px 14px",
                 fontSize: "14px",
               },

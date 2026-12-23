@@ -18,7 +18,7 @@ import {
   X,
 } from "lucide-react";
 import { DATA_GRID_SKELETON } from "@/components/skeletonConfig";
-import { SORT_OPTIONS, type PlanningRow, type PlanningStatus } from "../types";
+import { type PlanningRow, type PlanningStatus } from "../types";
 import type { StockSkipMode } from "./StockSkipModal";
 import {
   formatIntervalLabel,
@@ -31,8 +31,6 @@ import {
   toDMY,
   type RecalcMeta,
 } from "../utils/soBalanceUtils";
-
-export { SORT_OPTIONS };
 
 export type TableScopeFilter = "all" | "opr" | "pending";
 
@@ -131,7 +129,6 @@ const numberCol = (
   field: keyof PlanningRow,
   headerName: string,
   strong = false,
-  transform?: (value: number) => number,
   ignoreSign = false,
 ): GridColDef<TableRow> => ({
   field,
@@ -142,9 +139,6 @@ const numberCol = (
   align: "center",
   headerAlign: "center",
   ...(ignoreSign && { sortComparator: absSortComparator }),
-  ...(transform && {
-    valueGetter: (value: number) => (value == null ? value : transform(value)),
-  }),
   renderCell: ({ row, value }) =>
     isReturnOnlyRow(row) ? <SubRowDash /> : <NumberCell value={value} strong={strong} />,
 });
@@ -186,8 +180,6 @@ const amountCol = (
       <NumberCell value={value} decimals={2} colorClass={colorClass} weightClass="font-semibold" />
     ),
 });
-
-export const netDisplay = (v: number) => v;
 
 // Label and tag come from STATUS_LABEL; 2Z and OPR are both "PO Return", so they share one colour.
 const STATUS_PILL: Record<PlanningStatus, { pill: string; dot: string; title?: string }> = {
@@ -551,7 +543,7 @@ const getColumns = (
   invCol("f_g", "F/G"),
   invCol("rem_fg", "Rem F/G", "inv-last"),
   // ─────────────────────────────────────────────
-  numberCol("net_required_pcs", "Net Required", true, undefined, true),
+  numberCol("net_required_pcs", "Net Required", true, true),
   amountCol("wh_fg_amount", "W/H F/G", "text-emerald-700"),
   amountCol("output_amount", "Output Amt", "text-rose-600", true),
   {

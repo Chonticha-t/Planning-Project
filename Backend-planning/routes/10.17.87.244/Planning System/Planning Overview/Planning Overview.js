@@ -9,5 +9,6 @@ const cachedCalendar = createGateCalendarCache(loadCalendar, { ttlMs: 10 * 60000
 
 module.exports = createPlanningOverviewRouter({
   query: (text, params) => pool_smart.query(text, params),
+  connect: () => pool_smart.connect(),
   loadWorkingCalendar: async (start, end) => (await cachedCalendar(start, end)).calendar,
 });

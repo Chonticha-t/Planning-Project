@@ -190,7 +190,8 @@ const ROUTE_RUNTIME_SQL = `
   SELECT prd_name, gate_name,
          (MAX(pcs_lot / NULLIF(COALESCE(NULLIF(uph, 0), uph_wc), 0)) FILTER (WHERE rem_proc_in_gate = 1))::float8 AS runtime_per_hr,
          (MAX(pcs_lot) FILTER (WHERE rem_proc_in_gate = 1))::float8 AS pcs_lot,
-         BOOL_OR(UPPER(TRIM(proc_disp)) = 'TF-2') AS has_tf2
+         BOOL_OR(UPPER(TRIM(proc_disp)) = 'TF-2') AS has_tf2,
+         BOOL_OR(UPPER(TRIM(proc_disp)) = 'AT-TF-2') AS has_at_tf2
   FROM planning.prd_routing_master
   WHERE prd_name = ANY($1::text[])
   GROUP BY prd_name, gate_name`;
@@ -436,7 +437,7 @@ const publicMoves = (moves) => moves.map((move) => ({ workKey: move.work_key, ga
 // With keepPassedSince (a date), the replaced locked rows whose lot already passed the gate and whose card is
 // planned on or after that date stay in the source (keepPassedLockedRows); /current passes none.
 const composeSourceRows = (state, liveRows, liveGates = new Set(), syncLotsByGate = new Map(), passedRows = [],
-  keepPassedSince = null) => {
+  keepPassedSince = null, preserveSavedGates = new Set()) => {
   if (!state || state.gates.size === 0) return liveRows;
   const trimmedLotOf = (row) => String(row?.lot_no ?? "").trim();
   const isNeedRow = (row) => {
@@ -458,6 +459,30 @@ const composeSourceRows = (state, liveRows, liveGates = new Set(), syncLotsByGat
     const replaced = liveGates.has(row.gate_name) || matchesSelected(row, syncLotsByGate.get(row.gate_name));
     (replaced ? droppedRows : lockedRows).push(row);
   }
+  // On Update Lots (sync), retain each replaced real lot's saved_* status from the locked revision
+  // so coming -> in_gate promotion continues to work against the gate's saved boardCardOrder.
+  // Reset to Required omits preserveSavedGates so cards start fresh from live Summary Gate.
+  const preservedByGateLot = new Map();
+  if (preserveSavedGates && preserveSavedGates.size > 0 && droppedRows.length > 0) {
+    for (const row of droppedRows) {
+      if (!preserveSavedGates.has(row.gate_name) || isNeedRow(row)) continue;
+      const lotNo = trimmedLotOf(row);
+      if (!lotNo) continue;
+      const savedState = row.saved_gate_state ?? row.gate_state;
+      if (savedState === undefined || savedState === null) continue;
+      const key = `${row.gate_name}\u0000${lotNo}`;
+      const existing = preservedByGateLot.get(key);
+      if (!existing || (existing.saved_gate_state !== "in_gate" && savedState === "in_gate")) {
+        preservedByGateLot.set(key, {
+          saved_gate_state: savedState,
+          saved_current_gate: row.saved_current_gate !== undefined ? row.saved_current_gate : row.current_gate,
+          saved_proc_disp: row.saved_proc_disp !== undefined ? row.saved_proc_disp : row.proc_disp,
+          saved_rem_proc_in_gate: row.saved_rem_proc_in_gate !== undefined ? row.saved_rem_proc_in_gate : row.rem_proc_in_gate,
+          saved_pri: row.saved_pri !== undefined ? row.saved_pri : row.pri,
+        });
+      }
+    }
+  }
   const evidenceRows = passedRows.length ? [...liveRows, ...passedRows] : liveRows;
   const locked = mergeLiveStatusIntoLockedRows(lockedRows, evidenceRows);
   if (keepPassedSince && droppedRows.length) {
@@ -469,6 +494,11 @@ const composeSourceRows = (state, liveRows, liveGates = new Set(), syncLotsByGat
     if (!state.gates.has(row.gate_name) || liveGates.has(row.gate_name)) return true;
     const selected = syncLotsByGate.get(row.gate_name);
     return matchesSelected(row, selected);
+  }).map((row) => {
+    if (!preservedByGateLot.size || isNeedRow(row)) return row;
+    const lotNo = trimmedLotOf(row);
+    const saved = lotNo ? preservedByGateLot.get(`${row.gate_name}\u0000${lotNo}`) : null;
+    return saved ? { ...row, ...saved } : row;
   });
   return unlocked.length ? [...locked, ...unlocked] : locked;
 };
@@ -1049,7 +1079,7 @@ const createCapacityLevelingRouter = ({ pool, verifyPlanner, loadCalendar, cache
       const resetGates = new Set(parseLiveGates(input.reset));
       const syncLotsByGate = parseSyncLotsQuery(input.syncLots);
       for (const gate of resetGates) syncLotsByGate.delete(gate);
-      const fullSyncGates = parseLiveGates(input.sync).filter((gate) => !syncLotsByGate.has(gate));
+      const fullSyncGates = parseLiveGates(input.sync).filter((gate) => !resetGates.has(gate) && !syncLotsByGate.has(gate));
       const liveGates = new Set([...resetGates, ...fullSyncGates]);
       const [todayResult, config, current, excludedNeedWips] = await Promise.all([
         db.query("SELECT CURRENT_DATE::text AS today"),
@@ -1076,7 +1106,7 @@ const createCapacityLevelingRouter = ({ pool, verifyPlanner, loadCalendar, cache
       const compact = input.compact === true || input.compact === "true";
       const force = input.refresh === true || input.refresh === "true";
       const key = JSON.stringify([today, start, end, capacityRevision(config),
-        revisionFingerprint(current), excludedFingerprint, [...liveGates].sort(), serializeSyncLotsKey(syncLotsByGate), compact]);
+        revisionFingerprint(current), excludedFingerprint, [...resetGates].sort(), [...fullSyncGates].sort(), serializeSyncLotsKey(syncLotsByGate), compact]);
       const reading = performance.now();
       const cached = await loadCache.read(key, async ({ background } = {}) => {
         // Background stale-while-revalidate refreshes use the pool directly so they never touch
@@ -1098,17 +1128,18 @@ const createCapacityLevelingRouter = ({ pool, verifyPlanner, loadCalendar, cache
         for (const row of pendingRes.rows || []) {
           if (row.lot_no) pendingLots[row.lot_no] = row.pending_reason ?? null;
         }
+        const syncGates = new Set([...fullSyncGates, ...syncLotsByGate.keys()]);
         const sourceRows = filterExcludedNeedWipRows(
           consolidateLotArrivals(
             await withProductMachineMeta(
               queryDb,
               await withRouteRuntimes(queryDb, composeSourceRows(state, works.rows, liveGates, syncLotsByGate, passedRows,
-                firstDayOfPreviousMonth(today)))
+                firstDayOfPreviousMonth(today), syncGates))
             )
           ),
           excludedNeedSet
         );
-        const { moves: carriedMoves, history } = carrySyncedMoves(state, sourceRows, new Set([...fullSyncGates, ...syncLotsByGate.keys()]));
+        const { moves: carriedMoves, history } = carrySyncedMoves(state, sourceRows, syncGates);
         const moves = consolidateLotMoves(carriedMoves, sourceRows);
         const view = await buildLevelingView({ sourceRows, moves, config, today, start, end,
           loadCalendar: force && !background ? (from, to) => loadCalendar(from, to, { force: true }) : loadCalendar,
@@ -1173,10 +1204,11 @@ const createCapacityLevelingRouter = ({ pool, verifyPlanner, loadCalendar, cache
         const excludedNeedSet = new Set(
           excludedNeedWips.map((item) => excludedNeedKey(item.gate, item.prdName, item.dueDate))
         );
+        const syncGates = new Set(entries.filter((entry) => entry.mode === "sync").map((entry) => entry.gate));
         const sourceRows = filterExcludedNeedWipRows(
           consolidateLotArrivals(
             await withRouteRuntimes(client, composeSourceRows(state, liveRows, liveGates, syncLotsByGate, passedRows,
-              firstDayOfPreviousMonth(today)))
+              firstDayOfPreviousMonth(today), syncGates))
           ),
           excludedNeedSet
         );

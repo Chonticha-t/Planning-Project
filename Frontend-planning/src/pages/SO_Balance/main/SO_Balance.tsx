@@ -1,4 +1,4 @@
-import React, { useState, useCallback, useMemo, Suspense } from "react";
+import React, { useState, useCallback, useEffect, useMemo, Suspense } from "react";
 import { CalendarRange, ClipboardList } from "lucide-react";
 import toast from "react-hot-toast";
 import type { GridSortModel } from "@mui/x-data-grid";
@@ -29,6 +29,9 @@ interface SOBalanceProps {
 
 const SO_Balance = ({ defaultTab = "balance" }: SOBalanceProps) => {
   const [activeTab, setActiveTab] = useState<SOBalanceTab>(defaultTab);
+  useEffect(() => {
+    setActiveTab(defaultTab);
+  }, [defaultTab]);
   const [filter, setFilter] = useState<PlanningFilter>(EMPTY_FILTER);
   const [sortModel, setSortModel] = useState<GridSortModel>([]);
   const [isExchangeRateModalOpen, setIsExchangeRateModalOpen] = useState(false);
@@ -40,7 +43,7 @@ const SO_Balance = ({ defaultTab = "balance" }: SOBalanceProps) => {
     mode: StockSkipMode;
   } | null>(null);
   const { rows, summary, products, lastUpdatedAt, recalcMeta, loading, hasLoaded, loadFailed, fetchData, dbVersion } =
-    useSOBalance();
+    useSOBalance(activeTab === "balance");
   const { requirePlanner } = useAuth();
 
   // PO Return for OPR (Skip Stock) is a planner action: ask for login first when needed (viewing/editing still checked on save)
@@ -104,61 +107,66 @@ const SO_Balance = ({ defaultTab = "balance" }: SOBalanceProps) => {
     };
   }, [rows, scopeFilter]);
 
-  const handleExport = useCallback(() => {
+  const handleExport = useCallback(async () => {
     if (visibleRows.length === 0) {
       toast("No data to export");
       return;
     }
-    exportToExcel({
-      fileName: "production_plan",
-      columns: [
-        { header: "PRODUCT", key: "prd_name", align: "left" },
-        { header: "DUE DATE", key: "due_date", align: "center" },
-        { header: "SO BAL", key: "po_bal", align: "center", numFmt: "#,##0" },
-        { header: "PO RETURN QTY", key: "so_return_bal", align: "center", numFmt: "#,##0" },
-        { header: "UNMOVEMENT", key: "unmovement", group: "INVENTORY", align: "center", numFmt: "#,##0" },
-        { header: "REM UNMOVE", key: "rem_unmovement", group: "INVENTORY", align: "center", numFmt: "#,##0" },
-        { header: "F/G", key: "f_g", group: "INVENTORY", align: "center", numFmt: "#,##0" },
-        { header: "REM F/G", key: "rem_fg", group: "INVENTORY", align: "center", numFmt: "#,##0" },
-        { header: "NET REQUIRED", key: "net_required_pcs", align: "center", numFmt: "#,##0" },
-        { header: "W/H F/G", key: "wh_fg_amount", align: "center", numFmt: "#,##0.00" },
-        { header: "OUTPUT AMT", key: "output_amount", align: "center", numFmt: "#,##0.00" },
-        { header: "STATUS", key: "status", align: "center" },
-        { header: "PO RETURN (OPR) STATE", key: "skip_state", align: "center" },
-        { header: "PO RETURN REASON", key: "skip_reason", align: "left" },
-        { header: "PO RETURN BY", key: "skipped_by", align: "center" },
-        { header: "PO RETURN AT", key: "skipped_at", align: "center" },
-      ],
-      data: visibleRows.map((r) => {
-        const skipState = getStockSkipState(r);
-        return {
-          prd_name: r.prd_name,
-          due_date: toDMY(r.due_date),
-          po_bal: r.po_bal,
-          so_return_bal: r.so_return_bal ?? 0,
-          unmovement: r.unmovement,
-          rem_unmovement: r.rem_unmovement,
-          f_g: r.f_g,
-          rem_fg: r.rem_fg,
-          net_required_pcs: r.net_required_pcs,
-          wh_fg_amount: r.wh_fg_amount,
-          output_amount: r.output_amount,
-          // The page's status text ("PO Return (2Z)", "PO Return (OPR)", ...), not the raw value
-          status: statusText(r.status),
-          skip_state:
-            skipState === "pending_skip"
-              ? "Pending PO Return"
-              : skipState === "pending_undo"
-              ? "Pending Undo"
-              : skipState === "skipped"
-              ? "PO Return"
-              : "",
-          skip_reason: r.stock_skip_reason ?? "",
-          skipped_by: r.stock_skipped_by_name || r.stock_skipped_by || "",
-          skipped_at: r.stock_skipped_at ?? "",
-        };
-      }),
-    });
+    try {
+      await exportToExcel({
+        fileName: "production_plan",
+        columns: [
+          { header: "PRODUCT", key: "prd_name", align: "left" },
+          { header: "DUE DATE", key: "due_date", align: "center" },
+          { header: "SO BAL", key: "po_bal", align: "center", numFmt: "#,##0" },
+          { header: "PO RETURN QTY", key: "so_return_bal", align: "center", numFmt: "#,##0" },
+          { header: "UNMOVEMENT", key: "unmovement", group: "INVENTORY", align: "center", numFmt: "#,##0" },
+          { header: "REM UNMOVE", key: "rem_unmovement", group: "INVENTORY", align: "center", numFmt: "#,##0" },
+          { header: "F/G", key: "f_g", group: "INVENTORY", align: "center", numFmt: "#,##0" },
+          { header: "REM F/G", key: "rem_fg", group: "INVENTORY", align: "center", numFmt: "#,##0" },
+          { header: "NET REQUIRED", key: "net_required_pcs", align: "center", numFmt: "#,##0" },
+          { header: "W/H F/G", key: "wh_fg_amount", align: "center", numFmt: "#,##0.00" },
+          { header: "OUTPUT AMT", key: "output_amount", align: "center", numFmt: "#,##0.00" },
+          { header: "STATUS", key: "status", align: "center" },
+          { header: "PO RETURN (OPR) STATE", key: "skip_state", align: "center" },
+          { header: "PO RETURN REASON", key: "skip_reason", align: "left" },
+          { header: "PO RETURN BY", key: "skipped_by", align: "center" },
+          { header: "PO RETURN AT", key: "skipped_at", align: "center" },
+        ],
+        data: visibleRows.map((r) => {
+          const skipState = getStockSkipState(r);
+          return {
+            prd_name: r.prd_name,
+            due_date: toDMY(r.due_date),
+            po_bal: r.po_bal,
+            so_return_bal: r.so_return_bal ?? 0,
+            unmovement: r.unmovement,
+            rem_unmovement: r.rem_unmovement,
+            f_g: r.f_g,
+            rem_fg: r.rem_fg,
+            net_required_pcs: r.net_required_pcs,
+            wh_fg_amount: r.wh_fg_amount,
+            output_amount: r.output_amount,
+            // The page's status text ("PO Return (2Z)", "PO Return (OPR)", ...), not the raw value
+            status: statusText(r.status),
+            skip_state:
+              skipState === "pending_skip"
+                ? "Pending PO Return"
+                : skipState === "pending_undo"
+                ? "Pending Undo"
+                : skipState === "skipped"
+                ? "PO Return"
+                : "",
+            skip_reason: r.stock_skip_reason ?? "",
+            skipped_by: r.stock_skipped_by_name || r.stock_skipped_by || "",
+            skipped_at: r.stock_skipped_at ?? "",
+          };
+        }),
+      });
+    } catch (err) {
+      console.error("Failed to export SO Balance:", err);
+      toast.error("Unable to export Excel file. Please try again.");
+    }
   }, [visibleRows]);
 
   const productCount = useMemo(() => new Set(rows.map((r) => r.prd_name)).size, [rows]);

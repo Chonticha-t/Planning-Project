@@ -65,10 +65,8 @@ export interface PlanningSummaryFilter {
   status: string;
   priority?: string;
   item_prefix?: string;
-  proc_disp?: string;
   gate_name?: string;
   lot_status: string;
-  factory_desc: string;
   startdate: string;
   stopdate: string;
 }

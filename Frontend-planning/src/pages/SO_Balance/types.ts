@@ -35,8 +35,6 @@ export interface PlanningRow {
   source_rev?: number | null;
   // ยอด SO Return (so_no ขึ้นต้นด้วย 2Z) — ไม่รวมใน po_bal และไม่ถูกนำไปคำนวณ
   so_return_bal?: number;
-  // true เมื่อวันส่งนี้มียอด SO Return
-  is_so_return?: boolean;
   // Skip Stock (OPR) — มีเมื่อ backend พบตาราง planning.so_balance_po_return แล้ว
   stock_skip_set?: boolean;
   stock_skip_reason?: string | null;
