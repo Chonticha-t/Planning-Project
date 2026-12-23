@@ -87,7 +87,7 @@ export const routes_planning: AppRoute[] = [
     icon: DoorOpen,
   },
   {
-    path: `${BASE}/capacity_leveling`,
+    path: `${BASE}/planning_leveling`,
     element: <Capacity_Leveling />,
     label: "PLANNING LEVELING",
     Title: "PLANNING LEVELING",
@@ -126,13 +126,6 @@ export const routes_hidden: AppRoute[] = [
     icon: Cpu,
   },
   {
-    path: `${BASE}/planning_summary_gate/capacity_leveling`,
-    element: <Capacity_Leveling />,
-    label: "PLANNING LEVELING",
-    Title: "PLANNING LEVELING",
-    icon: SlidersHorizontal,
-  },
-  {
     path: `${BASE}/planning_overview`,
     element: <SO_Balance defaultTab="overview" />,
     label: "OVERVIEW",
@@ -146,6 +139,12 @@ export const routes_hidden: AppRoute[] = [
     Title: "GATE SUMMARY",
     icon: DoorOpen,
   },
+];
+
+// Old URLs that still open the page under its new path (bookmarks, shared links)
+export const route_redirects: { from: string; to: string }[] = [
+  { from: `${BASE}/capacity_leveling`, to: `${BASE}/planning_leveling` },
+  { from: `${BASE}/planning_summary_gate/capacity_leveling`, to: `${BASE}/planning_leveling` },
 ];
 
 export const routes_External: AppRoute[] = [

@@ -118,7 +118,7 @@ Planning-project/
 
 ---
 
-### 3. หน้า Capacity Leveling (`/planning/capacity_leveling`) ⭐
+### 3. หน้า Planning Leveling (`/planning/planning_leveling`) ⭐
 * **หน้าที่หลัก**: หน้าจอหัวใจหลักสำหรับ Planner ในการจัดตารางและเกลี่ยกำลังการผลิต (Capacity Balancing) ภายในช่วง 28 วันข้างหน้า เพื่อป้องกันปัญหาไลน์ผลิตโอเวอร์โหลด (Overload) หรือไลน์ว่าง (Underload)
 * **ฟังก์ชันสำคัญ**:
   * **Release Board (Kanban / Timeline)**: การ์ดล็อตงาน (Lot Cards) แสดงตามวันและ Gate สามารถคลิกดูรายละเอียด, ย้ายวันผลิต (Move Date), จัดลำดับการปล่อยงาน และล็อกล็อต
