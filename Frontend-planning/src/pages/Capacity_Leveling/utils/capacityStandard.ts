@@ -12,14 +12,23 @@ import { fitMcNos } from "./mcNos.ts";
  *   = 4 (2026-12-22, was 2 people per line); FIN and NON-FIN count manpower instead of MC (MANPOWER_ONLY_GATES), so at the default
  *   1 man they get one person's minutes; elsewhere manpower is for information only.
  * - AT-FVAC MC is the sum of its machine types (Q 4 + P 9), as it is when typed in by hand.
+ * - Since 2026-12-23, FVAC, AT-FVAC and AT-FADL use a 520-minute shift (445 net min after breaks
+ *   10 + 10 + lunch 45 + fixed 10) and 165 OT minutes (610 net min with OT open); other gates keep
+ *   the 540 / 150 defaults (465 / 615 net min).
  * - SMT gates (MMOT, MBLK, MFIN) have no standard yet, so they cannot be reset.
  */
-export const STANDARD_MACHINES: Readonly<Record<string, { mc?: number; mcTypes?: Record<string, number>; manpower?: number }>> = {
-  FVAC: { mc: 6, manpower: 4 },
+export const STANDARD_MACHINES: Readonly<Record<string, {
+  mc?: number;
+  mcTypes?: Record<string, number>;
+  manpower?: number;
+  minPerShift?: number;
+  otMinutes?: number;
+}>> = {
+  FVAC: { mc: 6, manpower: 4, minPerShift: 520, otMinutes: 165 },
   FADL: { mc: 5, manpower: 4 },
   FIN: { mc: 9 },
-  "AT-FVAC": { mcTypes: { Q: 4, P: 9 }, manpower: 4 },
-  "AT-FADL": { mc: 4, manpower: 3 },
+  "AT-FVAC": { mcTypes: { Q: 4, P: 9 }, manpower: 4, minPerShift: 520, otMinutes: 165 },
+  "AT-FADL": { mc: 4, manpower: 3, minPerShift: 520, otMinutes: 165 },
   "AT-FIN": { mc: 2, manpower: 4 },
   "NON-FADL": { mc: 1, manpower: 4 },
   "NON-FBLK": { mc: 1, manpower: 4 },
@@ -61,6 +70,8 @@ export const standardShift = (gate: string, current: ShiftConfig): ShiftConfig |
   return {
     ...current,
     ...DEFAULT_SHIFT_FIELDS,
+    ...(std.minPerShift !== undefined ? { minPerShift: std.minPerShift } : {}),
+    ...(std.otMinutes !== undefined ? { otMinutes: std.otMinutes } : {}),
     mcLines,
     mcTypes,
     // Chosen machines stay, but no more than the standard MC.
@@ -127,4 +138,13 @@ export const standardLabel = (gate: string): string | null => {
   const types = mcTypesLabel(gate, std.mcTypes ?? null);
   const mc = std.mcTypes ? sumMcTypes(std.mcTypes) : std.mc;
   return `${mc} MC${types ? ` (${types})` : ""}${std.manpower !== undefined ? ` × ${std.manpower} man` : ""}`;
+};
+
+/** Shift length, breaks and OT summary for a gate's standard, or null when it has none. */
+export const standardShiftSummary = (gate: string): string | null => {
+  if (!hasStandard(gate)) return null;
+  const std = STANDARD_MACHINES[gate];
+  const minPerShift = std.minPerShift ?? DEFAULT_SHIFT_FIELDS.minPerShift;
+  const otMinutes = std.otMinutes ?? DEFAULT_SHIFT_FIELDS.otMinutes;
+  return `${minPerShift} min shift, breaks ${DEFAULT_SHIFT_FIELDS.break1Min} + ${DEFAULT_SHIFT_FIELDS.break2Min} + lunch ${DEFAULT_SHIFT_FIELDS.lunchMin} min, OT closed (${otMinutes} min)`;
 };

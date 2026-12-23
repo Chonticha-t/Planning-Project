@@ -48,7 +48,7 @@ import {
 import { calendarShiftOpen, monthRange, shiftRuns, type FactoryCalendar } from "../utils/capacityCalendar";
 import { SHIFT_FIXED_MIN, MANPOWER_GATES, MANPOWER_ONLY_GATES, LINE_MP_GATES, formatMinutes, shiftCapacityMin, shiftPeopleCapacityMin } from "../utils/levelingCalculations";
 import { mcTypesLabel, mcTypesOf, sameMcTypes, withMcType } from "../utils/mcTypes";
-import { hasStandard, resetGateToStandard, standardChanges, standardLabel } from "../utils/capacityStandard";
+import { hasStandard, resetGateToStandard, standardChanges, standardLabel, standardShiftSummary } from "../utils/capacityStandard";
 import { capacityFieldLabels, capacityFormula, formatHours, formulaLineMinutes } from "../utils/capacityFormula";
 import { customMcError, hasShiftErrors, shiftErrors, type ShiftErrors, type ShiftField } from "../utils/capacityValidation";
 import type { EditingScope } from "../utils/editingPresence";
@@ -2090,7 +2090,7 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
               <div>
                 <div className="text-[15px] font-semibold text-slate-900">Reset {activeGate} to Standard Machines?</div>
                 <div className="mt-1 text-[12.5px] text-slate-500">
-                  Day and Night: {activeStandard}, 540 min shift, breaks 10 + 10 + lunch 45 min, OT closed.
+                  Day and Night: {activeStandard}, {standardShiftSummary(activeGate)}.
                 </div>
               </div>
             </div>
