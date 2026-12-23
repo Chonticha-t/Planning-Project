@@ -37,7 +37,7 @@ const Planning_In_Gate = () => {
   const [historyOpen, setHistoryOpen] = useState(false);
   const [resetModalOpen, setResetModalOpen] = useState(false);
   const [pendingReorder, setPendingReorder] = useState<StagedReorder | null>(null);
-  const [queueLayout, setQueueLayout] = useState<"list" | "lines">("list");
+  const [queueLayout, setQueueLayout] = useState<"list" | "lines">("lines");
   const showLines = view === "day" && Boolean(saved && gate);
   const gateMachines = useGateMachines(showLines);
   const lineBoard = useLineBoard({ gate, lots: activeQueueLots, capacity: saved?.snapshot.capacity?.[gate]?.[date], machines: gateMachines, allocations });
