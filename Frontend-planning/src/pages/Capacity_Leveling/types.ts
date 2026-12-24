@@ -350,6 +350,16 @@ export interface DayGateLoad {
   gateStatusDots: Record<string, LoadStatus | "off" | "unset">;
 }
 
+/** What the Save dialog checks on one gate. */
+export interface GatePlanCheck {
+  /** Lots moved from their Summary Gate date */
+  moved: number;
+  /** Moved lots that would finish late or after the next gate's date */
+  late: number;
+  /** Days above 100%, or with work and no capacity ("03/11") */
+  overloadedDays: string[];
+}
+
 export interface LevelingKpiData {
   overloadCells: number;
   overloadCellsRequired: number;

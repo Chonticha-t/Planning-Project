@@ -5,7 +5,7 @@ import dayjs from "dayjs";
 import { Check, Save, X } from "lucide-react";
 import { CallyDatePicker } from "@/components/CallyCalendar";
 import { GateShortcuts } from "./GateShortcuts";
-import type { GateRevisionInfo, LevelingKpiData, ProcessCategory } from "../types";
+import type { GatePlanCheck, GateRevisionInfo, ProcessCategory } from "../types";
 import type { GateDraftSummary } from "../utils/gateDraft";
 import type { MpOverDay } from "../utils/mpLines";
 import { SAVE_MODE_BADGE } from "../utils/saveModeBadge";
@@ -17,9 +17,9 @@ interface SavePlanModalProps {
   /** The chosen gates; each one is saved as its own new revision. */
   onConfirmSave: (reason: string, selectedGates: string[], releasedThroughDate?: string | null) => void;
   isSaving: boolean;
-  kpis: LevelingKpiData;
+  /** Plan check of each gate; a gate with nothing to report may be missing. */
+  checks: ReadonlyMap<string, GatePlanCheck>;
   activeCategory?: ProcessCategory;
-  pendingNewLots?: number;
   /** Gates with unsaved changes, in board order. */
   gateDrafts?: GateDraftSummary[];
   /** Each saved gate's current revision. */
@@ -38,6 +38,9 @@ interface SavePlanModalProps {
 
 type ReleasePreset = "7d" | "14d" | "all" | "custom";
 
+/** Columns of the gate cards by how many there are. */
+const GATE_COLUMNS: Record<number, string> = { 2: "grid-cols-2", 3: "grid-cols-2 sm:grid-cols-3" };
+
 const QUICK_REASONS = [
   { label: "Weekend OT", value: "Open OT on weekend" },
   { label: "Urgent SO", value: "Customer priority / Expedited SO" },
@@ -49,8 +52,7 @@ export const SavePlanModal: React.FC<SavePlanModalProps> = ({
   onClose,
   onConfirmSave,
   isSaving,
-  kpis,
-  pendingNewLots = 0,
+  checks,
   gateDrafts = [],
   revisions = [],
   currentGate,
@@ -146,8 +148,16 @@ export const SavePlanModal: React.FC<SavePlanModalProps> = ({
       return next;
     });
 
-  const hasRedCells = kpis.overloadCells > 0;
-  const hasLateLots = kpis.movedLateCards > 0;
+  // Only the chosen gates count, so work on another gate never asks for a reason here.
+  const chosenChecks = chosen.flatMap((row) => {
+    const check = checks.get(row.gate);
+    return check ? [{ gate: row.gate, ...check }] : [];
+  });
+  const movedLots = chosenChecks.reduce((sum, check) => sum + check.moved, 0);
+  const lateLots = chosenChecks.reduce((sum, check) => sum + check.late, 0);
+  const overloadedDays = chosenChecks.flatMap((check) => check.overloadedDays.map((day) => `${check.gate} ${day}`));
+  const hasRedCells = overloadedDays.length > 0;
+  const hasLateLots = lateLots > 0;
   const requiresReason = hasRedCells || hasLateLots;
 
   const handleSave = () => {
@@ -178,8 +188,8 @@ export const SavePlanModal: React.FC<SavePlanModalProps> = ({
         : "All dates";
 
   const requiredHint = [
-    hasRedCells ? `${kpis.overloadCells} overloaded` : null,
-    hasLateLots ? `${kpis.movedLateCards} late` : null,
+    hasRedCells ? `${overloadedDays.length} overloaded` : null,
+    hasLateLots ? `${lateLots} late` : null,
   ]
     .filter(Boolean)
     .join(" · ");
@@ -196,13 +206,13 @@ export const SavePlanModal: React.FC<SavePlanModalProps> = ({
     if (errorMsg) setErrorMsg("");
   };
 
-  const checks = [
-    { label: "Moved", value: kpis.movedCount, alert: false, title: "Lots moved from their Summary Gate date, on every gate" },
-    { label: "Overloaded", value: kpis.overloadCells, alert: hasRedCells, title: `Gate days above 100%, on every gate: ${kpis.overloadDetail}` },
-    { label: "Late", value: kpis.movedLateCards, alert: hasLateLots, title: "Moved lots that would finish late, on every gate" },
-    ...(pendingNewLots > 0
-      ? [{ label: "Plan updates", value: pendingNewLots, alert: false, title: "Pending updates against live Summary Gate & WIP (use Plan Updates to review)" }]
-      : []),
+  const checkCells = [
+    { label: "Moved lots", value: movedLots, alert: false, title: "Lots moved from their Summary Gate date, on the chosen gates" },
+    { label: "Overloaded days", value: overloadedDays.length, alert: hasRedCells,
+      title: hasRedCells
+        ? `Days above 100%: ${overloadedDays.slice(0, 8).join(", ")}${overloadedDays.length > 8 ? `, +${overloadedDays.length - 8} more` : ""}`
+        : "No day above 100% on the chosen gates" },
+    { label: "Late lots", value: lateLots, alert: hasLateLots, title: "Moved lots that would finish late, on the chosen gates" },
   ];
 
   return createPortal(
@@ -241,7 +251,7 @@ export const SavePlanModal: React.FC<SavePlanModalProps> = ({
                 </div>
                 <div className="min-w-0">
                   <h2 id="save-plan-title" className="text-base font-bold leading-tight">Save Plan</h2>
-                  <p className="mt-0.5 text-xs text-base-content/65">Each gate is saved on its own, as its next version.</p>
+                  <p className="mt-0.5 text-xs text-base-content/65">Each gate is saved on its own, as a new version.</p>
                 </div>
               </div>
               <button type="button" onClick={onClose} disabled={isSaving} aria-label="Close"
@@ -255,22 +265,24 @@ export const SavePlanModal: React.FC<SavePlanModalProps> = ({
               <section className="space-y-2" role="group" aria-label="Gates to save">
                 <div className="flex min-h-6 items-center justify-between gap-2">
                   <h3 className={DIALOG_LABEL}>Gates to save</h3>
-                  <GateShortcuts gates={primaryRows.map((row) => row.gate)} selected={selectedGates} onChange={setSelectedGates} currentGate={currentGate} />
+                  <GateShortcuts gates={primaryRows.map((row) => row.gate)} selected={selectedGates} currentGate={currentGate}
+                    onChange={(next) => { setSelectedGates(next); setErrorMsg(""); }} />
                 </div>
 
-                <ul className="max-h-[200px] divide-y divide-base-300/70 overflow-y-auto rounded-lg border border-base-300">
+                <ul className={`-m-1 grid max-h-[272px] gap-2 overflow-y-auto p-1 ${GATE_COLUMNS[Math.min(primaryRows.length, 3)] ?? ""}`}>
                   {primaryRows.map(({ gate, current, releasedThrough, draft }) => {
                     const active = selectedGates.has(gate);
-                    const badge = draft ? SAVE_MODE_BADGE[draft.mode] : null;
-                    const summary = [
-                      draft?.movedCards ? `${draft.movedCards} moved` : null,
-                      draft?.reorderedDays ? `${draft.reorderedDays} reordered` : null,
-                    ].filter(Boolean).join(" · ");
                     // A gate without changes keeps its version, unless its last date on Planning In Gate changes.
                     const makesVersion = Boolean(draft) || current === 0 || releasedThrough !== effectiveReleasedThroughDate;
+                    const change = [
+                      draft ? SAVE_MODE_BADGE[draft.mode]?.label : null,
+                      draft?.movedCards ? `${draft.movedCards} moved` : null,
+                      draft?.reorderedDays ? `${draft.reorderedDays} reordered` : null,
+                    ].filter(Boolean).join(" · ") || (draft ? "Changed" : makesVersion ? (current === 0 ? "No plan yet" : "In Gate dates only") : "No changes");
                     return (
-                      <li key={gate}>
-                        <label className={`flex cursor-pointer items-center gap-3 px-3.5 py-2.5 text-[13px] transition-colors ${active ? "bg-[#4f46e5]/[0.06]" : "hover:bg-base-200/40"}`}>
+                      <li key={gate} className="min-w-0">
+                        <label className={`relative flex h-full cursor-pointer flex-col rounded-xl border bg-base-100 px-3 py-2.5 transition-colors focus-within:ring-2 focus-within:ring-[#4f46e5]/30 ${
+                          active ? "border-[#4f46e5]" : "border-base-300 hover:border-base-content/30"}`}>
                           <input
                             type="checkbox"
                             checked={active}
@@ -278,14 +290,20 @@ export const SavePlanModal: React.FC<SavePlanModalProps> = ({
                               toggleGate(gate);
                               if (errorMsg) setErrorMsg("");
                             }}
-                            className="size-4 shrink-0 cursor-pointer accent-[#4f46e5]"
+                            className="sr-only"
                           />
-                          <span className="font-semibold">{gate}</span>
-                          {badge && <span className={`rounded-md px-1.5 py-0.5 text-[11px] font-semibold ${badge.className}`}>{badge.label}</span>}
-                          <span className="min-w-0 truncate text-xs text-base-content/65">{summary || (draft || current === 0 ? "" : makesVersion ? "In Gate dates only" : "No changes")}</span>
-                          <span className="ml-auto shrink-0 text-xs text-base-content/65">
-                            {current === 0 ? "First save" : `Version ${current}`}
-                            {makesVersion && current > 0 && <> → <span className="font-semibold text-base-content">{current + 1}</span></>}
+                          <span className="flex items-center justify-between gap-2">
+                            <span className={`truncate text-sm font-bold ${active ? "" : "text-base-content/60"}`}>{gate}</span>
+                            <span aria-hidden="true" className={`flex size-[18px] shrink-0 items-center justify-center rounded-full border transition-colors ${
+                              active ? "border-[#4f46e5] bg-[#4f46e5] text-white" : "border-base-content/25"}`}>
+                              {active && <Check size={11} strokeWidth={3.5} />}
+                            </span>
+                          </span>
+                          <span className={`mt-1 flex text-xs text-base-content/70 ${primaryRows.length === 1 ? "justify-between gap-3" : "flex-1 flex-col justify-between gap-0.5"}`}>
+                            <span>{change}</span>
+                            <span className="shrink-0">
+                              {current === 0 ? "First save" : active && makesVersion ? <span className="font-semibold text-base-content">New version {current + 1}</span> : `Version ${current}`}
+                            </span>
                           </span>
                         </label>
                       </li>
@@ -294,7 +312,7 @@ export const SavePlanModal: React.FC<SavePlanModalProps> = ({
                 </ul>
 
                 {firstSaveRows.length > 0 && (
-                  <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                  <div className="flex flex-wrap items-center gap-1.5 pt-2.5">
                     <span className="mr-0.5 text-xs text-base-content/65">Not saved yet</span>
                     {firstSaveRows.map(({ gate }) => {
                       const active = selectedGates.has(gate);
@@ -338,14 +356,14 @@ export const SavePlanModal: React.FC<SavePlanModalProps> = ({
                 </div>
               )}
 
-              {/* 2. Plan check: counted over every gate, not only the ones chosen above */}
+              {/* 2. Plan check: counted over the gates chosen above */}
               <section className="space-y-2">
-                <h3 className={DIALOG_LABEL}>Plan check <span className="font-normal text-base-content/65">· all gates</span></h3>
+                <h3 className={DIALOG_LABEL}>Plan check <span className="font-normal text-base-content/65">· chosen gates</span></h3>
                 <dl className="flex divide-x divide-base-300 rounded-lg border border-base-300">
-                  {checks.map(({ label, value, alert, title }) => (
+                  {checkCells.map(({ label, value, alert, title }) => (
                     <div key={label} title={title} className="min-w-0 flex-1 px-3.5 py-2.5">
                       <dt className="truncate text-xs text-base-content/65">{label}</dt>
-                      <dd className={`mt-0.5 text-lg font-semibold leading-tight ${alert ? "text-rose-600" : ""}`}>{value.toLocaleString("en-US")}</dd>
+                      <dd className={`mt-0.5 text-lg font-semibold leading-tight ${alert ? "text-rose-600" : ""}`}>{chosen.length ? value.toLocaleString("en-US") : "–"}</dd>
                     </div>
                   ))}
                 </dl>

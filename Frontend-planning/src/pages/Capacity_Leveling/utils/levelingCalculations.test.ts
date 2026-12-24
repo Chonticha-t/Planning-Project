@@ -36,6 +36,7 @@ import {
   boardCountLabel,
   expandBoardLots,
   calculateKpis,
+  planCheckByGate,
   cellPct,
   computeMovePreview,
   INPUT_WIP_LABEL,
@@ -586,6 +587,12 @@ test("calculateKpis scopes overload, late and moved counts to the selected categ
   assert.equal(smtKpis.movedCount, 2);
   assert.equal(smtKpis.overloadCells, 1);
   assert.equal(smtKpis.lateCards, 1);
+
+  // The Save dialog adds up the chosen gates only, by the same rules.
+  const checks = planCheckByGate(buildGrid(source, lots, false, "ALL"), lots, source);
+  assert.deepEqual(checks.get("FADL"), { moved: 1, late: 0, overloadedDays: [] });
+  assert.deepEqual(checks.get("MMOT"), { moved: 2, late: 1, overloadedDays: ["18/11"] });
+  assert.equal(checks.has("FVAC"), false);
 });
 
 test("Need WIP quantities match Summary Gate and exclude Need WIP from load", () => {

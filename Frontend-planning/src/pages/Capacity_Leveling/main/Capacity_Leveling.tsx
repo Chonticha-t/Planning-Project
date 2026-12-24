@@ -16,6 +16,7 @@ import type {
   MoveHistoryEntry,
   BoardShiftAllocation,
   DayGateLoad,
+  GatePlanCheck,
 } from "../types";
 import {
   buildGrid,
@@ -23,6 +24,7 @@ import {
   expandBoardLots,
   lotKind,
   calculateKpis,
+  planCheckByGate,
   computeMovePreview,
   isMoved,
   isNeedWipLabel,
@@ -221,7 +223,6 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
   const [justAddedLotKeys, setJustAddedLotKeys] = useState<ReadonlySet<string>>(() => new Set());
   const [updateLotsModalOpen, setUpdateLotsModalOpen] = useState(false);
   const [draftChangesOpen, setDraftChangesOpen] = useState(false);
-  const pendingNewLots = planUpdatesList.length;
   // Unsaved moves survive a reload (for example after capacity settings change).
   const draftRef = useRef(new Map<string, string>());
   const draftHistoryRef = useRef(new Map<string, MoveHistoryEntry[]>());
@@ -1027,15 +1028,15 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
       (lot) => !lot.passedGate && isMoved(lot) && (!data || lot.plannedDate >= data.today) && (lot.loadMin === null || (data && !occupancyWindow(data, lot)))
     ).length;
   }, [category, kpis.missingPlanningCards, lots, data]);
-  const saveKpis = useMemo(() => {
-    if (!saveModalOpen || category === "ALL" || !data) return kpis;
-    return calculateKpis(
-      withMpPlan(buildGrid(data, lots, false, "ALL"), mpPlan),
-      withMpPlan(buildGrid(data, lots, true, "ALL"), requiredMpPlan),
+  // Every gate, also those outside the Process Group shown: a draft on them can be saved here too.
+  const savePlanChecks = useMemo(() => {
+    if (!saveModalOpen || !data) return new Map<string, GatePlanCheck>();
+    return planCheckByGate(
+      category === "ALL" ? grid : withMpPlan(buildGrid(data, lots, false, "ALL"), mpPlan),
       lots,
       data
     );
-  }, [saveModalOpen, category, data, lots, kpis, mpPlan, requiredMpPlan]);
+  }, [saveModalOpen, category, data, lots, grid, mpPlan]);
   const draftChangesCount = useMemo(() => {
     const movedLots = lots.filter((lot) => lot.plannedDate !== draftCompareDate(lot, resetGates)).length;
     const orderKeys = new Set([...boardCardOrder.keys(), ...boardNightCards.keys()]);
@@ -3057,7 +3058,7 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
               void handleConfirmSave(reason, selectedGates, releasedThroughDate)
             }
             isSaving={saving}
-            kpis={saveKpis}
+            checks={savePlanChecks}
             gateDrafts={gateDrafts}
             revisions={data.revisions}
             currentGate={boardGate}
@@ -3066,7 +3067,6 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
             lastDate={grid[grid.length - 1]?.date}
             today={today}
             activeCategory={category}
-            pendingNewLots={pendingNewLots}
             overDays={saveOverDays}
           />
         </>

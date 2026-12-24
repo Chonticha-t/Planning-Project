@@ -7,6 +7,7 @@ import type {
   CapacityDay,
   DayGateLoad,
   GateCell,
+  GatePlanCheck,
   GateArrivalRow,
   GateMcTypeCell,
   LevelingData,
@@ -794,6 +795,9 @@ export const computeMovePreview = (
   return { previewGrid, impactRows };
 };
 
+const isOverloadedCell = (cell: GateCell) =>
+  cell.configured && (cell.pct > 100 || (cell.capacityMin === 0 && cell.loadMin > 0));
+
 export const calculateKpis = (
   grid: DayGateLoad[],
   requiredGrid: DayGateLoad[],
@@ -813,9 +817,7 @@ export const calculateKpis = (
     rows.flatMap((day) =>
       Object.entries(day.gates)
         .filter(([gate, cell]) =>
-          (!allowedGates || allowedGates.has(gate)) &&
-          cell.configured &&
-          (cell.pct > 100 || (cell.capacityMin === 0 && cell.loadMin > 0))
+          (!allowedGates || allowedGates.has(gate)) && isOverloadedCell(cell)
         )
         .map(([gate]) => `${gate} · ${day.displayDate}`)
     );
@@ -854,6 +856,30 @@ export const calculateKpis = (
     missingPlanningCards: activeLots.filter((lot) => isMoved(lot) && (!data || lot.plannedDate >= data.today) && (lot.loadMin === null || (data && !occupancyWindow(data, lot)))).length,
     unsetCapacityGates: [...unset],
   };
+};
+
+/** The Save dialog's plan check of each gate, by the rules of calculateKpis, so the chosen gates can be added up. */
+export const planCheckByGate = (grid: DayGateLoad[], lots: LotItem[], data?: LevelingData): Map<string, GatePlanCheck> => {
+  const checks = new Map<string, GatePlanCheck>();
+  const checkOf = (gate: string) => {
+    let check = checks.get(gate);
+    if (!check) checks.set(gate, check = { moved: 0, late: 0, overloadedDays: [] });
+    return check;
+  };
+  for (const day of grid) {
+    for (const [gate, cell] of Object.entries(day.gates)) {
+      if (isOverloadedCell(cell)) checkOf(gate).overloadedDays.push(day.displayDate);
+    }
+  }
+  const planned = plannedDateIndex(lots, data);
+  for (const lot of lots) {
+    if (lot.passedGate || !isMoved(lot)) continue;
+    const check = checkOf(lot.gate);
+    check.moved += 1;
+    const warning = moveWarning(lot, lot.plannedDate, planned, data);
+    if (warning === "late" || warning === "order") check.late += 1;
+  }
+  return checks;
 };
 
 /** A fixed 10 minutes off every shift, Day and Night, on top of its breaks. Not a setting.
