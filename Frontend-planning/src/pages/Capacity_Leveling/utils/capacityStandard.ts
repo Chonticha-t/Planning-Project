@@ -8,19 +8,23 @@ import { fitMcNos } from "./mcNos.ts";
  * - Manpower is 4 on every gate except AT-FADL (3, Man / Line = 3) and FIN, NON-FIN
  *   (default 1; MFIN has no standard; 2026-12-16). FADL and AT-FADL capacity count it with MC (MANPOWER_GATES):
  *   5 MC × 4 man and 4 lines × 3 man (2026-12-18). AT-FIN counts its manpower, everyone at the gate in the
- *   shift (LINE_MP_GATES): 2 lines × the IE sheet's MP 2 = 4 (2026-12-22, was 2 people per line), and its 2 lines are
- *   the most it opens; FIN and NON-FIN count manpower instead of MC (MANPOWER_ONLY_GATES), so at the default
- *   1 man they get one person's minutes; elsewhere manpower is for information only.
+ *   shift (LINE_MP_GATES): 24 people (2026-12-24, was 4), and its 2 lines are the most it opens; FIN and
+ *   NON-FIN count manpower instead of MC (MANPOWER_ONLY_GATES), so at the default 1 man they get one
+ *   person's minutes; elsewhere manpower is for information only.
+ * - FVAC, AT-FVAC and AT-FADL work a 520 min shift with 165 min OT (2026-12-24): 445 min, or 610 with OT.
+ *   A gate without its own minutes takes the default shift's. AT-FIN's minutes are fixed (GATE_SHIFT_MIN).
  * - AT-FVAC MC is the sum of its machine types (Q 4 + P 9), as it is when typed in by hand.
  * - SMT gates (MMOT, MBLK, MFIN) have no standard yet, so they cannot be reset.
  */
-export const STANDARD_MACHINES: Readonly<Record<string, { mc?: number; mcTypes?: Record<string, number>; manpower?: number }>> = {
-  FVAC: { mc: 6, manpower: 4 },
+export const STANDARD_MACHINES: Readonly<
+  Record<string, { mc?: number; mcTypes?: Record<string, number>; manpower?: number; minPerShift?: number; otMinutes?: number }>
+> = {
+  FVAC: { mc: 6, manpower: 4, minPerShift: 520, otMinutes: 165 },
   FADL: { mc: 5, manpower: 4 },
   FIN: { mc: 9 },
-  "AT-FVAC": { mcTypes: { Q: 4, P: 9 }, manpower: 4 },
-  "AT-FADL": { mc: 4, manpower: 3 },
-  "AT-FIN": { mc: 2, manpower: 4 },
+  "AT-FVAC": { mcTypes: { Q: 4, P: 9 }, manpower: 4, minPerShift: 520, otMinutes: 165 },
+  "AT-FADL": { mc: 4, manpower: 3, minPerShift: 520, otMinutes: 165 },
+  "AT-FIN": { mc: 2, manpower: 24 },
   "NON-FADL": { mc: 1, manpower: 4 },
   "NON-FBLK": { mc: 1, manpower: 4 },
   "NON-FIN": { mc: 1 },
@@ -61,6 +65,8 @@ export const standardShift = (gate: string, current: ShiftConfig): ShiftConfig |
   return {
     ...current,
     ...DEFAULT_SHIFT_FIELDS,
+    minPerShift: std.minPerShift ?? DEFAULT_SHIFT_FIELDS.minPerShift,
+    otMinutes: std.otMinutes ?? DEFAULT_SHIFT_FIELDS.otMinutes,
     mcLines,
     mcTypes,
     // Chosen machines stay, but no more than the standard MC.
