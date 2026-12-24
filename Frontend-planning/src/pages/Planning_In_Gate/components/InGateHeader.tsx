@@ -64,6 +64,9 @@ interface InGateHeaderProps {
   date: string;
   todayStr: string;
   onDateChange: (d: string) => void;
+  /** Where the arrows go: the nearest days that are not holidays. */
+  prevDate: string;
+  nextDate: string;
   orderBy: OrderBy;
   onOrderByChange: (o: OrderBy) => void;
   search: string;
@@ -94,6 +97,8 @@ export const InGateHeader: React.FC<InGateHeaderProps> = ({
   date,
   todayStr,
   onDateChange,
+  prevDate,
+  nextDate,
   search,
   onSearchChange,
   searchLots = [],
@@ -206,7 +211,8 @@ export const InGateHeader: React.FC<InGateHeaderProps> = ({
             <button
               type="button"
               aria-label="Previous day"
-              onClick={() => onDateChange(d.subtract(1, "day").format("YYYY-MM-DD"))}
+              title={dayjs(prevDate).format("ddd DD/MM")}
+              onClick={() => onDateChange(prevDate)}
               className={STEP_BTN}
             >
               <ChevronLeft size={14} />
@@ -238,7 +244,8 @@ export const InGateHeader: React.FC<InGateHeaderProps> = ({
             <button
               type="button"
               aria-label="Next day"
-              onClick={() => onDateChange(d.add(1, "day").format("YYYY-MM-DD"))}
+              title={dayjs(nextDate).format("ddd DD/MM")}
+              onClick={() => onDateChange(nextDate)}
               className={STEP_BTN}
             >
               <ChevronRight size={14} />

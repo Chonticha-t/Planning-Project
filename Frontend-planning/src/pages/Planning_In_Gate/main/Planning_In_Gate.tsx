@@ -31,7 +31,7 @@ const Planning_In_Gate = () => {
     today, category, view, date, setDate, month, setMonth, unit, setUnit, search, setSearch,
     workMode, setWorkMode, outputScope, setOutputScope, exporting,
     saved, loading, error, reload, finished, monthly,
-    gates, gate, setSelectedGate, gateRows, dayPlanLots, savedPlanLots, scheduledDates, visible,
+    gates, gate, setSelectedGate, gateRows, dayPlanLots, savedPlanLots, scheduledDates, stepDate, visible,
     allocations, monthAllocations, planNightCardIds, finishedRows, activeQueueLots, dayCapacity, factoryNow,
     changeCategory, changeView, countText, refresh, exportPlan,
     hasUnsavedChanges, saving, currentOrder, hasSavedCurrentOrder, isCurrentScopeReset, canResetOrder,
@@ -120,7 +120,7 @@ const Planning_In_Gate = () => {
       monthStatus={monthly.loading ? "Loading observed output…" : monthly.error ? (monthly.data ? "Showing last checked output" : "Observed output unavailable") : undefined}
       view={view} onViewChange={changeView} month={month} thisMonth={today.slice(0, 7)} onMonthChange={setMonth}
       unit={unit} onUnitChange={setUnit} category={category} onCategoryChange={changeCategory}
-      date={date} todayStr={today} onDateChange={setDate} orderBy="plan" onOrderByChange={() => {}}
+      date={date} todayStr={today} onDateChange={setDate} prevDate={stepDate(date, -1)} nextDate={stepDate(date, 1)} orderBy="plan" onOrderByChange={() => {}}
       search={search} onSearchChange={setSearch}
       searchLots={view === "month" ? gateRows.filter(row => row.plannedDate.startsWith(`${month}-`)) : dayPlanLots} onExcel={() => void exportPlan()} onRefresh={refreshAll}
       workMode={workMode} onWorkModeChange={setWorkMode} />

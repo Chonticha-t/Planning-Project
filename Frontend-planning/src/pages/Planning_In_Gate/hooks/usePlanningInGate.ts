@@ -19,6 +19,7 @@ import { gateRevisionLabel, gateRevisionOf, planStatus, savedPlanGates, savedVie
 import { buildWorkRows } from "../utils/finishedPlan";
 import { factoryWorkDate, followToday } from "../utils/todayRollover";
 import { capacityLeft, factoryMinute } from "../utils/extraLines";
+import { dayStepper } from "../utils/dayStep";
 import {
   buildSaveOrderItems,
   computeOrderDiff,
@@ -180,6 +181,9 @@ export default function usePlanningInGate() {
     [categoryBoardLots, savedCardOrder, date, gate],
   );
   const scheduledDates = useMemo(() => [...new Set(gateRows.map(row => row.plannedDate))].sort(), [gateRows]);
+  const stepDate = useMemo(() => dayStepper({
+    calendarDays: saved?.snapshot.calendarDays ?? [], capacity: saved?.snapshot.capacity[gate], scheduledDates,
+  }), [saved, gate, scheduledDates]);
   const queue = useMemo(() => dayRows.filter(row => row.gate === gate).map((lot, index) => ({ lot, sequence: index + 1 })), [dayRows, gate]);
   const visible = useMemo(() => {
     const query = search.trim().toLowerCase();
@@ -548,7 +552,7 @@ export default function usePlanningInGate() {
     today, category, view, date, setDate, month, setMonth, unit, setUnit, search, setSearch,
     workMode, setWorkMode, outputScope: effectiveOutputScope, setOutputScope, exporting,
     saved, loading, error, reload, finished, monthly,
-    gates, gate, setSelectedGate, gateRows, dayPlanLots, savedPlanLots, scheduledDates, queue, visible,
+    gates, gate, setSelectedGate, gateRows, dayPlanLots, savedPlanLots, scheduledDates, stepDate, queue, visible,
     allocations, monthAllocations, planNightCardIds, finishedRows, activeQueueLots,
     dayCapacity: boardCapacity[gate]?.[date], factoryNow: date === today ? factoryNow : null,
     changeCategory, changeView, countText, refresh, exportPlan,
