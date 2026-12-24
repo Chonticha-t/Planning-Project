@@ -1,6 +1,7 @@
 import type { BoardShiftAllocation, CapacityResourceGroup, LevelingData, LotItem } from "../types";
 import { applyBoardCardOrder, type BoardCardOrder } from "./boardCardOrder.ts";
 import { buildBoardLots, lotKind, ZERO_LOAD_TEXT, zeroLoadReason } from "./levelingCalculations.ts";
+import { mpCauseText, mpDays, type MpDay } from "./mpLines.ts";
 
 const SMT_GATES = new Set(["MMOT", "MBLK", "MFIN"]);
 
@@ -52,6 +53,19 @@ const manualNightOverReason = (demand: number, budget: Budget): string => {
   return `Night shift has ${budget.night / 100} min left and cannot hold ${demand / 100} min. Move to Day shift, open OT, or move the date.`;
 };
 
+/** AT-FIN: the lot's shift and line from the day's line plan (mpLines.ts). */
+const mpAllocation = (lot: LotItem, day: MpDay): BoardShiftAllocation | null => {
+  const place = day.plan.placed.get(lot.id);
+  const minutes = Math.round((lot.loadMin ?? 0) * 100) / 100;
+  if (place) {
+    return { status: place.shift, dayMin: place.shift === "day" ? minutes : 0, nightMin: place.shift === "night" ? minutes : 0,
+      overflowMin: 0, mpLine: { mp: place.mp, no: place.no } };
+  }
+  const over = day.plan.over.find((item) => item.id === lot.id);
+  return over ? { status: "over", dayMin: 0, nightMin: 0, overflowMin: minutes,
+    reason: mpCauseText(over, day.shifts, day.gate), mpLine: { mp: over.mp, no: null } } : null;
+};
+
 /**
  * Allocate already-prioritized board cards within a single shift (Day -> Night -> Over), without
  * splitting a lot across Day and Night. Once normal-sized work skips Day to Night or overflows Night,
@@ -59,6 +73,7 @@ const manualNightOverReason = (demand: number, budget: Budget): string => {
  * single full shift overflow on their own without locking remaining shift capacity for normal lots.
  * Cards listed in `options.nightCardIds` are placed directly into Night Shift without consuming or
  * closing Day Shift capacity for normal lots.
+ * AT-FIN (LINE_MP_GATES) does not share one pool of minutes: its lots are laid on lines per MP group (mpLines.ts).
  */
 export const allocateBoardShifts = (
   data: Pick<LevelingData, "capacity" | "capacityByGroup">,
@@ -73,6 +88,8 @@ export const allocateBoardShifts = (
     for (const id of lot.sourceIds ?? []) result.set(id, allocation);
   };
 
+  const mpPlans = mpDays(data.capacity, orderedLots, options);
+
   for (const lot of orderedLots) {
     if (lotKind(lot) !== "lot" || (options.excludePassed && lot.passedGate)) {
       record(lot, { status: "none", dayMin: 0, nightMin: 0, overflowMin: 0 });
@@ -81,6 +98,9 @@ export const allocateBoardShifts = (
     const physicalKey = JSON.stringify([lot.gate, lot.plannedDate, lot.label.trim()]);
     const existing = physicalLots.get(physicalKey);
     if (existing) { record(lot, existing); continue; }
+    const mpDay = mpPlans.get(`${lot.gate}|${lot.plannedDate}`);
+    const onLine = mpDay ? mpAllocation(lot, mpDay) : null;
+    if (onLine) { physicalLots.set(physicalKey, onLine); record(lot, onLine); continue; }
 
     const hasGroupedCapacity = Boolean(data.capacityByGroup);
     const resourceGroup = hasGroupedCapacity ? lotResourceGroup(lot) : "ALL";

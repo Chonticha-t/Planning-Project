@@ -30,7 +30,7 @@ import {
 import type { ApiCard, CapacityDay, GateArrivalRow, LevelingData, ShiftConfig } from "../types";
 import {
   adjacentGateDates,
-  buildGrid, cellPctCheck,
+  buildGrid,
   buildBoardLots,
   boardCounts,
   boardCountLabel,
@@ -459,15 +459,16 @@ test("load counts arrivals once on arrive_by, not every occupied date or release
   assert.deepEqual([80, 81, 90, 91].map(loadStatus), ["green", "yellow", "yellow", "red"]);
 });
 
-test("AT-FIN with manpower entered shows the higher of the line % and the people %", () => {
-  // The mentor's example: 2 lines and 6 people a shift (lines 1,860, people 5,580 a day);
+test("AT-FIN's % is its lines' alone, with or without manpower entered", () => {
+  // The mentor's example: 2 lines a shift (1,860 a day);
   // 20 ICI lots (UPH 1,570, MP 2) and 8 EPP lots (UPH 104, no MP -> 4), 1,000 pcs each.
   const ici = Array.from({ length: 20 }, (_, i) => card({ id: `ici-${i}`, workKey: `ici-${i}`, lotNo: `ICI-${i}`, gate: "AT-FIN", processGroup: "EFPC_AUTO", loadMin: 19.11 }));
   const epp = Array.from({ length: 8 }, (_, i) => card({ id: `epp-${i}`, workKey: `epp-${i}`, lotNo: `EPP-${i}`, gate: "AT-FIN", processGroup: "EFPC_AUTO", loadMin: 144.23 }));
-  const build = (peopleCapacityMin?: number) => {
+  const build = (manpower: number | null) => {
     const source = data([...ici, ...epp]);
     source.gates.push({ gate: "AT-FIN", group: "FPC", standardShiftMin: { day: 465, night: 465 } });
-    const day = { ...shiftDay(930, 930), ...(peopleCapacityMin !== undefined ? { peopleCapacityMin } : {}) };
+    const base = shiftDay(930, 930);
+    const day = { ...base, shifts: { day: { ...base.shifts.day, manpower }, night: { ...base.shifts.night, manpower } } };
     source.capacity["AT-FIN"] = { "2026-11-16": day, "2026-11-17": day, "2026-11-18": day, "2026-11-19": day };
     source.arrivalRows = source.arrivalRows.map((row) => ({
       ...row,
@@ -478,21 +479,10 @@ test("AT-FIN with manpower entered shows the higher of the line % and the people
     return { cell: cellOf(grid, "2026-11-16", "AT-FIN"), dot: grid[0].gateStatusDots["AT-FIN"] };
   };
 
-  const { cell, dot } = build(5580);
-  assert.equal(cell.loadMin, 1536.04);
-  assert.equal(cell.linePct, 83);
-  assert.deepEqual(cell.people, { loadMin: 5379.76, capacityMin: 5580, pct: 96 });
-  assert.equal(cell.pct, 96);
-  assert.equal(dot, "red");
-  assert.equal(cellPctCheck(cell), "People");
-  assert.equal(cellPctCheck({ ...cell, linePct: 97 }), "Lines");
-
-  // No manpower entered: line % only.
-  const lineOnly = build();
-  assert.equal(lineOnly.cell.people, undefined);
-  assert.equal(cellPctCheck(lineOnly.cell), null);
-  assert.equal(lineOnly.cell.pct, 83);
-  assert.equal(lineOnly.dot, "yellow");
+  for (const manpower of [6, null]) {
+    const { cell, dot } = build(manpower);
+    assert.deepEqual([cell.loadMin, cell.pct, dot], [1536.04, 83, "yellow"]);
+  }
 });
 
 test("same Summary Gate helper produces 32 actual lots and 3 separate need items", () => {
@@ -754,8 +744,9 @@ test("FADL and AT-FADL multiply MC by manpower, as the backend does; other gates
   assert.equal(shiftCapacityMin(shift, "day", "FADL"), 9300);
   // AT-FADL: 4 lines × 3 man (Man / Line) × 465.
   assert.equal(shiftCapacityMin({ ...shift, mcLines: 4, manpower: 3 }, "day", "AT-FADL"), 5580);
-  // AT-FIN: 2 lines × 465; manpower is for information only (each product's MP is in its load).
-  assert.equal(shiftCapacityMin({ ...shift, mcLines: 2, manpower: 2 }, "day", "AT-FIN"), 930);
+  // AT-FIN: 2 lines × its fixed 445 (610 with OT); manpower is for information only (each product's MP is in its load).
+  assert.equal(shiftCapacityMin({ ...shift, mcLines: 2, manpower: 2 }, "day", "AT-FIN"), 890);
+  assert.equal(shiftCapacityMin({ ...shift, mcLines: 2, manpower: 2, otEnabled: true }, "day", "AT-FIN"), 1220);
   assert.equal(shiftCapacityMin(shift, "night", "FADL"), 9300);
   // A Daily MC replaces MC, not manpower.
   assert.equal(shiftCapacityMin(shift, "day", "FADL", false, 2), 2 * 4 * 465);

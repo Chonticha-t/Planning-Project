@@ -1,7 +1,7 @@
 /// <reference types="node" />
 import test from "node:test";
 import assert from "node:assert/strict";
-import type { ApiCard, CurrentPlanDetail, GateRevisionInfo, LevelingData, LotItem } from "../../Capacity_Leveling/types";
+import type { ApiCard, CurrentPlanDetail, GateRevisionInfo, LevelingData } from "../../Capacity_Leveling/types";
 import { allocateBoardShifts } from "../../Capacity_Leveling/utils/boardShiftAllocation.ts";
 import { gateInCategory } from "../../Planning_Summary_Gate/utils/gateUnits.ts";
 import { gateRevisionLabel, gateRevisionOf, planQuantity, planShiftBadge, planShiftTotals, planStatus, readLatestSavedPlan, savedMonth, savedPlanGates, savedPlanRows, savedViewRows, summarizeActivePlan, validateSnapshot } from "./savedPlan.ts";
@@ -256,20 +256,6 @@ test("day work list and active summary exclude passedGate lots while monthly bas
   const lotB = rows.find(row => row.label === "LOT-B")!;
   assert.deepEqual(allocations.get(lotA.id), { status: "none", dayMin: 0, nightMin: 0, overflowMin: 0 });
   assert.deepEqual(allocations.get(lotB.id), { status: "day", dayMin: 500, nightMin: 0, overflowMin: 0 });
-});
-
-test("AT-FIN plan summary carries the board's people check beside the line %", () => {
-  const lot = (label: string, loadMin: number, route_mp?: number, extra = {}) => ({
-    label, gate: "AT-FIN", kind: "lot", passedGate: false, loadMin, qty: 1, sheets: 1,
-    allocations: [{ prd_name: label, ...(route_mp ? { route_mp } : {}) }], ...extra,
-  }) as unknown as LotItem;
-  // MP 6, no MP (the gate's 4), and a passed lot that counts in neither check.
-  const lots = [lot("A", 100, 6), lot("B", 50), lot("C", 500, 6, { passedGate: true })];
-  const summary = summarizeActivePlan(lots, 300, 1000);
-  assert.equal(summary.pct, 50);
-  assert.deepEqual(summary.people, { loadMin: 800, capacityMin: 1000, pct: 80 });
-  // Every other gate, and AT-FIN with no manpower entered, has no people capacity.
-  assert.equal(summarizeActivePlan(lots, 300).people, null);
 });
 
 test("compact live snapshot without card.allocations still validates and renders Planning In Gate rows identically", () => {

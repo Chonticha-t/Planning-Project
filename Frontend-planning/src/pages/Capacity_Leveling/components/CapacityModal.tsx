@@ -46,9 +46,9 @@ import {
   type CapacityMachine,
 } from "../utils/mcNos";
 import { calendarShiftOpen, monthRange, shiftRuns, type FactoryCalendar } from "../utils/capacityCalendar";
-import { SHIFT_FIXED_MIN, MANPOWER_GATES, MANPOWER_ONLY_GATES, LINE_MP_GATES, formatMinutes, shiftCapacityMin, shiftPeopleCapacityMin } from "../utils/levelingCalculations";
+import { SHIFT_FIXED_MIN, GATE_SHIFT_MIN, MANPOWER_GATES, MANPOWER_ONLY_GATES, LINE_MP_GATES, formatMinutes, shiftCapacityMin } from "../utils/levelingCalculations";
 import { mcTypesLabel, mcTypesOf, sameMcTypes, withMcType } from "../utils/mcTypes";
-import { hasStandard, resetGateToStandard, standardChanges, standardLabel, standardShiftSummary } from "../utils/capacityStandard";
+import { hasStandard, resetGateToStandard, standardChanges, standardLabel } from "../utils/capacityStandard";
 import { capacityFieldLabels, capacityFormula, formatHours, formulaLineMinutes } from "../utils/capacityFormula";
 import { customMcError, hasShiftErrors, shiftErrors, type ShiftErrors, type ShiftField } from "../utils/capacityValidation";
 import type { EditingScope } from "../utils/editingPresence";
@@ -526,6 +526,8 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
   const customMcErr = customMcError(customMcValue);
   const dayCfg = gateCfg.shifts.day;
   const nightCfg = gateCfg.shifts.night;
+  /** AT-FIN works fixed minutes a shift, so its breaks and shift times are not shown. */
+  const fixedShiftMin = GATE_SHIFT_MIN[activeGate] ?? null;
   const shiftsDiffer =
     dayCfg.enabled !== nightCfg.enabled ||
     dayCfg.mcLines !== nightCfg.mcLines ||
@@ -543,12 +545,6 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
     dayCfg.lunchMin !== nightCfg.lunchMin;
   const shiftCap = (code: Shift) => shiftCapacityMin(gateCfg.shifts[code], code, activeGate, gateCfg.shifts[code].otEnabled);
   const activeCapMin = calcGateDayMin(gateCfg);
-  // AT-FIN: people capacity next to the lines'. The day counts only when every open shift has its manpower, as the board does.
-  const shiftPeople = (code: Shift) => shiftPeopleCapacityMin(gateCfg.shifts[code], code, activeGate, gateCfg.shifts[code].otEnabled);
-  const openShifts = (["day", "night"] as const).filter((code) => gateCfg.shifts[code].enabled);
-  const dayPeopleMin = openShifts.length > 0 && openShifts.every((code) => shiftPeople(code) !== null)
-    ? openShifts.reduce((sum, code) => sum + (shiftPeople(code) ?? 0), 0)
-    : null;
   const fieldLabels = capacityFieldLabels(activeGate);
   const activeMcTypes = mcTypesOf(activeGate);
   const activeMachines = machinesOfGate(machines, activeGate);
@@ -1076,11 +1072,11 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
           <dl className="grid grid-cols-[34%_1fr_1fr] divide-x divide-slate-200 rounded-lg border border-slate-200">
             {(
               [
-                { label: "Capacity per day", Icon: Gauge, iconCls: "text-slate-400", minutes: activeCapMin, open: true, people: dayPeopleMin, strong: true, pad: "px-5" },
-                { label: "Day shift", Icon: Sun, iconCls: "text-amber-500", minutes: shiftCap("day"), open: dayCfg.enabled, people: dayCfg.enabled ? shiftPeople("day") : null, strong: false, pad: "px-4" },
-                { label: "Night shift", Icon: Moon, iconCls: "text-indigo-500", minutes: shiftCap("night"), open: nightCfg.enabled, people: nightCfg.enabled ? shiftPeople("night") : null, strong: false, pad: "px-4" },
+                { label: "Capacity per day", Icon: Gauge, iconCls: "text-slate-400", minutes: activeCapMin, open: true, strong: true, pad: "px-5" },
+                { label: "Day shift", Icon: Sun, iconCls: "text-amber-500", minutes: shiftCap("day"), open: dayCfg.enabled, strong: false, pad: "px-4" },
+                { label: "Night shift", Icon: Moon, iconCls: "text-indigo-500", minutes: shiftCap("night"), open: nightCfg.enabled, strong: false, pad: "px-4" },
               ] as const
-            ).map(({ label, Icon, iconCls, minutes, open, people, strong, pad }) => {
+            ).map(({ label, Icon, iconCls, minutes, open, strong, pad }) => {
               const value = open ? formatMinutes(minutes) : "Off";
               // The same capacity in hours, small, next to the minutes.
               const hours = (min: number | null) =>
@@ -1091,17 +1087,7 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
                     <Icon size={13} className={iconCls} />
                     {label}
                   </dt>
-                  {/* AT-FIN with manpower entered: Lines and People, each on its own line. */}
-                  {people !== null ? (
-                    <dd className={`mt-1 grid grid-cols-[auto_1fr] items-baseline gap-x-2 tracking-tight ${strong ? "text-indigo-600" : "text-slate-900"}`}>
-                      <span className="text-[11px] font-medium text-slate-500">Lines</span>
-                      <span className="text-lg font-semibold">{value}{hours(minutes)}</span>
-                      <span className="text-[11px] font-medium text-slate-500">People</span>
-                      <span className="text-lg font-semibold">{formatMinutes(people)}{hours(people)}</span>
-                    </dd>
-                  ) : (
-                    <dd className={`mt-1 text-xl font-semibold tracking-tight ${strong ? "text-indigo-600" : "text-slate-900"}`}>{value}{hours(minutes)}</dd>
-                  )}
+                  <dd className={`mt-1 text-xl font-semibold tracking-tight ${strong ? "text-indigo-600" : "text-slate-900"}`}>{value}{hours(minutes)}</dd>
                 </div>
               );
             })}
@@ -1236,24 +1222,28 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
                   { error: rowHasError("manpower") }
                 )}
                 {/* The shift's capacity written out as the formula this gate uses (utils/capacityFormula.ts). */}
-                {settingRow("Capacity per shift", (code, shift) => (
-                  <span className="flex flex-col text-[12.5px] font-medium text-slate-700">
-                    {capacityFormula(activeGate, shift, code).split("\n").map((line) => {
-                      const minutes = formulaLineMinutes(line);
-                      return (
-                        <span key={line}>
-                          {line}
-                          {minutes !== null && <span className="ml-1 text-[11px] font-normal text-slate-400">({formatHours(minutes)})</span>}
-                        </span>
-                      );
-                    })}
-                  </span>
-                ))}
+                {settingRow("Capacity per shift", (code, shift) => {
+                  const line = capacityFormula(activeGate, shift, code);
+                  const minutes = formulaLineMinutes(line);
+                  return (
+                    <span className="text-[12.5px] font-medium text-slate-700">
+                      {line}
+                      {minutes !== null && <span className="ml-1 text-[11px] font-normal text-slate-400">({formatHours(minutes)})</span>}
+                    </span>
+                  );
+                })}
 
-                {sectionRow("Working time", shiftInfoNote)}
-                {breakRow("Break 1", "break1", "break1Min")}
-                {breakRow("Break 2", "break2", "break2Min")}
-                {breakRow("Lunch", "lunch", "lunchMin")}
+                {fixedShiftMin ? <>
+                  {sectionRow("Working time")}
+                  {settingRow("Time per line", () => (
+                    <span className="text-[12.5px] font-medium text-slate-700">{fixedShiftMin.normal} min (OT {fixedShiftMin.ot} min)</span>
+                  ))}
+                </> : <>
+                  {sectionRow("Working time", shiftInfoNote)}
+                  {breakRow("Break 1", "break1", "break1Min")}
+                  {breakRow("Break 2", "break2", "break2Min")}
+                  {breakRow("Lunch", "lunch", "lunchMin")}
+                </>}
 
                 {sectionRow("Overtime")}
                 {settingRow("Default OT", (code, shift) => (
@@ -1265,8 +1255,8 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
                       onChange={(e) => updateShift(code, { otEnabled: e.target.checked })}
                       className="toggle toggle-sm toggle-primary"
                     />
-                    {/* OT minutes are edited in the Shift time note. */}
-                    <MinutesValue on={shift.otEnabled} minutes={shift.otMinutes} error={fieldError(code, "otMinutes")} />
+                    {/* OT minutes are edited in the Shift time note; AT-FIN's shift times are fixed. */}
+                    {!fixedShiftMin && <MinutesValue on={shift.otEnabled} minutes={shift.otMinutes} error={fieldError(code, "otMinutes")} />}
                   </div>
                 ), { error: rowHasError("otMinutes") })}
               </tbody>
@@ -2090,7 +2080,7 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
               <div>
                 <div className="text-[15px] font-semibold text-slate-900">Reset {activeGate} to Standard Machines?</div>
                 <div className="mt-1 text-[12.5px] text-slate-500">
-                  Day and Night: {activeStandard}, {standardShiftSummary(activeGate)}.
+                  Day and Night: {activeStandard}, {fixedShiftMin ? `${fixedShiftMin.normal} min a line` : "540 min shift, breaks 10 + 10 + lunch 45 min"}, OT closed.
                 </div>
               </div>
             </div>
@@ -2176,7 +2166,7 @@ const McCount: React.FC<{ gate: string; shift: ShiftConfig }> = ({ gate, shift }
  *  where it is for information only. */
 const Manpower: React.FC<{ gate: string; shift: ShiftConfig }> = ({ gate, shift }) => {
   if (!shift.enabled || shift.manpower === null) return <span className="text-slate-300">—</span>;
-  // AT-FIN (LINE_MP_GATES) counts its people in the people check.
+  // AT-FIN (LINE_MP_GATES) counts its people as the limit on the lines a shift opens.
   return MANPOWER_GATES.has(gate) || MANPOWER_ONLY_GATES.has(gate) || Object.prototype.hasOwnProperty.call(LINE_MP_GATES, gate) ? (
     <span className="font-semibold text-slate-800">{shift.manpower}</span>
   ) : (

@@ -7,6 +7,7 @@ import { formatGateQuantity } from "../../Planning_Summary_Gate/utils/gateUnits"
 import { LINE_MP_GATES, loadStatus, pctPillClass } from "../utils/levelingCalculations";
 import { dailyGateTotals } from "../utils/dailyGateTotals";
 import { mcTypesOf } from "../utils/mcTypes";
+import { mpShiftGroups, type MpDay } from "../utils/mpLines";
 
 interface HoverBreakdownTooltip {
   top: number;
@@ -31,15 +32,8 @@ interface HoverBreakdownTooltip {
   unassignedMcType?: { loadMin: number; lotCount: number };
   /** Every machine type together (load ÷ all machines); the cell itself shows the fullest type. */
   allTypes?: { pct: number; loadMin: number; capacityMin: number | null };
-  /** AT-FIN with manpower entered: the line check and the people check side by side. */
-  people?: {
-    linePct: number | null;
-    lineLoadMin: number;
-    lineCapacityMin: number | null;
-    pct: number | null;
-    loadMin: number;
-    capacityMin: number;
-  };
+  /** AT-FIN: lines and people each shift uses, per MP group, and the lots that fit in neither. */
+  mpDay?: MpDay;
 }
 
 export type GridUnitMode = "pct" | "piece" | "sheet" | "lot";
@@ -57,6 +51,8 @@ interface GateLoadGridProps {
   gridData: DayGateLoad[];
   /** Source arrivals from Summary Gate, compared in required mode. */
   requiredGridData?: DayGateLoad[];
+  /** AT-FIN's line plan per `gate|date` of the planned grid (mpLines.ts). */
+  mpDays?: ReadonlyMap<string, MpDay>;
   planMode: PlanMode;
   onPlanModeChange: (mode: PlanMode) => void;
   kpis: LevelingKpiData;
@@ -72,6 +68,7 @@ const GateLoadGridView: React.FC<GateLoadGridProps> = ({
   category,
   gridData,
   requiredGridData,
+  mpDays,
   planMode,
   onPlanModeChange,
   kpis,
@@ -250,6 +247,8 @@ const GateLoadGridView: React.FC<GateLoadGridProps> = ({
                   </td>
                   {data.map((col) => {
                     const gInfo = col.gates[gate.id];
+                    // The Required grid has no line plan: it shows the arrivals before leveling.
+                    const mpDay = data === requiredGridData ? undefined : mpDays?.get(`${gate.id}|${col.date}`);
 
                     const displayBreakdown =
                       allowPreview && gInfo?.previewMcTypeBreakdown
@@ -280,16 +279,7 @@ const GateLoadGridView: React.FC<GateLoadGridProps> = ({
                         allTypes: gInfo?.totalPct !== undefined
                           ? { pct: gInfo.totalPct, loadMin: gInfo.loadMin, capacityMin: gInfo.capacityMin }
                           : undefined,
-                        people: gInfo?.people
-                          ? {
-                              linePct: gInfo.linePct ?? null,
-                              lineLoadMin: gInfo.loadMin,
-                              lineCapacityMin: gInfo.capacityMin,
-                              pct: gInfo.people.pct,
-                              loadMin: gInfo.people.loadMin,
-                              capacityMin: gInfo.people.capacityMin,
-                            }
-                          : undefined,
+                        mpDay,
                       });
                     };
 
@@ -867,31 +857,30 @@ const GateLoadGridView: React.FC<GateLoadGridProps> = ({
                       )}
                     </div>
                   )}
-                  {hoverTooltip.people && (
-                    <div
-                      className="pt-1 mt-0.5 border-t border-base-200 flex flex-col gap-0.5"
-                      title="AT-FIN checks lines and people. The cell shows the higher %."
-                    >
-                      {[
-                        { label: "Lines", pct: hoverTooltip.people.linePct, load: hoverTooltip.people.lineLoadMin, cap: hoverTooltip.people.lineCapacityMin, unit: "line-min" },
-                        { label: "People", pct: hoverTooltip.people.pct, load: hoverTooltip.people.loadMin, cap: hoverTooltip.people.capacityMin, unit: "PPL-min" },
-                      ].map(({ label, pct, load, cap, unit }) => {
-                        const noCapOver = cap === 0 && load > 0;
-                        const st = noCapOver ? "red" : pct !== null ? loadStatus(pct) : null;
-                        const textCls = st === "red" ? "text-rose-600" : st === "yellow" ? "text-amber-700" : "text-slate-700";
+                  {hoverTooltip.mpDay && (
+                    <div className="pt-1 mt-0.5 border-t border-base-200 flex flex-col gap-0.5 tabular-nums">
+                      {(["day", "night"] as const).map((code) => {
+                        const shift = hoverTooltip.mpDay!.plan.shifts[code];
+                        if (!shift.open) return null;
                         return (
-                          <div key={label} className={`flex items-center justify-between gap-2 whitespace-nowrap ${textCls}`}>
-                            <span className="font-semibold">{label}:</span>
-                            <span className="font-bold tabular-nums">
-                              {noCapOver ? "No cap" : pct !== null ? `${pct}%` : "—"}
-                              <span className="font-normal text-slate-500 ml-1">
-                                ({Math.round(load).toLocaleString()}
-                                {cap !== null ? `/${Math.round(cap).toLocaleString()}` : ""} {unit})
+                          <div key={code} className="flex flex-col">
+                            <div className="flex items-center justify-between gap-2 whitespace-nowrap">
+                              <span className="font-semibold">{code === "day" ? "D/S" : "N/S"}:</span>
+                              <span className="font-bold">Line {shift.linesUsed}/{shift.lines} · People {shift.peopleUsed}/{shift.people ?? "–"}</span>
+                            </div>
+                            {shift.lineList.length > 0 && (
+                              <span className="text-right text-slate-500">
+                                {mpShiftGroups(shift).map((group) => `MP ${group.mp} × ${group.lines} ${group.pct}%`).join(" · ")}
                               </span>
-                            </span>
+                            )}
                           </div>
                         );
                       })}
+                      {hoverTooltip.mpDay.plan.over.length > 0 && (
+                        <span className="font-bold text-rose-600">
+                          {hoverTooltip.mpDay.plan.over.length} lot{hoverTooltip.mpDay.plan.over.length === 1 ? "" : "s"} over capacity. Click for what to change.
+                        </span>
+                      )}
                     </div>
                   )}
                 </>

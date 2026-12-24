@@ -6,6 +6,7 @@ import { Check, X } from "lucide-react";
 import { CallyDatePicker } from "@/components/CallyCalendar";
 import type { GateRevisionInfo, LevelingKpiData, ProcessCategory } from "../types";
 import type { GateDraftSummary } from "../utils/gateDraft";
+import type { MpOverDay } from "../utils/mpLines";
 
 interface SavePlanModalProps {
   isOpen: boolean;
@@ -28,6 +29,8 @@ interface SavePlanModalProps {
   /** Last date in the loaded planning window, shown next to "All dates". */
   lastDate?: string;
   today?: string;
+  /** AT-FIN days where this draft puts more work over its lines and people: that gate cannot be saved. */
+  overDays?: readonly MpOverDay[];
 }
 
 type ReleasePreset = "7d" | "14d" | "all" | "custom";
@@ -52,6 +55,7 @@ export const SavePlanModal: React.FC<SavePlanModalProps> = ({
   workingDates = [],
   lastDate,
   today,
+  overDays = [],
 }) => {
   const [reason, setReason] = useState("");
   const [errorMsg, setErrorMsg] = useState("");
@@ -128,6 +132,9 @@ export const SavePlanModal: React.FC<SavePlanModalProps> = ({
     (row) => selectableSet.has(row.gate) && selectedGates.has(row.gate)
   );
 
+  const blockedDays = overDays.filter((day) => chosen.some((row) => row.gate === day.gate));
+  const blockedGates = [...new Set(blockedDays.map((day) => day.gate))];
+
   const toggleGate = (gate: string) =>
     setSelectedGates((previous) => {
       const next = new Set(previous);
@@ -145,6 +152,7 @@ export const SavePlanModal: React.FC<SavePlanModalProps> = ({
       setErrorMsg("Select at least one gate.");
       return;
     }
+    if (blockedDays.length > 0) return;
     if (requiresReason && !reason.trim()) {
       setErrorMsg("Please enter or select a reason.");
       return;
@@ -306,6 +314,26 @@ export const SavePlanModal: React.FC<SavePlanModalProps> = ({
               </div>
             )}
           </div>
+
+          {blockedDays.length > 0 && (
+            <div role="alert" className="rounded-lg border border-rose-300 bg-rose-50 px-3 py-2.5 text-xs text-rose-950">
+              <p className="font-bold">
+                {blockedGates.join(", ")} cannot be saved: your changes put more work over its lines or people
+              </p>
+              <ul className="mt-1.5 max-h-40 space-y-1.5 overflow-y-auto">
+                {blockedDays.map((day) => (
+                  <li key={`${day.gate}|${day.date}`}>
+                    <span className="font-bold">{dayjs(day.date).format("ddd DD/MM")}</span>: {day.overLots} lot{day.overLots === 1 ? "" : "s"} over capacity ({day.overLotsBefore} before your changes)
+                    <span className="block text-rose-900/80">{day.advice.join(", or ")}</span>
+                  </li>
+                ))}
+              </ul>
+              <p className="mt-1.5">Undoing the moves that caused this is enough to save.</p>
+              {chosen.length > blockedGates.length && (
+                <p className="mt-1.5">Unselect {blockedGates.join(", ")} to save the other gates now.</p>
+              )}
+            </div>
+          )}
 
           {/* 2. Planning In Gate visibility */}
           <div className="space-y-2">
@@ -502,7 +530,7 @@ export const SavePlanModal: React.FC<SavePlanModalProps> = ({
             <button
               type="button"
               onClick={handleSave}
-              disabled={isSaving || chosen.length === 0}
+              disabled={isSaving || chosen.length === 0 || blockedDays.length > 0}
               className="h-9 px-5 rounded-lg bg-[#4f46e5] hover:bg-[#4338ca] disabled:bg-slate-200 disabled:text-slate-400 text-white text-xs font-bold transition-colors cursor-pointer"
             >
               {isSaving

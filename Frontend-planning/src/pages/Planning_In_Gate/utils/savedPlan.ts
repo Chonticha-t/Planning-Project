@@ -1,6 +1,6 @@
 import type { BoardShiftAllocation, CurrentPlanDetail, GateRevisionInfo, LevelingData, LotItem, ProcessCategory } from "../../Capacity_Leveling/types";
 import type { CountUnit } from "../types";
-import { LINE_MP_GATES, buildBoardLots, toLotItem } from "../../Capacity_Leveling/utils/levelingCalculations.ts";
+import { buildBoardLots, toLotItem } from "../../Capacity_Leveling/utils/levelingCalculations.ts";
 import { applyBoardCardOrder, readBoardCardOrder } from "../../Capacity_Leveling/utils/boardCardOrder.ts";
 import { gateInCategory } from "../../Planning_Summary_Gate/utils/gateUnits.ts";
 
@@ -117,19 +117,13 @@ export function savedViewRows(rows: readonly LotItem[], view: "day" | "month", t
 }
 
 /** Summarize active (not-yet-passed) lots for the day's saved plan metrics and capacity bar. */
-export function summarizeActivePlan(lots: readonly LotItem[], capacityMin?: number | null, peopleCapacityMin?: number | null) {
+export function summarizeActivePlan(lots: readonly LotItem[], capacityMin?: number | null) {
   const active = lots.filter(lot => !lot.passedGate);
   const totalLoad = active.reduce<number | null>((sum, lot) => lot.kind !== "lot" ? sum
     : sum === null || lot.loadMin === null ? null : sum + lot.loadMin, 0);
   const pct = totalLoad !== null && typeof capacityMin === "number" && capacityMin > 0
     ? Math.round(totalLoad / capacityMin * 100) : null;
-  // AT-FIN only: the same people check as the Capacity Leveling board (its cell shows the higher of the two).
-  const peopleLoad = totalLoad === null ? null
-    : active.reduce((sum, lot) => sum + (lot.kind === "lot" ? peopleMinOf(lot) : 0), 0);
-  const people = peopleLoad !== null && typeof peopleCapacityMin === "number" && peopleCapacityMin > 0
-    ? { loadMin: peopleLoad, capacityMin: peopleCapacityMin, pct: Math.round(peopleLoad / peopleCapacityMin * 100) } : null;
   return {
-    people,
     active,
     lotCount: planQuantity(active, "lots"),
     sheets: planQuantity(active, "sheets"),
@@ -139,13 +133,6 @@ export function summarizeActivePlan(lots: readonly LotItem[], capacityMin?: numb
     pct,
   };
 }
-
-/** A lot's people minutes at a LINE_MP_GATES gate: line minutes × the people its product needs (gate default when blank). */
-const peopleMinOf = (lot: LotItem): number => {
-  const mps = (lot.allocations ?? []).map(row => row.route_mp)
-    .filter((mp): mp is number => typeof mp === "number" && Number.isFinite(mp) && mp > 0);
-  return (lot.loadMin ?? 0) * (mps.length ? Math.max(...mps) : LINE_MP_GATES[lot.gate] ?? 1);
-};
 
 /** Unknown quantities stay unknown; requirements never become physical lots. */
 export function planQuantity(rows: LotItem[], unit: CountUnit): number | null {

@@ -110,8 +110,8 @@ export function computeOrderDiff(
 
   if (!moves.length) return null;
 
-  const beforeShifts = allocateBoardShifts(snapshot, [...beforeLots], { excludePassed: true, nightCardIds });
-  const afterShifts = allocateBoardShifts(snapshot, [...afterLots], { excludePassed: true, nightCardIds });
+  const beforeShifts = allocateBoardShifts(snapshot, activeBefore, { excludePassed: true, nightCardIds });
+  const afterShifts = allocateBoardShifts(snapshot, activeAfter, { excludePassed: true, nightCardIds });
   const pushedOut: string[] = [];
   const nowFit: string[] = [];
 

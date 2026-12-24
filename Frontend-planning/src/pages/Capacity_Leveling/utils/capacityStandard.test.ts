@@ -1,8 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import type { GateShiftConfig, ShiftConfig } from "../types";
-import { hasStandard, resetGateToStandard, standardChanges, standardLabel, standardShift, standardShiftSummary } from "./capacityStandard.ts";
-import { shiftCapacityMin, shiftMinutesPerMachine } from "./levelingCalculations.ts";
+import { hasStandard, resetGateToStandard, standardChanges, standardLabel, standardShift } from "./capacityStandard.ts";
+import { shiftCapacityMin } from "./levelingCalculations.ts";
 
 const shift = (patch: Partial<ShiftConfig> = {}): ShiftConfig => ({
   enabled: true,
@@ -76,39 +76,15 @@ test("FADL standard capacity counts manpower: 5 MC × 4 man", () => {
   assert.equal(shiftCapacityMin(day, "day", "FADL"), 465 * 5 * 4);
 });
 
-test("AT-FADL standard capacity counts manpower with MC: 4 lines × 3 man (Man / Line) at 445 min (610 with OT)", () => {
+test("AT-FADL standard capacity counts manpower with MC: 4 lines × 3 man (Man / Line)", () => {
   const day = resetGateToStandard(gate("AT-FADL")).shifts.day;
-  // (520 - 65 breaks - 10 fixed) × 4 lines × 3 man; +165 OT = 610 min.
-  assert.equal(shiftCapacityMin(day, "day", "AT-FADL"), 445 * 4 * 3);
-  assert.equal(shiftCapacityMin(day, "day", "AT-FADL", true), 610 * 4 * 3);
-});
-
-test("FVAC, AT-FVAC and AT-FADL standard shifts give 445 net min (610 with OT); other standard gates keep 465 (615 with OT)", () => {
-  for (const name of ["FVAC", "AT-FVAC", "AT-FADL"]) {
-    const reset = resetGateToStandard(gate(name));
-    for (const code of ["day", "night"] as const) {
-      assert.equal(reset.shifts[code].minPerShift, 520, `${name} ${code} minPerShift`);
-      assert.equal(reset.shifts[code].otMinutes, 165, `${name} ${code} otMinutes`);
-      assert.equal(shiftMinutesPerMachine(reset.shifts[code], code, false), 445, `${name} ${code} regular`);
-      assert.equal(shiftMinutesPerMachine(reset.shifts[code], code, true), 610, `${name} ${code} OT`);
-    }
-    assert.equal(standardShiftSummary(name), "520 min shift, breaks 10 + 10 + lunch 45 min, OT closed (165 min)", name);
-  }
-  for (const name of ["FADL", "FIN", "AT-FIN", "NON-FADL", "NON-FBLK", "NON-FIN"]) {
-    const reset = resetGateToStandard(gate(name));
-    for (const code of ["day", "night"] as const) {
-      assert.equal(reset.shifts[code].minPerShift, 540, `${name} ${code} minPerShift`);
-      assert.equal(reset.shifts[code].otMinutes, 150, `${name} ${code} otMinutes`);
-      assert.equal(shiftMinutesPerMachine(reset.shifts[code], code, false), 465, `${name} ${code} regular`);
-      assert.equal(shiftMinutesPerMachine(reset.shifts[code], code, true), 615, `${name} ${code} OT`);
-    }
-    assert.equal(standardShiftSummary(name), "540 min shift, breaks 10 + 10 + lunch 45 min, OT closed (150 min)", name);
-  }
+  // (540 - 65 breaks - 10 fixed) × 4 lines × 3 man.
+  assert.equal(shiftCapacityMin(day, "day", "AT-FADL"), 465 * 4 * 3);
 });
 
 test("AT-FIN standard capacity counts its 2 lines only; each product's MP is in its load", () => {
   const day = resetGateToStandard(gate("AT-FIN")).shifts.day;
-  assert.equal(shiftCapacityMin(day, "day", "AT-FIN"), 465 * 2);
+  assert.equal(shiftCapacityMin(day, "day", "AT-FIN"), 445 * 2);
 });
 
 test("SMT gates have no standard and are left as they are", () => {
@@ -119,12 +95,11 @@ test("SMT gates have no standard and are left as they are", () => {
     assert.equal(resetGateToStandard(cfg), cfg);
     assert.deepEqual(standardChanges(cfg), []);
     assert.equal(standardLabel(name), null);
-    assert.equal(standardShiftSummary(name), null);
   }
 });
 
 test("standardChanges lists only the fields that differ, Day before Night", () => {
-  assert.deepEqual(standardChanges(gate("FVAC", { mcLines: 6, manpower: 4, minPerShift: 520, otMinutes: 165 })), []);
+  assert.deepEqual(standardChanges(gate("FVAC", { mcLines: 6, manpower: 4 })), []);
   assert.deepEqual(standardChanges(gate("FIN", { mcLines: 9, manpower: null }, { mcLines: 9, manpower: 1 })), [
     { shift: "day", label: "Manpower", from: "-", to: "1" },
   ]);
@@ -135,16 +110,13 @@ test("standardChanges lists only the fields that differ, Day before Night", () =
     { shift: "day", label: "OT", from: "Open (150 min)", to: "Closed (150 min)" },
     { shift: "night", label: "Efficiency", from: "90%", to: "100%" },
   ]);
-  // A shift on FVAC still at 540 / 180 goes back to 520 / 165; on FADL 180 goes back to 150.
-  assert.deepEqual(standardChanges(gate("FVAC", { mcLines: 6, manpower: 4, minPerShift: 520, otMinutes: 180 }))[0], {
-    shift: "day", label: "OT", from: "Closed (180 min)", to: "Closed (165 min)",
-  });
-  assert.deepEqual(standardChanges(gate("FADL", { mcLines: 5, manpower: 4, otMinutes: 180 }))[0], {
+  // A shift still at the old 180 OT minutes goes back to 150.
+  assert.deepEqual(standardChanges(gate("FVAC", { mcLines: 6, manpower: 4, otMinutes: 180 }))[0], {
     shift: "day", label: "OT", from: "Closed (180 min)", to: "Closed (150 min)",
   });
   // Type counts compare in type order, whatever the stored key order.
-  assert.deepEqual(standardChanges(gate("AT-FVAC", { mcLines: 13, mcTypes: { P: 9, Q: 4 }, manpower: 4, minPerShift: 520, otMinutes: 165 })), []);
-  assert.deepEqual(standardChanges(gate("AT-FVAC", { mcLines: 16, mcTypes: { Q: 8, P: 8 }, manpower: 4, minPerShift: 520, otMinutes: 165 }))[0], {
+  assert.deepEqual(standardChanges(gate("AT-FVAC", { mcLines: 13, mcTypes: { P: 9, Q: 4 }, manpower: 4 })), []);
+  assert.deepEqual(standardChanges(gate("AT-FVAC", { mcLines: 16, mcTypes: { Q: 8, P: 8 }, manpower: 4 }))[0], {
     shift: "day", label: "MC", from: "16 (Q 8 · P 8)", to: "13 (Q 4 · P 9)",
   });
 });

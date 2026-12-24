@@ -1,10 +1,12 @@
-import { Fragment, useMemo, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { ChevronRight } from "lucide-react";
 import type { LotItem } from "../../Capacity_Leveling/types";
 import { loadStatus } from "../../Capacity_Leveling/utils/levelingCalculations";
+import { adviseMpDay, lotMp, mpAdviceText, mpShiftGroups } from "../../Capacity_Leveling/utils/mpLines";
 import { ProductWipRoutingModal } from "../../Capacity_Leveling/components/ProductWipRoutingModal";
 import { prefetchProductWipRouting } from "../../Capacity_Leveling/hooks/api";
 import { lineGroups, type LineShiftPlan, type ShiftPlan, type ShiftSlice } from "../utils/lineBoard";
+import { clockText, SHIFT_END, SHIFT_START, stopTakes, type ExtraMachine } from "../utils/extraLines";
 import type { LineBoardData } from "../hooks/useLineBoard";
 import { ROUTING_MESSAGES, useLotRouting, type LotRouting } from "../hooks/useLotRouting";
 import { routeBadge } from "../utils/routeBadge";
@@ -29,12 +31,26 @@ const slicesOf = (plan: LineShiftPlan, key: SectionKey) => (key === "over" || ke
 
 type Column = LineBoardData["columns"][number];
 
+/** The hours a line is opened or closed, e.g. "14:00–20:00". */
+const changeHours = (change: NonNullable<Column["extra"]>) => `${change.startTime}–${change.runUntil === "day" ? "20:00" : "08:00"}`;
+type StoredChange = Pick<ExtraMachine, "id" | "mcNo" | "action">;
+/** The tint of a line opened (blue) or closed (grey) during the shift. */
+const lineTint = (column: Column, head = false) => (column.extra ? (head ? "bg-[#316be8]/15" : "bg-[#316be8]/8")
+  : column.stop ? (head ? "bg-base-content/15" : "bg-base-content/6") : "");
+
 interface Props {
   board: LineBoardData;
   search: string;
   activeQueueLots?: readonly LotItem[];
   canEdit?: boolean;
   onDragReorder?: (movingLotId: string, targetLotId: string, position: "before" | "after") => void;
+  /** Asks to close a running line of the capacity setting; absent when that is not possible now. */
+  onCloseMachine?: (mcNo: string) => void;
+  /** Takes a change back: closes a machine opened during the shift, or reopens a closed one. */
+  onUndoChange?: (change: StoredChange) => void;
+  saving?: boolean;
+  /** The machine this planner just opened: its column is scrolled into view once, since it sits after every other line. */
+  justOpened?: { mcNo: string } | null;
 }
 
 /**
@@ -43,6 +59,9 @@ interface Props {
  * Lots keep the List's shift and queue order; SO priority (Planning Summary's) is a tag only.
  * A gate with machine types (AT-FVAC Q-CURE, P-TYPE) gets one table per type.
  * In Planning (edit) mode, lots can be reordered by drag-and-drop.
+ * A machine opened during the shift is a blue column at the end and a closed one a grey column; the lots
+ * they moved say where they came from.
+ * AT-FIN gets one table per MP group (people per line) and a list of the lots that fit on no line, with why.
  */
 export function LineBoard({
   board,
@@ -50,8 +69,15 @@ export function LineBoard({
   activeQueueLots = [],
   canEdit = false,
   onDragReorder,
+  onCloseMachine,
+  onUndoChange,
+  saving = false,
+  justOpened = null,
 }: Props) {
-  const { lines, columns, placed } = board;
+  const { mp, lines, columns, placed, moved, baseLines, now, opened, stopped, over, overBefore } = board;
+  // Where each moved lot was before a machine was opened or closed: "Line 2 N/S" or "over capacity".
+  const movedFrom = useMemo(() => new Map([...moved].map(([id, item]) => [id, item.shift === "over" ? "over capacity"
+    : `${baseLines[item.line]?.label ?? "another line"} ${item.shift === "day" ? "D/S" : "N/S"}`])), [moved, baseLines]);
   const plans = useMemo(() => columns.map((column) => column.plan), [columns]);
   const groups = useMemo(() => lineGroups(columns), [columns]);
   const boardLots = useMemo(() => placed.map((item) => item.lot), [placed]);
@@ -63,6 +89,16 @@ export function LineBoard({
     () => new Set(activeQueueLots.map((lot) => lot.id)),
     [activeQueueLots],
   );
+  const boardRef = useRef<HTMLDivElement>(null);
+  const shownOpened = useRef<typeof justOpened>(null);
+  useEffect(() => {
+    if (!justOpened || shownOpened.current === justOpened) return;
+    const column = [...(boardRef.current?.querySelectorAll<HTMLElement>("[data-opened]") ?? [])]
+      .find((item) => item.dataset.opened === justOpened.mcNo);
+    if (!column) return; // The list has not come back yet.
+    shownOpened.current = justOpened;
+    column.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [justOpened, opened]);
   const query = search.trim().toLowerCase();
   const matches = (lot: LotItem) => !query || [lot.label, lot.product, lot.item].some((value) => value?.toLowerCase().includes(query));
 
@@ -102,7 +138,18 @@ export function LineBoard({
     }
   };
 
-  if (lines.length === 0) {
+  const waitingTable = (title: string, tone: "over" | "other", parts: readonly ShiftSlice[]) => parts.length > 0 && (
+    <WaitingTable title={title} tone={tone} parts={parts}
+      reasonOf={(lot) => board.allocations.get(lot.id)?.reason ?? null}
+      advice={tone === "over" && mp ? mpAdviceText(adviseMpDay(mp.day.gate, mp.day.lots, mp.day.shifts)) : []}
+      cell={(part) => <LotCell part={part} dimmed={!matches(part.item.lot)} route={routing.routes.get(part.item.lot.id)} routeLoading={routing.loading}
+        routeUnavailable={Boolean(routing.error)} onOpenRouting={setRoutingLot}
+        canDrag={Boolean(canEdit && activeQueueIds.has(part.item.lot.id) && !part.item.lot.passedGate)}
+        isDragging={draggedLotId === part.item.lot.id} dropPosition={dropTarget?.lotId === part.item.lot.id ? dropTarget.position : null}
+        onDragStart={handleDragStart} onDragEnd={handleDragEnd} onDragOver={handleDragOver} onDrop={handleDrop} tint="" />} />
+  );
+
+  if (lines.length === 0 && !mp) {
     return <div role="status" className="rounded-[10px] border border-slate-300 py-10 text-center text-sm text-base-content/50">Gate closed on this date. No line runs.</div>;
   }
 
@@ -124,17 +171,29 @@ export function LineBoard({
       onDragEnd={handleDragEnd}
       onDragOver={handleDragOver}
       onDrop={handleDrop}
+      movedFrom={movedFrom}
+      now={now}
+      onCloseMachine={onCloseMachine}
+      onUndoChange={onUndoChange}
+      saving={saving}
     />
   );
 
   return <>
+    {(opened.length > 0 || stopped.length > 0) && <div role="status" className="flex flex-wrap items-center gap-x-4 gap-y-1 rounded-xl border border-blue-200 bg-blue-50 px-3.5 py-2.5 text-xs font-medium tabular-nums text-blue-950">
+      {opened.length > 0 && <strong>{opened.map((line) => line.label).join(", ")} opened today</strong>}
+      {stopped.length > 0 && <strong>{stopped.map((line) => line.label).join(", ")} closed today</strong>}
+      <span>Over capacity: {overBefore === over ? over : `${overBefore} → ${over}`} lots</span>
+      <span>{moved.size} lot{moved.size === 1 ? "" : "s"} moved{moved.size > 0 && ", marked in blue"}</span>
+    </div>}
     {routing.error && (
       <div role="alert" className="text-xs text-amber-700">
         {routing.error}{" "}
         <button type="button" className="link font-semibold" onClick={routing.retry}>Retry routing</button>
       </div>
     )}
-    {groups.length < 2
+    {mp && waitingTable("Over capacity", "over", mp.over)}
+    <div ref={boardRef}>{groups.length < 2 && !mp
       ? renderTable(columns, plans, columns.map((_, index) => index + 1))
       : <div className="flex flex-col gap-4">
           {groups.map((group) => {
@@ -143,12 +202,21 @@ export function LineBoard({
             return <section key={group.title ?? "none"} className="flex flex-col gap-2">
               <h3 className="flex items-baseline gap-2 text-xs">
                 <span className="text-sm font-extrabold text-base-content">{group.title ?? "No machine type"}</span>
-                <span className="font-semibold text-base-content/50">{groupColumns.length} lines · {lots} lots</span>
+                <span className="font-semibold text-base-content/50">{groupColumns.length} line{groupColumns.length === 1 ? "" : "s"} · {lots} lot{lots === 1 ? "" : "s"}</span>
+                {mp && (["day", "night"] as const).map((code) => {
+                  const load = mpShiftGroups(mp.day.plan.shifts[code]).find((item) => `MP ${item.mp}` === group.title);
+                  if (!load || load.pct === null) return null;
+                  const status = loadStatus(load.pct);
+                  return <span key={code} className="font-semibold tabular-nums text-base-content/60" title={`${load.lines} line${load.lines === 1 ? "" : "s"} × ${load.mp} people`}>
+                    {code === "day" ? "D/S" : "N/S"} {load.people} people <span className={`font-extrabold ${status === "red" ? "text-rose-600" : status === "yellow" ? "text-amber-700" : "text-emerald-700"}`}>{load.pct}%</span>
+                  </span>;
+                })}
               </h3>
               {renderTable(groupColumns, group.indexes.map((index) => plans[index]), group.indexes.map((_, index) => index + 1))}
             </section>;
           })}
-        </div>}
+        </div>}</div>
+    {mp && waitingTable("No load", "other", mp.other)}
     <ProductWipRoutingModal
       isOpen={Boolean(routingLot)}
       prdName={routingLot?.product ?? ""}
@@ -157,6 +225,37 @@ export function LineBoard({
       onClose={() => setRoutingLot(null)}
     />
   </>;
+}
+
+/** AT-FIN's lots on no line: each with its MP group and why, and what would make the day fit. */
+function WaitingTable({ title, tone, parts, reasonOf, advice, cell }: {
+  title: string;
+  tone: "over" | "other";
+  parts: readonly ShiftSlice[];
+  reasonOf: (lot: LotItem) => string | null;
+  advice: readonly string[];
+  cell: (part: ShiftSlice) => React.ReactNode;
+}) {
+  const over = tone === "over";
+  return <section className={`overflow-hidden rounded-xl border ${over ? "border-rose-300" : "border-base-300"}`}>
+    <div className={`flex flex-wrap items-baseline gap-x-4 gap-y-1 px-3 py-2 text-xs ${over ? "bg-rose-50 text-rose-950" : "bg-slate-100 text-base-content/70"}`}>
+      <h3 className="text-sm font-extrabold">{title}: {parts.length} lot{parts.length === 1 ? "" : "s"}</h3>
+      {advice.length > 0 && <p><span className="font-bold">What would help:</span> {advice.join(", or ")}</p>}
+    </div>
+    <div className="max-h-[320px] overflow-auto">
+      <table className="w-full table-fixed text-sm tabular-nums" style={{ minWidth: 640 }}>
+        <colgroup><col style={{ width: 56 }} /><col style={{ width: 300 }} /><col style={{ width: 72 }} /><col /></colgroup>
+        <tbody>
+          {parts.map((part, index) => <tr key={part.item.lot.id} className="border-t border-base-200">
+            <td className="border-r border-slate-300 bg-slate-50/60 px-2 text-center text-xs font-bold">{index + 1}</td>
+            {cell(part)}
+            <td className="border-r border-slate-300 px-2 text-center text-xs font-semibold">MP {lotMp(part.item.lot)}</td>
+            <td className="px-3 py-1.5 text-xs text-base-content/75">{reasonOf(part.item.lot) ?? "Takes no line time."}</td>
+          </tr>)}
+        </tbody>
+      </table>
+    </div>
+  </section>;
 }
 
 function ShiftTable({
@@ -176,6 +275,11 @@ function ShiftTable({
   onDragEnd,
   onDragOver,
   onDrop,
+  movedFrom,
+  now,
+  onCloseMachine,
+  onUndoChange,
+  saving,
 }: {
   columns: readonly Column[];
   plans: readonly LineShiftPlan[];
@@ -194,7 +298,18 @@ function ShiftTable({
   onDragEnd: () => void;
   onDragOver: (lot: LotItem, e: React.DragEvent) => void;
   onDrop: (lot: LotItem, e: React.DragEvent) => void;
+  movedFrom: ReadonlyMap<string, string>;
+  /** The factory minute now on today's board: its running shift counts only the time left. */
+  now: number | null;
+  onCloseMachine?: (mcNo: string) => void;
+  onUndoChange?: (change: StoredChange) => void;
+  saving: boolean;
 }) {
+  const timeNote = (key: SectionKey) => {
+    if (now === null || (key !== "day" && key !== "night")) return null;
+    if (now >= SHIFT_END[key]) return "ended";
+    return now > SHIFT_START[key] ? `time left from ${clockText(now)}` : null;
+  };
   const sections = SECTIONS.filter((section) => section.key === "day" || section.key === "night" || plans.some((plan) => slicesOf(plan, section.key).length));
   const empty = columns.every((column) => column.lots.length === 0);
   return <div className="overflow-x-auto rounded-xl border border-base-300">
@@ -206,13 +321,24 @@ function ShiftTable({
       <thead>
         <tr className="border-b border-base-300 bg-slate-100 text-slate-700">
           <th scope="col" className="border-r border-slate-300 px-2 py-2.5 text-center text-[11px] font-extrabold uppercase tracking-wide">No</th>
-          {columns.map((column, index) => <th key={column.key} scope="col" className="border-r border-slate-300 px-3 py-2 text-left font-normal last:border-r-0">
+          {columns.map((column, index) => {
+            const change = column.extra ?? column.stop;
+            return <th key={column.key} scope="col" data-opened={column.extra ? column.label : undefined}
+            title={change?.openedBy ? `${column.stop ? "Closed" : "Opened"} by ${change.openedBy}` : undefined}
+            className={`border-r border-slate-300 px-3 py-2 text-left font-normal last:border-r-0 ${lineTint(column, true)}`}>
+            <div className="float-right flex flex-col items-end text-[11px] font-semibold tabular-nums text-base-content/75">
+              {change && <span>{column.stop && "Closed "}{changeHours(change)}</span>}
+              {change?.id && onUndoChange && <LineAction label={`${column.stop ? "Reopen" : "Close"} ${column.label}`} disabled={saving}
+                onClick={() => onUndoChange({ id: change.id!, mcNo: column.label, action: change.action })}>{column.stop ? "Reopen" : "Close"}</LineAction>}
+              {!change && onCloseMachine && <LineAction label={`Close ${column.label}`} disabled={saving} onClick={() => onCloseMachine(column.label)}>Close</LineAction>}
+            </div>
             {/* The machine's name when the shift chose its machines; otherwise "Line n" alone. */}
             {column.mcNo ? <>
               <div className="text-[11px] font-extrabold uppercase tracking-wide">Line {numbers[index]}</div>
               <div className="truncate text-sm font-bold text-base-content">{column.mcNo}</div>
-            </> : <div className="text-sm font-bold text-base-content">Line {numbers[index]}</div>}
-          </th>)}
+            </> : <div className="text-sm font-bold text-base-content">{column.extra ? column.label : `Line ${numbers[index]}`}</div>}
+          </th>;
+          })}
         </tr>
       </thead>
       <tbody>
@@ -223,6 +349,7 @@ function ShiftTable({
             <tr className={`border-b border-base-300 ${section.band}`}>
               <th scope="rowgroup" colSpan={columns.length + 1} className={`px-3 py-1.5 text-left text-[11px] font-extrabold uppercase tracking-wide ${section.text}`}>
                 {section.code}
+                {timeNote(section.key) && <span className="ml-1.5 font-semibold normal-case tracking-normal">· {timeNote(section.key)}</span>}
               </th>
             </tr>
             {Array.from({ length: depth }, (_, row) => <tr key={row} className="border-b border-base-200">
@@ -245,17 +372,21 @@ function ShiftTable({
                       onDragEnd={onDragEnd}
                       onDragOver={onDragOver}
                       onDrop={onDrop}
+                      tint={lineTint(columns[index])}
+                      movedFrom={movedFrom.get(part.item.lot.id)}
                     />
-                  : <td key={columns[index].key} className="border-r border-slate-300 last:border-r-0" />;
+                  : <td key={columns[index].key} className={`border-r border-slate-300 last:border-r-0 ${lineTint(columns[index])}`} />;
               })}
             </tr>)}
             {depth === 0 && <tr className="border-b border-base-200">
               <td className="border-r border-slate-300 bg-slate-50/60" />
-              {columns.map((column) => <td key={column.key} className="border-r border-slate-300 px-3 py-2 text-xs text-base-content/35 last:border-r-0">—</td>)}
+              {columns.map((column) => <td key={column.key} className={`border-r border-slate-300 px-3 py-2 text-xs text-base-content/35 last:border-r-0 ${lineTint(column)}`}>—</td>)}
             </tr>}
             {(section.key === "day" || section.key === "night") && <tr className="border-b border-base-300 bg-slate-50 text-xs">
               <td className="border-r border-slate-300 px-1 text-center text-[10px] font-extrabold uppercase tracking-wide text-slate-700">Total</td>
-              {plans.map((plan, index) => <TotalCell key={columns[index].key} plan={plan[section.key as "day" | "night"]} running={columns[index].shifts[section.key as "day" | "night"]} />)}
+              {plans.map((plan, index) => <TotalCell key={columns[index].key} plan={plan[section.key as "day" | "night"]} running={columns[index].shifts[section.key as "day" | "night"]}
+                closed={stopTakes(columns[index].stop, section.key as "day" | "night")}
+                ended={now !== null && now >= SHIFT_END[section.key as "day" | "night"]} />)}
             </tr>}
           </Fragment>;
         })}
@@ -278,6 +409,8 @@ function LotCell({
   onDragEnd,
   onDragOver,
   onDrop,
+  tint,
+  movedFrom,
 }: {
   part: ShiftSlice;
   dimmed: boolean;
@@ -292,6 +425,10 @@ function LotCell({
   onDragEnd: () => void;
   onDragOver: (lot: LotItem, e: React.DragEvent) => void;
   onDrop: (lot: LotItem, e: React.DragEvent) => void;
+  /** Background of a line opened or closed during the shift. */
+  tint: string;
+  /** Where the lot was before a machine was opened or closed, when that moved it. */
+  movedFrom?: string;
 }) {
   const { lot } = part.item;
   const badge = routeBadge(route, routeLoading, routeUnavailable);
@@ -321,7 +458,7 @@ function LotCell({
       part.secPerSheet !== null ? `\n${part.secPerSheet.toFixed(2)} sec/sheet` : ""}${
       part.item.fixedNotOpen ? `\nFixed machine not open: ${(lot.fixedMcNos ?? []).join(", ")}` : ""}${
       canDrag ? "\nDrag to reorder in queue" : ""}`}
-    className={`border-r border-slate-300 px-3 py-1.5 align-top transition-colors last:border-r-0 ${
+    className={`border-r border-slate-300 px-3 py-1.5 align-top transition-colors last:border-r-0 ${tint} ${
       isDragging ? "opacity-35 bg-base-200/70" : canDrag ? "cursor-grab active:cursor-grabbing hover:bg-slate-50/80" : ""
     } ${dimmed ? "opacity-30" : ""}`}>
     <div className="flex items-center justify-between gap-2">
@@ -353,11 +490,22 @@ function LotCell({
       <span className="shrink-0">{part.sheets !== null ? `${sheetNum(part.sheets)} sht` : "—"}</span>
       <span className="shrink-0">{part.min === null ? <span className="text-rose-600">No UPH</span> : `${num(part.min)} min`}</span>
     </div>
+    {(movedFrom || part.item.fixedNotOpen) && <div className="mt-1 flex flex-wrap gap-1 text-[11px] font-semibold leading-4">
+      {movedFrom && <span className="rounded bg-[#316be8] px-1.5 text-white">from {movedFrom}</span>}
+      {part.item.fixedNotOpen && <span className="rounded border border-amber-300 bg-amber-50 px-1.5 text-amber-800">Fixed to {(lot.fixedMcNos ?? []).join(", ")}, not open</span>}
+    </div>}
   </td>;
 }
 
-function TotalCell({ plan, running }: { plan: ShiftPlan; running: boolean }) {
-  if (!running) return <td className="border-r border-slate-300 px-3 py-1.5 text-base-content/35 last:border-r-0">Not running</td>;
+/** A small text button in a line's head. */
+function LineAction({ label, disabled, onClick, children }: { label: string; disabled: boolean; onClick: () => void; children: string }) {
+  return <button type="button" aria-label={label} disabled={disabled} onClick={onClick}
+    className="cursor-pointer font-bold underline underline-offset-2 hover:text-base-content disabled:opacity-50">{children}</button>;
+}
+
+function TotalCell({ plan, running, closed, ended }: { plan: ShiftPlan; running: boolean; closed: boolean; ended: boolean }) {
+  if (running && ended) return <td className="border-r border-slate-300 px-3 py-1.5 text-base-content/45 last:border-r-0">Shift ended</td>;
+  if (!running) return <td className="border-r border-slate-300 px-3 py-1.5 text-base-content/35 last:border-r-0">{closed ? "Closed" : "Not running"}</td>;
   const pct = plan.capacityMin ? Math.round((plan.usedMin / plan.capacityMin) * 100) : null;
   const status = pct === null ? null : loadStatus(pct);
   const barClass = status === "red" ? "bg-rose-500" : status === "yellow" ? "bg-amber-500" : "bg-emerald-500";
