@@ -17,6 +17,7 @@ import {
 import { formatGateQuantity } from "../../Planning_Summary_Gate/utils/gateUnits";
 import type { BoardShiftAllocation, LevelingData, LotItem } from "../types";
 import { allocateBoardShifts } from "../utils/boardShiftAllocation";
+import "../darkTheme.css";
 
 interface ConfirmReorderModalProps {
   data?: LevelingData;
@@ -131,7 +132,7 @@ export const ConfirmReorderModal: React.FC<ConfirmReorderModalProps> = ({
   const shiftChangedCount = rows.filter((row) => row.shiftChanged).length;
 
   return createPortal(
-    <div className="planning-summary-gate fixed inset-0 z-[120] flex items-center justify-center p-4 bg-slate-900/35">
+    <div className="planning-summary-gate leveling-theme fixed inset-0 z-[120] flex items-center justify-center p-4 bg-slate-900/35">
       <div
         role="dialog"
         aria-modal="true"

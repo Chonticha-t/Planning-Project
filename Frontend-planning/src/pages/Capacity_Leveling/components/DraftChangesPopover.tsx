@@ -209,7 +209,7 @@ export const DraftChangesPopover: React.FC<DraftChangesPopoverProps> = ({
         createPortal(
           <AnimatePresence>
             {isOpen && (
-              <div className="planning-summary-gate fixed inset-0 z-[120]">
+              <div className="planning-summary-gate leveling-theme fixed inset-0 z-[120]">
                 <motion.div
                   initial={{ opacity: 0 }}
                   animate={{ opacity: 1 }}

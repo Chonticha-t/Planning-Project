@@ -311,7 +311,7 @@ export const LevelingHeader: React.FC<LevelingHeaderProps> = ({
       {confirmDiscardOpen &&
         typeof document !== "undefined" &&
         createPortal(
-          <div className="planning-summary-gate fixed inset-0 z-[120] flex items-center justify-center bg-slate-900/45 p-4">
+          <div className="planning-summary-gate leveling-theme fixed inset-0 z-[120] flex items-center justify-center bg-slate-900/45 p-4">
             <div
               role="dialog"
               aria-modal="true"

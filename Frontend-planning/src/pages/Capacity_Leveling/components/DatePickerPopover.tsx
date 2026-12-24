@@ -118,7 +118,7 @@ export const DatePickerPopover: React.FC<DatePickerPopoverProps> = ({
     <div
       ref={popoverRef}
       style={{ top: coords.top, left: coords.left }}
-      className="fixed z-[9999] w-[264px] bg-base-100 rounded-2xl shadow-[0_14px_36px_rgba(15,23,42,0.18)] border border-base-300 p-3.5 text-base-content select-none"
+      className="planning-summary-gate leveling-theme fixed z-[9999] w-[264px] bg-base-100 rounded-2xl shadow-[0_14px_36px_rgba(15,23,42,0.18)] border border-base-300 p-3.5 text-base-content select-none"
       onClick={(e) => e.stopPropagation()}
     >
       {/* Header */}

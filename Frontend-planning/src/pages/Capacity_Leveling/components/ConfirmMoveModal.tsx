@@ -74,7 +74,7 @@ export const ConfirmMoveModal: React.FC<ConfirmMoveModalProps> = ({
   const noLoadCount = lots.filter((item) => !occupancyWindow(data, item, targetDate)).length;
 
   return createPortal(
-    <div className="planning-summary-gate fixed inset-0 z-[120] flex items-center justify-center p-4 bg-slate-900/35">
+    <div className="planning-summary-gate leveling-theme fixed inset-0 z-[120] flex items-center justify-center p-4 bg-slate-900/35">
       <div
         role="dialog"
         aria-modal="true"

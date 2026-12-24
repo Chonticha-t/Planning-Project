@@ -407,7 +407,7 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
       // First load: the full-size dialog with placeholders for its tabs, gate list and settings table.
       return (
         <div
-          className={`planning-summary-gate fixed inset-0 z-50 flex items-center justify-center bg-slate-950/40 p-3 sm:p-6 ${closing ? "cap-backdrop-out" : "cap-backdrop-in"}`}
+          className={`planning-summary-gate leveling-theme fixed inset-0 z-50 flex items-center justify-center bg-slate-950/40 p-3 sm:p-6 ${closing ? "cap-backdrop-out" : "cap-backdrop-in"}`}
           style={DIALOG_VARS}
         >
           <div
@@ -460,7 +460,7 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
       );
     }
     return (
-      <div className={`planning-summary-gate fixed inset-0 z-50 flex items-center justify-center bg-slate-950/40 p-4 ${closing ? "cap-backdrop-out" : "cap-backdrop-in"}`}>
+      <div className={`planning-summary-gate leveling-theme fixed inset-0 z-50 flex items-center justify-center bg-slate-950/40 p-4 ${closing ? "cap-backdrop-out" : "cap-backdrop-in"}`}>
         <div
           role="dialog"
           aria-modal="true"
@@ -1983,7 +1983,7 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
 
   return (
     <div
-      className={`planning-summary-gate fixed inset-0 z-50 flex items-center justify-center bg-slate-950/40 p-3 sm:p-6 ${closing ? "cap-backdrop-out" : "cap-backdrop-in"}`}
+      className={`planning-summary-gate leveling-theme fixed inset-0 z-50 flex items-center justify-center bg-slate-950/40 p-3 sm:p-6 ${closing ? "cap-backdrop-out" : "cap-backdrop-in"}`}
       style={DIALOG_VARS}
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) void requestClose();

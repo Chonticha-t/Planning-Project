@@ -80,7 +80,7 @@ export const ConfirmExcludeNeedWipModal: React.FC<ConfirmExcludeNeedWipModalProp
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
           transition={{ duration: 0.16 }}
-          className="planning-summary-gate fixed inset-0 z-[120] flex items-center justify-center p-4 bg-slate-900/35"
+          className="planning-summary-gate leveling-theme fixed inset-0 z-[120] flex items-center justify-center p-4 bg-slate-900/35"
           onClick={() => {
             if (!busy) onCancel();
           }}

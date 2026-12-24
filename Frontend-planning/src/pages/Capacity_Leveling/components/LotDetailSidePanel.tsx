@@ -338,7 +338,7 @@ const LotDetailSidePanelView: React.FC<LotDetailSidePanelProps> = ({
         ref={panelRef}
         role="dialog"
         aria-label="Card detail drawer"
-        className={`planning-summary-gate fixed inset-y-0 right-0 z-[115] w-[440px] max-w-[94vw] h-dvh bg-base-100 border-l border-base-300 shadow-2xl flex flex-col text-base-content transition-transform duration-300 ease-out ${
+        className={`planning-summary-gate leveling-theme fixed inset-y-0 right-0 z-[115] w-[440px] max-w-[94vw] h-dvh bg-base-100 border-l border-base-300 shadow-2xl flex flex-col text-base-content transition-transform duration-300 ease-out ${
           isOpen ? "translate-x-0" : "translate-x-full pointer-events-none"
         }`}
       >

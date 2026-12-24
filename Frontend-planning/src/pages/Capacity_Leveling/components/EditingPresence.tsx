@@ -239,8 +239,8 @@ export function EditingPresence({
                       </div>
                       {person.action === "dragging" && (
                         <div
-                          className="text-[10px] font-medium truncate"
-                          style={{ color: color?.text ?? "#4f46e5" }}
+                          className="text-[10px] font-medium truncate text-(--peer)"
+                          style={{ "--peer": color?.text ?? "#4f46e5" } as React.CSSProperties}
                         >
                           Dragging{person.targetDate ? ` → ${dayjs(person.targetDate).format("DD/MM")}` : "…"}
                         </div>

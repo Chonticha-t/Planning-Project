@@ -36,7 +36,7 @@ export const ResetRequiredModal = ({ busy, error, gates, currentGate, dirtyGates
   const losesDraft = chosen.filter((gate) => dirtyGates.has(gate));
 
   return createPortal(
-    <div className="planning-summary-gate fixed inset-0 z-[120] flex overflow-y-auto p-3 sm:p-4">
+    <div className="planning-summary-gate leveling-theme fixed inset-0 z-[120] flex overflow-y-auto p-3 sm:p-4">
       <motion.div
         initial={{ opacity: 0 }}
         animate={{ opacity: 1 }}

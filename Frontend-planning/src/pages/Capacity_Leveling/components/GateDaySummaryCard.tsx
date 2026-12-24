@@ -172,7 +172,7 @@ const SummaryDialog: React.FC<GateDaySummaryCardProps & { gate: string; date: st
         : lotCount ? "Every lot fits" : "No lots on this day";
 
   return (
-    <div className="planning-summary-gate fixed inset-0 z-[120] flex items-center justify-center p-4 sm:p-6">
+    <div className="planning-summary-gate leveling-theme fixed inset-0 z-[120] flex items-center justify-center p-4 sm:p-6">
       <motion.div
         aria-hidden
         className="absolute inset-0 bg-slate-900/75"

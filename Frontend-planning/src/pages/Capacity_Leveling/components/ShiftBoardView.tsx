@@ -1599,9 +1599,9 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
                     style={{
                       borderColor: color.solid,
                       backgroundColor: color.softBg,
-                      color: color.text,
-                    }}
-                    className="pointer-events-none mx-2 mt-2 rounded-lg border-[1.5px] border-dashed px-2 py-2 text-center text-[11px] font-semibold leading-snug shrink-0"
+                      "--peer": color.text,
+                    } as React.CSSProperties}
+                    className="text-(--peer) pointer-events-none mx-2 mt-2 rounded-lg border-[1.5px] border-dashed px-2 py-2 text-center text-[11px] font-semibold leading-snug shrink-0"
                   >
                     <div className="inline-flex items-center justify-center gap-1.5 max-w-full">
                       <span
@@ -1718,7 +1718,7 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
                 exit={{ opacity: 0, scale: 0.96, y: -2 }}
                 transition={{ duration: 0.12, ease: "easeOut" }}
                 style={{ top: needMenu.top, left: needMenu.left, transformOrigin: "top right" }}
-                className="planning-summary-gate fixed z-[115] w-44 rounded-xl border border-slate-200 bg-white py-1 shadow-xl"
+                className="planning-summary-gate leveling-theme fixed z-[115] w-44 rounded-xl border border-slate-200 bg-white py-1 shadow-xl"
               >
                 <button
                   type="button"

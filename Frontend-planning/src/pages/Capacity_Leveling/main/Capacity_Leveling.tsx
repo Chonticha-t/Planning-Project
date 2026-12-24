@@ -4,6 +4,7 @@ import toast from "react-hot-toast";
 import { AlertTriangle, RefreshCw } from "lucide-react";
 
 import "../../Planning_Summary_Gate/gateTheme.css";
+import "../darkTheme.css";
 import { fpcLineOf, gateInCategory } from "../../Planning_Summary_Gate/utils/gateUnits";
 import type {
   ProcessCategory,
@@ -2694,7 +2695,7 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
   const viewedRevision = readOnly ? data?.revisions?.[0] : undefined;
 
   return (
-    <div className="planning-summary-gate flex flex-col gap-3 w-full">
+    <div className="planning-summary-gate leveling-theme flex flex-col gap-3 w-full">
       {readOnly && <div role="status" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950">
         <span>
           Viewing {viewedRevision

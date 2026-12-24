@@ -201,7 +201,7 @@ export const GateHistoryModal: React.FC<Props> = ({ isOpen = true, gates, initia
   return createPortal(
     <AnimatePresence>
       {isOpen && (
-        <div className="planning-summary-gate fixed inset-0 z-[110] flex items-center justify-center p-3 sm:p-6"
+        <div className="planning-summary-gate leveling-theme fixed inset-0 z-[110] flex items-center justify-center p-3 sm:p-6"
           onKeyDown={(event) => {
             if (event.key !== "Escape") return;
             event.stopPropagation();

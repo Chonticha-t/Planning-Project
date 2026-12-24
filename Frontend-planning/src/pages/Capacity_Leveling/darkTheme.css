@@ -1,0 +1,391 @@
+/* Planning Leveling on the dark themes. The components keep their Light classes (bg-slate-50, text-rose-700, ...);
+   Tailwind reads those colours from variables, so this file gives the variables dark values inside .leveling-theme.
+   Light themes are not touched. A new dialog or popover rendered on document.body needs
+   "planning-summary-gate leveling-theme" on its root. Add a new dark theme to both selector lists. */
+
+/* The Light values of the solid colours, for buttons and dots that keep them on a dark page. */
+:root {
+  --lv-rose-500: oklch(64.5% 0.246 16.439);
+  --lv-rose-600: oklch(58.6% 0.253 17.585);
+  --lv-rose-700: oklch(51.4% 0.222 16.935);
+  --lv-amber-500: oklch(76.9% 0.188 70.08);
+  --lv-amber-600: oklch(66.6% 0.179 58.318);
+  --lv-emerald-500: oklch(69.6% 0.17 162.48);
+  --lv-emerald-600: oklch(59.6% 0.145 163.225);
+  --lv-emerald-700: oklch(50.8% 0.118 165.612);
+  --lv-emerald-800: oklch(43.2% 0.095 166.913);
+  --lv-teal-600: oklch(60% 0.118 184.704);
+  --lv-blue-600: oklch(54.6% 0.245 262.881);
+  --lv-blue-700: oklch(48.8% 0.243 264.376);
+  --lv-indigo-500: oklch(58.5% 0.233 277.117);
+  --lv-indigo-600: oklch(51.1% 0.262 276.966);
+}
+
+@layer utilities {
+  :where(
+    [data-theme="dark"],
+    [data-theme="night"],
+    [data-theme="dracula"],
+    [data-theme="dim"],
+    [data-theme="sunset"],
+    [data-theme="black"],
+    [data-theme="luxury"],
+    [data-theme="abyss"],
+    [data-theme="business"],
+    [data-theme="coffee"],
+    [data-theme="forest"],
+    [data-theme="synthwave"],
+    [data-theme="halloween"],
+    [data-theme="aqua"],
+    [data-theme="custom"],
+    [data-theme="Dark-Purple"]
+  ) .leveling-theme {
+    /* Greys: low numbers are surfaces and lines, high numbers are text. */
+    --color-slate-50: color-mix(in srgb, var(--color-base-content) 4%, var(--color-base-100));
+    --color-slate-100: color-mix(in srgb, var(--color-base-content) 8%, var(--color-base-100));
+    --color-slate-200: color-mix(in srgb, var(--color-base-content) 15%, var(--color-base-100));
+    --color-slate-300: color-mix(in srgb, var(--color-base-content) 24%, var(--color-base-100));
+    --color-slate-400: color-mix(in srgb, var(--color-base-content) 58%, var(--color-base-100));
+    --color-slate-500: color-mix(in srgb, var(--color-base-content) 70%, var(--color-base-100));
+    --color-slate-600: color-mix(in srgb, var(--color-base-content) 80%, var(--color-base-100));
+    --color-slate-700: color-mix(in srgb, var(--color-base-content) 88%, var(--color-base-100));
+    --color-slate-800: color-mix(in srgb, var(--color-base-content) 95%, var(--color-base-100));
+    --color-slate-900: var(--color-base-content);
+    --color-slate-950: var(--color-base-content);
+
+    /* Raised surfaces and lines. The themes make base-200 and base-300 darker than the page, which hides a dialog's edges. */
+    --color-base-200: color-mix(in srgb, var(--color-base-content) 6%, var(--color-base-100));
+    --color-base-300: color-mix(in srgb, var(--color-base-content) 16%, var(--color-base-100));
+
+    /* Hues: 50-300 become tints of the page, 500-950 become light text. */
+    --color-rose-50: color-mix(in srgb, oklch(64.5% 0.246 16.439) 10%, var(--color-base-100));
+    --color-rose-100: color-mix(in srgb, oklch(64.5% 0.246 16.439) 18%, var(--color-base-100));
+    --color-rose-200: color-mix(in srgb, oklch(64.5% 0.246 16.439) 30%, var(--color-base-100));
+    --color-rose-300: color-mix(in srgb, oklch(64.5% 0.246 16.439) 46%, var(--color-base-100));
+    --color-rose-500: oklch(71.2% 0.194 13.428);
+    --color-rose-600: oklch(71.2% 0.194 13.428);
+    --color-rose-700: oklch(81% 0.117 11.638);
+    --color-rose-800: oklch(89.2% 0.058 10.001);
+    --color-rose-900: oklch(89.2% 0.058 10.001);
+    --color-rose-950: oklch(94.1% 0.03 12.58);
+
+    --color-red-50: color-mix(in srgb, oklch(63.7% 0.237 25.331) 10%, var(--color-base-100));
+    --color-red-100: color-mix(in srgb, oklch(63.7% 0.237 25.331) 18%, var(--color-base-100));
+    --color-red-200: color-mix(in srgb, oklch(63.7% 0.237 25.331) 30%, var(--color-base-100));
+    --color-red-300: color-mix(in srgb, oklch(63.7% 0.237 25.331) 46%, var(--color-base-100));
+    --color-red-500: oklch(70.4% 0.191 22.216);
+    --color-red-600: oklch(70.4% 0.191 22.216);
+    --color-red-700: oklch(80.8% 0.114 19.571);
+    --color-red-800: oklch(88.5% 0.062 18.334);
+    --color-red-900: oklch(88.5% 0.062 18.334);
+    --color-red-950: oklch(93.6% 0.032 17.717);
+
+    --color-orange-50: color-mix(in srgb, oklch(70.5% 0.213 47.604) 10%, var(--color-base-100));
+    --color-orange-100: color-mix(in srgb, oklch(70.5% 0.213 47.604) 18%, var(--color-base-100));
+    --color-orange-200: color-mix(in srgb, oklch(70.5% 0.213 47.604) 30%, var(--color-base-100));
+    --color-orange-300: color-mix(in srgb, oklch(70.5% 0.213 47.604) 46%, var(--color-base-100));
+    --color-orange-500: oklch(75% 0.183 55.934);
+    --color-orange-600: oklch(75% 0.183 55.934);
+    --color-orange-700: oklch(83.7% 0.128 66.29);
+    --color-orange-800: oklch(90.1% 0.076 70.697);
+    --color-orange-900: oklch(90.1% 0.076 70.697);
+    --color-orange-950: oklch(95.4% 0.038 75.164);
+
+    --color-amber-50: color-mix(in srgb, oklch(76.9% 0.188 70.08) 10%, var(--color-base-100));
+    --color-amber-100: color-mix(in srgb, oklch(76.9% 0.188 70.08) 18%, var(--color-base-100));
+    --color-amber-200: color-mix(in srgb, oklch(76.9% 0.188 70.08) 30%, var(--color-base-100));
+    --color-amber-300: color-mix(in srgb, oklch(76.9% 0.188 70.08) 46%, var(--color-base-100));
+    --color-amber-500: oklch(82.8% 0.189 84.429);
+    --color-amber-600: oklch(82.8% 0.189 84.429);
+    --color-amber-700: oklch(87.9% 0.169 91.605);
+    --color-amber-800: oklch(92.4% 0.12 95.746);
+    --color-amber-900: oklch(92.4% 0.12 95.746);
+    --color-amber-950: oklch(96.2% 0.059 95.617);
+
+    --color-yellow-50: color-mix(in srgb, oklch(79.5% 0.184 86.047) 10%, var(--color-base-100));
+    --color-yellow-100: color-mix(in srgb, oklch(79.5% 0.184 86.047) 18%, var(--color-base-100));
+    --color-yellow-200: color-mix(in srgb, oklch(79.5% 0.184 86.047) 30%, var(--color-base-100));
+    --color-yellow-300: color-mix(in srgb, oklch(79.5% 0.184 86.047) 46%, var(--color-base-100));
+    --color-yellow-500: oklch(85.2% 0.199 91.936);
+    --color-yellow-600: oklch(85.2% 0.199 91.936);
+    --color-yellow-700: oklch(90.5% 0.182 98.111);
+    --color-yellow-800: oklch(94.5% 0.129 101.54);
+    --color-yellow-900: oklch(94.5% 0.129 101.54);
+    --color-yellow-950: oklch(97.3% 0.071 103.193);
+
+    --color-emerald-50: color-mix(in srgb, oklch(69.6% 0.17 162.48) 10%, var(--color-base-100));
+    --color-emerald-100: color-mix(in srgb, oklch(69.6% 0.17 162.48) 18%, var(--color-base-100));
+    --color-emerald-200: color-mix(in srgb, oklch(69.6% 0.17 162.48) 30%, var(--color-base-100));
+    --color-emerald-300: color-mix(in srgb, oklch(69.6% 0.17 162.48) 46%, var(--color-base-100));
+    --color-emerald-500: oklch(76.5% 0.177 163.223);
+    --color-emerald-600: oklch(76.5% 0.177 163.223);
+    --color-emerald-700: oklch(84.5% 0.143 164.978);
+    --color-emerald-800: oklch(90.5% 0.093 164.15);
+    --color-emerald-900: oklch(90.5% 0.093 164.15);
+    --color-emerald-950: oklch(95% 0.052 163.051);
+
+    --color-teal-50: color-mix(in srgb, oklch(70.4% 0.14 182.503) 10%, var(--color-base-100));
+    --color-teal-100: color-mix(in srgb, oklch(70.4% 0.14 182.503) 18%, var(--color-base-100));
+    --color-teal-200: color-mix(in srgb, oklch(70.4% 0.14 182.503) 30%, var(--color-base-100));
+    --color-teal-300: color-mix(in srgb, oklch(70.4% 0.14 182.503) 46%, var(--color-base-100));
+    --color-teal-500: oklch(77.7% 0.152 181.912);
+    --color-teal-600: oklch(77.7% 0.152 181.912);
+    --color-teal-700: oklch(85.5% 0.138 181.071);
+    --color-teal-800: oklch(91% 0.096 180.426);
+    --color-teal-900: oklch(91% 0.096 180.426);
+    --color-teal-950: oklch(95.3% 0.051 180.801);
+
+    --color-cyan-50: color-mix(in srgb, oklch(71.5% 0.143 215.221) 10%, var(--color-base-100));
+    --color-cyan-100: color-mix(in srgb, oklch(71.5% 0.143 215.221) 18%, var(--color-base-100));
+    --color-cyan-200: color-mix(in srgb, oklch(71.5% 0.143 215.221) 30%, var(--color-base-100));
+    --color-cyan-300: color-mix(in srgb, oklch(71.5% 0.143 215.221) 46%, var(--color-base-100));
+    --color-cyan-500: oklch(78.9% 0.154 211.53);
+    --color-cyan-600: oklch(78.9% 0.154 211.53);
+    --color-cyan-700: oklch(86.5% 0.127 207.078);
+    --color-cyan-800: oklch(91.7% 0.08 205.041);
+    --color-cyan-900: oklch(91.7% 0.08 205.041);
+    --color-cyan-950: oklch(95.6% 0.045 203.388);
+
+    --color-sky-50: color-mix(in srgb, oklch(68.5% 0.169 237.323) 10%, var(--color-base-100));
+    --color-sky-100: color-mix(in srgb, oklch(68.5% 0.169 237.323) 18%, var(--color-base-100));
+    --color-sky-200: color-mix(in srgb, oklch(68.5% 0.169 237.323) 30%, var(--color-base-100));
+    --color-sky-300: color-mix(in srgb, oklch(68.5% 0.169 237.323) 46%, var(--color-base-100));
+    --color-sky-500: oklch(74.6% 0.16 232.661);
+    --color-sky-600: oklch(74.6% 0.16 232.661);
+    --color-sky-700: oklch(82.8% 0.111 230.318);
+    --color-sky-800: oklch(90.1% 0.058 230.902);
+    --color-sky-900: oklch(90.1% 0.058 230.902);
+    --color-sky-950: oklch(95.1% 0.026 236.824);
+
+    --color-blue-50: color-mix(in srgb, oklch(62.3% 0.214 259.815) 10%, var(--color-base-100));
+    --color-blue-100: color-mix(in srgb, oklch(62.3% 0.214 259.815) 18%, var(--color-base-100));
+    --color-blue-200: color-mix(in srgb, oklch(62.3% 0.214 259.815) 30%, var(--color-base-100));
+    --color-blue-300: color-mix(in srgb, oklch(62.3% 0.214 259.815) 46%, var(--color-base-100));
+    --color-blue-500: oklch(70.7% 0.165 254.624);
+    --color-blue-600: oklch(70.7% 0.165 254.624);
+    --color-blue-700: oklch(80.9% 0.105 251.813);
+    --color-blue-800: oklch(88.2% 0.059 254.128);
+    --color-blue-900: oklch(88.2% 0.059 254.128);
+    --color-blue-950: oklch(93.2% 0.032 255.585);
+
+    --color-indigo-50: color-mix(in srgb, oklch(58.5% 0.233 277.117) 10%, var(--color-base-100));
+    --color-indigo-100: color-mix(in srgb, oklch(58.5% 0.233 277.117) 18%, var(--color-base-100));
+    --color-indigo-200: color-mix(in srgb, oklch(58.5% 0.233 277.117) 30%, var(--color-base-100));
+    --color-indigo-300: color-mix(in srgb, oklch(58.5% 0.233 277.117) 46%, var(--color-base-100));
+    --color-indigo-500: oklch(67.3% 0.182 276.935);
+    --color-indigo-600: oklch(67.3% 0.182 276.935);
+    --color-indigo-700: oklch(78.5% 0.115 274.713);
+    --color-indigo-800: oklch(87% 0.065 274.039);
+    --color-indigo-900: oklch(87% 0.065 274.039);
+    --color-indigo-950: oklch(93% 0.034 272.788);
+
+    --color-violet-50: color-mix(in srgb, oklch(60.6% 0.25 292.717) 10%, var(--color-base-100));
+    --color-violet-100: color-mix(in srgb, oklch(60.6% 0.25 292.717) 18%, var(--color-base-100));
+    --color-violet-200: color-mix(in srgb, oklch(60.6% 0.25 292.717) 30%, var(--color-base-100));
+    --color-violet-300: color-mix(in srgb, oklch(60.6% 0.25 292.717) 46%, var(--color-base-100));
+    --color-violet-500: oklch(70.2% 0.183 293.541);
+    --color-violet-600: oklch(70.2% 0.183 293.541);
+    --color-violet-700: oklch(81.1% 0.111 293.571);
+    --color-violet-800: oklch(89.4% 0.057 293.283);
+    --color-violet-900: oklch(89.4% 0.057 293.283);
+    --color-violet-950: oklch(94.3% 0.029 294.588);
+
+    /* Solid buttons, badges and dots keep the Light colour under their white text. */
+    & :is([class*="bg-rose-500"], [class*="bg-rose-600"], [class*="bg-rose-700"]) {
+      --color-rose-500: var(--lv-rose-500);
+      --color-rose-600: var(--lv-rose-600);
+      --color-rose-700: var(--lv-rose-700);
+    }
+
+    & :is([class*="bg-amber-500"], [class*="bg-amber-600"]) {
+      --color-amber-500: var(--lv-amber-500);
+      --color-amber-600: var(--lv-amber-600);
+    }
+
+    & :is([class*="bg-emerald-500"], [class*="bg-emerald-600"], [class*="bg-emerald-700"], [class*="bg-emerald-800"]) {
+      --color-emerald-500: var(--lv-emerald-500);
+      --color-emerald-600: var(--lv-emerald-600);
+      --color-emerald-700: var(--lv-emerald-700);
+      --color-emerald-800: var(--lv-emerald-800);
+    }
+
+    & :is([class*="bg-teal-600"]) {
+      --color-teal-600: var(--lv-teal-600);
+    }
+
+    & :is([class*="bg-blue-600"], [class*="bg-blue-700"]) {
+      --color-blue-600: var(--lv-blue-600);
+      --color-blue-700: var(--lv-blue-700);
+    }
+
+    & :is([class*="bg-indigo-500"], [class*="bg-indigo-600"]) {
+      --color-indigo-500: var(--lv-indigo-500);
+      --color-indigo-600: var(--lv-indigo-600);
+    }
+
+    & :is([class~="bg-slate-700"], [class~="bg-slate-800"], [class~="bg-slate-900"]) {
+      --color-slate-700: color-mix(in srgb, var(--color-base-content) 30%, var(--color-base-100));
+      --color-slate-800: color-mix(in srgb, var(--color-base-content) 30%, var(--color-base-100));
+      --color-slate-900: color-mix(in srgb, var(--color-base-content) 30%, var(--color-base-100));
+    }
+
+    /* White is a surface, except as text and on what sits over a solid colour. */
+    &[class*="bg-white"],
+    & [class*="bg-white"] {
+      --color-white: var(--color-base-100);
+    }
+
+    & [class*="text-white"] {
+      --color-white: #fff;
+    }
+  }
+
+  /* Colours written as hex classes have no variable, so these set the property. Both classes, to win over gateTheme.css. */
+  :where(
+    [data-theme="dark"],
+    [data-theme="night"],
+    [data-theme="dracula"],
+    [data-theme="dim"],
+    [data-theme="sunset"],
+    [data-theme="black"],
+    [data-theme="luxury"],
+    [data-theme="abyss"],
+    [data-theme="business"],
+    [data-theme="coffee"],
+    [data-theme="forest"],
+    [data-theme="synthwave"],
+    [data-theme="halloween"],
+    [data-theme="aqua"],
+    [data-theme="custom"],
+    [data-theme="Dark-Purple"]
+  ) .planning-summary-gate.leveling-theme {
+    /* Backdrops */
+    &:is([class*="bg-slate-900/"], [class*="bg-slate-950/"]),
+    & :is([class*="bg-slate-900/"], [class*="bg-slate-950/"]) {
+      background-color: rgb(0 0 0 / 0.6);
+    }
+
+    /* Accent (#4f46e5): solid buttons keep it, text and lines get its light shades. */
+    & :is([class~="text-[#4f46e5]"], [class~="text-[#4338ca]"], [class~="text-[#2563eb]"]):not(:disabled, [class~="hover:text-white"]:hover),
+    & :is([class~="hover:text-[#4f46e5]"], [class~="hover:text-[#3730a3]"]):hover:not(:disabled),
+    & :is(.group, .group\/new):hover :is([class~="group-hover:text-[#4f46e5]"], [class~="group-hover/new:text-[#4f46e5]"]) {
+      color: var(--color-indigo-700);
+    }
+
+    & :is([class~="border-[#4f46e5]"], [class~="border-[#4338ca]"]):not(:disabled) {
+      border-color: var(--color-indigo-500);
+    }
+
+    & .text-primary {
+      color: color-mix(in srgb, var(--color-primary) 60%, var(--color-base-content));
+    }
+
+    & .bg-blue-600 {
+      background-color: var(--color-blue-600);
+    }
+
+    & .text-blue-600 {
+      color: var(--color-blue-600);
+    }
+
+    & [class~="border-l-[#4f46e5]"] {
+      border-left-color: var(--color-indigo-500);
+    }
+
+    & [class~="ring-[#4f46e5]"] {
+      --tw-ring-color: var(--color-indigo-500);
+    }
+
+    & [class~="bg-[#eef2ff]"] {
+      background-color: var(--color-indigo-100);
+    }
+
+    & [class*="bg-[#eef2ff]/"]:not([class~="bg-[#eef2ff]"]) {
+      background-color: var(--color-indigo-50);
+    }
+
+    & :is([class~="hover:bg-[#eef2ff]"], [class~="hover:bg-[#e0e7ff]"], [class~="hover:bg-[#e0e7ff]/80"]):hover:not(:disabled) {
+      background-color: var(--color-indigo-200);
+    }
+
+    & [class~="disabled:bg-indigo-300"]:disabled {
+      background-color: var(--color-slate-200);
+      color: var(--color-slate-500);
+    }
+
+    /* The selected card's dark outline */
+    & [class~="border-[#1e1b4b]"] {
+      border-color: var(--color-base-content);
+    }
+
+    & [class~="border-l-[#1e1b4b]"] {
+      border-left-color: var(--color-base-content);
+    }
+
+    & [class~="ring-[#1e1b4b]"] {
+      --tw-ring-color: var(--color-base-content);
+    }
+
+    /* Load level: green, yellow, red */
+    & [class~="bg-[#d1fae5]"] {
+      background-color: var(--color-emerald-100);
+    }
+
+    & [class~="text-[#065f46]"] {
+      color: var(--color-emerald-700);
+    }
+
+    & [class~="bg-[#fef3c7]"] {
+      background-color: var(--color-amber-100);
+    }
+
+    & [class~="text-[#92400e]"] {
+      color: var(--color-amber-700);
+    }
+
+    & [class~="bg-[#fee2e2]"] {
+      background-color: var(--color-rose-100);
+    }
+
+    & [class~="text-[#991b1b]"] {
+      color: var(--color-rose-700);
+    }
+
+    /* Greys */
+    & [class~="bg-[#f8fafc]"],
+    & [class~="bg-slate-50/80"] {
+      background-color: var(--color-slate-50);
+    }
+
+    & .bg-slate-100 {
+      background-color: var(--color-slate-100);
+    }
+
+    & [class~="bg-[#e2e8f0]"] {
+      background-color: var(--color-slate-200);
+    }
+
+    & [class~="border-[#cbd5e1]"],
+    & [class~="border-slate-200/80"] {
+      border-color: var(--color-slate-200);
+    }
+
+    & [class~="text-[#475569]"] {
+      color: var(--color-slate-600);
+    }
+
+    /* Hatched rows: a closed shift, and a day past the lot's must start */
+    & [class*="gradient(-45deg,#ffffff"] {
+      background-image: repeating-linear-gradient(-45deg, var(--color-base-100), var(--color-base-100) 6px, var(--color-slate-100) 6px, var(--color-slate-100) 12px);
+    }
+
+    & [class*="gradient(-45deg,#fff8f8"] {
+      background-image: repeating-linear-gradient(-45deg, var(--color-base-100), var(--color-base-100) 7px, var(--color-rose-50) 7px, var(--color-rose-50) 14px);
+    }
+
+    /* Another editor's colour, used as text */
+    & [class~="text-(--peer)"] {
+      color: color-mix(in srgb, var(--peer) 45%, var(--color-base-content));
+    }
+  }
+}

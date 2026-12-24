@@ -748,7 +748,7 @@ const GateLoadGridView: React.FC<GateLoadGridProps> = ({
               transform: hoverTooltip.placeAbove ? "translateY(-100%)" : undefined,
               backgroundColor: "var(--color-base-100, #fff)",
             }}
-            className="pointer-events-none fixed z-[150] min-w-[210px] max-w-[280px] rounded-lg border border-base-300 bg-base-100 px-2.5 py-1.5 text-[11px] leading-snug shadow-lg flex flex-col gap-0.5"
+            className="planning-summary-gate leveling-theme pointer-events-none fixed z-[150] min-w-[210px] max-w-[280px] rounded-lg border border-base-300 bg-base-100 px-2.5 py-1.5 text-[11px] leading-snug shadow-lg flex flex-col gap-0.5"
           >
             <div className="flex items-center justify-between gap-2 font-bold text-base-content pb-0.5 border-b border-base-200">
               <span>{hoverTooltip.title}</span>
