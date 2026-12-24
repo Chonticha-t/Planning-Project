@@ -103,6 +103,8 @@ interface ReleaseBoardProps {
   onUndo?: () => void;
   onRedo?: () => void;
   editingPresence?: React.ReactNode;
+  /** "n unsaved changes" button with its list; empty while nothing is unsaved. */
+  draftChanges?: React.ReactNode;
   peerActivities?: readonly LivePeerActivity[];
   currentUsername?: string;
   onFocusedLotItemChange?: (lot: LotItem | null) => void;
@@ -162,6 +164,7 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
   onUndo,
   onRedo,
   editingPresence,
+  draftChanges,
   peerActivities,
   currentUsername,
   onFocusedLotItemChange,
@@ -1607,7 +1610,7 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
           )}
         </div>
 
-        {/* Right: (Scroll Controls when single-row Fullscreen) + Live Presence Avatars + Undo / Redo + Excel + Maximize */}
+        {/* Right: (Scroll Controls when single-row Fullscreen) + Live Presence Avatars + Unsaved Changes + Undo / Redo + Excel + Maximize */}
         <div className="flex items-center gap-2 shrink-0 flex-wrap xl:flex-nowrap">
           {mergeFullscreenToolbar && (
             <>
@@ -1622,6 +1625,8 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
               <div className="hidden sm:block h-4 w-px bg-base-300/80 shrink-0" />
             </>
           )}
+
+          {!readOnly && draftChanges}
 
           {/* The only Undo / Redo of the board: always here, greyed out when there is nothing to do. */}
           {!readOnly && (

@@ -1421,7 +1421,7 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
         void pushSharedDraftOp(step.gate, {
           type: "move",
           baseRevision,
-          summary: direction === "undo" ? `undid ${step.undoLabel}` : `redid ${step.redoLabel}`,
+          summary: `moved ${direction === "undo" ? step.undoLabel : step.redoLabel} (${step.gate})`,
           moves: moveOps,
         });
       } else {
@@ -1446,7 +1446,7 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
           date: step.date,
           cardIds: nextIds,
           nightCardIds: nextNightIds && nextNightIds.length > 0 ? nextNightIds : null,
-          summary: direction === "undo" ? `undid ${step.undoLabel}` : `redid ${step.redoLabel}`,
+          summary: `moved ${direction === "undo" ? step.undoLabel : step.redoLabel} (${step.gate})`,
         });
       }
       setSelectedLotIds(new Set());
@@ -2106,9 +2106,10 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
       changedShiftIds
     );
     const dayStr = dayjs(date).format("DD/MM");
-    let undoLabel = `${movingIds.length} lots · ${dayStr} (${mode === "shift" && targetShift ? `revert ${targetShift === "night" ? "N/S" : "D/S"}` : "revert order"})`;
-    let redoLabel = `${movingIds.length} lots · ${dayStr} (${mode === "shift" && targetShift ? (targetShift === "night" ? "to N/S" : "to D/S") : "reorder"})`;
-    const toShift = shiftNote && targetShift ? ` · ${targetShift === "night" ? "Night" : "Day"} Shift` : "";
+    const newShift = targetShift === "night" ? "Night Shift" : "Day Shift";
+    const toShift = shiftNote ? ` · ${newShift}` : "";
+    let undoLabel = `${movingIds.length} lots back to their old ${mode === "shift" ? "shift" : "queue"} · ${dayStr}`;
+    let redoLabel = `${movingIds.length} lots to ${mode === "shift" ? newShift : "a new queue"} · ${dayStr}`;
     let toastText = `Reordered ${movingIds.length} lots${toShift}`;
     if (movingIds.length === 1) {
       const movedId = movingIds[0];
@@ -2118,13 +2119,16 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
       const afterPos = queuePos(after);
       const movedLot = before.find((item) => item.id === movedId);
       const lotLabel = movedLot?.label ?? "1 lot";
-      toastText = `Moved ${lotLabel} to #${afterPos}${toShift}`;
-      if (mode === "shift" && targetShift && beforePos === afterPos) {
-        undoLabel = `${lotLabel} · ${dayStr} (${targetShift === "night" ? "N/S → D/S" : "D/S → N/S"})`;
-        redoLabel = `${lotLabel} · ${dayStr} (${targetShift === "night" ? "D/S → N/S" : "N/S → D/S"})`;
-      } else if (beforePos > 0 && afterPos > 0) {
-        undoLabel = `${lotLabel} · ${dayStr} (pos ${afterPos} → ${beforePos})`;
-        redoLabel = `${lotLabel} · ${dayStr} (pos ${beforePos} → ${afterPos})`;
+      if (beforePos === afterPos) {
+        const oldStatus = baseShiftAllocations.get(movedLot?.sourceIds?.[0] ?? movedId)?.status;
+        const oldShift = oldStatus === "night" ? "Night Shift" : oldStatus === "day" ? "Day Shift" : "Overflow";
+        toastText = `${lotLabel} · ${newShift} (was ${oldShift})`;
+        undoLabel = `${lotLabel} back to ${oldShift} · ${dayStr}`;
+        redoLabel = `${lotLabel} to ${newShift} · ${dayStr}`;
+      } else {
+        toastText = `${lotLabel} · Queue ${afterPos} (was ${beforePos})${toShift}`;
+        undoLabel = `${lotLabel} back to queue ${beforePos} · ${dayStr}`;
+        redoLabel = `${lotLabel} to queue ${afterPos} · ${dayStr}`;
       }
     }
     const beforeOrder = boardCardOrder.has(groupKey) ? [...(boardCardOrder.get(groupKey) ?? [])] : null;
@@ -2182,7 +2186,7 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
       date,
       cardIds: afterOrder,
       nightCardIds: afterNightList.length > 0 ? afterNightList : null,
-      summary: `reordered ${redoLabel}`,
+      summary: `moved ${redoLabel} (${gate})`,
     });
   }, [
     saving,
@@ -2426,14 +2430,8 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
       const toStr = dayjs(targetDate).format("DD/MM");
       const fromDates = Array.from(new Set(lotsToMove.map((lot) => lot.plannedDate)));
       const subject = lotsToMove.length === 1 ? lotsToMove[0].label : `${lotsToMove.length} lots`;
-      const undoLabel =
-        fromDates.length === 1
-          ? `${subject} · ${toStr} → ${dayjs(fromDates[0]).format("DD/MM")}`
-          : `${subject} · ${toStr} → previous dates`;
-      const redoLabel =
-        fromDates.length === 1
-          ? `${subject} · ${dayjs(fromDates[0]).format("DD/MM")} → ${toStr}`
-          : `${subject} → ${toStr}`;
+      const undoLabel = `${subject} back to ${fromDates.length === 1 ? dayjs(fromDates[0]).format("DD/MM") : "their old dates"}`;
+      const redoLabel = `${subject} to ${toStr}`;
       const gate = currentLots[0].gate;
       const baseRevision = data.revisions.find((item) => item.gate === gate)?.revision ?? 0;
       const beforeMoves: SharedDraftMoveOpItem[] = [];
@@ -2493,16 +2491,15 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
         void pushSharedDraftOp(gate, {
           type: "move",
           baseRevision,
-          summary: `moved ${subject} → ${toStr} (${gate})`,
+          summary: `moved ${subject} to ${toStr} (${gate})`,
           moves: afterMoves,
         });
       }
-      const pct = (value: number | null) => (value === null ? "—" : `${value}%`);
       showBoardToast({
         text: `Moved ${subject} to ${dayjs(targetDate).format("ddd DD/MM")}`,
         details: [
           targetLoad && targetLoad.afterPct !== null
-            ? { text: `${gate} load ${pct(targetLoad.beforePct)} → ${pct(targetLoad.afterPct)}`, alert: targetLoad.afterPct > 100 }
+            ? { text: `${gate} load ${targetLoad.afterPct}%${targetLoad.beforePct === null ? "" : ` (was ${targetLoad.beforePct}%)`}`, alert: targetLoad.afterPct > 100 }
             : { text: gate },
           ...(late.length === 0 ? []
             : [{ text: lotsToMove.length === 1 ? "Finishes late" : `${late.length} of ${lotsToMove.length} finish late`, alert: true }]),
@@ -2753,24 +2750,6 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
             onConfirm={handleConfirmUpdateLots}
           />
         }
-        draftChangesPopover={
-          !readOnly && gateDraftDetails.length > 0 ? (
-            <DraftChangesPopover
-              isOpen={draftChangesOpen}
-              onOpenChange={handleToggleDraftChanges}
-              busy={loading || saving}
-              details={gateDraftDetails}
-              draftChangesCount={draftChangesCount}
-              currentGate={boardGate}
-              onJumpToGate={handleJumpToDraftGate}
-              onDiscardGate={(gate) => handleDiscardDraft(gate)}
-              onOpenSave={() => {
-                setSelectedLotId(null);
-                setSaveModalOpen(true);
-              }}
-            />
-          ) : null
-        }
         boardGate={boardGate}
         gateRevision={data?.revisions?.find((item) => item.gate === boardGate) ?? null}
         isDraftModified={isDraftModified}
@@ -2940,6 +2919,24 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
                 redoLabel={stepLabel(redoStack[redoStack.length - 1], "redoLabel")}
                 onUndo={handleUndo}
                 onRedo={handleRedo}
+                draftChanges={
+                  !readOnly && gateDraftDetails.length > 0 ? (
+                    <DraftChangesPopover
+                      isOpen={draftChangesOpen}
+                      onOpenChange={handleToggleDraftChanges}
+                      busy={loading || saving}
+                      details={gateDraftDetails}
+                      draftChangesCount={draftChangesCount}
+                      currentGate={boardGate}
+                      onJumpToGate={handleJumpToDraftGate}
+                      onDiscardGate={(gate) => handleDiscardDraft(gate)}
+                      onOpenSave={() => {
+                        setSelectedLotId(null);
+                        setSaveModalOpen(true);
+                      }}
+                    />
+                  ) : null
+                }
                 editingPresence={!readOnly && <EditingPresence {...presence} scopes={editingScopes} username={user?.username} />}
                 peerActivities={presence.activities}
                 currentUsername={user?.username}

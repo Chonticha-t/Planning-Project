@@ -41,7 +41,6 @@ interface LevelingHeaderProps {
   /** Notification bell + popover for live Summary Gate / WIP updates */
   planUpdatesPopover?: React.ReactNode;
   /** Right segment of the version pill showing unsaved draft changes */
-  draftChangesPopover?: React.ReactNode;
   /** The gate shown on the board and its current revision (null = never saved). */
   boardGate: string;
   gateRevision: GateRevisionInfo | null;
@@ -67,7 +66,6 @@ export const LevelingHeader: React.FC<LevelingHeaderProps> = ({
   onResetRequired,
   canReset,
   planUpdatesPopover,
-  draftChangesPopover,
   boardGate,
   gateRevision,
   isDraftModified,
@@ -139,7 +137,7 @@ export const LevelingHeader: React.FC<LevelingHeaderProps> = ({
           {/* Page title for screen readers only */}
           <h1 className="sr-only">Planning Leveling</h1>
 
-          {/* Split Version History + Unsaved Changes pill */}
+          {/* Version history */}
           <div className="inline-flex h-8 items-stretch rounded-lg border border-slate-200/90 bg-white shadow-2xs overflow-hidden">
             <button
               type="button"
@@ -159,30 +157,21 @@ export const LevelingHeader: React.FC<LevelingHeaderProps> = ({
               <span className="tabular-nums whitespace-nowrap">
                 {gateRevision ? `${boardGate} Version ${gateRevision.revision}` : boardGate}
               </span>
-              {!isDraftModified && gateRevision && (
+              {gateRevision && (
                 <span className="text-[11px] font-medium text-slate-400 tabular-nums whitespace-nowrap">
                   · {formatPlanLabel(gateRevision.savedAt)}
                 </span>
               )}
-              {!isDraftModified && !gateRevision && (
+              {!gateRevision && (
                 <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold leading-none text-slate-500">
                   Unpublished
                 </span>
               )}
-              {!draftChangesPopover && (
-                <ChevronRight
-                  size={12}
-                  className="text-slate-400 group-hover:translate-x-0.5 group-hover:text-slate-600 transition-transform shrink-0"
-                />
-              )}
+              <ChevronRight
+                size={12}
+                className="text-slate-400 group-hover:translate-x-0.5 group-hover:text-slate-600 transition-transform shrink-0"
+              />
             </button>
-
-            {!readOnly && draftChangesPopover && (
-              <>
-                <span className="w-px bg-slate-200/90 my-1.5 shrink-0" aria-hidden="true" />
-                {draftChangesPopover}
-              </>
-            )}
           </div>
         </div>
       </div>

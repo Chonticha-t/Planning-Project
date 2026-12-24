@@ -98,7 +98,7 @@ export const DraftChangesPopover: React.FC<DraftChangesPopoverProps> = ({
   onOpenSave,
 }) => {
   const triggerRef = useRef<HTMLButtonElement>(null);
-  const [anchorPos, setAnchorPos] = useState<{ top: number; left: number; maxHeight: number } | null>(null);
+  const [anchorPos, setAnchorPos] = useState<{ top?: number; bottom?: number; left: number; maxHeight: number } | null>(null);
   const [gateFilter, setGateFilter] = useState<string>("ALL");
   const [confirmDiscardGate, setConfirmDiscardGate] = useState<string | null>(null);
   const [expandedSections, setExpandedSections] = useState<ReadonlySet<string>>(new Set());
@@ -108,6 +108,12 @@ export const DraftChangesPopover: React.FC<DraftChangesPopoverProps> = ({
     if (!rect || typeof window === "undefined") return;
     const popoverWidth = Math.min(520, window.innerWidth - 24);
     const left = Math.max(12, Math.min(Math.round(rect.left), window.innerWidth - popoverWidth - 12));
+    // The board can sit low on the page: open upward when there is little room below and more above.
+    const above = rect.top - 24;
+    if (window.innerHeight - rect.bottom - 24 < Math.min(420, above)) {
+      setAnchorPos({ bottom: Math.round(window.innerHeight - rect.top + 8), left, maxHeight: Math.min(600, above) });
+      return;
+    }
     const top = Math.max(12, Math.min(Math.round(rect.bottom + 8), window.innerHeight - 280));
     const maxHeight = Math.min(600, Math.max(240, window.innerHeight - top - 16));
     setAnchorPos({ top, left, maxHeight });
@@ -169,8 +175,8 @@ export const DraftChangesPopover: React.FC<DraftChangesPopoverProps> = ({
   const gateCount = details.length;
   const triggerLabel =
     draftChangesCount > 0
-      ? `${draftChangesCount} edited`
-      : `${gateCount} ${gateCount === 1 ? "gate" : "gates"}`;
+      ? `${draftChangesCount.toLocaleString()} unsaved ${draftChangesCount === 1 ? "change" : "changes"}`
+      : "Unsaved changes";
 
   return (
     <>
@@ -184,25 +190,13 @@ export const DraftChangesPopover: React.FC<DraftChangesPopoverProps> = ({
         aria-haspopup="dialog"
         aria-expanded={isOpen}
         title={`View unsaved changes across ${gateCount} ${gateCount === 1 ? "gate" : "gates"}`}
-        className={`inline-flex h-full shrink-0 items-center gap-1.5 px-2.5 text-xs font-semibold transition-colors cursor-pointer tabular-nums whitespace-nowrap ${
-          isOpen
-            ? "bg-[#eef2ff] text-[#4f46e5]"
-            : "bg-amber-50/75 text-amber-800 hover:bg-amber-100/80"
+        className={`inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg border border-base-content/9 px-2.5 text-xs font-semibold tabular-nums text-base-content/80 transition-colors hover:bg-base-200 ${
+          isOpen ? "bg-base-200" : "bg-base-100"
         }`}
       >
-        <span
-          className={`h-1.5 w-1.5 rounded-full shrink-0 ${
-            isOpen ? "bg-[#4f46e5]" : "bg-amber-500"
-          }`}
-          aria-hidden="true"
-        />
+        <span className="size-1.5 shrink-0 rounded-full bg-amber-500" aria-hidden="true" />
         <span>{triggerLabel}</span>
-        <ChevronDown
-          size={12}
-          className={`shrink-0 transition-transform ${
-            isOpen ? "rotate-180 text-[#4f46e5]" : "text-amber-600/75"
-          }`}
-        />
+        <ChevronDown size={12} className={`shrink-0 text-base-content/50 transition-transform ${isOpen ? "rotate-180" : ""}`} />
       </button>
 
       {typeof document !== "undefined" &&
@@ -229,10 +223,10 @@ export const DraftChangesPopover: React.FC<DraftChangesPopoverProps> = ({
                   transition={{ type: "spring", stiffness: 420, damping: 32, mass: 0.8 }}
                   style={
                     anchorPos
-                      ? { top: anchorPos.top, left: anchorPos.left, maxHeight: anchorPos.maxHeight }
+                      ? { top: anchorPos.top, bottom: anchorPos.bottom, left: anchorPos.left, maxHeight: anchorPos.maxHeight }
                       : { top: 64, left: 24, maxHeight: 520 }
                   }
-                  className="fixed z-10 origin-top-left w-[520px] max-w-[calc(100vw-24px)] flex flex-col rounded-2xl border border-slate-200/90 bg-white shadow-[0_24px_60px_-15px_rgba(15,23,42,0.22)] text-slate-900 overflow-hidden"
+                  className="fixed z-10 w-[520px] max-w-[calc(100vw-24px)] flex flex-col rounded-2xl border border-slate-200/90 bg-white shadow-[0_24px_60px_-15px_rgba(15,23,42,0.22)] text-slate-900 overflow-hidden"
                 >
               {/* Header */}
               <div className="shrink-0 flex items-center justify-between gap-3 px-6 py-4 border-b border-slate-100">
