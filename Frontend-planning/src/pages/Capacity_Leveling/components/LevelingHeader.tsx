@@ -108,7 +108,7 @@ export const LevelingHeader: React.FC<LevelingHeaderProps> = ({
 
   return (
     <div className="flex flex-wrap items-center justify-between gap-3 p-3 rounded-2xl bg-base-100 border border-base-content/9 shadow-xs">
-      {/* Left: Process Group Pill Switcher, Title & Interactive Plan History Button */}
+      {/* Left: Process Group Pill Switcher & Interactive Plan History Button */}
       <div className="flex flex-wrap items-center gap-2.5">
         {/* Process Group Pill Switcher (identical to GateFilterBar) */}
         <div
@@ -136,9 +136,8 @@ export const LevelingHeader: React.FC<LevelingHeaderProps> = ({
         <div className="h-5 w-[1px] bg-base-300 hidden sm:block" />
 
         <div className="flex items-center gap-2">
-          <h1 className="text-sm font-bold text-base-content tracking-normal">
-            Planning Leveling
-          </h1>
+          {/* Page title for screen readers only */}
+          <h1 className="sr-only">Planning Leveling</h1>
 
           {/* Split Version History + Unsaved Changes pill */}
           <div className="inline-flex h-8 items-stretch rounded-lg border border-slate-200/90 bg-white shadow-2xs overflow-hidden">
