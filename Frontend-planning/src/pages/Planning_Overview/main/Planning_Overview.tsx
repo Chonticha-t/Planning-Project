@@ -1,4 +1,5 @@
 import React, { useCallback, useDeferredValue, useEffect, useMemo, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import toast from "react-hot-toast";
 
 import { exportToExcel } from "@/utils/excel/exportToExcel";
@@ -24,7 +25,17 @@ const EMPTY_DAYS: OverviewDay[] = [];
 
 const Planning_Overview: React.FC = () => {
   const horizon: Horizon = DEFAULT_HORIZON;
-  const [unit, setUnit] = useState<UnitFilter>("ALL");
+  // Shares ?cat= with the SO Balance tab, so both tabs show the type the URL names.
+  const [params, setParams] = useSearchParams();
+  const cat = params.get("cat");
+  const unit: UnitFilter = cat === "FPC" || cat === "SMT" ? cat : "ALL";
+  const setUnit = useCallback((next: UnitFilter) => {
+    setParams((current) => {
+      const updated = new URLSearchParams(current);
+      updated.set("cat", next);
+      return updated;
+    }, { replace: true });
+  }, [setParams]);
   const [search, setSearch] = useState("");
   const [sort, setSort] = useState<OverviewSort>(null);
   const [isFullscreen, setIsFullscreen] = useState(false);
@@ -130,7 +141,7 @@ const Planning_Overview: React.FC = () => {
       canExport: rows.length > 0,
       exporting,
     }),
-    [unit, horizon, start, productOptions, search, sort, updatedText, loading, handleRefresh, handleExport, rows.length, exporting]
+    [unit, setUnit, horizon, start, productOptions, search, sort, updatedText, loading, handleRefresh, handleExport, rows.length, exporting]
   );
 
   const headerControls = useMemo(

@@ -9,6 +9,7 @@ import {
 } from "./api";
 import type {
   ApiResponse,
+  ItemUnitFilter,
   PlanningFilter,
   PlanningRow,
   PlanningStatus,
@@ -93,7 +94,7 @@ export const computeSummaryFromRows = (rows: PlanningRow[]): PlanningSummaryRow[
 };
 
 // ดึงข้อมูลตาราง + summary ของหน้า SO Balance ด้วย SSE (Server-Sent Events) แบบ Real-time โดยไม่ยิง API รัวๆ
-const useSOBalance = (enabled = true) => {
+const useSOBalance = (enabled: boolean, itemPrefix: ItemUnitFilter) => {
   const [rows, setRows] = useState<PlanningRow[]>([]);
   const [summary, setSummary] = useState<PlanningSummaryRow[]>([]);
   const [products, setProducts] = useState<string[]>([]);
@@ -106,7 +107,7 @@ const useSOBalance = (enabled = true) => {
   const [loadFailed, setLoadFailed] = useState(false);
   const [dbVersion, setDbVersion] = useState(0);
 
-  const activeFilterRef = useRef<PlanningFilter>(EMPTY_FILTER);
+  const activeFilterRef = useRef<PlanningFilter>({ ...EMPTY_FILTER, item_prefix: itemPrefix });
   const hasLoadedRef = useRef(false);
   const lastRowsJsonRef = useRef<string>("");
   // Only the newest table request may set rows: an older filter's late answer is dropped
@@ -259,6 +260,13 @@ const useSOBalance = (enabled = true) => {
       productsAbortRef.current?.abort();
     };
   }, [enabled, fetchData]);
+
+  // ?cat= เปลี่ยนโดยไม่ผ่านแถบกรอง (กดเมนูหน้านี้ซ้ำ หรือเปลี่ยนจากแท็บ Overview) ต้องโหลดตารางให้ตรงกับ Type ที่แสดง
+  useEffect(() => {
+    if (enabled && activeFilterRef.current.item_prefix !== itemPrefix) {
+      void fetchData({ ...activeFilterRef.current, item_prefix: itemPrefix });
+    }
+  }, [enabled, itemPrefix, fetchData]);
 
   // เชื่อมต่อ SSE Stream: รับการแจ้งเตือนจาก Backend เมื่อ Database เปลี่ยนจริง (เฉพาะตอนอยู่แท็บ SO Balance)
   useEffect(() => {

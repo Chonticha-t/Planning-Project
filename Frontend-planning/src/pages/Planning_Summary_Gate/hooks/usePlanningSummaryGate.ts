@@ -1,8 +1,9 @@
-import { useState, useEffect, useMemo, useCallback, useRef, useDeferredValue } from "react";
+import { startTransition, useState, useEffect, useMemo, useCallback, useRef, useDeferredValue } from "react";
+import { useSearchParams } from "react-router-dom";
 import axios from "axios";
 import dayjs from "dayjs";
 import { useGateToday } from "./useGateToday";
-import { gateInCategory } from "../utils/gateUnits";
+import { gateInCategory, processGroupFromUrl } from "../utils/gateUnits";
 import {
   PLANNING_SUMMARY_GATE_VIEW_API,
   PLANNING_SUMMARY_GATE_CALENDAR_API,
@@ -157,16 +158,19 @@ export const usePlanningSummaryGate = () => {
   const [sortKey, setSortKey] = useState<string>("default");
   const [sortDirection, setSortDirection] = useState<"asc" | "desc">("desc");
 
-  const [filters, setFilters] = useState<GateFilterState>({
-    category: "EFPC_GEN",
+  // The process group lives in the URL (?cat=SMT), like Planning In Gate, so a refresh or a shared link keeps it.
+  const [params, setParams] = useSearchParams();
+  const category = processGroupFromUrl(params);
+  const [localFilters, setFilters] = useState<Omit<GateFilterState, "category">>({
     planWindow: "2w",
     skipHolidays: true,
     selectedProduct: "",
     search: "",
-    selectedGate: "FFPC",
+    selectedGate: category === "SMT" ? "MFPC" : "FFPC",
     selectedDate: null,
     actionTab: "all",
   });
+  const filters: GateFilterState = { ...localFilters, category };
 
   // Deferred search value to keep typing smooth even on rapid keystrokes
   const deferredSearch = useDeferredValue(filters.search);
@@ -408,16 +412,23 @@ export const usePlanningSummaryGate = () => {
   }, []);
 
   const setCategory = useCallback((cat: ProcessGroupFilter) => {
-    setCurrentProcessFilterState("");
-    setPage(1);
-    setFilters((prev) => ({
-      ...prev,
-      category: cat,
-      selectedProduct: "",
-      selectedGate: cat === "SMT" ? "MFPC" : "FFPC",
-      selectedDate: null,
-    }));
-  }, []);
+    // The router applies the new ?cat= in a transition; reset the rest in the same one, so the view is fetched once.
+    startTransition(() => {
+      setParams((current) => {
+        const updated = new URLSearchParams(current);
+        updated.set("cat", cat);
+        return updated;
+      }, { replace: true });
+      setCurrentProcessFilterState("");
+      setPage(1);
+      setFilters((prev) => ({
+        ...prev,
+        selectedProduct: "",
+        selectedGate: cat === "SMT" ? "MFPC" : "FFPC",
+        selectedDate: null,
+      }));
+    });
+  }, [setParams]);
 
   const setPlanWindow = useCallback((pw: PlanWindow) => {
     setPage(1);
