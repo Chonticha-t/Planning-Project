@@ -64,7 +64,10 @@ export const shareLeft = (shift: Shift, from: number): number =>
 export function capacityLeft(day: CapacityDay, now: number): CapacityDay {
   const cut = (shift: Shift) => {
     const value = day.shifts[shift];
-    return typeof value?.capacityMin === "number" ? { ...value, capacityMin: round2(value.capacityMin * shareLeft(shift, now)) } : value;
+    const left = shareLeft(shift, now);
+    return typeof value?.capacityMin === "number" ? {
+      ...value, capacityMin: round2(value.capacityMin * left), timeLeft: left,
+    } : value;
   };
   const shifts = { day: cut("day"), night: cut("night") };
   const open = [shifts.day, shifts.night].filter((shift) => shift?.open);

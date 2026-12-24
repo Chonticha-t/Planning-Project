@@ -61,8 +61,9 @@ test("FADL and AT-FADL multiply MC by manpower; other gates and a shift without 
   const atFadl = dayCapacity(at("AT-FADL", { mcLines: 4, manpower: 3 }), "2026-12-14", true);
   assert.deepEqual([atFadl.shifts.day.capacityMin, atFadl.capacityMin], [5580, 11160]);
   assert.equal(dayCapacity(at("AT-FADL", { mcLines: 4, manpower: 3, specialMc: { "2026-12-14": 2 } }, { enabled: false }), "2026-12-14", true).capacityMin, 2 * 3 * 465);
-  // AT-FIN: 2 lines × 465; manpower is for information only (each product's MP is in its load).
-  assert.equal(dayCapacity(at("AT-FIN", { mcLines: 2, manpower: 2 }, { enabled: false }), "2026-12-14", true).capacityMin, 2 * 465);
+  // AT-FIN: 2 lines × its fixed 445 (610 with OT); manpower is for information only (each product's MP is in its load).
+  assert.equal(dayCapacity(at("AT-FIN", { mcLines: 2, manpower: 2 }, { enabled: false }), "2026-12-14", true).capacityMin, 2 * 445);
+  assert.equal(dayCapacity(at("AT-FIN", { mcLines: 2, otEnabled: true }, { enabled: false }), "2026-12-14", true).capacityMin, 2 * 610);
   // NON-FADL and every other gate ignore manpower.
   for (const name of ["NON-FADL", "FVAC", "MMOT"]) {
     assert.equal(dayCapacity(at(name, { mcLines: 5, manpower: 4 }), "2026-12-14", true).capacityMin, 5 * 930, name);
@@ -215,17 +216,17 @@ test("AT-FIN load is pcs_lot / (uph × the product's MP) × 60 line-minutes; a b
 
 test("AT-FIN people capacity is the shift's manpower × minutes; without manpower there is no people check", () => {
   const atFin = (day, night) => ({ gate: "AT-FIN", group: "FPC", shifts: { day: shift(day), night: shift(night) } });
-  // The mentor's example: 2 lines, 6 people a shift, 465 minutes -> lines 1,860, people 5,580 a day.
+  // 2 lines, 6 people a shift, AT-FIN's fixed 445 minutes -> lines 1,780, people 5,340 a day.
   const both = dayCapacity(atFin({ mcLines: 2, manpower: 6 }, { mcLines: 2, manpower: 6 }), "2026-12-21", true);
-  assert.equal(both.capacityMin, 1860);
-  assert.equal(both.peopleCapacityMin, 5580);
-  assert.equal(both.shifts.day.peopleCapacityMin, 2790);
+  assert.equal(both.capacityMin, 1780);
+  assert.equal(both.peopleCapacityMin, 5340);
+  assert.equal(both.shifts.day.peopleCapacityMin, 2670);
   // One open shift without manpower: the day has no people check.
   const partial = dayCapacity(atFin({ mcLines: 2, manpower: 6 }, { mcLines: 2, manpower: null }), "2026-12-21", true);
   assert.equal(partial.peopleCapacityMin, undefined);
   // A closed night does not count against it.
   const dayOnly = dayCapacity(atFin({ mcLines: 2, manpower: 6 }, { enabled: false, manpower: null }), "2026-12-21", true);
-  assert.equal(dayOnly.peopleCapacityMin, 2790);
+  assert.equal(dayOnly.peopleCapacityMin, 2670);
   // Other gates never get one.
   assert.equal(dayCapacity({ ...atFin({ manpower: 6 }, { manpower: 6 }), gate: "AT-FADL" }, "2026-12-21", true).peopleCapacityMin, undefined);
 });

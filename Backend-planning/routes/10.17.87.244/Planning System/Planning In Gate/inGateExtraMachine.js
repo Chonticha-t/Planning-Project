@@ -1,6 +1,6 @@
 const express = require("express");
 const { randomUUID } = require("node:crypto");
-const { LEVELING_GATES, MANPOWER_ONLY_GATES, ValidationError, isDate } = require("../Capacity Leveling/capacityLeveling");
+const { LEVELING_GATES, MANPOWER_ONLY_GATES, LINE_MP_GATES, ValidationError, isDate } = require("../Capacity Leveling/capacityLeveling");
 
 // A machine (or an unnamed "Line 7") opened or closed during today's shift from the Lines board of
 // Planning In Gate (action 'open' / 'close', from start_time to the end of the run_until shift). It
@@ -35,6 +35,8 @@ const parseOpenPayload = (body, clock) => {
   if (action !== "open" && action !== "close") throw new ValidationError("Choose whether to open or close the machine.");
   if (!LEVELING_GATES.includes(gate)) throw new ValidationError("Choose a valid gate.");
   if (MANPOWER_ONLY_GATES.has(gate)) throw new ValidationError(`${gate} counts people, not machines. Change its manpower in Capacity Configuration.`);
+  // Its lines open by MP group within the gate's lines and people (mpLines.js); a machine has no group.
+  if (Object.hasOwn(LINE_MP_GATES, gate)) throw new ValidationError(`${gate} opens its lines by MP group. Change its lines or manpower in Capacity Configuration.`);
   if (!isDate(date)) throw new ValidationError("Choose a valid date (YYYY-MM-DD).");
   if (date !== clock.date) throw new ValidationError("A machine can be opened or closed here for today only. Reload the page and try again.");
   const mcNo = typeof body.mcNo === "string" ? body.mcNo.trim() : "";

@@ -29,6 +29,7 @@ const {
   mergeLiveStatusIntoLockedRows, keepPassedLockedRows, firstDayOfPreviousMonth, attachRouteRuntimes, attachProductMachineMeta, dropUnroutedFromSnapshot,
   consolidateLotArrivals, consolidateLotMoves, carryMovesToNewCards, renameMoveHistory,
 } = require("./capacityLeveling");
+const { isMpGate, worseMpDays } = require("./mpLines");
 const { ROUTED_SUMMARY_GATE_SQL } = require("../Planning Summary Gate/routedGates");
 
 // Arrival dates must never reuse plans saved as release dates. Still sent by the client and checked.
@@ -1283,6 +1284,19 @@ const createCapacityLevelingRouter = ({ pool, verifyPlanner, loadCalendar, cache
           ...resolveBoardCardOrder(keptOrder, proposedCards, today),
         ];
         const previousCards = buildArrivalCards(sourceRows, previousMoves, today, config).cards;
+
+        // AT-FIN: a save may not add work over its lines and people. Reset and sync compare with the reloaded
+        // Summary Gate rows, so only the planner's own moves and reorders count (mpLines.js).
+        const checked = entries.filter((entry) => isMpGate(entry.gate));
+        if (checked.length) {
+          const dates = proposedCards.filter((card) => isMpGate(card.gate) && card.plannedDate >= today).map((card) => card.plannedDate).sort();
+          const { calendar } = dates.length ? await loadCalendar(dates[0], dates.at(-1)) : {};
+          const overDays = checked.flatMap((entry) => worseMpDays(entry.gate,
+            entry.mode === "reset" ? { cards, order: [] } : { cards: previousCards, order: state?.boardCardOrder ?? [] },
+            { cards: proposedCards, order }, today,
+            (date) => dayCapacity(gateConfig.get(entry.gate), date, calendar.shiftsOpen(date))));
+          if (overDays.length) return { conflict: "GATE_OVER_CAPACITY", days: overDays };
+        }
         const changedAt = new Date().toISOString();
         const rowsByCard = cardRowsById(sourceRows);
         const history = Object.assign(Object.create(null), previousHistory ?? {});
@@ -1354,6 +1368,13 @@ const createCapacityLevelingRouter = ({ pool, verifyPlanner, loadCalendar, cache
       if (outcome.conflict === "GATE_REVISION_CONFLICT") {
         return res.status(409).json({ status: "ERROR", code: outcome.conflict, gates: outcome.gates,
           message: `Someone saved ${outcome.gates.join(", ")} after you loaded the board. Refresh the board (your draft is kept) and save again.` });
+      }
+      if (outcome.conflict === "GATE_OVER_CAPACITY") {
+        const list = outcome.days.slice(0, 5).map((day) =>
+          `${day.date.slice(8, 10)}/${day.date.slice(5, 7)} (${day.overLots} lot${day.overLots === 1 ? "" : "s"} over)`).join(", ");
+        return res.status(409).json({ status: "ERROR", code: outcome.conflict, days: outcome.days,
+          message: `${outcome.days[0].gate} was not saved: your changes put more work over its lines or people on ${list}${
+            outcome.days.length > 5 ? ` and ${outcome.days.length - 5} more days` : ""}. Open OT, add lines or people, or move lots, then save again.` });
       }
       if (outcome.conflict) {
         return res.status(409).json({ status: "ERROR", code: outcome.conflict,

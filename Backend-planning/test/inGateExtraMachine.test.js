@@ -80,6 +80,17 @@ test("open payload: today only, a leveled gate that counts machines, and a start
   assert.throws(() => parseOpenPayload(body, factoryClock(new Date("2026-12-23T21:00:00+07:00"))));
 });
 
+test("AT-FIN's lines follow its MP groups, so none is opened or closed during the shift", async () => {
+  for (const action of ["open", "close"]) {
+    assert.throws(() => parseOpenPayload({ ...body, gate: "AT-FIN", mcNo: "Line 2", action }, clock), { name: "ValidationError", message: /AT-FIN/ });
+  }
+  const pool = fakePool();
+  await withServer({ pool }, async (call) => {
+    assert.equal((await call("POST", "/extra_machine", { ...body, gate: "AT-FIN", mcNo: "Line 2" })).status, 400);
+  });
+  assert.equal(pool.rows.length, 0);
+});
+
 test("open, list, refuse a second opening, close, and keep who did it", async () => {
   const pool = fakePool();
   await withServer({ pool }, async (call) => {

@@ -9,7 +9,8 @@ Gate: Capacity Configuration, Planning Leveling, other days and saved revisions 
   `closeReady: false` means the table has no `action` column yet: opening works, closing is hidden.
 - `POST /in_gate/extra_machine` `{ gate, date, mcNo, startTime, runUntil, action }` opens (`"open"`, the default) or
   closes (`"close"`) one (planner). Today only;
-  FIN, NON-FIN and MFIN are refused because their capacity counts people.
+  FIN, NON-FIN and MFIN are refused because their capacity counts people, and AT-FIN because its lines
+  follow its MP groups (`Capacity Leveling/mpLines.js`): its lines and people change only in Capacity Configuration.
 - `DELETE /in_gate/extra_machine/:id` takes the change back (planner): an opened machine leaves, a closed one
   runs again. The row stays; `closed_by` / `closed_at` say who took it back and when.
 - A machine has at most one active change per day (409 `ALREADY_CHANGED`).

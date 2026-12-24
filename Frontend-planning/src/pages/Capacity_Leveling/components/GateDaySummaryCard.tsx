@@ -1,11 +1,11 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef } from "react";
 import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "motion/react";
 import dayjs from "dayjs";
-import { ChevronDown, X } from "lucide-react";
+import { Moon, Sun, X } from "lucide-react";
 import type { CapacityDay, DayGateLoad, LoadStatus } from "../types";
-import { cellLotLoads } from "../utils/levelingCalculations";
-import { buildGateDaySummary, hoursText, type AddSuggestion, type DayCheck, type GateDaySummary, type ProductDayLoad } from "../utils/gateDaySummary";
+import { cellPct, loadStatus } from "../utils/levelingCalculations";
+import { adviseMpDay, mpAdviceText, mpOverGroups, mpShifts, planMpLines, type MpDay, type MpLot } from "../utils/mpLines";
 
 interface GateDaySummaryCardProps {
   /** The Gate Load by Day cell that was clicked; the card is open while both are set. */
@@ -13,119 +13,131 @@ interface GateDaySummaryCardProps {
   date: string | null;
   grid: DayGateLoad[];
   capacity: Record<string, Record<string, CapacityDay>>;
+  /** The day's lines and people per MP group; absent on a day without lots. */
+  mpDay?: MpDay;
   onClose: () => void;
   onOpenCapacity: (gate: string) => void;
   /** Scrolls the Gate Arrival Board to the day; absent while the board is not shown. */
   onShowOnBoard?: (date: string) => void;
 }
 
+const SHIFTS = [
+  { code: "day", name: "Day Shift", Icon: Sun, tone: "text-amber-500" },
+  { code: "night", name: "Night Shift", Icon: Moon, tone: "text-indigo-500" },
+] as const;
 const INK: Record<LoadStatus, string> = { green: "text-emerald-700", yellow: "text-amber-700", red: "text-rose-600" };
-const TH = "py-1.5 px-3 font-semibold";
+const lotsText = (n: number) => `${n} ${n === 1 ? "lot" : "lots"}`;
 
-/** Every open shift's count when they agree ("2"), else each shift's ("2/3"). */
-const perShift = (values: (number | null | undefined)[]) => {
-  const known = values.filter((value): value is number => typeof value === "number");
-  if (!known.length) return "0";
-  return known.every((value) => value === known[0]) ? String(known[0]) : known.join("/");
-};
+const minText = (value: number) => Math.round(value).toLocaleString("en-US");
 
-const count = (n: number | string, one: string, many: string) => `${n} ${String(n) === "1" ? one : many}`;
+// Every bar of the dialog shares these columns and one scale, so a lot can be compared with a line by eye.
+const ROW = "grid grid-cols-[96px_1fr_64px] items-center gap-4";
+const FILL = "bg-[#6366f1]";
+/** Minutes the full bar width stands for: the longest line, or the longest lot that no line can take. */
+const scaleOf = (day: MpDay) => Math.max(1,
+  ...SHIFTS.map(({ code }) => (day.shifts[code].open ? day.shifts[code].lineMin : 0)),
+  ...mpOverGroups(day).filter((group) => group.tooLong).flatMap((group) => group.products.map((item) => item.longestMin)));
 
-/** The answer in one sentence: does the day fit, and if not, what runs out. */
-const headlineOf = (summary: GateDaySummary, lines: string, people: string) => {
-  if (!summary.lotCount) return "No lots on this day";
-  if (summary.short === "both") {
-    const over = (pct: number | null | undefined) => pct == null || pct > 100;
-    return over(summary.line.pct) || over(summary.people?.pct) ? "Not enough lines or people" : "Lines and people almost full";
-  }
-  if (summary.short) {
-    const isLine = summary.short === "line";
-    const pct = (isLine ? summary.line : summary.people)?.pct ?? null;
-    // Red starts at 90%, so up to 100% the work still fits, with nothing to spare.
-    if (pct !== null && pct <= 100) return isLine ? "Lines almost full" : "People almost full";
-    return isLine
-      ? `${count(lines, "line", "lines")} per shift is not enough`
-      : `${count(people, "person", "people")} per shift is not enough`;
-  }
-  return summary.status === "yellow" ? "The work fits, with little room left" : "The work fits";
-};
-
-const GROW = { duration: 0.5, ease: [0.22, 1, 0.36, 1] } as const;
-
-/** One bar of the load chart: work up to the capacity mark, then what is over it. Hours show beside it, the gap on hover. */
-const LoadBar: React.FC<{ label: string; setting: string; check: DayCheck | null; unit: string; max: number }> = ({ label, setting, check, unit, max }) => {
-  const pct = check?.pct ?? 0;
-  const gap = check ? check.needMin - check.haveMin : 0;
+/** The lots that run in no shift: one too long for a line is drawn past the line's end, then why and what would help. */
+const OverLots: React.FC<{ day: MpDay; scale: number }> = ({ day, scale }) => {
+  const advice = mpAdviceText(adviseMpDay(day.gate, day.lots, day.shifts));
+  const lineMin = Math.max(0, ...SHIFTS.map(({ code }) => (day.shifts[code].open ? day.shifts[code].lineMin : 0)));
+  const at = (min: number) => `${(min / scale) * 100}%`;
   return (
-    <div>
-      <div className="flex items-baseline gap-2 text-xs">
-        <span className="font-bold">{label}</span>
-        {check && <span className="text-[11px] text-base-content/60">{setting}</span>}
-        <span className="ml-auto text-[11px] text-base-content/60">
-          {check ? `${hoursText(check.needMin)} of ${hoursText(check.haveMin)} ${unit}` : "Manpower not entered"}
-        </span>
-        {check && (
-          <span className={`w-12 text-right text-base font-extrabold leading-none ${INK[check.status]}`}>
-            {check.pct === null ? "—" : `${check.pct}%`}
-          </span>
-        )}
-      </div>
-      <div className="group relative mt-1 py-1">
-        <div className="flex h-3 gap-0.5 rounded-r bg-base-200">
-          {pct > 0 && (
-            <motion.div
-              className={`h-full bg-[#4f46e5] ${pct > 100 ? "" : "rounded-r"}`}
-              initial={{ width: 0 }}
-              animate={{ width: `${(Math.min(100, pct) / max) * 100}%` }}
-              transition={GROW}
-            />
-          )}
-          {pct > 100 && (
-            <motion.div
-              className="h-full rounded-r bg-rose-600"
-              initial={{ width: 0 }}
-              animate={{ width: `${((pct - 100) / max) * 100}%` }}
-              transition={{ ...GROW, delay: 0.25 }}
-            />
-          )}
+    <section className="shrink-0 space-y-5 text-[13px] leading-relaxed">
+      {mpOverGroups(day).map((group) => (
+        <div key={`${group.mp}|${group.cause}`} className="space-y-2">
+          {group.products.map(({ product, lotNos, longestMin }) => (
+            <div key={product}>
+              <p className="break-words"><span className="text-sm font-bold">{product}</span> <span className="ml-1.5 text-base-content/65">{lotNos.join(", ")}</span></p>
+              {group.tooLong && lineMin > 0 && (
+                <div className={`${ROW} pb-1 pt-7`}>
+                  <span className="text-base-content/65">{lotsText(lotNos.length)}</span>
+                  <div className="relative h-6" role="img" aria-label={`${minText(longestMin)} min, a line ends at ${minText(lineMin)} min`}>
+                    <span className={`absolute inset-y-0 left-0 rounded-l-md ${FILL}`} style={{ width: at(Math.min(lineMin, longestMin)) }} />
+                    <span className="absolute inset-y-0 rounded-r-md bg-rose-600" style={{ left: `calc(${at(lineMin)} + 2px)`, width: `calc(${at(Math.max(0, longestMin - lineMin))} - 2px)` }} />
+                    <span aria-hidden className="absolute -bottom-1.5 -top-2 border-l-[1.5px] border-dashed border-base-content/70" style={{ left: at(lineMin) }} />
+                    <span className="absolute -top-7 -translate-x-full whitespace-nowrap text-xs text-base-content/70" style={{ left: at(lineMin) }}>End of a line, {minText(lineMin)} min</span>
+                  </div>
+                  <span className="text-right font-bold">{minText(longestMin)} min</span>
+                </div>
+              )}
+            </div>
+          ))}
+          <p className="text-base-content/75">{group.why}</p>
         </div>
-        <span aria-hidden className="absolute inset-y-0 w-0.5 -translate-x-1/2 bg-base-content" style={{ left: `${(100 / max) * 100}%` }} />
-        {check && (
-          <span className="pointer-events-none absolute left-1/2 top-full z-10 -translate-x-1/2 whitespace-nowrap rounded-md bg-slate-800 px-2 py-1 text-[11px] font-medium text-white opacity-0 shadow transition-opacity group-hover:opacity-100">
-            {hoursText(Math.abs(gap))} {unit} {gap > 0 ? "over capacity" : "still free"}
-          </span>
-        )}
-      </div>
-    </div>
+      ))}
+      {advice.length > 0 && (
+        <div>
+          <p className="font-bold">What would help</p>
+          <ul className="mt-1 list-disc space-y-0.5 pl-4 text-base-content/75">{advice.map((line) => <li key={line}>{line}</li>)}</ul>
+        </div>
+      )}
+    </section>
   );
 };
 
-const BeforeAfter: React.FC<{ before: React.ReactNode; after: React.ReactNode; tone?: string }> = ({ before, after, tone = "text-base-content" }) => (
-  <span className="whitespace-nowrap">
-    <span className="text-base-content/55">{before}</span>
-    <span className="mx-1.5 text-base-content/35">→</span>
-    <span className={`font-bold ${tone}`}>{after}</span>
-  </span>
+/** One line: a block per lot (its product, lot no. and minutes on hover), the pale rest is free time. */
+const LineBar: React.FC<{ lots: MpLot[]; lineMin: number; scale: number; label: string }> = ({ lots, lineMin, scale, label }) => (
+  <div role="img" aria-label={label} className="flex h-6 rounded-md bg-[#6366f1]/10" style={{ width: `${(lineMin / scale) * 100}%` }}>
+    {lots.map((lot) => (
+      <span key={lot.id} className="group relative h-full shrink-0 pr-0.5" style={{ width: `${lineMin > 0 ? (lot.loadMin / lineMin) * 100 : 0}%` }}>
+        <span className={`block h-full ${FILL} transition-colors group-first:rounded-l-md group-last:rounded-r-md group-hover:bg-[#4338ca]`} />
+        <span className="pointer-events-none absolute bottom-full left-1/2 z-10 mb-1.5 -translate-x-1/2 whitespace-nowrap rounded-lg bg-slate-800 px-2.5 py-1.5 text-xs text-white opacity-0 shadow-lg transition-opacity group-hover:opacity-100">
+          <b>{minText(lot.loadMin)} min</b> <span className="ml-1 text-white/80">{lot.product} {lot.label}</span>
+        </span>
+      </span>
+    ))}
+  </div>
 );
 
-const pctText = (pct: number | null) => (pct === null ? "—" : `${pct}%`);
-const toneOf = (pct: number) => INK[pct > 90 ? "red" : pct > 80 ? "yellow" : "green"];
-
-const AddRow: React.FC<{ label: string; add: AddSuggestion; before: number | null }> = ({ label, add, before }) => (
-  <tr className="border-b border-base-200 last:border-0">
-    <td className="px-3 py-2 font-medium">{label}</td>
-    <td className="px-3 py-2 text-right">
-      {add.from !== null && add.to !== null ? <BeforeAfter before={add.from} after={add.to} /> : <span className="font-bold">+{add.add}</span>}
-    </td>
-    <td className="px-3 py-2 text-right"><BeforeAfter before={pctText(before)} after={`${add.pct}%`} tone={toneOf(add.pct)} /></td>
-  </tr>
-);
+/** A shift's lines as bars, fewest people first. Lines not in use share one empty bar. */
+const ShiftLines: React.FC<{ day: MpDay; shift: (typeof SHIFTS)[number]; scale: number }> = ({ day, shift: { code, name, Icon, tone }, scale }) => {
+  const shift = day.plan.shifts[code];
+  const byId = new Map(day.lots.map((lot) => [lot.id, lot]));
+  const lines = [...shift.lineList].sort((a, b) => a.mp - b.mp || a.no - b.no);
+  const free = shift.lines - shift.linesUsed;
+  return (
+    <section className="shrink-0 border-t border-base-300 pt-5 text-[13px] first:border-t-0 first:pt-0">
+      <div className="flex items-center gap-2">
+        <Icon size={16} className={tone} />
+        <h4 className="text-sm font-bold">{name}</h4>
+        {shift.open && shift.otOn && <span className="rounded border border-slate-300 bg-base-200 px-1 py-0.5 text-[10px] font-bold leading-none">OT</span>}
+        <span className="ml-auto flex gap-5 text-base-content/65">
+          {!shift.open ? "Off" : <>
+            <span><b className="text-base-content">{shift.linesUsed}</b> / {shift.lines} lines</span>
+            <span><b className="text-base-content">{shift.peopleUsed}</b>{shift.people !== null && ` / ${shift.people}`} people</span>
+          </>}
+        </span>
+      </div>
+      {shift.open && (
+        <div className="mt-3 space-y-2">
+          {lines.map((line) => {
+            const lots = line.lotIds.flatMap((id) => byId.get(id) ?? []);
+            return (
+              <div key={`${line.mp}|${line.no}`} className={ROW}>
+                <span className="whitespace-nowrap" title={`${line.mp} people on this line`}><b>MP {line.mp}</b> <span className="ml-1 text-base-content/65">{lotsText(lots.length)}</span></span>
+                <LineBar lots={lots} lineMin={shift.lineMin} scale={scale} label={`MP ${line.mp}, ${lotsText(lots.length)}, ${minText(line.usedMin)} of ${minText(shift.lineMin)} min`} />
+                <span className="text-right">{minText(line.usedMin)} min</span>
+              </div>
+            );
+          })}
+          {free > 0 && (
+            <div className={ROW}>
+              <span className="text-base-content/65">{free} {free === 1 ? "line" : "lines"} free</span>
+              <LineBar lots={[]} lineMin={shift.lineMin} scale={scale} label={`${free} free, ${minText(shift.lineMin)} min each`} />
+            </div>
+          )}
+        </div>
+      )}
+    </section>
+  );
+};
 
 const SummaryDialog: React.FC<GateDaySummaryCardProps & { gate: string; date: string }> = ({
-  gate, date, grid, capacity, onClose, onOpenCapacity, onShowOnBoard,
+  gate, date, grid, capacity, mpDay, onClose, onOpenCapacity, onShowOnBoard,
 }) => {
   const closeRef = useRef<HTMLButtonElement>(null);
-  const [showProducts, setShowProducts] = useState(false);
   useEffect(() => {
     const before = document.activeElement as HTMLElement | null;
     closeRef.current?.focus({ preventScroll: true });
@@ -139,28 +151,23 @@ const SummaryDialog: React.FC<GateDaySummaryCardProps & { gate: string; date: st
     };
   }, [onClose]);
 
-  const cell = grid.find((day) => day.date === date)?.gates[gate];
+  const cell = grid.find((item) => item.date === date)?.gates[gate];
   const capacityDay = capacity[gate]?.[date];
-  const summary = useMemo(
-    () => (cell ? buildGateDaySummary(cell, capacityDay, cellLotLoads(grid, date, gate)) : null),
-    [cell, capacityDay, grid, date, gate]
-  );
-  const open = capacityDay ? Object.values(capacityDay.shifts).filter((shift) => shift.open) : [];
-  const lines = perShift(open.map((shift) => shift.mc));
-  const people = perShift(open.map((shift) => shift.manpower));
-  const dayPct = summary ? Math.max(summary.line.pct ?? 0, summary.people?.pct ?? 0) : null;
-  // Lines and people share one scale, so the capacity mark is at the same place on both bars.
-  const chartMax = Math.max(100, dayPct ?? 0);
-  const limitAt = (100 / chartMax) * 100;
-  // The product bars show the hours of the check that is fuller: that is what a planner would move.
-  const byPeople = (summary?.people?.pct ?? 0) >= (summary?.line.pct ?? 0) && Boolean(summary?.people);
-  const workOf = (product: ProductDayLoad) => (byPeople ? product.peopleMin ?? 0 : product.lineMin);
-  const products = [...(summary?.products ?? [])].sort((a, b) => workOf(b) - workOf(a));
-  const heaviest = products.length ? workOf(products[0]) : 0;
   const ready = Boolean(cell && !cell.off && cell.configured);
-  const headline = !cell || !summary || cell.off ? `${gate} is closed on this day`
-    : !cell.configured ? "Lines are not set for this day"
-      : headlineOf(summary, lines, people);
+  const day = useMemo((): MpDay | null => {
+    if (!ready) return null;
+    if (mpDay) return mpDay;
+    const shifts = mpShifts(gate, capacityDay);
+    return shifts && { gate, date, lots: [], shifts, plan: planMpLines(gate, [], shifts) };
+  }, [ready, mpDay, gate, date, capacityDay]);
+  const lotCount = cell?.lotCount ?? 0;
+  const pct = ready ? cellPct(cell) : null;
+  const over = day?.plan.over.length ?? 0;
+  const scale = day ? scaleOf(day) : 1;
+  const headline = !cell || cell.off ? `${gate} is closed on this day`
+    : !day ? "Lines are not set for this day"
+      : over ? `${lotsText(over)} ${over === 1 ? "does" : "do"} not fit`
+        : lotCount ? "Every lot fits" : "No lots on this day";
 
   return (
     <div className="planning-summary-gate fixed inset-0 z-[120] flex items-center justify-center p-4 sm:p-6">
@@ -177,19 +184,22 @@ const SummaryDialog: React.FC<GateDaySummaryCardProps & { gate: string; date: st
         role="dialog"
         aria-modal="true"
         aria-labelledby="gate-day-summary-title"
-        className="relative flex max-h-[90vh] w-full max-w-[420px] flex-col overflow-hidden rounded-2xl border border-base-300 bg-base-100 text-base-content shadow-2xl"
+        className="relative flex max-h-[90vh] w-full max-w-[680px] flex-col overflow-hidden rounded-2xl border border-base-300 bg-base-100 text-base-content shadow-2xl"
         initial={{ opacity: 0, y: 16, scale: 0.98 }}
         animate={{ opacity: 1, y: 0, scale: 1 }}
         exit={{ opacity: 0, y: 8, scale: 0.99 }}
         transition={{ duration: 0.25, ease: [0.22, 1, 0.36, 1] }}
       >
-        <div className="flex items-center justify-between gap-3 border-b border-base-300 px-5 py-3">
+        <div className="flex items-center justify-between gap-3 border-b border-base-300 px-7 py-5">
           <div className="min-w-0">
-            <div className="flex items-center gap-2">
-              <h3 id="gate-day-summary-title" className="text-sm font-bold">{headline}</h3>
+            <div className="flex items-center gap-2.5">
+              <h3 id="gate-day-summary-title" className="text-lg font-bold leading-tight">{headline}</h3>
               <span className="shrink-0 rounded-md bg-[#4f46e5] px-2 py-0.5 text-[11px] font-bold text-white">{gate}</span>
             </div>
-            <div className="mt-0.5 text-xs text-base-content/60 tabular-nums">{dayjs(date).format("ddd DD/MM/YYYY")}{summary && summary.lotCount > 0 && `, ${count(summary.lotCount, "lot", "lots")}`}</div>
+            <div className="mt-1 text-[13px] text-base-content/65 tabular-nums">
+              {dayjs(date).format("ddd DD/MM/YYYY")}{lotCount > 0 && `, ${lotsText(lotCount)}`}
+              {pct !== null && <>, <span className={`font-bold ${INK[loadStatus(pct)]}`}>{pct}%</span> of the line time</>}
+            </div>
           </div>
           <button
             ref={closeRef}
@@ -203,108 +213,18 @@ const SummaryDialog: React.FC<GateDaySummaryCardProps & { gate: string; date: st
           </button>
         </div>
 
-        {summary && (ready || summary.products.length > 0) && (
-          <div className="flex min-h-0 flex-col gap-3 overflow-y-auto px-5 py-4 tabular-nums">
-            {ready && (
-              <div className="shrink-0 rounded-xl border border-base-300 px-3.5 pb-2 pt-3">
-                <div className="flex flex-col gap-2">
-                  <LoadBar label="Lines" setting={`${lines} / shift`} check={summary.line} unit="h" max={chartMax} />
-                  <LoadBar label="People" setting={`${people} / shift`} check={summary.people} unit="person-h" max={chartMax} />
-                </div>
-                <div className="relative h-4 text-[10.5px] text-base-content/60">
-                  <span className="absolute whitespace-nowrap" style={{ left: `${limitAt}%`, transform: `translateX(-${limitAt}%)` }}>Capacity</span>
-                </div>
-              </div>
+        {day && (
+          <div className="flex min-h-0 flex-col gap-6 overflow-y-auto px-7 py-6 tabular-nums">
+            {over > 0 && <OverLots day={day} scale={scale} />}
+            {SHIFTS.map((shift) => <ShiftLines key={shift.code} day={day} shift={shift} scale={scale} />)}
+            {SHIFTS.some(({ code }) => day.shifts[code].open && day.shifts[code].people === null) && (
+              <p className="shrink-0 text-xs text-amber-700">People are not entered for every shift, so they do not limit the lines. Enter them in Capacity Configuration.</p>
             )}
-
-            {ready && summary.short && (
-              <div className="shrink-0 overflow-hidden rounded-xl border border-base-300">
-                <table className="w-full border-collapse text-xs">
-                  <thead>
-                    <tr className="border-b border-base-300 bg-base-200/40 text-[10px] uppercase text-base-content/60">
-                      <th scope="col" className={`${TH} text-left`}>Suggestions</th>
-                      <th scope="col" className={`${TH} text-right`}>Per shift</th>
-                      <th scope="col" className={`${TH} text-right`}>Load</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {summary.addLines && <AddRow label="Add lines" add={summary.addLines} before={summary.line.pct} />}
-                    {summary.addPeople && <AddRow label={summary.addLines ? "And add people" : "Add people"} add={summary.addPeople} before={summary.people?.pct ?? null} />}
-                    {summary.move && (
-                      <tr>
-                        <td colSpan={2} className="px-3 py-2">
-                          <span className="font-medium">
-                            {summary.addLines || summary.addPeople ? "Or move " : "Move "}
-                            {count(summary.move.lots, "lot", "lots")} to another day
-                          </span>
-                          <span className="mt-0.5 block text-[11px] text-base-content/60">
-                            {summary.move.products.map((p) => `${p.lots} × ${p.prdName}`).join(", ")}
-                          </span>
-                        </td>
-                        <td className="px-3 py-2 text-right align-top">
-                          <BeforeAfter before={pctText(dayPct)} after={`${summary.move.pct}%`} tone={toneOf(summary.move.pct)} />
-                        </td>
-                      </tr>
-                    )}
-                    {!summary.addLines && !summary.addPeople && !summary.move && (
-                      <tr><td colSpan={3} className="px-3 py-2 text-base-content/60">Adding capacity or moving a few lots will not be enough.</td></tr>
-                    )}
-                  </tbody>
-                </table>
-              </div>
-            )}
-
-            <AnimatePresence initial={false}>
-              {showProducts && (
-                <motion.div
-                  className="shrink-0 overflow-hidden rounded-xl border border-base-300"
-                  initial={{ height: 0, opacity: 0 }}
-                  animate={{ height: "auto", opacity: 1 }}
-                  exit={{ height: 0, opacity: 0 }}
-                  transition={{ duration: 0.22, ease: "easeOut" }}
-                >
-                  <table className="w-full border-collapse text-xs">
-                    <thead>
-                      <tr className="border-b border-base-300 bg-base-200/40 text-[10px] uppercase text-base-content/60">
-                        <th scope="col" className={`${TH} text-left`}>Product</th>
-                        <th scope="col" className={`${TH} text-right`}>Lots</th>
-                        <th scope="col" className={`${TH} text-right`}>Line h</th>
-                        {summary.people && <th scope="col" className={`${TH} text-right`}>Person-h</th>}
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {products.map((product) => (
-                        <tr key={product.prdName} className="border-b border-base-200 last:border-0">
-                          <td className="w-1/2 px-3 py-1.5">
-                            <span className="break-all font-bold">{product.prdName}</span>
-                            <span aria-hidden className="mt-1 block h-1 rounded-r bg-[#4f46e5]" style={{ width: `${heaviest > 0 ? (workOf(product) / heaviest) * 100 : 0}%` }} />
-                          </td>
-                          <td className="px-3 py-1.5 text-right">{product.lots}</td>
-                          <td className="px-3 py-1.5 text-right">{hoursText(product.lineMin)}</td>
-                          {summary.people && <td className="px-3 py-1.5 text-right">{hoursText(product.peopleMin ?? 0)}</td>}
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </motion.div>
-              )}
-            </AnimatePresence>
           </div>
         )}
 
-        <div className="flex items-center justify-end gap-2 border-t border-base-300 bg-base-200/20 px-5 py-3">
-          {summary && summary.products.length > 0 && (
-            <button
-              type="button"
-              aria-expanded={showProducts}
-              onClick={() => setShowProducts((value) => !value)}
-              className="mr-auto inline-flex cursor-pointer items-center gap-1 whitespace-nowrap text-xs font-semibold text-base-content/70 hover:text-base-content"
-            >
-              {count(summary.products.length, "product", "products")}
-              <ChevronDown size={14} className={`transition-transform duration-200 ${showProducts ? "rotate-180" : ""}`} />
-            </button>
-          )}
-          {onShowOnBoard && summary && summary.lotCount > 0 && (
+        <div className="flex items-center justify-end gap-2 border-t border-base-300 px-7 py-4">
+          {onShowOnBoard && lotCount > 0 && (
             <button
               type="button"
               onClick={() => onShowOnBoard(date)}
@@ -326,7 +246,7 @@ const SummaryDialog: React.FC<GateDaySummaryCardProps & { gate: string; date: st
   );
 };
 
-/** AT-FIN day summary, opened from its Gate Load by Day cell: does the day fit, what runs out, and what to change. */
+/** AT-FIN day summary, opened from its Gate Load by Day cell: does every lot fit, the lines and people used, and what to change. */
 export const GateDaySummaryCard: React.FC<GateDaySummaryCardProps> = React.memo((props) =>
   createPortal(
     <AnimatePresence>

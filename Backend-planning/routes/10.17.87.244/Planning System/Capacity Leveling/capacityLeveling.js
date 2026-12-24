@@ -41,6 +41,9 @@ const MANPOWER_GATES = new Set(["FADL", "AT-FADL"]);
 // (the lot's line minutes × its mp). The cell shows the higher of the two %. No manpower, no people check.
 // Frontend levelingCalculations.ts lists the same gates.
 const LINE_MP_GATES = Object.freeze({ "AT-FIN": 4 });
+// Gates whose minutes per line are set by the planners, not worked out from the shift length, breaks and
+// OT minutes (AT-FIN, 2026-12-24). Frontend levelingCalculations.ts lists the same gates.
+const GATE_SHIFT_MIN = Object.freeze({ "AT-FIN": Object.freeze({ normal: 445, ot: 610 }) });
 // Gates whose capacity counts manpower instead of MC: manpower × minutes × efficiency (the user's
 // choice for the FIN gates, 2026-12-16; AT-FIN left on 2026-12-18). MC and Daily MC are for information
 // only there; no manpower entered counts 1. Frontend levelingCalculations.ts lists the same gates.
@@ -251,9 +254,9 @@ const shiftDeductions = (shift, code) => (shift.break1 ? shift.break1Min : 0) +
   (shift.break2 ? shift.break2Min : 0) + (shift.lunch ? shift.lunchMin : 0) + (SHIFT_FIXED_MIN[code] ?? 0);
 
 // Minutes one machine can run in the shift (day / night): regular - enabled breaks - fixed minutes
-// (+ OT when open).
-const shiftMinutesPerMachine = (shift, code, otOn = shift.otEnabled) =>
-  Math.max(0, shift.minPerShift - shiftDeductions(shift, code) + (otOn ? shift.otMinutes : 0));
+// (+ OT when open), or the gate's own minutes (GATE_SHIFT_MIN).
+const shiftMinutesPerMachine = (shift, code, otOn = shift.otEnabled, gate = undefined) =>
+  gate !== undefined && Object.hasOwn(GATE_SHIFT_MIN, gate) ? GATE_SHIFT_MIN[gate][otOn ? "ot" : "normal"] : Math.max(0, shift.minPerShift - shiftDeductions(shift, code) + (otOn ? shift.otMinutes : 0));
 
 // What a shift's MC is multiplied by: its manpower on a gate in MANPOWER_GATES, else 1.
 const manpowerFactor = (gate, shift) =>
@@ -274,7 +277,7 @@ const effectiveShift = (shift, { isWorkingDay, special, mcOverride, code, gate }
   const isDefaultMc = !manpowerOnly && !hasMcOverride && shift.mcLines === null;
   const mc = hasMcOverride ? mcOverride : isDefaultMc ? 1 : shift.mcLines;
   const units = manpowerOnly ? (shift.manpower ?? 1) : mc * manpowerFactor(gate, shift);
-  const minPerMc = shiftMinutesPerMachine(shift, code, otOn);
+  const minPerMc = shiftMinutesPerMachine(shift, code, otOn, gate);
   const capacityMin = round2(units * shift.efficiency * minPerMc);
   const typeKeys = !manpowerOnly && !hasMcOverride && shift.mcTypes ? MC_TYPE_GATES[gate] : null;
   const mcTypeCapacityMin = typeKeys
@@ -722,7 +725,7 @@ const buildArrivalCards = (rows, moves, today, config = buildCapacityConfig([]))
     const need = row.gate_state === "need_wip" || row.lot_no?.trim().toUpperCase() === "NEED WIP";
     const kind = need ? "need" : row.lot_no?.trim() ? "lot" : "unidentified";
     const gate = config.find((item) => item.gate === row.gate_name);
-    const standardShiftMin = Object.fromEntries(SHIFTS.map((code) => [code, gate ? shiftMinutesPerMachine(gate.shifts[code], code, false) : 0]));
+    const standardShiftMin = Object.fromEntries(SHIFTS.map((code) => [code, gate ? shiftMinutesPerMachine(gate.shifts[code], code, false, gate.gate) : 0]));
     const durations = allocations.map((item) => Number(item.lead_days));
     const leadDays = durations.every((value) => Number.isInteger(value) && value > 0 && value <= 366) ? Math.max(...durations) : null;
     const procCounts = allocations.map((item) => positiveInt(item.total_proc_in_gate)).filter((v) => v !== null);
@@ -1120,7 +1123,7 @@ const resolveBoardCardOrder = (groups, cards, today, strict = false, { includePa
 };
 
 module.exports = {
-  LEVELING_GATES, GATE_GROUP, CAPACITY_RESOURCE_GROUPS, SHIFTS, SHIFT_FIXED_MIN, MC_TYPE_GATES, MANPOWER_GATES, MANPOWER_ONLY_GATES, LINE_MP_GATES, SPECIAL_ACTIONS, DEFAULT_SHIFT,
+  LEVELING_GATES, GATE_GROUP, CAPACITY_RESOURCE_GROUPS, SHIFTS, SHIFT_FIXED_MIN, MC_TYPE_GATES, MANPOWER_GATES, MANPOWER_ONLY_GATES, LINE_MP_GATES, GATE_SHIFT_MIN, SPECIAL_ACTIONS, DEFAULT_SHIFT,
   ValidationError, isDate, dateRange, shiftMinutesPerMachine, manpowerFactor, effectiveShift, dayCapacity, capacityGrid, capacityGridsByGroup,
   buildCapacityConfig, parseSettingsPayload, sameShift, fitMcNos,
   workKey, occupancyCalendarRange, parsePlanPayload, parseGateSavePayload, arrivalWorkKey, buildArrivalCards, arrivalEndDate, resolveBoardCardOrder,

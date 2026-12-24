@@ -2,6 +2,7 @@ import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { ChevronRight } from "lucide-react";
 import type { LotItem } from "../../Capacity_Leveling/types";
 import { loadStatus } from "../../Capacity_Leveling/utils/levelingCalculations";
+import { adviseMpDay, lotMp, mpAdviceText, mpShiftGroups } from "../../Capacity_Leveling/utils/mpLines";
 import { ProductWipRoutingModal } from "../../Capacity_Leveling/components/ProductWipRoutingModal";
 import { prefetchProductWipRouting } from "../../Capacity_Leveling/hooks/api";
 import { lineGroups, type LineShiftPlan, type ShiftPlan, type ShiftSlice } from "../utils/lineBoard";
@@ -60,6 +61,7 @@ interface Props {
  * In Planning (edit) mode, lots can be reordered by drag-and-drop.
  * A machine opened during the shift is a blue column at the end and a closed one a grey column; the lots
  * they moved say where they came from.
+ * AT-FIN gets one table per MP group (people per line) and a list of the lots that fit on no line, with why.
  */
 export function LineBoard({
   board,
@@ -72,7 +74,7 @@ export function LineBoard({
   saving = false,
   justOpened = null,
 }: Props) {
-  const { lines, columns, placed, moved, baseLines, now, opened, stopped, over, overBefore } = board;
+  const { mp, lines, columns, placed, moved, baseLines, now, opened, stopped, over, overBefore } = board;
   // Where each moved lot was before a machine was opened or closed: "Line 2 N/S" or "over capacity".
   const movedFrom = useMemo(() => new Map([...moved].map(([id, item]) => [id, item.shift === "over" ? "over capacity"
     : `${baseLines[item.line]?.label ?? "another line"} ${item.shift === "day" ? "D/S" : "N/S"}`])), [moved, baseLines]);
@@ -136,7 +138,18 @@ export function LineBoard({
     }
   };
 
-  if (lines.length === 0) {
+  const waitingTable = (title: string, tone: "over" | "other", parts: readonly ShiftSlice[]) => parts.length > 0 && (
+    <WaitingTable title={title} tone={tone} parts={parts}
+      reasonOf={(lot) => board.allocations.get(lot.id)?.reason ?? null}
+      advice={tone === "over" && mp ? mpAdviceText(adviseMpDay(mp.day.gate, mp.day.lots, mp.day.shifts)) : []}
+      cell={(part) => <LotCell part={part} dimmed={!matches(part.item.lot)} route={routing.routes.get(part.item.lot.id)} routeLoading={routing.loading}
+        routeUnavailable={Boolean(routing.error)} onOpenRouting={setRoutingLot}
+        canDrag={Boolean(canEdit && activeQueueIds.has(part.item.lot.id) && !part.item.lot.passedGate)}
+        isDragging={draggedLotId === part.item.lot.id} dropPosition={dropTarget?.lotId === part.item.lot.id ? dropTarget.position : null}
+        onDragStart={handleDragStart} onDragEnd={handleDragEnd} onDragOver={handleDragOver} onDrop={handleDrop} tint="" />} />
+  );
+
+  if (lines.length === 0 && !mp) {
     return <div role="status" className="rounded-[10px] border border-slate-300 py-10 text-center text-sm text-base-content/50">Gate closed on this date. No line runs.</div>;
   }
 
@@ -179,7 +192,8 @@ export function LineBoard({
         <button type="button" className="link font-semibold" onClick={routing.retry}>Retry routing</button>
       </div>
     )}
-    <div ref={boardRef}>{groups.length < 2
+    {mp && waitingTable("Over capacity", "over", mp.over)}
+    <div ref={boardRef}>{groups.length < 2 && !mp
       ? renderTable(columns, plans, columns.map((_, index) => index + 1))
       : <div className="flex flex-col gap-4">
           {groups.map((group) => {
@@ -189,11 +203,20 @@ export function LineBoard({
               <h3 className="flex items-baseline gap-2 text-xs">
                 <span className="text-sm font-extrabold text-base-content">{group.title ?? "No machine type"}</span>
                 <span className="font-semibold text-base-content/50">{groupColumns.length} line{groupColumns.length === 1 ? "" : "s"} · {lots} lot{lots === 1 ? "" : "s"}</span>
+                {mp && (["day", "night"] as const).map((code) => {
+                  const load = mpShiftGroups(mp.day.plan.shifts[code]).find((item) => `MP ${item.mp}` === group.title);
+                  if (!load || load.pct === null) return null;
+                  const status = loadStatus(load.pct);
+                  return <span key={code} className="font-semibold tabular-nums text-base-content/60" title={`${load.lines} line${load.lines === 1 ? "" : "s"} × ${load.mp} people`}>
+                    {code === "day" ? "D/S" : "N/S"} {load.people} people <span className={`font-extrabold ${status === "red" ? "text-rose-600" : status === "yellow" ? "text-amber-700" : "text-emerald-700"}`}>{load.pct}%</span>
+                  </span>;
+                })}
               </h3>
               {renderTable(groupColumns, group.indexes.map((index) => plans[index]), group.indexes.map((_, index) => index + 1))}
             </section>;
           })}
         </div>}</div>
+    {mp && waitingTable("No load", "other", mp.other)}
     <ProductWipRoutingModal
       isOpen={Boolean(routingLot)}
       prdName={routingLot?.product ?? ""}
@@ -202,6 +225,37 @@ export function LineBoard({
       onClose={() => setRoutingLot(null)}
     />
   </>;
+}
+
+/** AT-FIN's lots on no line: each with its MP group and why, and what would make the day fit. */
+function WaitingTable({ title, tone, parts, reasonOf, advice, cell }: {
+  title: string;
+  tone: "over" | "other";
+  parts: readonly ShiftSlice[];
+  reasonOf: (lot: LotItem) => string | null;
+  advice: readonly string[];
+  cell: (part: ShiftSlice) => React.ReactNode;
+}) {
+  const over = tone === "over";
+  return <section className={`overflow-hidden rounded-xl border ${over ? "border-rose-300" : "border-base-300"}`}>
+    <div className={`flex flex-wrap items-baseline gap-x-4 gap-y-1 px-3 py-2 text-xs ${over ? "bg-rose-50 text-rose-950" : "bg-slate-100 text-base-content/70"}`}>
+      <h3 className="text-sm font-extrabold">{title}: {parts.length} lot{parts.length === 1 ? "" : "s"}</h3>
+      {advice.length > 0 && <p><span className="font-bold">What would help:</span> {advice.join(", or ")}</p>}
+    </div>
+    <div className="max-h-[320px] overflow-auto">
+      <table className="w-full table-fixed text-sm tabular-nums" style={{ minWidth: 640 }}>
+        <colgroup><col style={{ width: 56 }} /><col style={{ width: 300 }} /><col style={{ width: 72 }} /><col /></colgroup>
+        <tbody>
+          {parts.map((part, index) => <tr key={part.item.lot.id} className="border-t border-base-200">
+            <td className="border-r border-slate-300 bg-slate-50/60 px-2 text-center text-xs font-bold">{index + 1}</td>
+            {cell(part)}
+            <td className="border-r border-slate-300 px-2 text-center text-xs font-semibold">MP {lotMp(part.item.lot)}</td>
+            <td className="px-3 py-1.5 text-xs text-base-content/75">{reasonOf(part.item.lot) ?? "Takes no line time."}</td>
+          </tr>)}
+        </tbody>
+      </table>
+    </div>
+  </section>;
 }
 
 function ShiftTable({

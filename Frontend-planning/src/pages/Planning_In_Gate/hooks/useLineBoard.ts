@@ -5,6 +5,7 @@ import {
   allocateOnLines, allocationsOnBoard, closeLines, extraLine, lineMinutes, movedLots, nextLineName, openExtraLines, SHIFT_END, stopLine, workMinute,
   type ExtraDraft, type ExtraLine, type ExtraMachine, type StoppableLine,
 } from "../utils/extraLines";
+import { buildMpBoard } from "../utils/mpBoard";
 import { activeLines, boardColumns, boardShiftOf, lineOptions, placeLots, type LineOption } from "../utils/lineBoard";
 
 interface Options {
@@ -78,6 +79,10 @@ export function useLineBoard({ gate, date, lots, capacity, fullCapacity, machine
   const moved = useMemo(() => movedLots(placements, board.placed), [placements, board.placed]);
   const listAllocations = useMemo(() => allocationsOnBoard(board.shifts, board.placed), [board]);
   const placed = useMemo(() => columns.flatMap((column) => column.lots), [columns]);
+  // AT-FIN: lines belong to MP groups and are never opened or closed here (utils/mpBoard.ts).
+  const mp = useMemo(() => buildMpBoard(gate, date, lots, capacity, nightCardIds), [gate, date, lots, capacity, nightCardIds]);
+  const mpAllocations = useMemo(() => (mp ? new Map([...allocations, ...mp.allocations]) : null), [mp, allocations]);
+  const mpPlaced = useMemo(() => (mp ? [...mp.columns.flatMap((column) => column.lots), ...mp.over.map((part) => part.item), ...mp.other.map((part) => part.item)] : null), [mp]);
 
   // An unnamed line may be any of the gate's machines, so which ones are off is known only when all have names.
   const named = baseLines.every((line) => line.mcNo);
@@ -119,8 +124,17 @@ export function useLineBoard({ gate, date, lots, capacity, fullCapacity, machine
   const stopped = useMemo(() => lines.filter((line) => line.stop), [lines]);
   const stoppedNow = stopped.filter((line) => now !== null && workMinute(line.stop!.startTime) <= now).length;
 
+  if (mp && mpAllocations && mpPlaced) {
+    return {
+      mp, setup, lines: mp.columns as BoardLineOption[], columns: mp.columns as typeof columns, placed: mpPlaced, capacity,
+      moved: new Map() as typeof moved, named, choices: [] as typeof choices, preview, now, closed: [] as typeof closed,
+      lineTotal: baseLines.length, opened: [] as typeof board.opened, stopped: [] as typeof stopped, running: mp.columns.length,
+      baseLines, over: mp.over.length, overBefore: mp.over.length, runs: { day: full.day > 0, night: full.night > 0 },
+      allocations: mpAllocations as typeof listAllocations,
+    };
+  }
   return {
-    setup, lines, columns, placed, capacity, moved, named, choices, preview, now,
+    mp: null, setup, lines, columns, placed, capacity, moved, named, choices, preview, now,
     closed: named ? closed : [],
     lineTotal: Math.max(lines.length, named ? setup.options.length : gateMachines.length),
     opened: board.opened,

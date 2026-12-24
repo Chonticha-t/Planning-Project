@@ -1,6 +1,7 @@
 import type { ShiftCapacity } from "../../Capacity_Leveling/types";
 import { Plus } from "lucide-react";
 import type { LineBoardData } from "../hooks/useLineBoard";
+import { MpQuota } from "../../Capacity_Leveling/components/MpQuota";
 import { stopTakes } from "../utils/extraLines";
 
 /** "MC 6 + Line 7 − Line 2 · 4 man": the lines set in capacity, those opened and closed during the shift, then people and OT. */
@@ -20,7 +21,7 @@ export function LineSummary({ board, gate, title, onOpenMachine, openBlocked }: 
   /** Why no machine can be opened now, shown beside the disabled button. */
   openBlocked?: string | null;
 }) {
-  const { setup, running, closed, placed, capacity, opened, stopped, lineTotal } = board;
+  const { mp, setup, running, closed, placed, capacity, opened, stopped, lineTotal } = board;
   const changesIn = (code: "day" | "night") => [
     ...opened.filter((line) => line.shifts[code]).map((line) => ` + ${line.label}`),
     ...stopped.filter((line) => stopTakes(line.stop, code)).map((line) => ` − ${line.label}`),
@@ -30,13 +31,24 @@ export function LineSummary({ board, gate, title, onOpenMachine, openBlocked }: 
   return <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2 rounded-2xl border border-base-300 bg-base-100 px-4 py-3 text-xs tabular-nums shadow-xs sm:px-5">
     <div className="flex flex-wrap items-center gap-x-5 gap-y-1.5">
       <span className="cursor-help text-sm font-extrabold text-base-content" title={title}>{gate}</span>
-      <span className="inline-flex items-baseline gap-1.5">
+      {!mp && <><span className="inline-flex items-baseline gap-1.5">
         <span className="text-lg font-extrabold leading-none text-base-content">{running}</span>
         <span className="font-semibold text-base-content/50">/ {lineTotal} lines</span>
       </span>
-      <Divider />
-      <ShiftInfo code="D/S" hours="08:00–20:00" text={shiftText(day, changesIn("day"))} open={Boolean(day?.open)} />
-      <ShiftInfo code="N/S" hours="20:00–08:00" text={shiftText(night, changesIn("night"))} open={Boolean(night?.open)} />
+      <Divider /></>}
+      {(["day", "night"] as const).map((code) => {
+        const shift = code === "day" ? day : night;
+        const quota = mp?.day.plan.shifts[code];
+        const ended = Boolean(mp && shift?.open && shift.timeLeft === 0);
+        return <span key={code} className="inline-flex flex-wrap items-center gap-x-3 gap-y-1">
+          <ShiftInfo code={code === "day" ? "D/S" : "N/S"} hours={code === "day" ? "08:00–20:00" : "20:00–08:00"} open={Boolean(shift?.open)}
+            text={!mp || !shift?.open ? shiftText(shift, changesIn(code)) : ended ? "Shift ended" : shift.otOn ? "OT" : ""} />
+          {quota?.open && <>
+            <MpQuota label="Line" used={quota.linesUsed} total={quota.lines} />
+            <MpQuota label="People" used={quota.peopleUsed} total={quota.people} />
+          </>}
+        </span>;
+      })}
       {closed.length > 0 && <span className="text-base-content/45" title="Machines not running in the capacity setting">Off: {closed.map((option) => option.label).join(", ")}</span>}
     </div>
     <div className="flex flex-wrap items-center gap-3">
@@ -50,6 +62,9 @@ export function LineSummary({ board, gate, title, onOpenMachine, openBlocked }: 
         </button>
       </span>}
     </div>
+    {mp && (["day", "night"] as const).some((code) => mp.day.shifts[code].open && mp.day.shifts[code].people === null) && <p className="basis-full text-[11px] text-amber-700">
+      People are not entered for every shift, so they do not limit the lines. Enter them in Capacity Configuration.
+    </p>}
     {setup.assumed && <p className="basis-full text-[11px] text-amber-700">
       Line count unavailable from the server. Restart the backend to read MC per shift; showing 1 line.
     </p>}

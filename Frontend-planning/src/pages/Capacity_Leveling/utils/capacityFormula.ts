@@ -60,22 +60,17 @@ export const formulaLineMinutes = (line: string): number | null => {
  */
 export const capacityFormula = (gate: string, shift: ShiftConfig, code: Shift): string => {
   if (!shift.enabled) return "Off";
-  const minutes = shiftMinutesPerMachine(shift, code);
+  const minutes = shiftMinutesPerMachine(shift, code, shift.otEnabled, gate);
   const total = shiftCapacityMin(shift, code, gate) ?? 0;
   const mc = shift.mcLines ?? 1;
   const terms: string[] = [];
   const basis = capacityBasis(gate);
-  // AT-FIN: one line per check, "Lines: 2 × 465 = 930 min" and, with people entered, "People: 6 × 465 = 2,790 min".
-  if (basis === "lineMp") {
-    const eff = shift.efficiency !== 1 ? ` × ${num(shift.efficiency * 100)}%` : "";
-    const lines = `Lines: ${num(mc)}${eff} × ${num(minutes)} = ${num(total)} min`;
-    if (shift.manpower === null || shift.manpower === undefined) return lines;
-    const people = shift.manpower * shift.efficiency * minutes;
-    return `${lines}\nPeople: ${num(shift.manpower)}${eff} × ${num(minutes)} = ${num(people)} min`;
-  }
   if (basis === "lines") {
     terms.push(`${num(mc)} line${mc === 1 ? "" : "s"}`);
     if (shift.manpower !== null && shift.manpower !== undefined) terms.push(`${num(shift.manpower)} PPL`);
+  } else if (basis === "lineMp") {
+    // AT-FIN: lines alone; its manpower only limits how many lines a shift opens (mpLines.ts).
+    terms.push(`${num(mc)} line${mc === 1 ? "" : "s"}`);
   } else if (basis === "people") {
     terms.push(`${num(shift.manpower ?? 1)} PPL`);
   } else {

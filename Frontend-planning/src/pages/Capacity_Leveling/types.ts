@@ -15,6 +15,8 @@ export interface BoardShiftAllocation {
   nightMin: number;
   overflowMin: number;
   reason?: string;
+  /** LINE_MP_GATES (AT-FIN): the lot's MP group and its line in that group (none when over capacity). */
+  mpLine?: { mp: number; no: number | null };
 }
 /** early = before arrive-by, late = after must-out, order = on or after the next gate's date */
 export type MoveWarning = "none" | "early" | "late" | "order";
@@ -132,8 +134,8 @@ export interface ShiftCapacity {
   mcTypeCapacityMin?: Record<string, number> | null;
   /** Explicitly chosen machines for this shift (machines_classify.mc_no), when configured without Daily MC override. */
   mcNos?: string[] | null;
-  /** LINE_MP_GATES (AT-FIN): everyone at the gate this shift × minutes, when manpower is entered. */
-  peopleCapacityMin?: number;
+  /** Planning In Gate, today only: the share of the shift still to come (capacityMin is already cut to it). */
+  timeLeft?: number;
 }
 
 export interface CapacityDay {
@@ -144,8 +146,6 @@ export interface CapacityDay {
   capacityMin: number | null;
   /** Summed per-machine-type day capacity (e.g. AT-FVAC: { Q, P }) across open shifts. */
   mcTypeCapacityMin?: Record<string, number> | null;
-  /** LINE_MP_GATES (AT-FIN): people capacity of the open shifts, only when every one has manpower entered. */
-  peopleCapacityMin?: number;
   shifts: Record<Shift, ShiftCapacity>;
 }
 
@@ -335,17 +335,6 @@ export interface GateCell {
   previewMcTypeBreakdown?: Record<string, GateMcTypeCell>;
   /** Actual lots on a typed gate whose product has no mc_type in prd_process_resource. */
   unassignedMcType?: { loadMin: number; lotCount: number };
-  /** LINE_MP_GATES (AT-FIN) with manpower entered: the people check. People load = Σ line minutes × the lot's MP,
-   *  against people capacity. `pct` then holds the higher of the line % (linePct) and this one. */
-  people?: GatePeopleCell;
-  /** LINE_MP_GATES with a people check: the line % alone (load ÷ line capacity). */
-  linePct?: number;
-}
-
-export interface GatePeopleCell {
-  loadMin: number;
-  capacityMin: number;
-  pct: number | null;
 }
 
 export interface DayGateLoad {

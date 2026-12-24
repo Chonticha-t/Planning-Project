@@ -86,6 +86,7 @@ import { LevelingHeader } from "../components/LevelingHeader";
 import { GateLoadGrid } from "../components/GateLoadGrid";
 import { ReleaseBoard, type BoardJumpTarget } from "../components/ReleaseBoard";
 import { LotDetailSidePanel } from "../components/LotDetailSidePanel";
+import { mpDays, mpWorseDays } from "../utils/mpLines";
 import { GateDaySummaryCard } from "../components/GateDaySummaryCard";
 import { ConfirmMoveModal } from "../components/ConfirmMoveModal";
 import { ConfirmExcludeNeedWipModal } from "../components/ConfirmExcludeNeedWipModal";
@@ -942,6 +943,27 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
         : new Map<string, BoardShiftAllocation>(),
     [data, allCategoryBoardLots, effectiveNightCardIds]
   );
+
+  // AT-FIN's lines and people per day, from the same lots and order as the shift allocations.
+  const mpPlan = useMemo(
+    () => mpDays(data?.capacity ?? {}, allCategoryBoardLots, { excludePassed: true, nightCardIds: effectiveNightCardIds }),
+    [data, allCategoryBoardLots, effectiveNightCardIds]
+  );
+  // Days this draft makes worse. The plan before it is the saved one, or the source after Reset to Required.
+  const saveOverDays = useMemo(() => {
+    if (!saveModalOpen || !data) return [];
+    const before = lots.map((lot) => {
+      const plannedDate = draftCompareDate(lot, resetGates);
+      return plannedDate === lot.plannedDate ? lot : { ...lot, plannedDate };
+    });
+    const kept = <T,>(groups: ReadonlyMap<string, T>) =>
+      new Map([...groups].filter(([key]) => !resetGates.has((JSON.parse(key) as [string, string])[0])));
+    return mpWorseDays(
+      mpDays(data.capacity, applyBoardCardOrder(buildBoardLots(data, before, "ALL"), kept(savedBoardCardOrder)),
+        { excludePassed: true, nightCardIds: flattenBoardNightCardIds(kept(savedBoardNightCards)) }),
+      mpPlan, today
+    );
+  }, [saveModalOpen, data, lots, resetGates, savedBoardCardOrder, savedBoardNightCards, mpPlan, today]);
 
   // Dragging across columns changes the target often; the heavy preview follows it at lower priority,
   // and each target date is computed once per drag (dragging back to a date reuses its result).
@@ -2869,6 +2891,7 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
             category={category}
             gridData={displayGrid}
             requiredGridData={requiredGrid}
+            mpDays={mpPlan}
             planMode={planMode}
             onPlanModeChange={handlePlanModeChange}
             kpis={kpis}
@@ -2944,12 +2967,13 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
             </div>
           )}
 
-          {/* AT-FIN day summary: what the day needs, lines and people against it, and how to make it fit. */}
+          {/* AT-FIN day summary: lines and people each shift uses, the lots that do not fit, and what would help. */}
           <GateDaySummaryCard
             gate={summaryCell?.gate ?? null}
             date={summaryCell?.date ?? null}
             grid={grid}
             capacity={activeCapacity}
+            mpDay={summaryCell ? mpPlan.get(`${summaryCell.gate}|${summaryCell.date}`) : undefined}
             onClose={handleCloseSummary}
             onOpenCapacity={handleSummaryOpenCapacity}
             onShowOnBoard={planMode === "planned" ? handleSummaryShowOnBoard : undefined}
@@ -3026,6 +3050,7 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
             today={today}
             activeCategory={category}
             pendingNewLots={pendingNewLots}
+            overDays={saveOverDays}
           />
         </>
       )}
