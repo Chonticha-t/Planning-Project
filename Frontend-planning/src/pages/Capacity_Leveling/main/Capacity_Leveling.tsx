@@ -2842,7 +2842,7 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
         <strong>{[...resetGates].join(", ")}</strong> reset to original plan — remember to click <strong>Save</strong>.
       </div>}
       {resetModalOpen && !readOnly && <ResetRequiredModal busy={loading} error={failure?.message}
-        gates={gateNames} currentGate={boardGate}
+        gates={gateNames} currentGate={boardGate} dirtyGates={dirtyGates}
         onCancel={() => setResetModalOpen(false)} onConfirm={handleConfirmReset} />}
 
       {failure && (

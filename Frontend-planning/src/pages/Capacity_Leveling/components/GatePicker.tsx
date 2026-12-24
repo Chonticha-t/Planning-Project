@@ -1,19 +1,22 @@
 import React from "react";
+import { GateShortcuts } from "./GateShortcuts";
+import { gateSections } from "../utils/gateSections";
+import { chipClass, DIALOG_LABEL } from "../utils/dialogStyles";
 
 interface GatePickerProps {
   label: string;
   gates: readonly string[];
   selected: ReadonlySet<string>;
   onChange: (next: Set<string>) => void;
-  /** Small text after a gate, for example "3 lots". */
-  detail?: (gate: string) => string | null;
   currentGate?: string;
+  /** Gates with unsaved changes, marked with a dot. */
+  dirtyGates?: ReadonlySet<string>;
   disabled?: boolean;
 }
 
-/** Checkbox list of gates with "All" and "Only <current gate>" shortcuts. */
+/** Choice of gates, one row per production line, with "All" and "Only <current gate>" shortcuts. */
 export const GatePicker: React.FC<GatePickerProps> = ({
-  label, gates, selected, onChange, detail, currentGate, disabled = false,
+  label, gates, selected, onChange, currentGate, dirtyGates, disabled = false,
 }) => {
   const toggle = (gate: string) => {
     const next = new Set(selected);
@@ -22,35 +25,32 @@ export const GatePicker: React.FC<GatePickerProps> = ({
     onChange(next);
   };
   return (
-    <div className="rounded-xl border border-base-300 p-3 space-y-2" role="group" aria-label={label}>
-      <div className="flex items-center justify-between gap-2">
-        <span className="text-xs font-bold text-base-content">{label}</span>
-        {gates.length > 1 && (
-          <div className="flex items-center gap-1.5 text-[11px]">
-            <button type="button" disabled={disabled} className="px-2 py-0.5 rounded-md border border-base-300 hover:bg-base-200 cursor-pointer"
-              onClick={() => onChange(new Set(gates))}>All</button>
-            {currentGate && gates.includes(currentGate) && (
-              <button type="button" disabled={disabled} className="px-2 py-0.5 rounded-md border border-base-300 hover:bg-base-200 cursor-pointer"
-                onClick={() => onChange(new Set([currentGate]))}>Only {currentGate}</button>
-            )}
-          </div>
-        )}
+    <div className="space-y-2" role="group" aria-label={label}>
+      <div className="flex min-h-6 items-center justify-between gap-2">
+        <span className={DIALOG_LABEL}>{label}</span>
+        <GateShortcuts gates={gates} selected={selected} onChange={onChange} currentGate={currentGate} disabled={disabled} />
       </div>
-      <div className="flex flex-wrap gap-1.5">
-        {gates.map((gate) => {
-          const extra = detail?.(gate);
-          return (
-            <label key={gate}
-              className={`inline-flex items-center gap-1.5 rounded-lg border px-2 py-1 text-xs cursor-pointer ${
-                selected.has(gate) ? "border-primary/60 bg-primary/5" : "border-base-300 hover:bg-base-200/60"
-              }`}>
-              <input type="checkbox" className="checkbox checkbox-xs" disabled={disabled}
-                checked={selected.has(gate)} onChange={() => toggle(gate)} />
-              <span className="font-bold">{gate}</span>
-              {extra && <span className="text-base-content/55">{extra}</span>}
-            </label>
-          );
-        })}
+      <div className="divide-y divide-base-300/70 rounded-lg border border-base-300">
+        {gateSections(gates).map((section) => (
+          <div key={section.id} className="flex items-center gap-3 px-3.5 py-2">
+            <span className="w-[68px] shrink-0 text-xs font-semibold text-base-content/90">{section.label}</span>
+            <div className="grid flex-1 grid-cols-3 gap-1.5">
+              {section.gates.map((gate) => {
+                const active = selected.has(gate);
+                return (
+                  <button key={gate} type="button" aria-pressed={active} disabled={disabled} onClick={() => toggle(gate)}
+                    className={`${chipClass(active)} h-8 justify-center whitespace-nowrap`}>
+                    {gate}
+                    {dirtyGates?.has(gate) && (
+                      <span role="img" aria-label="unsaved changes" title="Unsaved changes"
+                        className={`ml-0.5 size-1.5 rounded-full ${active ? "bg-amber-300" : "bg-amber-500"}`} />
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        ))}
       </div>
     </div>
   );

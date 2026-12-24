@@ -7,23 +7,9 @@ import { useAuth } from "@/context/AuthContext";
 import { Skeleton } from "@/components/Skeleton";
 import { fetchGateHistory, fetchGateRevision, restoreGateRevision, toApiFailure } from "../hooks/api";
 import { formatPlanLabel } from "../utils/levelingCalculations";
-import { fpcLineOf, SMT_GATES, type FpcLine } from "../../Planning_Summary_Gate/utils/gateUnits";
-import type { GateHistoryRevision, GateSaveMode, LevelingData } from "../types";
-
-const MODE_BADGE: Record<GateSaveMode, { label: string; className: string } | null> = {
-  normal: null,
-  sync: { label: "Update Lots", className: "bg-sky-100 text-sky-800" },
-  reset: { label: "Reset", className: "bg-rose-100 text-rose-800" },
-  restore: { label: "Restored", className: "bg-violet-100 text-violet-800" },
-};
-
-const GATE_SECTIONS: { id: FpcLine | "SMT"; label: string }[] = [
-  { id: "EFPC_GEN", label: "FPC-GEN" },
-  { id: "EFPC_AUTO", label: "FPC-AUTO" },
-  { id: "EFPC_NON", label: "FPC-NON" },
-  { id: "SMT", label: "SMT" },
-];
-const sectionOf = (gate: string): FpcLine | "SMT" => (SMT_GATES.has(gate) ? "SMT" : fpcLineOf(gate));
+import { SAVE_MODE_BADGE } from "../utils/saveModeBadge";
+import { gateSections } from "../utils/gateSections";
+import type { GateHistoryRevision, LevelingData } from "../types";
 
 /** The note as saved. A restore's automatic note was saved as "Restored from AT-FIN r9" before, so it is written again here. */
 const noteText = ({ note, saveMode, restoredFrom }: GateHistoryRevision): string => {
@@ -210,10 +196,6 @@ export const GateHistoryModal: React.FC<Props> = ({ isOpen = true, gates, initia
   };
 
   const current = revisions.find((item) => item.isCurrent);
-  const sections = GATE_SECTIONS
-    .map((section) => ({ ...section, gates: gates.filter((item) => sectionOf(item) === section.id) }))
-    .filter((section) => section.gates.length > 0);
-
   if (typeof document === "undefined") return null;
 
   return createPortal(
@@ -269,7 +251,7 @@ export const GateHistoryModal: React.FC<Props> = ({ isOpen = true, gates, initia
             <div className="flex min-h-0 flex-1 flex-col md:flex-row">
               {/* Gates by line, as in Capacity Configuration */}
               <nav aria-label="Gates" className="flex shrink-0 gap-4 overflow-x-auto border-b border-base-300 bg-base-200/30 px-2 py-3 md:w-[200px] md:flex-col md:gap-3 md:overflow-y-auto md:border-b-0 md:border-r">
-                {sections.map((section) => (
+                {gateSections(gates).map((section) => (
                   <div key={section.id}>
                     <div className="px-2.5 pb-1 text-[11px] font-semibold uppercase tracking-wider text-base-content/60">{section.label}</div>
                     <ul className="flex gap-1 md:flex-col md:gap-px">
@@ -322,7 +304,7 @@ export const GateHistoryModal: React.FC<Props> = ({ isOpen = true, gates, initia
                     </thead>
                     <tbody>
                       {revisions.map((revision) => {
-                        const badge = MODE_BADGE[revision.saveMode];
+                        const badge = SAVE_MODE_BADGE[revision.saveMode];
                         return (
                           <tr key={revision.revision} className={`border-t border-base-300/70 transition-colors ${revision.isCurrent ? "bg-[#4f46e5]/[0.06]" : "hover:bg-base-200/40"}`}>
                             <td className={`${CELL} whitespace-nowrap font-semibold`}>
