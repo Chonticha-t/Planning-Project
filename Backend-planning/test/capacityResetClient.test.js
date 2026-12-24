@@ -81,7 +81,7 @@ function harness() {
       ...utils, buildGrid: () => [], buildBoardLots: (_data, lots) => lots,
       calculateKpis: () => ({ movedCount: 0, missingPlanningCards: 0, overloadCells: 0, movedLateCards: 0, unsetCapacityGates: [] }),
     },
-    "../utils/boardShiftAllocation": { allocateBoardShifts: () => new Map() },
+    "../utils/boardShiftAllocation": { allocateBoardShifts: () => new Map(), mpDaysOn: () => new Map() },
   }).default;
   const find = (node, type) => {
     if (!node || typeof node !== "object") return undefined;

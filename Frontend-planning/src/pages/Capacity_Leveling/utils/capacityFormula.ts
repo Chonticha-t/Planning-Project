@@ -5,9 +5,10 @@ import { LINE_MP_GATES, MANPOWER_GATES, MANPOWER_ONLY_GATES, shiftCapacityMin, s
  * What a gate's capacity counts, so Capacity Configuration names its fields after the formula it uses:
  * - lines    (MANPOWER_GATES: FADL, AT-FADL): MC is the lines open, manpower the people per line
  *            (IE Man / Line); capacity = lines × people per line × minutes.
- * - lineMp   (LINE_MP_GATES: AT-FIN): capacity = lines × minutes; each product's people (MP) are in its
- *            lot's load. Manpower is everyone at the gate in the shift: when entered, the board also checks
- *            people (people × minutes against each lot's line minutes × MP) and shows the higher %.
+ * - lineMp   (LINE_MP_GATES: AT-FIN): manpower is everyone at the gate in the shift; the board opens lines as
+ *            long as it has the people for one more, up to the max lines (MC; blank = no max), each product with
+ *            its own people per line (MP).
+ *            capacity = people × minutes; lines × minutes only while no manpower is entered.
  * - people   (MANPOWER_ONLY_GATES: FIN, NON-FIN, MFIN): manpower is everyone in the shift; MC is for
  *            information only; capacity = people × minutes.
  * - machines (every other gate): capacity = MC × minutes; manpower is for information only.
@@ -32,7 +33,7 @@ export interface CapacityFieldLabels {
 
 const LABELS: Record<CapacityBasis, CapacityFieldLabels> = {
   lines: { mc: "Lines (MC)", mcSuffix: "lines", manpower: "Man / Line", manpowerSuffix: "PPL/line", showManpower: true, netTime: "Net time per person" },
-  lineMp: { mc: "Lines", mcSuffix: "lines", manpower: "Manpower / shift", manpowerSuffix: "PPL", showManpower: true, netTime: "Net time per line" },
+  lineMp: { mc: "Max lines", mcSuffix: "lines", manpower: "Manpower / shift", manpowerSuffix: "PPL", showManpower: true, netTime: "Net time per person" },
   people: { mc: "Machines (MC) · info only", mcSuffix: "MC", manpower: "Manpower (total)", manpowerSuffix: "PPL", showManpower: true, netTime: "Net time per person" },
   machines: { mc: "Machines (MC)", mcSuffix: "MC", manpower: "Manpower · info only", manpowerSuffix: "PPL", showManpower: true, netTime: "Net time per MC" },
 };
@@ -42,6 +43,10 @@ const NO_MANPOWER_FIELD_GATES = new Set(["AT-FVAC"]);
 
 export const capacityFieldLabels = (gate: string): CapacityFieldLabels =>
   NO_MANPOWER_FIELD_GATES.has(gate) ? { ...LABELS.machines, showManpower: false } : LABELS[capacityBasis(gate)];
+
+/** MC as text: blank counts 1, or no max where the shift's people limit its lines (AT-FIN). */
+export const mcText = (gate: string, { mcLines, manpower }: Pick<ShiftConfig, "mcLines" | "manpower">): string =>
+  `${mcLines ?? (capacityBasis(gate) === "lineMp" && typeof manpower === "number" ? "No max" : 1)}`;
 
 const num = (value: number) => (Math.round(value * 100) / 100).toLocaleString("en-US");
 
@@ -69,8 +74,8 @@ export const capacityFormula = (gate: string, shift: ShiftConfig, code: Shift): 
     terms.push(`${num(mc)} line${mc === 1 ? "" : "s"}`);
     if (shift.manpower !== null && shift.manpower !== undefined) terms.push(`${num(shift.manpower)} PPL`);
   } else if (basis === "lineMp") {
-    // AT-FIN: lines alone; its manpower only limits how many lines a shift opens (mpLines.ts).
-    terms.push(`${num(mc)} line${mc === 1 ? "" : "s"}`);
+    const people = mc > 0 ? shift.manpower ?? null : null;
+    terms.push(people !== null ? `${num(people)} PPL` : `${num(mc)} line${mc === 1 ? "" : "s"}`);
   } else if (basis === "people") {
     terms.push(`${num(shift.manpower ?? 1)} PPL`);
   } else {

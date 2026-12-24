@@ -10,7 +10,8 @@ import {
   X,
   ArrowRight,
 } from "lucide-react";
-import type { CapacityDay, LotItem, LotNoteEntry, DayGateLoad, MoveHistoryEntry, LevelingData, ProcessCategory } from "../types";
+import type { CapacityDay, LotItem, LotNoteEntry, DayGateLoad, MoveHistoryEntry, LevelingData, ProcessCategory, Shift } from "../types";
+import { countsPeople } from "../utils/mpLines";
 import { adjacentGateDates, expandBoardLots, occupancyWindow, buildGrid, cellPct, formatMinutes, isNeedWipLabel, loadStatus, lotKind, moveWarning, plannedArrivalDate, WARNING_TEXT, ZERO_LOAD_TEXT, zeroLoadReason } from "../utils/levelingCalculations";
 import { mcTypesOf } from "../utils/mcTypes";
 import { checkFixedMachineStatus } from "../utils/fixedMachines";
@@ -282,8 +283,9 @@ const LotDetailSidePanelView: React.FC<LotDetailSidePanelProps> = ({
   const dayCapacity = arrivalDate ? capacity[activeLot.gate]?.[arrivalDate] : undefined;
   const pct = cellPct(cell);
   // Removing one allocation must not subtract a lot still represented by another allocation.
+  // AT-FIN counted by people has none: lots share a line's people, so no lot has a % of its own.
   let lotPct: number | null = null;
-  if (!isNeed && !activeLot.passedGate && arrivalDate && pct !== null) {
+  if (!cell?.byPeople && !isNeed && !activeLot.passedGate && arrivalDate && pct !== null) {
     const memberKeys = new Set(expandBoardLots(allLots, [activeLot]).map((lot) => lot.workKey));
     const withoutRows = data.arrivalRows.filter((row) => !memberKeys.has(row.workKey) || row.gate_name !== activeLot.gate);
     const withoutCell = buildGrid({ ...data, arrivalRows: withoutRows }, allLots, false, category)
@@ -291,6 +293,10 @@ const LotDetailSidePanelView: React.FC<LotDetailSidePanelProps> = ({
     const pctWithout = cellPct(withoutCell);
     lotPct = pctWithout !== null ? Math.max(0, pct - pctWithout) : null;
   }
+  const shiftCapacityText = (shift: Shift) => {
+    const info = dayCapacity!.shifts[shift];
+    return !info.open ? "Off" : countsPeople(activeLot.gate, dayCapacity) ? `${info.manpower} people` : formatMinutes(info.capacityMin);
+  };
   const { next: nextPlanned } = adjacentGateDates(activeLot, plannedIndex);
 
   const noteLotNo = lotKind(activeLot) === "lot" ? activeLot.label.trim() || null : null;
@@ -727,14 +733,14 @@ const LotDetailSidePanelView: React.FC<LotDetailSidePanelProps> = ({
                     <span className="text-slate-600 font-normal">Shift capacity</span>
                     <div className="flex items-center gap-1.5 font-semibold text-slate-800 text-[12px] tabular-nums">
                       <span>
-                        Day {dayCapacity.shifts.day.open ? formatMinutes(dayCapacity.shifts.day.capacityMin) : "Off"}
+                        Day {shiftCapacityText("day")}
                       </span>
                       {dayCapacity.shifts.day.open && dayCapacity.shifts.day.otOn && (
                         <span className="px-1 py-0.5 rounded bg-amber-100 text-amber-800 text-[10px] font-semibold leading-none">OT</span>
                       )}
                       <span className="text-slate-300">·</span>
                       <span>
-                        Night {dayCapacity.shifts.night.open ? formatMinutes(dayCapacity.shifts.night.capacityMin) : "Off"}
+                        Night {shiftCapacityText("night")}
                       </span>
                       {dayCapacity.shifts.night.open && dayCapacity.shifts.night.otOn && (
                         <span className="px-1 py-0.5 rounded bg-amber-100 text-amber-800 text-[10px] font-semibold leading-none">OT</span>

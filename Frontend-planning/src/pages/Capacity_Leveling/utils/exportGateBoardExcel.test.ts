@@ -322,3 +322,21 @@ test("buildGateBoardExportFileName and formatFilterSummary reflect gate, revisio
   );
   assert.equal(formatFilterSummary({ gateStateFilter: "ALL", shiftFilter: "ALL" }), "");
 });
+
+test("a gate counted by people (AT-FIN) exports the usual colours and no capacity minutes", () => {
+  const date = "2026-12-04";
+  const cell = {
+    loadMin: 960, capacityMin: 890, pct: 96, byPeople: true as const, configured: true, off: false, hasOt: false, lotCount: 0, needCount: 0,
+    unidentifiedCount: 0, totalPcs: 0, totalSheets: 0, missingPlanning: 0, shiftLoadMin: { day: 0, night: 0 },
+  };
+  const capacity = makeCapDay({ dayCap: 445, nightCap: 445 });
+  capacity.shifts.day.manpower = capacity.shifts.night.manpower = 24;
+  const { dailyColumns: [day] } = buildGateBoardExportDataset({
+    boardGate: "AT-FIN", category: "EFPC_AUTO", gateRevision: null, isDraftModified: false,
+    data: { capacity: { "AT-FIN": { [date]: capacity } } },
+    boardDays: [{ date, dayLabel: "Fri", displayDate: "04/12", isToday: false, isOff: false, gates: { "AT-FIN": cell }, gateStatusDots: {} }],
+    lotsByDate: new Map(), shiftAllocations: new Map(), warnings: new Map(), dayPositions: new Map(), lotNotes: {}, shiftNotes: {},
+    filters: { searchQuery: "", gateStateFilter: "all", shiftFilter: "all", notesOnlyFilter: false, newOnlyFilter: false },
+  } as unknown as Parameters<typeof buildGateBoardExportDataset>[0]);
+  assert.deepEqual([day.pct, day.status, day.loadMin, day.capacityMin, day.dayCapMin, day.nightCapMin], [96, "red", 960, null, null, null]);
+});

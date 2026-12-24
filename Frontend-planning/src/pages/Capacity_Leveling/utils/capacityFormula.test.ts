@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import type { ShiftConfig } from "../types";
-import { capacityBasis, capacityFieldLabels, capacityFormula, formatHours, formulaLineMinutes } from "./capacityFormula.ts";
+import { capacityBasis, capacityFieldLabels, capacityFormula, formatHours, formulaLineMinutes, mcText } from "./capacityFormula.ts";
 
 const shift = (patch: Partial<ShiftConfig> = {}): ShiftConfig => ({
   enabled: true, mcLines: 1, mcTypes: null, manpower: null, minPerShift: 540, otEnabled: false, otMinutes: 150,
@@ -19,17 +19,23 @@ test("each AT-FPC gate names its fields after the formula it uses", () => {
     ["Lines (MC)", "Man / Line", "PPL/line"]
   );
   assert.equal(capacityFieldLabels("AT-FVAC").manpower, "Manpower · info only");
-  assert.equal(capacityFieldLabels("AT-FIN").mc, "Lines");
+  assert.equal(capacityFieldLabels("AT-FIN").mc, "Max lines");
   // AT-FIN shows its people: everyone at the gate in the shift, the limit on the lines it opens.
   assert.deepEqual([capacityFieldLabels("AT-FIN").showManpower, capacityFieldLabels("AT-FADL").showManpower], [true, true]);
   assert.equal(capacityFieldLabels("AT-FIN").manpower, "Manpower / shift");
   assert.deepEqual([capacityFieldLabels("AT-FVAC").showManpower, capacityFieldLabels("FVAC").showManpower], [false, true]);
 });
 
+test("a blank max lines reads as no max on AT-FIN once its people are entered, elsewhere as 1", () => {
+  const text = (gate: string, mcLines: number | null, manpower: number | null) => mcText(gate, { mcLines, manpower });
+  assert.deepEqual([text("AT-FIN", null, 20), text("AT-FIN", null, null), text("AT-FIN", 5, 20), text("AT-FADL", null, 3)], ["No max", "1", "5", "1"]);
+});
+
 test("the formula text matches the capacity the board uses", () => {
   assert.equal(capacityFormula("AT-FADL", shift({ mcLines: 4, manpower: 3 }), "day"), "4 lines × 3 PPL × 465 min = 5,580 min");
-  // AT-FIN: lines alone (each product's MP is in its load), with or without manpower.
-  assert.equal(capacityFormula("AT-FIN", shift({ mcLines: 2, manpower: 6 }), "night"), "2 lines × 445 min = 890 min");
+  // AT-FIN: its people; the lines only while no manpower is entered, or when set to 0.
+  assert.equal(capacityFormula("AT-FIN", shift({ mcLines: 2, manpower: 6 }), "night"), "6 PPL × 445 min = 2,670 min");
+  assert.equal(capacityFormula("AT-FIN", shift({ mcLines: 0, manpower: 6 }), "night"), "0 lines × 445 min = 0 min");
   assert.equal(capacityFormula("AT-FIN", shift({ mcLines: 2 }), "night"), "2 lines × 445 min = 890 min");
   // No manpower entered: lines alone, as shiftCapacityMin does.
   assert.equal(capacityFormula("AT-FADL", shift({ mcLines: 4 }), "day"), "4 lines × 465 min = 1,860 min");

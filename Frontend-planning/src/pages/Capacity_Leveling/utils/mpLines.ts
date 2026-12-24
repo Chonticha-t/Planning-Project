@@ -1,9 +1,12 @@
-import type { CapacityDay, LotItem, Shift } from "../types";
-import { GATE_SHIFT_MIN, LINE_MP_GATES, lotKind } from "./levelingCalculations.ts";
+import type { BoardShiftAllocation, CapacityDay, LotItem, Shift } from "../types";
+import { countsPeople, GATE_SHIFT_MIN, LINE_MP_GATES, lotKind } from "./levelingCalculations.ts";
+
+export { countsPeople };
 
 /*
  * AT-FIN (LINE_MP_GATES): lots are laid on real lines. A line belongs to one STD MP group (the product's people per line)
- * for one shift, a lot is never split, and the lines opened may not pass the gate's lines or its people in the shift.
+ * for one shift, a lot is never split, and lines open as long as the shift has the people for one more, up to the max lines
+ * entered in Capacity Configuration (blank = no max, but 1 while an open shift has no people entered).
  * Backend mpLines.js has the same rules for the Save check: change both together (Backend-planning/test/mpLines.test.js
  * compares them).
  */
@@ -22,8 +25,8 @@ export interface MpLot {
 export interface MpShift {
   open: boolean;
   otOn: boolean;
-  /** Lines the gate has in the shift. */
-  lines: number;
+  /** Most lines the shift may open; null when no max is entered, so its people are the only limit. */
+  lines: number | null;
   /** Everyone at the gate in the shift; null when not entered (no people limit). */
   people: number | null;
   /** Minutes one line can still work: the full shift, or today the time left. */
@@ -56,6 +59,8 @@ export interface MpOverLot {
   mp: number;
   loadMin: number;
   cause: MpCause;
+  /** No shift it could run in had the people for one more line, whatever the lines. */
+  noPeople: boolean;
 }
 export interface MpPlan {
   placed: ReadonlyMap<string, { shift: Shift; mp: number; no: number }>;
@@ -84,16 +89,17 @@ export const lotMp = (lot: Pick<LotItem, "gate" | "allocations">): number => {
 /** Lines, people and minutes of a day's shifts; null when the capacity has no line count (plans saved long ago). */
 export const mpShifts = (gate: string, day: CapacityDay | undefined): MpShifts | null => {
   if (!day?.shifts) return null;
+  const byPeople = countsPeople(gate, day);
   const read = (code: Shift): MpShift | null => {
     const shift = day.shifts[code];
     const fixed = GATE_SHIFT_MIN[gate];
-    if (!shift?.open || day.off) return { open: false, otOn: false, lines: 0, people: 0, lineMin: 0, fullMin: fixed.normal };
+    if (!shift?.open || day.off || shift.mc === 0) return { open: false, otOn: false, lines: 0, people: 0, lineMin: 0, fullMin: fixed.normal };
     if (typeof shift.mc !== "number" || typeof shift.capacityMin !== "number") return null;
     const left = shift.timeLeft ?? 1;
     const full = shift.otOn ? fixed.ot : fixed.normal;
-    const lineMin = shift.mc > 0 ? shift.capacityMin / shift.mc : full * left;
+    const lineMin = shift.capacityMin / shift.mc;
     return {
-      open: left > 0, otOn: shift.otOn, lines: Math.max(0, Math.floor(shift.mc)), people: shift.manpower ?? null,
+      open: left > 0, otOn: shift.otOn, lines: byPeople && shift.isDefaultMc ? null : Math.floor(shift.mc), people: shift.manpower ?? null,
       lineMin, fullMin: left > 0 ? lineMin / left : full,
     };
   };
@@ -104,9 +110,9 @@ export const mpShifts = (gate: string, day: CapacityDay | undefined): MpShifts |
 
 /**
  * Lays the lots on lines in queue order: D/S first, then N/S. In a shift a lot goes to the first line of its MP group with
- * room, else to a new line when the shift still has a line and the people for it. Once a lot of a group finds no
- * room in a shift, later lots of that group do not go there either, so none jumps the queue; other groups are not held back. A lot longer
- * than the shift holds nothing back.
+ * room, else to a new line when the shift still has the people and a line for it. Once a lot of a group finds
+ * no room in a shift, later lots of that group do not go there either, so none jumps the queue; other groups are not held
+ * back. A lot longer than the shift holds nothing back.
  */
 export function planMpLines(gate: string, lots: readonly MpLot[], shifts: MpShifts): MpPlan {
   const ratio = otRatio(gate);
@@ -129,7 +135,7 @@ export function planMpLines(gate: string, lots: readonly MpLot[], shifts: MpShif
       const own = shift.lineList.filter((line) => line.mp === lot.mp);
       let line = own.find((item) => units(item.usedMin) + need <= units(shift.lineMin));
       if (!line) {
-        const noLine = shift.linesUsed >= shift.lines;
+        const noLine = shift.lines !== null && shift.linesUsed >= shift.lines;
         const noPeople = shift.people !== null && shift.peopleUsed + lot.mp > shift.people;
         if (noLine || noPeople) {
           full.set(key, { lines: noLine, people: noPeople });
@@ -147,17 +153,17 @@ export function planMpLines(gate: string, lots: readonly MpLot[], shifts: MpShif
       break;
     }
     if (done) continue;
+    const stops = fits.map((code) => full.get(`${code}|${lot.mp}`));
     const cause = ((): MpCause => {
       if (!tried.length) return "closed";
       if (tried.every((code) => need > units(result[code].fullMin * (result[code].otOn ? 1 : ratio)))) return "too_long";
       if (tried.every((code) => need > units(result[code].fullMin))) return "needs_ot";
       if (!fits.length) return "time_left";
-      const stops = fits.map((code) => full.get(`${code}|${lot.mp}`));
       const lines = stops.some((stop) => stop?.lines);
       const people = stops.some((stop) => stop?.people);
       return lines && people ? "lines_people" : people ? "people" : "lines";
     })();
-    over.push({ id: lot.id, mp: lot.mp, loadMin: lot.loadMin, cause });
+    over.push({ id: lot.id, mp: lot.mp, loadMin: lot.loadMin, cause, noPeople: stops.length > 0 && stops.every((stop) => stop?.people) });
   }
   const solvable = over.filter((lot) => lot.cause !== "too_long");
   return {
@@ -165,6 +171,38 @@ export function planMpLines(gate: string, lots: readonly MpLot[], shifts: MpShif
     overMin: Math.round(solvable.reduce((sum, lot) => sum + lot.loadMin, 0) * 100) / 100,
   };
 }
+
+/** AT-FIN's % for a day: the people its lines need against everyone in the open shifts. */
+export interface MpPeople {
+  needed: number;
+  available: number;
+  /** needed ÷ available × 100; over 100 exactly when a lot found no people. */
+  pct: number;
+}
+
+/** null while an open shift has no people entered, or no shift is open. */
+const mpPeople = (gate: string, lots: readonly MpLot[], plan: MpPlan): MpPeople | null => {
+  const open = SHIFTS.map((code) => plan.shifts[code]).filter((shift) => shift.open);
+  if (!open.length || SHIFTS.some((code) => plan.shifts[code].people === null)) return null;
+  const used = (shifts: Record<Shift, MpShiftPlan>) => shifts.day.peopleUsed + shifts.night.peopleUsed;
+  const available = open.reduce((sum, shift) => sum + (shift.people ?? 0), 0);
+  const short = new Set(plan.over.filter((lot) => lot.noPeople).map((lot) => lot.id));
+  // A short day adds the people of the lines the other lots would need. People left over in each shift can add up to
+  // enough for a line that neither shift can run, so it needs at least one more than are there.
+  const free = { day: { ...plan.shifts.day, lines: null, people: null }, night: { ...plan.shifts.night, lines: null, people: null } };
+  const needed = !short.size ? used(plan.shifts)
+    : Math.max(available + 1, used(plan.shifts) + used(planMpLines(gate, lots.filter((lot) => short.has(lot.id)), free).shifts));
+  return { needed, available, pct: available ? Math.round((needed / available) * 100) : 0 };
+};
+
+/** People working in a shift, from its cards' allocations: a line's people count once however many lots it runs. */
+export const mpShiftPeople = (allocations: Iterable<BoardShiftAllocation | undefined>, shift: Shift): number => {
+  const lines = new Map<string, number>();
+  for (const allocation of allocations) {
+    if (allocation?.status === shift && allocation.mpLine) lines.set(`${allocation.mpLine.mp}|${allocation.mpLine.no}`, allocation.mpLine.mp);
+  }
+  return [...lines.values()].reduce((sum, mp) => sum + mp, 0);
+};
 
 export interface MpGroupLoad {
   mp: number;
@@ -189,8 +227,8 @@ export const mpShiftGroups = (shift: MpShiftPlan): MpGroupLoad[] => {
 export interface MpAdvice {
   /** Open OT on these shifts; `overLots` is what would still be over. */
   ot: { shifts: Shift[]; overLots: number } | null;
-  /** Lines and people per shift that would take every lot; `withOt` when lots longer than a normal shift also need OT on these shifts. */
-  capacity: { lines: number; people: number | null; linesNow: number; peopleNow: number | null; withOt: Shift[] } | null;
+  /** People and max lines per shift that would take every lot; `withOt` when lots longer than a normal shift also need OT on these shifts. */
+  capacity: { lines: number | null; people: number | null; linesNow: number | null; peopleNow: number | null; withOt: Shift[] } | null;
   /** Lots to move to another day when capacity stays as it is. */
   moveLots: number;
   /** How many of them are longer than a normal shift, so only a day with OT can take them. */
@@ -219,21 +257,26 @@ export function adviseMpDay(gate: string, lots: readonly MpLot[], shifts: MpShif
 
   const open = SHIFTS.map((code) => shifts[code]).filter((shift) => shift.open);
   const short = (plan: MpPlan) => plan.over.filter((lot) => ["lines", "people", "lines_people"].includes(lot.cause)).length;
-  const linesNow = Math.max(0, ...open.map((shift) => shift.lines));
-  const peopleNow = open.some((shift) => shift.people === null) ? null : Math.max(0, ...open.map((shift) => shift.people ?? 0));
+  // The shift with fewer is raised first; the other keeps what it has.
+  const least = (counts: (number | null)[]) => (counts.some((count) => count === null) ? null : Math.min(...counts.map((count) => count ?? 0)));
+  // A shift with no max lines keeps none; the others keep theirs until more lines are needed.
+  const maxLines = open.map((shift) => shift.lines).filter((count) => count !== null);
+  const linesNow = maxLines.length ? least(maxLines) : null;
+  const peopleNow = least(open.map((shift) => shift.people));
   // Lots longer than a normal shift need OT whatever the lines, so lines and people are counted with OT open.
   const withOt = now.over.some((lot) => lot.cause === "needs_ot") ? canOt : [];
   const base = openOt(withOt);
   const start = planMpLines(gate, lots, base);
-  const withCapacity = (lines: number, people: number | null) => {
-    const set = (shift: MpShift): MpShift => (!shift.open ? shift
-      : { ...shift, lines: Math.max(shift.lines, lines), people: people === null || shift.people === null ? null : Math.max(shift.people, people) });
+  const withCapacity = (lines: number | null, people: number | null) => {
+    const raise = (count: number | null, to: number | null) => (count === null || to === null ? null : Math.max(count, to));
+    const set = (shift: MpShift): MpShift => (!shift.open ? shift : { ...shift, lines: raise(shift.lines, lines), people: raise(shift.people, people) });
     return planMpLines(gate, lots, { day: set(base.day), night: set(base.night) });
   };
   let capacity: MpAdvice["capacity"] = null;
   if (short(start)) {
     // Each lot over capacity needs at most one more line.
-    for (let lines = linesNow; lines <= linesNow + start.overLots && !capacity; lines += 1) {
+    for (let more = 0; more <= start.overLots && !capacity; more += 1) {
+      const lines = linesNow === null ? null : linesNow + more;
       const free = withCapacity(lines, null);
       if (short(free)) continue;
       let people = peopleNow;
@@ -264,11 +307,17 @@ export const mpLotsOf = (lots: readonly LotItem[], nightCardIds?: ReadonlySet<st
   return result;
 };
 
+/** How many people the day is short of, next to its %; null when nobody is missing. */
+export const mpShortText = ({ people, shifts }: Pick<MpDay, "people" | "shifts">): string | null => {
+  const short = people ? people.needed - people.available : 0;
+  return short > 0 ? `${short} ${short === 1 ? "person" : "people"} short${SHIFTS.every((code) => shifts[code].open) ? " over both shifts" : ""} (needs ${people!.needed}, has ${people!.available})` : null;
+};
+
 const round = (value: number) => Math.round(value).toLocaleString("en-US");
 const SHIFT_CODE: Record<Shift, string> = { day: "D/S", night: "N/S" };
 
 /** Why a lot runs in no shift, and what to do about it. `upTo` when it speaks for several lots and this is the longest. */
-const causeParts = (lot: MpOverLot, shifts: Record<Shift, MpShift>, gate: string, upTo: boolean): { why: string; fix: string } => {
+const causeParts = (lot: MpOverLot, shifts: Record<Shift, MpShift>, gate: string, upTo: boolean, free = ""): { why: string; fix: string } => {
   const open = SHIFTS.filter((code) => shifts[code].open);
   const most = Math.max(0, ...open.map((code) => shifts[code].people ?? Infinity));
   if (["people", "lines_people"].includes(lot.cause) && most < lot.mp) {
@@ -280,8 +329,8 @@ const causeParts = (lot: MpOverLot, shifts: Record<Shift, MpShift>, gate: string
     case "too_long": return { why: `Needs ${need}, longer than a shift with OT (${GATE_SHIFT_MIN[gate].ot} min).`, fix: "It does not block Save." };
     case "needs_ot": return { why: `Needs ${need}, but a line has only ${GATE_SHIFT_MIN[gate].normal} min in a normal shift. A lot cannot be split.`, fix: "Open OT on this date." };
     case "time_left": return { why: `Needs ${need}, but a line has only ${open.map((code) => `${round(shifts[code].lineMin)} min left in ${SHIFT_CODE[code]}`).join(" and ")}.`, fix: "Move it to another day." };
-    case "people": return { why: `No room on the MP ${lot.mp} lines, and not enough free people to open one more (needs ${lot.mp}).`, fix: "Open OT, add people or move the lot." };
-    case "lines": return { why: `No room on the MP ${lot.mp} lines, and every line of the gate is in use.`, fix: "Open OT, add lines or move the lot." };
+    case "people": return { why: `No room on the MP ${lot.mp} lines, and not enough free people to open one more (needs ${lot.mp}${free}).`, fix: "Open OT, add people or move the lot." };
+    case "lines": return { why: `No room on the MP ${lot.mp} lines, and the max lines are already open.`, fix: "Open OT, raise the max lines or move the lot." };
     default: return { why: `No room on the MP ${lot.mp} lines, and no free line or people to open one more.`, fix: "Open OT, add capacity or move the lot." };
   }
 };
@@ -322,7 +371,10 @@ export const mpOverGroups = (day: Pick<MpDay, "gate" | "plan" | "shifts" | "lots
       item.longestMin = Math.max(item.longestMin, loadMin);
       products.set(product, item);
     }
-    const { why, fix } = causeParts(longest, day.shifts, day.gate, lots.length > 1);
+    // A shift with people enough for the line was not open to these lots (placed in N/S by hand), so it does not count.
+    const free = Math.max(0, ...SHIFTS.map((code) => day.plan.shifts[code]).filter((shift) => shift.open)
+      .map((shift) => (shift.people ?? 0) - shift.peopleUsed).filter((count) => count < longest.mp));
+    const { why, fix } = causeParts(longest, day.shifts, day.gate, lots.length > 1, free ? `, only ${free} free` : ", none free");
     return {
       mp: longest.mp, cause: longest.cause, lots: lots.length,
       products: [...products.values()],
@@ -344,7 +396,7 @@ export const mpAdviceText = (advice: MpAdvice | null): string[] => {
   if (advice.capacity) {
     const { lines: count, linesNow, people, peopleNow } = advice.capacity;
     const parts = [
-      count > linesNow ? `lines ${linesNow} → ${count}` : null,
+      count !== null && linesNow !== null && count > linesNow ? `max lines ${linesNow} → ${count}` : null,
       people !== null && peopleNow !== null && people > peopleNow ? `people ${peopleNow} → ${people}` : null,
     ].filter(Boolean);
     const { withOt } = advice.capacity;
@@ -362,7 +414,14 @@ export interface MpDay {
   plan: MpPlan;
   lots: MpLot[];
   shifts: MpShifts;
+  /** The day's %, null while the lines are the limit. */
+  people: MpPeople | null;
 }
+
+export const planMpDay = (gate: string, date: string, lots: MpLot[], shifts: MpShifts): MpDay => {
+  const plan = planMpLines(gate, lots, shifts);
+  return { gate, date, lots, shifts, plan, people: mpPeople(gate, lots, plan) };
+};
 
 /** The line plan of every gate/day of LINE_MP_GATES in `lots` (queue order), keyed `gate|date`. */
 export function mpDays(
@@ -382,8 +441,7 @@ export function mpDays(
     const { gate, plannedDate: date } = group[0];
     const shifts = mpShifts(gate, capacity[gate]?.[date]);
     if (!shifts) continue;
-    const own = mpLotsOf(group, options.nightCardIds, options.excludePassed ?? false);
-    days.set(key, { gate, date, lots: own, shifts, plan: planMpLines(gate, own, shifts) });
+    days.set(key, planMpDay(gate, date, mpLotsOf(group, options.nightCardIds, options.excludePassed ?? false), shifts));
   }
   return days;
 }

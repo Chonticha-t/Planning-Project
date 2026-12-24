@@ -3,18 +3,17 @@ import React, { useEffect } from "react";
 import { createPortal } from "react-dom";
 import dayjs from "dayjs";
 import { ArrowRight, AlertCircle, X, Package, Clock } from "lucide-react";
-import type { LotItem, DayGateLoad, LevelingData, MoveWarning, ProcessCategory } from "../types";
-import { computeMovePreview, loadStatus, moveWarning, occupancyWindow, WARNING_TEXT } from "../utils/levelingCalculations";
+import type { LotItem, LevelingData, MoveWarning } from "../types";
+import { type computeMovePreview, loadStatus, moveWarning, occupancyWindow, WARNING_TEXT } from "../utils/levelingCalculations";
 
 interface ConfirmMoveModalProps {
   isOpen: boolean;
   data: LevelingData;
-  category: ProcessCategory;
   /** Cards being moved; all belong to the same gate */
   lots: LotItem[];
-  allLots: LotItem[];
   targetDate: string | null;
-  gridData: DayGateLoad[];
+  /** The gate's load on the days this move changes. */
+  impactRows: ReturnType<typeof computeMovePreview>["impactRows"];
   plannedIndex: Map<string, string>;
   onConfirm: (lots: LotItem[], targetDate: string) => void;
   onCancel: () => void;
@@ -45,10 +44,8 @@ export const ConfirmMoveModal: React.FC<ConfirmMoveModalProps> = ({
   isOpen,
   data,
   lots,
-  allLots,
   targetDate,
-  gridData,
-  category,
+  impactRows,
   plannedIndex,
   onConfirm,
   onCancel,
@@ -74,7 +71,6 @@ export const ConfirmMoveModal: React.FC<ConfirmMoveModalProps> = ({
   const count = (kind: MoveWarning) => warnings.filter((warning) => warning === kind).length;
   const worst: MoveWarning = count("order") ? "order" : count("late") ? "late" : count("early") ? "early" : "none";
   const shiftDays = dayjs(targetDate).diff(dayjs(lot.plannedDate), "day");
-  const { impactRows } = computeMovePreview(data, gridData, allLots, lots, targetDate, category);
   const noLoadCount = lots.filter((item) => !occupancyWindow(data, item, targetDate)).length;
 
   return createPortal(

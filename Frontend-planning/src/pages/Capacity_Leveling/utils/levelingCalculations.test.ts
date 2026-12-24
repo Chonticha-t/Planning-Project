@@ -3,7 +3,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { summarizeGateQuantities } from "../../Planning_Summary_Gate/utils/gateUnits.ts";
-import { allocateBoardShifts, allocatePreviewMoveShifts } from "./boardShiftAllocation.ts";
+import { allocateBoardShifts, allocatePreviewMoveShifts, mpDaysOn } from "./boardShiftAllocation.ts";
 import {
   applyBoardCardOrder,
   flattenBoardNightCardIds,
@@ -27,7 +27,7 @@ import {
   mergeMoveHistory,
   reorderMoveHistory,
 } from "./moveHistory.ts";
-import type { ApiCard, CapacityDay, GateArrivalRow, LevelingData, ShiftConfig } from "../types";
+import type { ApiCard, CapacityDay, DayGateLoad, GateArrivalRow, LevelingData, LotItem, ShiftConfig } from "../types";
 import {
   adjacentGateDates,
   buildGrid,
@@ -44,6 +44,7 @@ import {
   lotKind,
   moveWarning,
   occupancyWindow,
+  withMpPlan,
   plannedDateIndex,
   plannedArrivalDate,
   SHIFT_FIXED_MIN,
@@ -459,7 +460,7 @@ test("load counts arrivals once on arrive_by, not every occupied date or release
   assert.deepEqual([80, 81, 90, 91].map(loadStatus), ["green", "yellow", "yellow", "red"]);
 });
 
-test("AT-FIN's % is its lines' alone, with or without manpower entered", () => {
+test("without its line plan (withMpPlan), AT-FIN's % is its lines' alone", () => {
   // The mentor's example: 2 lines a shift (1,860 a day);
   // 20 ICI lots (UPH 1,570, MP 2) and 8 EPP lots (UPH 104, no MP -> 4), 1,000 pcs each.
   const ici = Array.from({ length: 20 }, (_, i) => card({ id: `ici-${i}`, workKey: `ici-${i}`, lotNo: `ICI-${i}`, gate: "AT-FIN", processGroup: "EFPC_AUTO", loadMin: 19.11 }));
@@ -744,9 +745,11 @@ test("FADL and AT-FADL multiply MC by manpower, as the backend does; other gates
   assert.equal(shiftCapacityMin(shift, "day", "FADL"), 9300);
   // AT-FADL: 4 lines × 3 man (Man / Line) × 465.
   assert.equal(shiftCapacityMin({ ...shift, mcLines: 4, manpower: 3 }, "day", "AT-FADL"), 5580);
-  // AT-FIN: 2 lines × its fixed 445 (610 with OT); manpower is for information only (each product's MP is in its load).
-  assert.equal(shiftCapacityMin({ ...shift, mcLines: 2, manpower: 2 }, "day", "AT-FIN"), 890);
-  assert.equal(shiftCapacityMin({ ...shift, mcLines: 2, manpower: 2, otEnabled: true }, "day", "AT-FIN"), 1220);
+  // AT-FIN: its people × 445 (610 with OT), whatever the lines; lines × minutes while no manpower is entered; 0 lines run nothing.
+  assert.equal(shiftCapacityMin({ ...shift, mcLines: 2, manpower: 24 }, "day", "AT-FIN"), 24 * 445);
+  assert.equal(shiftCapacityMin({ ...shift, mcLines: 2, manpower: 24, otEnabled: true }, "day", "AT-FIN"), 24 * 610);
+  assert.equal(shiftCapacityMin({ ...shift, mcLines: 2, manpower: null }, "day", "AT-FIN"), 890);
+  assert.equal(shiftCapacityMin({ ...shift, mcLines: 0, manpower: 24 }, "day", "AT-FIN"), 0);
   assert.equal(shiftCapacityMin(shift, "night", "FADL"), 9300);
   // A Daily MC replaces MC, not manpower.
   assert.equal(shiftCapacityMin(shift, "day", "FADL", false, 2), 2 * 4 * 465);
@@ -1674,4 +1677,37 @@ test("buildBoardLots preserves hasTf2 and hasAtTf2 independently from arrival ro
       ["L-AUTO2", false, true],
     ]
   );
+});
+
+test("AT-FIN's cells, KPI and move preview take the % of its line plan", () => {
+  const FIN = "AT-FIN";
+  const finCard = (id: string, loadMin: number, arriveBy = "2026-11-16") =>
+    card({ id, workKey: id, lotNo: id, gate: FIN, processGroup: "EFPC_AUTO", loadMin, arriveBy });
+  // MP 4 lots of 430 minutes: one line each. 8 people a shift run two lines; no max lines entered.
+  const source = data([...["A", "B", "C"].map((id) => finCard(id, 430)), finCard("LONG", 479, "2026-11-17")]);
+  source.gates.push({ gate: FIN, group: "FPC", standardShiftMin: { day: 465, night: 465 } });
+  source.arrivalRows = source.arrivalRows.map((row) => ({ ...row, route_mp: 4, route_runtime_min: row.lot_no === "LONG" ? 479 : 430 }));
+  const base = open(445);
+  const day: CapacityDay = { ...base, shifts: { ...base.shifts, day: { ...base.shifts.day, mc: 1, isDefaultMc: true, manpower: 8 } }, isDefaultMc: true };
+  source.capacity[FIN] = Object.fromEntries(source.days.map(({ date }) => [date, day]));
+  const lots = source.cards.map(toLotItem);
+  const plan = (dateOf: (lot: LotItem) => string) => mpDaysOn(source, lots, dateOf);
+  const grid = withMpPlan(buildGrid(source, lots, false, "EFPC_AUTO"), plan((lot) => lot.plannedDate));
+  const at = (days: DayGateLoad[], date: string) => cellPct(cellOf(days, date, FIN), true);
+  // Three lines need 12 of 8 people; the 479-minute lot needs OT, not people; an empty day is free.
+  assert.deepEqual(["2026-11-16", "2026-11-17", "2026-11-18"].map((date) => at(grid, date)), [150, 0, 0]);
+  assert.equal(calculateKpis(grid, grid, lots, source).overloadCells, 1);
+  assert.deepEqual([FIN, "FADL"].map((gate) => cellOf(grid, "2026-11-16", gate).byPeople), [true, undefined]);
+  assert.equal(cellOf(grid, "2026-11-18", FIN).isDefaultMc, false, "a blank max is a choice, not a missing setting");
+
+  const moving = [lots[0]];
+  const target = "2026-11-18";
+  const moved = plan((lot) => (lot === lots[0] ? target : lot.plannedDate));
+  const { previewGrid, impactRows } = computeMovePreview(source, grid, lots, moving, target, "EFPC_AUTO", moved);
+  assert.deepEqual(["2026-11-16", "2026-11-17", target].map((date) => at(previewGrid, date)), [100, 0, 50]);
+  assert.deepEqual(impactRows.map((row) => [row.date, row.beforePct, row.afterPct]), [["2026-11-16", 150, 100], [target, 0, 50]]);
+
+  // Nobody at the gate: no capacity, not 0%.
+  source.capacity[FIN]["2026-11-16"] = { ...day, shifts: { ...day.shifts, day: { ...day.shifts.day, manpower: 0 } } };
+  assert.equal(cellOf(withMpPlan(grid, plan((lot) => lot.plannedDate)), "2026-11-16", FIN).capacityMin, 0);
 });

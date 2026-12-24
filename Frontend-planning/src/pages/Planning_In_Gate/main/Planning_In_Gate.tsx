@@ -54,7 +54,7 @@ const Planning_In_Gate = () => {
   });
   // Why the gate's machines cannot be opened or closed here at all; `openBlocked` adds what only stops opening one more.
   const changeBlocked = MANPOWER_ONLY_GATES.has(gate) ? `${gate} counts people, not machines`
-    : isMpGate(gate) ? `${gate} lines follow its MP groups. Change lines or people in Capacity Configuration.`
+    : isMpGate(gate) ? `${gate} lines follow its MP groups. Change max lines or people in Capacity Configuration.`
     : extraMachines.schemaMissing ? "Not set up yet: database table missing"
     : !extraMachines.ready ? extraMachines.error ?? "Loading…"
     : !lineBoard.runs.day && !lineBoard.runs.night ? "The gate is closed today" : null;
@@ -261,6 +261,7 @@ const Planning_In_Gate = () => {
                 search={tableSearch}
                 allocations={lineBoard.allocations}
                 capacity={saved.snapshot.capacity?.[gate]?.[date]}
+                nightCardIds={planNightCardIds}
                 date={date}
                 isToday={date === today}
                 finished={{

@@ -54,7 +54,7 @@ export const ConfirmExcludeNeedWipModal: React.FC<ConfirmExcludeNeedWipModalProp
       ? lot.loadMin
       : 0;
   const afterPct =
-    cell && cell.configured && cell.capacityMin && cell.capacityMin > 0 && beforePct !== null
+    removedMin > 0 && cell && cell.configured && cell.capacityMin && cell.capacityMin > 0 && beforePct !== null
       ? Math.max(0, Math.round(((cell.loadMin - removedMin) / cell.capacityMin) * 100))
       : beforePct;
   const hasLoadImpact = beforePct !== null && afterPct !== null && beforePct !== afterPct;

@@ -5,7 +5,7 @@ import dayjs from "dayjs";
 import { Moon, Sun, X } from "lucide-react";
 import type { CapacityDay, DayGateLoad, LoadStatus } from "../types";
 import { cellPct, loadStatus } from "../utils/levelingCalculations";
-import { adviseMpDay, mpAdviceText, mpOverGroups, mpShifts, planMpLines, type MpDay, type MpLot } from "../utils/mpLines";
+import { adviseMpDay, mpAdviceText, mpOverGroups, mpShifts, mpShortText, planMpDay, type MpDay, type MpLot } from "../utils/mpLines";
 
 interface GateDaySummaryCardProps {
   /** The Gate Load by Day cell that was clicked; the card is open while both are set. */
@@ -96,7 +96,8 @@ const ShiftLines: React.FC<{ day: MpDay; shift: (typeof SHIFTS)[number]; scale: 
   const shift = day.plan.shifts[code];
   const byId = new Map(day.lots.map((lot) => [lot.id, lot]));
   const lines = [...shift.lineList].sort((a, b) => a.mp - b.mp || a.no - b.no);
-  const free = shift.lines - shift.linesUsed;
+  // With people entered a line left under the max may have nobody to run it, so it is not drawn as free.
+  const free = shift.lines === null || day.people ? 0 : shift.lines - shift.linesUsed;
   return (
     <section className="shrink-0 border-t border-base-300 pt-5 text-[13px] first:border-t-0 first:pt-0">
       <div className="flex items-center gap-2">
@@ -105,7 +106,7 @@ const ShiftLines: React.FC<{ day: MpDay; shift: (typeof SHIFTS)[number]; scale: 
         {shift.open && shift.otOn && <span className="rounded border border-slate-300 bg-base-200 px-1 py-0.5 text-[10px] font-bold leading-none">OT</span>}
         <span className="ml-auto flex gap-5 text-base-content/65">
           {!shift.open ? "Off" : <>
-            <span><b className="text-base-content">{shift.linesUsed}</b> / {shift.lines} lines</span>
+            <span><b className="text-base-content">{shift.linesUsed}</b>{shift.lines === null ? (shift.linesUsed === 1 ? " line" : " lines") : ` / ${shift.lines} lines`}</span>
             <span><b className="text-base-content">{shift.peopleUsed}</b>{shift.people !== null && ` / ${shift.people}`} people</span>
           </>}
         </span>
@@ -158,11 +159,12 @@ const SummaryDialog: React.FC<GateDaySummaryCardProps & { gate: string; date: st
     if (!ready) return null;
     if (mpDay) return mpDay;
     const shifts = mpShifts(gate, capacityDay);
-    return shifts && { gate, date, lots: [], shifts, plan: planMpLines(gate, [], shifts) };
+    return shifts && planMpDay(gate, date, [], shifts);
   }, [ready, mpDay, gate, date, capacityDay]);
   const lotCount = cell?.lotCount ?? 0;
   const pct = ready ? cellPct(cell) : null;
   const over = day?.plan.over.length ?? 0;
+  const shortText = day && mpShortText(day);
   const scale = day ? scaleOf(day) : 1;
   const headline = !cell || cell.off ? `${gate} is closed on this day`
     : !day ? "Lines are not set for this day"
@@ -198,8 +200,9 @@ const SummaryDialog: React.FC<GateDaySummaryCardProps & { gate: string; date: st
             </div>
             <div className="mt-1 text-[13px] text-base-content/65 tabular-nums">
               {dayjs(date).format("ddd DD/MM/YYYY")}{lotCount > 0 && `, ${lotsText(lotCount)}`}
-              {pct !== null && <>, <span className={`font-bold ${INK[loadStatus(pct)]}`}>{pct}%</span> of the line time</>}
+              {pct !== null && <>, <span className={`font-bold ${INK[loadStatus(pct)]}`}>{pct}%</span> of the {day?.people ? "people" : "line time"}</>}
             </div>
+            {shortText && <div className="mt-0.5 text-[13px] font-bold text-rose-600 tabular-nums">{shortText}</div>}
           </div>
           <button
             ref={closeRef}

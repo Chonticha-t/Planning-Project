@@ -3,14 +3,14 @@ import test from "node:test";
 import type { CapacityDay, LotItem } from "../types";
 import { allocateBoardShifts } from "./boardShiftAllocation.ts";
 import { GATE_SHIFT_MIN, shiftMinutesPerMachine } from "./levelingCalculations.ts";
-import { adviseMpDay, mpAdviceText, mpCauseText, mpDays, mpOverGroups, mpShifts, mpWorseDays, planMpLines, type MpLot, type MpShifts } from "./mpLines.ts";
+import { adviseMpDay, countsPeople, mpAdviceText, mpCauseText, mpDays, mpOverGroups, mpShiftPeople, mpShifts, mpShortText, mpWorseDays, planMpDay, planMpLines, type MpLot, type MpShifts } from "./mpLines.ts";
 
 const GATE = "AT-FIN";
 const DATE = "2026-12-28";
 const OFF = { open: false, otOn: false, lines: 0, people: 0, lineMin: 0, fullMin: 445 };
-const normal = (lines: number, people: number | null) => ({ open: true, otOn: false, lines, people, lineMin: 445, fullMin: 445 });
-const withOt = (lines: number, people: number | null) => ({ open: true, otOn: true, lines, people, lineMin: 610, fullMin: 610 });
-const dayOnly = (lines: number, people: number | null): MpShifts => ({ day: normal(lines, people), night: OFF });
+const normal = (lines: number | null, people: number | null) => ({ open: true, otOn: false, lines, people, lineMin: 445, fullMin: 445 });
+const withOt = (lines: number | null, people: number | null) => ({ open: true, otOn: true, lines, people, lineMin: 610, fullMin: 610 });
+const dayOnly = (lines: number | null, people: number | null): MpShifts => ({ day: normal(lines, people), night: OFF });
 const lot = (id: string, loadMin: number, mp: number, night = false): MpLot => ({ id, loadMin, mp, night });
 const at = (plan: ReturnType<typeof planMpLines>, id: string) => {
   const place = plan.placed.get(id);
@@ -37,7 +37,7 @@ test("a line filled exactly to 445 minutes still fits; one hundredth more does n
   assert.equal(at(planMpLines(GATE, [lot("a", 222.5, 2), lot("b", 222.51, 2)], dayOnly(1, 9)), "b"), "lines");
 });
 
-test("no new line past the gate's lines or people; the lot goes to N/S, then over capacity", () => {
+test("no new line past the shift's people, or its lines where they are the limit; the lot goes to N/S, then over capacity", () => {
   const people = planMpLines(GATE, [lot("a", 400, 5), lot("b", 400, 4)], dayOnly(3, 8));
   assert.equal(at(people, "b"), "people");
   assert.equal(at(planMpLines(GATE, [lot("a", 400, 5), lot("b", 400, 4)], dayOnly(3, 9)), "b"), "day:4-1");
@@ -101,7 +101,7 @@ test("a day short of lines that also has a lot longer than 445 minutes is told t
   const advice = adviseMpDay(GATE, lots, dayOnly(1, 6));
   // OT alone still leaves one line for three lots; more lines alone never take the 479-minute lot.
   assert.deepEqual(advice, { ot: null, capacity: { lines: 3, people: 9, linesNow: 1, peopleNow: 6, withOt: ["day"] }, moveLots: 2, moveToOt: 1 });
-  assert.equal(mpAdviceText(advice)[0], "Open OT on D/S and set lines 1 → 3 and people 6 → 9 per shift");
+  assert.equal(mpAdviceText(advice)[0], "Open OT on D/S and set max lines 1 → 3 and people 6 → 9 per shift");
   assert.equal(planMpLines(GATE, lots, { day: withOt(3, 9), night: OFF }).overLots, 0);
 });
 
@@ -116,7 +116,7 @@ test("the day dialog names each lot in no shift with its product, why, and what 
   const short = [card("a", 430, 4, { product: "A" }), card("b", 430, 4, { product: "B" }), card("c", 430, 4, { product: "B" }), card("d", 430, 4, { product: "A" })];
   assert.deepEqual(mpOverGroups(of(short)).map(({ products, tooLong }) => ({ products, tooLong })), [
     { products: [{ product: "B", lotNos: ["b", "c"], longestMin: 430 }, { product: "A", lotNos: ["d"], longestMin: 430 }], tooLong: false }]);
-  assert.deepEqual(advice(short), ["Set lines 1 → 4 and people 6 → 16 per shift", "Move 3 lots to another day"]);
+  assert.deepEqual(advice(short), ["Set max lines 1 → 4 and people 6 → 16 per shift", "Move 3 lots to another day"]);
   assert.deepEqual(advice([card("ok", 100, 4)]), []);
 });
 
@@ -141,7 +141,8 @@ test("the board's shifts of AT-FIN come from the lines; a blank MP counts 4 and 
 });
 
 test("Save is stopped only on days from today where the change adds work over capacity", () => {
-  const capacity = { [GATE]: { "2026-12-24": capacityDay({ mc: 1, capacityMin: 445 }, { open: false }), [DATE]: capacityDay({ mc: 1, capacityMin: 445 }, { open: false }) } };
+  const oneLine = capacityDay({ mc: 1, manpower: 2, capacityMin: 445 }, { open: false });
+  const capacity = { [GATE]: { "2026-12-24": oneLine, [DATE]: oneLine } };
   const plan = (lots: LotItem[]) => mpDays(capacity, lots, { excludePassed: true });
   const saved = [card("a", 400, 2), card("b", 400, 2), card("long", 700, 2), card("c", 400, 2, { plannedDate: "2026-12-24" })];
   assert.deepEqual(mpWorseDays(plan(saved), plan(saved), "2026-12-24"), [], "a day already over does not stop Save");
@@ -152,4 +153,79 @@ test("Save is stopped only on days from today where the change adds work over ca
   assert.deepEqual(mpWorseDays(plan(saved), plan(moved), "2026-12-29"), [], "past days are not checked");
   const long = [...saved, card("long2", 700, 2)];
   assert.deepEqual(mpWorseDays(plan(saved), plan(long), "2026-12-24"), [], "a lot longer than 610 min only warns");
+});
+
+test("a shift opens lines up to its people and its max lines, whichever comes first; a blank max is no limit", () => {
+  const limits = (day: CapacityDay) => { const shifts = mpShifts(GATE, day)!; return [shifts.day.lines, shifts.night.lines]; };
+  const blank = { mc: 1, isDefaultMc: true, capacityMin: 445 };
+  assert.deepEqual(limits(capacityDay()), [2, 2]);
+  assert.deepEqual(limits(capacityDay(blank, { open: false })), [null, 0]);
+  // People missing on one open shift: a blank counts 1 line, or nothing would limit that shift.
+  assert.deepEqual(limits(capacityDay(blank, { manpower: null })), [1, 2]);
+  assert.deepEqual([countsPeople(GATE, capacityDay()), countsPeople(GATE, capacityDay({ manpower: null })), countsPeople("AT-FADL", capacityDay())], [true, false, false]);
+  // 0 lines still means the shift runs nothing.
+  assert.equal(mpShifts(GATE, capacityDay({ mc: 0, capacityMin: 0 }))!.day.open, false);
+  // 8 people could run two MP 4 lines, but at most one may open: the second lot fits nowhere, yet no people are missing.
+  const on = (day: object) => { const { plan, people } = mpDays({ [GATE]: { [DATE]: capacityDay(day, { open: false }) } }, [card("a", 400, 4), card("b", 400, 4)]).get(`${GATE}|${DATE}`)!;
+    return [plan.over.map((item) => item.cause), plan.shifts.day.linesUsed, people]; };
+  assert.deepEqual(on({ mc: 1, capacityMin: 445 }), [["lines"], 1, { needed: 4, available: 8, pct: 50 }]);
+  assert.deepEqual(on({}), [[], 2, { needed: 8, available: 8, pct: 100 }]);
+  assert.deepEqual(on(blank), [[], 2, { needed: 8, available: 8, pct: 100 }]);
+});
+
+test("AT-FIN's % is the people its lines need ÷ the people there, over 100% only when a lot found none", () => {
+  const people = (lots: MpLot[], shifts: MpShifts) => planMpDay(GATE, DATE, lots, shifts).people;
+  const both = (count: number): MpShifts => ({ day: normal(null, count), night: normal(null, count) });
+  const lines = (mp: number, count: number) => Array.from({ length: count }, (_, index) => lot(`${mp}-${index}`, 430, mp));
+  // 24 of 24 people is 100%, 0 of 24 is 0%.
+  assert.deepEqual(people(lines(4, 6), dayOnly(null, 24)), { needed: 24, available: 24, pct: 100 });
+  assert.deepEqual(people([], dayOnly(null, 24)), { needed: 0, available: 24, pct: 0 });
+  assert.deepEqual(people([...lines(4, 5), ...lines(3, 1)], dayOnly(null, 24)), { needed: 23, available: 24, pct: 96 });
+  // Two open shifts: both shifts' people are there.
+  assert.deepEqual(people(lines(4, 5), both(24)), { needed: 20, available: 48, pct: 42 });
+  // A second lot on a line needs nobody more.
+  assert.equal(people([lot("a", 200, 4), lot("b", 200, 4)], dayOnly(null, 24))?.needed, 4);
+  assert.deepEqual(people([...lines(4, 4), lot("long", 479, 1)], both(24)), { needed: 16, available: 48, pct: 33 }, "a lot that needs OT asks for nobody");
+  // Short of people: the lots that found none count as the lines they would need.
+  assert.deepEqual(people(lines(4, 7), dayOnly(null, 24)), { needed: 28, available: 24, pct: 117 });
+  // Those left idle are not counted as needed: MP 7 finds 3 of its 7 people.
+  assert.deepEqual(people([...lines(5, 1), ...lines(4, 1), ...lines(7, 2)], dayOnly(null, 12)), { needed: 23, available: 12, pct: 192 });
+  // 12 of 14 people would do, but the 3 left in each shift cannot run an MP 4 line: still short, so still over 100%.
+  assert.deepEqual(people(lines(4, 3), both(7)), { needed: 15, available: 14, pct: 107 });
+  // How many people are missing: nothing to say while everyone fits, a lot that needs OT included.
+  const shortText = (lots: MpLot[], shifts: MpShifts) => mpShortText(planMpDay(GATE, DATE, lots, shifts));
+  const crowded = [...lines(3, 1), ...lines(6, 1), ...lines(7, 2)];
+  assert.equal(shortText(crowded, dayOnly(null, 20)), "3 people short (needs 23, has 20)");
+  assert.equal(shortText(lines(4, 3), both(7)), "1 person short over both shifts (needs 15, has 14)");
+  assert.equal(shortText([...lines(4, 5), lot("long", 479, 1)], dayOnly(null, 20)), null);
+  assert.equal(shortText(lines(4, 3), dayOnly(2, null)), null);
+  // Why a new line cannot open says how many are free; people free in a shift the lot may not use are not counted.
+  const why = (lots: MpLot[], shifts: MpShifts) => mpOverGroups(planMpDay(GATE, DATE, lots, shifts)).map((group) => group.why);
+  assert.deepEqual(why(crowded, dayOnly(null, 20)), ["No room on the MP 7 lines, and not enough free people to open one more (needs 7, only 4 free)."]);
+  assert.deepEqual(why(lines(4, 3), dayOnly(null, 8)), ["No room on the MP 4 lines, and not enough free people to open one more (needs 4, none free)."]);
+  assert.deepEqual(why(lines(4, 3).map((item) => ({ ...item, night: true })), both(9)), ["No room on the MP 4 lines, and not enough free people to open one more (needs 4, only 1 free)."]);
+  // At its max lines and out of people too: more lines alone would not help, so the people count as missing.
+  assert.deepEqual(people(lines(4, 3), dayOnly(2, 8)), { needed: 12, available: 8, pct: 150 });
+  // D/S has the people but not the line, N/S not the people: a line would do, so nobody is missing.
+  const mixed: MpShifts = { day: normal(1, 24), night: normal(null, 3) };
+  assert.deepEqual(people(lines(4, 2), mixed), { needed: 4, available: 27, pct: 15 });
+  assert.equal(mpAdviceText(adviseMpDay(GATE, lines(4, 2), mixed))[0], "Set people 3 → 4 per shift", "D/S keeps its max lines");
+  assert.deepEqual(why(lines(4, 3), dayOnly(2, 24)), ["No room on the MP 4 lines, and the max lines are already open."]);
+  // Nobody at the gate, or no people entered: no people %.
+  assert.deepEqual(people(lines(4, 1), dayOnly(null, 0)), { needed: 4, available: 0, pct: 0 });
+  assert.equal(people(lines(4, 1), dayOnly(2, null)), null);
+});
+
+test("advice names people only, and raises the shift that has fewer", () => {
+  const lots = [lot("a", 430, 4), lot("b", 430, 4), lot("c", 430, 4), lot("d", 430, 4)];
+  const advice = adviseMpDay(GATE, lots, { day: normal(null, 8), night: normal(null, 4) });
+  assert.deepEqual(advice?.capacity, { lines: null, people: 8, linesNow: null, peopleNow: 4, withOt: [] });
+  assert.deepEqual(mpAdviceText(advice), ["Set people 4 → 8 per shift", "Move 1 lot to another day"]);
+});
+
+test("a shift's people are counted once per line of the cards in it", () => {
+  const capacity = { [GATE]: { [DATE]: capacityDay({ manpower: 8 }, { open: false }) } };
+  const allocations = allocateBoardShifts({ capacity }, [card("a", 200, 4), card("b", 200, 4), card("c", 400, 4), card("d", 400, 4)], { excludePassed: true });
+  assert.equal(mpShiftPeople(allocations.values(), "day"), 8);
+  assert.equal(mpShiftPeople(allocations.values(), "night"), 0);
 });

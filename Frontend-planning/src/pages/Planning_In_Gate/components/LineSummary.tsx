@@ -44,7 +44,9 @@ export function LineSummary({ board, gate, title, onOpenMachine, openBlocked }: 
           <ShiftInfo code={code === "day" ? "D/S" : "N/S"} hours={code === "day" ? "08:00–20:00" : "20:00–08:00"} open={Boolean(shift?.open)}
             text={!mp || !shift?.open ? shiftText(shift, changesIn(code)) : ended ? "Shift ended" : shift.otOn ? "OT" : ""} />
           {quota?.open && <>
-            <MpQuota label="Line" used={quota.linesUsed} total={quota.lines} />
+            {quota.lines === null
+              ? <span className="text-base-content/60" title="No max lines entered: as many as the people allow">Line <span className="font-bold text-base-content">{quota.linesUsed}</span></span>
+              : <MpQuota label="Line" used={quota.linesUsed} total={quota.lines} />}
             <MpQuota label="People" used={quota.peopleUsed} total={quota.people} />
           </>}
         </span>;

@@ -20,6 +20,7 @@ import {
   loadStatus,
   lotKind,
 } from "../utils/levelingCalculations";
+import { countsPeople, mpShiftPeople } from "../utils/mpLines";
 import { shiftOff, type ShiftOff } from "../utils/shiftCalendar";
 import { mcTypesOf } from "../utils/mcTypes";
 import { checkFixedMachineStatus } from "../utils/fixedMachines";
@@ -857,6 +858,9 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
         const colHasOt = Boolean(colCap?.hasOt);
 
         const status = colPct !== null ? loadStatus(colPct) : null;
+        // AT-FIN counted by people: its lines have no fixed minutes, so the shifts show people used, not minutes.
+        const byPeople = countsPeople(boardGate, colCap);
+        const capText = (capMin: number) => (byPeople ? "" : ` / ${Math.round(capMin).toLocaleString()}`);
 
         const isTargetCol =
           activeMovingLots.some((lot) => lot.plannedDate !== col.date) &&
@@ -922,11 +926,16 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
         const isPastCol = Boolean(today && col.date < today);
         const isDayOpen = !dayOff && Boolean(colCap?.shifts?.day?.open && !colCap?.off);
         const isNightOpen = !nightOff && Boolean(colCap?.shifts?.night?.open && !colCap?.off);
-        const dayPct =
+        const peoplePct = (shift: Shift, lots: LotItem[]) => {
+          const people = colCap?.shifts[shift].manpower;
+          const used = mpShiftPeople(lots.map((lot) => shiftAllocations.get(lot.sourceIds?.[0] ?? lot.id)), shift);
+          return people ? Math.round((used / people) * 100) : null;
+        };
+        const dayPct = byPeople ? (isDayOpen ? peoplePct("day", dayLots) : null) :
           isDayOpen && dayCapMin !== null && dayCapMin > 0
             ? Math.round((dayUsedMin / dayCapMin) * 100)
             : null;
-        const nightPct =
+        const nightPct = byPeople ? (isNightOpen ? peoplePct("night", nightLots) : null) :
           isNightOpen && nightCapMin !== null && nightCapMin > 0
             ? Math.round((nightUsedMin / nightCapMin) * 100)
             : null;
@@ -991,19 +1000,19 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
         const dayRemainingMin = dayCapMin !== null ? Math.max(0, dayCapMin - dayUsedMin) : null;
         const nightRemainingMin = nightCapMin !== null ? Math.max(0, nightCapMin - nightUsedMin) : null;
         const dayExceedMin =
-          isDayOpen && dayRemainingMin !== null && movingToDayMin > dayRemainingMin + 0.01
+          !byPeople && isDayOpen && dayRemainingMin !== null && movingToDayMin > dayRemainingMin + 0.01
             ? Math.ceil(movingToDayMin - dayRemainingMin)
             : 0;
         const nightExceedMin =
-          isNightOpen && nightRemainingMin !== null && movingToNightMin > nightRemainingMin + 0.01
+          !byPeople && isNightOpen && nightRemainingMin !== null && movingToNightMin > nightRemainingMin + 0.01
             ? Math.ceil(movingToNightMin - nightRemainingMin)
             : 0;
         const projectedDayPct =
-          isDayOpen && dayCapMin !== null && dayCapMin > 0
+          !byPeople && isDayOpen && dayCapMin !== null && dayCapMin > 0
             ? Math.round(((dayUsedMin + movingToDayMin) / dayCapMin) * 100)
             : null;
         const projectedNightPct =
-          isNightOpen && nightCapMin !== null && nightCapMin > 0
+          !byPeople && isNightOpen && nightCapMin !== null && nightCapMin > 0
             ? Math.round(((nightUsedMin + movingToNightMin) / nightCapMin) * 100)
             : null;
 
@@ -1138,7 +1147,7 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
 
               {/* Lot Count & Minutes Summary */}
               <div className="text-[11px] text-base-content/55 tabular-nums mt-1.5 truncate">
-                {actualLotCount} Lot · {loadMinText} / {capMinText} min
+                {actualLotCount} Lot · {loadMinText}{byPeople ? "" : ` / ${capMinText}`} min
               </div>
 
               {/* Per-machine-type breakdown (e.g. AT-FVAC: Q-Cure / P Type) */}
@@ -1277,7 +1286,7 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
                       : dayOff
                       ? dayOff.reason
                       : dayCapMin !== null
-                      ? `Day Shift: ${Math.round(dayUsedMin).toLocaleString()} / ${Math.round(dayCapMin).toLocaleString()} min${dayPct !== null ? ` (${dayPct}%)` : ""}`
+                      ? `Day Shift: ${Math.round(dayUsedMin).toLocaleString()}${capText(dayCapMin)} min${dayPct !== null ? ` (${dayPct}%)` : ""}`
                       : "Day Shift capacity not set"
                   }
                 >
@@ -1388,7 +1397,7 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
                       : nightOff
                       ? nightOff.reason
                       : nightCapMin !== null
-                      ? `Night Shift: ${Math.round(nightUsedMin).toLocaleString()} / ${Math.round(nightCapMin).toLocaleString()} min${nightPct !== null ? ` (${nightPct}%)` : ""}`
+                      ? `Night Shift: ${Math.round(nightUsedMin).toLocaleString()}${capText(nightCapMin)} min${nightPct !== null ? ` (${nightPct}%)` : ""}`
                       : "Night Shift capacity not set"
                   }
                 >

@@ -30,13 +30,15 @@ test("backend and board lay the same lots on the same lines, for random days", a
   const pick = (list) => list[Math.floor(random() * list.length)];
   let withOver = 0;
   for (let round = 0; round < 400; round += 1) {
-    const one = () => ({ mcLines: pick([1, 2, 3, 4]), manpower: pick([null, 4, 6, 8, 12]), otEnabled: random() < 0.3, enabled: random() < 0.9, efficiency: pick([1, 1, 0.9]) });
+    const one = () => ({ mcLines: pick([null, 0, 1, 2, 3, 4]), manpower: pick([null, 4, 6, 8, 12]), otEnabled: random() < 0.3, enabled: random() < 0.9, efficiency: pick([1, 1, 0.9]) });
     const day = dayCapacity(gateConfig(one(), one()), DAY, true);
     const lots = Array.from({ length: Math.floor(random() * 25) }, (_, index) => ({
       id: `L${index}`, loadMin: Math.round((random() < 0.1 ? 440 + random() * 220 : 10 + random() * 200) * 100) / 100,
       mp: pick([1, 2, 3, 4, 6, 7]), night: random() < 0.15,
     }));
-    const back = planMpLines(GATE, lots, mpShifts(GATE, day));
+    const shifts = mpShifts(GATE, day);
+    assert.deepEqual(["day", "night"].map((code) => shifts[code].lines), ["day", "night"].map((code) => front.mpShifts(GATE, day)[code].lines), `limits, round ${round}`);
+    const back = planMpLines(GATE, lots, shifts);
     const board = front.planMpLines(GATE, lots, front.mpShifts(GATE, day));
     assert.deepEqual([[...back.placed], back.overLots, back.overMin], [[...board.placed], board.overLots, board.overMin], `round ${round}`);
     if (back.overLots) withOver += 1;
@@ -85,7 +87,7 @@ test("backend and board put the day's cards in the same order, saved order and l
   }
 });
 
-// One line, 4 people, 445 minutes a shift: each 300-minute lot fills a line, so a day holds one lot in D/S and one in N/S.
+// 4 people, 445 minutes a shift: each 300-minute MP 4 lot fills a line, so a day holds one lot in D/S and one in N/S.
 const lot = (lotNo, date, overrides = {}) => work({ lot_no: lotNo, arrive_by: date, must_out: "2026-11-27", next_must_out: "2026-11-30", due_date: "2026-12-10", ...overrides });
 const LOAD_HR = { "PRD-A": 20, "PRD-LONG": 60 }; // ÷ MP 4 → 300 and 900 line-minutes
 const capacityRows = ["day", "night"].flatMap((shift_code) => [GATE, "FADL"].map((gate_name) => ({
@@ -133,7 +135,7 @@ async function withApi(rows, run) {
 }
 const move = (row, plannedDate) => ({ workKey: arrivalWorkKey(row), gate: row.gate_name, plannedDate });
 
-test("a move that puts more work over AT-FIN's lines is refused with 409 and writes nothing", async () => {
+test("a move that puts more work over AT-FIN's people is refused with 409 and writes nothing", async () => {
   const rows = [lot("L1", DAY), lot("L2", DAY), lot("L3", "2026-11-17")];
   await withApi(rows, async (save, state, tables) => {
     const refused = await save({ moves: [move(rows[2], DAY)] });
@@ -195,4 +197,17 @@ test("a day the planner did not touch is not checked, even when its lots changed
   const past = { cards: [], order: [] };
   assert.equal(worseMpDays(GATE, past, same, TODAY, capacityOf).length, 1);
   assert.deepEqual(worseMpDays(GATE, past, same, "2026-11-17", capacityOf), [], "days before today are not checked");
+});
+
+test("a shift opens lines up to its people and its max lines; a blank max is no limit", () => {
+  const lots = ["a", "b"].map((id) => ({ id, loadMin: 400, mp: 4 }));
+  const planOf = (day, night) => planMpLines(GATE, lots, mpShifts(GATE, dayCapacity(gateConfig(day, night), DAY, true)));
+  const closed = { enabled: false };
+  assert.equal(planOf({ mcLines: 1, manpower: 8 }, closed).overLots, 1, "8 people could run two lines, but one is the max");
+  assert.equal(planOf({ mcLines: 2, manpower: 8 }, closed).overLots, 0);
+  assert.equal(planOf({ mcLines: null, manpower: 8 }, closed).overLots, 0, "no max entered");
+  assert.equal(planOf({ mcLines: null, manpower: 7 }, closed).overLots, 1);
+  assert.equal(planOf({ mcLines: null, manpower: null }, closed).overLots, 1, "neither entered: a blank max counts 1 line");
+  assert.equal(planOf({ manpower: null }, closed).overLots, 1, "no people entered: the lines are the limit");
+  assert.equal(planOf({ mcLines: 0, manpower: 8 }, closed).overLots, 2, "0 lines run nothing");
 });

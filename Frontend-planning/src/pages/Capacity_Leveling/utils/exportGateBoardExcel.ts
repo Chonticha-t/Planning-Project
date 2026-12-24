@@ -5,6 +5,7 @@ import type {
   DayGateLoad,
   GateRevisionInfo,
   LevelingData,
+  LoadStatus,
   LotItem,
   LotNoteEntry,
   MoveWarning,
@@ -22,6 +23,7 @@ import {
   lotKind,
   WARNING_TEXT,
 } from "./levelingCalculations.ts";
+import { countsPeople, isMpGate } from "./mpLines.ts";
 
 export type BoardShiftBucket = "day" | "night" | "over" | "other";
 
@@ -85,7 +87,9 @@ export interface DailySummaryExportRow {
   displayDate: string;
   ot: boolean;
   pct: number | null;
+  status: LoadStatus | null;
   loadMin: number;
+  /** null when MC is not set, or on AT-FIN counted by people: its lines have no fixed minutes. */
   capacityMin: number | null;
   actualLotCount: number;
   needCount: number;
@@ -239,6 +243,7 @@ export const buildGateBoardExportDataset = (
     const cell = col.gates[boardGate];
     const colPct = cellPct(cell);
     const colCap = data.capacity?.[boardGate]?.[col.date];
+    const byPeople = countsPeople(boardGate, colCap);
     const colHasOt = Boolean(colCap?.hasOt);
 
     const dayLots: LotItem[] = [];
@@ -265,10 +270,10 @@ export const buildGateBoardExportDataset = (
       }
     }
 
-    const dayCapMin = colCap?.shifts?.day?.open
+    const dayCapMin = byPeople ? null : colCap?.shifts?.day?.open
       ? colCap.shifts.day.capacityMin
       : 0;
-    const nightCapMin = colCap?.shifts?.night?.open
+    const nightCapMin = byPeople ? null : colCap?.shifts?.night?.open
       ? colCap.shifts.night.capacityMin
       : 0;
 
@@ -284,9 +289,10 @@ export const buildGateBoardExportDataset = (
       displayDate: col.displayDate,
       ot: colHasOt,
       pct: colPct,
+      status: colPct !== null ? loadStatus(colPct) : null,
       loadMin: Math.round(cell?.loadMin ?? 0),
       capacityMin:
-        cell?.capacityMin !== null && cell?.capacityMin !== undefined
+        !byPeople && cell?.capacityMin !== null && cell?.capacityMin !== undefined
           ? Math.round(cell.capacityMin)
           : null,
       actualLotCount,
@@ -494,7 +500,7 @@ export const exportGateBoardExcel = async (
       headerCell.border = THIN_BORDER;
 
       // Row 5: Utilization % + minutes
-      const status = day.pct !== null ? loadStatus(day.pct) : null;
+      const { status } = day;
       const pctBg =
         status === "red"
           ? "FFFEE2E2"
@@ -513,9 +519,9 @@ export const exportGateBoardExcel = async (
           : "FF475569";
 
       const pctCell = boardSheet.getCell(5, colIdx);
-      const capText =
-        day.capacityMin !== null ? day.capacityMin.toLocaleString() : "Set MC";
-      pctCell.value = `${day.pct === null ? "—" : `${day.pct}%`} · ${day.loadMin.toLocaleString()} / ${capText} min`;
+      const capText = isMpGate(input.boardGate) && day.capacityMin === null ? ""
+        : ` / ${day.capacityMin !== null ? day.capacityMin.toLocaleString() : "Set MC"}`;
+      pctCell.value = `${day.pct === null ? "—" : `${day.pct}%`} · ${day.loadMin.toLocaleString()}${capText} min`;
       pctCell.font = { bold: true, size: 9.5, color: { argb: pctFg } };
       pctCell.fill = {
         type: "pattern",
@@ -869,7 +875,7 @@ export const exportGateBoardExcel = async (
 
     if (day.pct !== null) {
       const pctCell = row.getCell(4);
-      const status = loadStatus(day.pct);
+      const { status } = day;
       pctCell.fill = {
         type: "pattern",
         pattern: "solid",

@@ -7,7 +7,7 @@ import { formatGateQuantity } from "../../Planning_Summary_Gate/utils/gateUnits"
 import { LINE_MP_GATES, loadStatus, pctPillClass } from "../utils/levelingCalculations";
 import { dailyGateTotals } from "../utils/dailyGateTotals";
 import { mcTypesOf } from "../utils/mcTypes";
-import { mpShiftGroups, type MpDay } from "../utils/mpLines";
+import { mpShiftGroups, mpShortText, type MpDay } from "../utils/mpLines";
 
 interface HoverBreakdownTooltip {
   top: number;
@@ -866,7 +866,7 @@ const GateLoadGridView: React.FC<GateLoadGridProps> = ({
                           <div key={code} className="flex flex-col">
                             <div className="flex items-center justify-between gap-2 whitespace-nowrap">
                               <span className="font-semibold">{code === "day" ? "D/S" : "N/S"}:</span>
-                              <span className="font-bold">Line {shift.linesUsed}/{shift.lines} · People {shift.peopleUsed}/{shift.people ?? "–"}</span>
+                              <span className="font-bold">{shift.linesUsed}{shift.lines === null ? "" : `/${shift.lines}`} {shift.linesUsed === 1 && shift.lines === null ? "line" : "lines"} · People {shift.peopleUsed}/{shift.people ?? "–"}</span>
                             </div>
                             {shift.lineList.length > 0 && (
                               <span className="text-right text-slate-500">
@@ -876,6 +876,7 @@ const GateLoadGridView: React.FC<GateLoadGridProps> = ({
                           </div>
                         );
                       })}
+                      {mpShortText(hoverTooltip.mpDay) && <span className="font-bold text-rose-600">{mpShortText(hoverTooltip.mpDay)}</span>}
                       {hoverTooltip.mpDay.plan.over.length > 0 && (
                         <span className="font-bold text-rose-600">
                           {hoverTooltip.mpDay.plan.over.length} lot{hoverTooltip.mpDay.plan.over.length === 1 ? "" : "s"} over capacity. Click for what to change.

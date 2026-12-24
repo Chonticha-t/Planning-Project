@@ -7,9 +7,9 @@ import { fitMcNos } from "./mcNos.ts";
  * from the planning team, 2026-12-09). Day and Night take the same values.
  * - Manpower is 4 on every gate except AT-FADL (3, Man / Line = 3) and FIN, NON-FIN
  *   (default 1; MFIN has no standard; 2026-12-16). FADL and AT-FADL capacity count it with MC (MANPOWER_GATES):
- *   5 MC × 4 man and 4 lines × 3 man (2026-12-18). AT-FIN counts 2 lines (LINE_MP_GATES: each product's MP is in
- *   its load); its manpower is everyone at the gate in the shift, the limit on its lines: 2 lines × the IE sheet's MP 2
- *   = 4 (2026-12-22, was 2 people per line); FIN and NON-FIN count manpower instead of MC (MANPOWER_ONLY_GATES), so at the default
+ *   5 MC × 4 man and 4 lines × 3 man (2026-12-18). AT-FIN counts its manpower, everyone at the gate in the
+ *   shift (LINE_MP_GATES): 2 lines × the IE sheet's MP 2 = 4 (2026-12-22, was 2 people per line), and its 2 lines are
+ *   the most it opens; FIN and NON-FIN count manpower instead of MC (MANPOWER_ONLY_GATES), so at the default
  *   1 man they get one person's minutes; elsewhere manpower is for information only.
  * - AT-FVAC MC is the sum of its machine types (Q 4 + P 9), as it is when typed in by hand.
  * - SMT gates (MMOT, MBLK, MFIN) have no standard yet, so they cannot be reset.

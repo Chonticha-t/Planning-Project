@@ -1,7 +1,7 @@
 import type { BoardShiftAllocation, CapacityResourceGroup, LevelingData, LotItem } from "../types";
 import { applyBoardCardOrder, type BoardCardOrder } from "./boardCardOrder.ts";
 import { buildBoardLots, lotKind, ZERO_LOAD_TEXT, zeroLoadReason } from "./levelingCalculations.ts";
-import { mpCauseText, mpDays, type MpDay } from "./mpLines.ts";
+import { isMpGate, mpCauseText, mpDays, type MpDay } from "./mpLines.ts";
 
 const SMT_GATES = new Set(["MMOT", "MBLK", "MFIN"]);
 
@@ -184,6 +184,20 @@ export const allocateBoardShifts = (
     record(lot, allocation);
   }
   return result;
+};
+
+/** AT-FIN's line plan with each lot on the date `dateOf` gives it: before leveling (Required), or with a move being previewed. */
+export const mpDaysOn = (
+  data: LevelingData,
+  lots: LotItem[],
+  dateOf: (lot: LotItem) => string,
+  options: { capacity?: LevelingData["capacity"]; order?: BoardCardOrder; manualOrderKeys?: ReadonlySet<string>; nightCardIds?: ReadonlySet<string> } = {},
+): Map<string, MpDay> => {
+  const own = lots.filter((lot) => isMpGate(lot.gate)).map((lot) => ({ ...lot, plannedDate: dateOf(lot) }));
+  if (!own.length) return new Map();
+  const board = buildBoardLots({ ...data, arrivalRows: data.arrivalRows.filter((row) => isMpGate(row.gate_name)) }, own, "ALL");
+  return mpDays(options.capacity ?? data.capacity, options.order ? applyBoardCardOrder(board, options.order, options.manualOrderKeys) : board,
+    { excludePassed: true, nightCardIds: options.nightCardIds });
 };
 
 /**

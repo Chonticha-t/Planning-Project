@@ -82,9 +82,9 @@ test("AT-FADL standard capacity counts manpower with MC: 4 lines × 3 man (Man /
   assert.equal(shiftCapacityMin(day, "day", "AT-FADL"), 465 * 4 * 3);
 });
 
-test("AT-FIN standard capacity counts its 2 lines only; each product's MP is in its load", () => {
+test("AT-FIN standard capacity counts its 4 people, not its lines", () => {
   const day = resetGateToStandard(gate("AT-FIN")).shifts.day;
-  assert.equal(shiftCapacityMin(day, "day", "AT-FIN"), 445 * 2);
+  assert.equal(shiftCapacityMin(day, "day", "AT-FIN"), 445 * 4);
 });
 
 test("SMT gates have no standard and are left as they are", () => {

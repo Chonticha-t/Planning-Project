@@ -45,7 +45,10 @@ export const dailyGateTotals = (day: DayGateLoad, gates: Pick<GateInfo, "gate">[
     const capacityKnown = cell.off || (cell.configured && validNumber(cell.capacityMin));
     if (!loadKnown || !capacityKnown) incompleteGates++;
     loadMin = add(loadMin, loadKnown ? cell.loadMin : null);
-    capacityMin = add(capacityMin, cell.off ? 0 : capacityKnown ? cell.capacityMin : null);
+    // AT-FIN counted by people has no fixed line minutes: it weighs in at the minutes its own % stands for.
+    const pct = cell.previewPct ?? cell.pct;
+    const ownCapacityMin = cell.byPeople && pct > 0 ? cell.loadMin / pct * 100 : cell.capacityMin;
+    capacityMin = add(capacityMin, cell.off ? 0 : capacityKnown ? ownCapacityMin : null);
     totalPcs = add(totalPcs, cell.totalPcs);
     totalSheets = add(totalSheets, cell.totalSheets);
     lotCount = add(lotCount, cell.lotCount);
@@ -59,7 +62,7 @@ export const dailyGateTotals = (day: DayGateLoad, gates: Pick<GateInfo, "gate">[
     comingLots = add(comingLots, cell.quantities?.coming.lot ?? 0);
     needWipPcs = add(needWipPcs, cell.quantities?.need_wip.piece ?? 0);
     needWipSheets = add(needWipSheets, cell.quantities?.need_wip.sheet ?? 0);
-    if (loadKnown && cell.loadMin > 0 && capacityKnown && (cell.off || cell.loadMin > cell.capacityMin!)) overloadGates++;
+    if (loadKnown && cell.loadMin > 0 && capacityKnown && (cell.off || cell.loadMin > ownCapacityMin!)) overloadGates++;
   }
 
   const ratio = loadMin !== null && capacityMin !== null && capacityMin > 0 ? loadMin / capacityMin * 100 : null;

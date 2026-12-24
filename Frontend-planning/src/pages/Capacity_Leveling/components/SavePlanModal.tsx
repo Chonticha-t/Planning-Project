@@ -29,7 +29,7 @@ interface SavePlanModalProps {
   /** Last date in the loaded planning window, shown next to "All dates". */
   lastDate?: string;
   today?: string;
-  /** AT-FIN days where this draft puts more work over its lines and people: that gate cannot be saved. */
+  /** AT-FIN days where this draft puts more work over its capacity: that gate cannot be saved. */
   overDays?: readonly MpOverDay[];
 }
 
@@ -318,7 +318,7 @@ export const SavePlanModal: React.FC<SavePlanModalProps> = ({
           {blockedDays.length > 0 && (
             <div role="alert" className="rounded-lg border border-rose-300 bg-rose-50 px-3 py-2.5 text-xs text-rose-950">
               <p className="font-bold">
-                {blockedGates.join(", ")} cannot be saved: your changes put more work over its lines or people
+                {blockedGates.join(", ")} cannot be saved: your changes put more work over its capacity
               </p>
               <ul className="mt-1.5 max-h-40 space-y-1.5 overflow-y-auto">
                 {blockedDays.map((day) => (

@@ -18,6 +18,7 @@ import type {
   Shift,
   ShiftConfig,
 } from "../types";
+import type { MpDay } from "./mpLines.ts";
 
 /** Green up to 80%, yellow up to 90%, red above. */
 export const loadStatus = (pct: number): LoadStatus =>
@@ -220,7 +221,8 @@ const emptyCell = (capacity: CapacityDay | undefined, gate?: string): GateCell =
     configured: Boolean(capacity) && capacity!.capacityMin !== null,
     off: !capacity || capacity.off,
     hasOt: Boolean(capacity?.hasOt),
-    isDefaultMc: Boolean(capacity?.isDefaultMc),
+    // AT-FIN counted by people: a blank max lines means no limit, not a missing setting.
+    isDefaultMc: Boolean(capacity?.isDefaultMc) && !countsPeople(gate ?? "", capacity),
     lotCount: 0,
     needCount: 0,
     unidentifiedCount: 0,
@@ -600,7 +602,7 @@ const fillCellLoad = (
  * on machines of its own type, so free machines of one type cannot take another type's load: the cell's %
  * is its fullest type's (never below the gate's overall %, which also counts lots of no type), the overall
  * % is kept in totalPct, and a type with load but no machines makes the cell red.
- * AT-FIN's % is its lines' alone: its people limit the lines a shift opens (mpLines.ts), not the %.
+ * AT-FIN's % here is its line time; with its people entered, withMpPlan replaces it.
  */
 const finishCell = (cell: GateCell): DayGateLoad["gateStatusDots"][string] => {
   let typeOverNoCap = false;
@@ -704,23 +706,42 @@ const projectGrid = (
 export const requiredGridSignature = (lots: LotItem[]) =>
   lots.map((lot) => `${lot.workKey}\u0000${lot.gate}\u0000${lot.leadDays}\u0000${lot.totalProcInGate}`).join("\u0001");
 
+/**
+ * AT-FIN's cells with the % of the day's line plan: the people its lines need ÷ the people there (mpLines.ts).
+ * The copy keeps what the grid was built from, so a move preview still rebuilds only the cells it changes.
+ */
+export const withMpPlan = (grid: DayGateLoad[], days: ReadonlyMap<string, Pick<MpDay, "people">>): DayGateLoad[] => {
+  const next = grid.map((day) => {
+    const gates = { ...day.gates };
+    for (const [gate, cell] of Object.entries(day.gates)) {
+      const people = days.get(`${gate}|${day.date}`)?.people;
+      if (people) gates[gate] = { ...cell, pct: people.pct, byPeople: true, capacityMin: people.available ? cell.capacityMin : 0 };
+    }
+    return { ...day, gates };
+  });
+  const source = gridSources.get(grid);
+  if (source) gridSources.set(next, source);
+  return next;
+};
+
 /** Load % of a cell, or null when it is off or MC is not configured. */
 export const cellPct = (cell: GateCell | undefined, preview = false): number | null => {
   if (!cell || cell.off || !cell.configured || cell.capacityMin === 0 || cell.missingPlanning > 0) return null;
   return preview && cell.previewPct !== undefined ? cell.previewPct : cell.pct;
 };
 
-/** Marks the cells whose % would change if the given cards moved to the target date. */
+/** Marks the cells whose % would change if the given cards moved to the target date. `mpPlan` is AT-FIN's line plan after the move. */
 export const computeMovePreview = (
   data: LevelingData,
   currentGrid: DayGateLoad[],
   allLots: LotItem[],
   movingLots: LotItem[],
   targetDate: string,
-  category: ProcessCategory = "ALL"
+  category: ProcessCategory = "ALL",
+  mpPlan: ReadonlyMap<string, Pick<MpDay, "people">> = new Map()
 ) => {
   const movingIds = new Set(movingLots.flatMap((lot) => lot.sourceIds || [lot.id]));
-  const projected = projectGrid(data, currentGrid, allLots, movingIds, targetDate, category);
+  const projected = withMpPlan(projectGrid(data, currentGrid, allLots, movingIds, targetDate, category), mpPlan);
   const projectedByDate = new Map(projected.map((day) => [day.date, day]));
   const previewGrid = currentGrid.map((day) => ({
     ...day,
@@ -863,9 +884,16 @@ export const MANPOWER_GATES: ReadonlySet<string> = new Set(["FADL", "AT-FADL"]);
 
 /** Gates whose people per line differ by product (AT-FIN): capacity is lines (MC) × minutes; the backend counts each
  *  product's own people (prd_process_resource.mp, this default when blank) in the lot's load: pcs_lot / (uph × mp) × 60.
- *  Manpower there is everyone at the gate in the shift: when entered, it limits the lines the
- *  shift opens (mpLines.ts); the cell's % is the lines' alone. Backend capacityLeveling.js has the same list. */
+ *  Manpower there is everyone at the gate in the shift. Entered on every open shift, it alone limits the lines the
+ *  shift opens and is what the cell's % counts (mpLines.ts, withMpPlan). Backend capacityLeveling.js has the same list. */
 export const LINE_MP_GATES: Readonly<Record<string, number>> = Object.freeze({ "AT-FIN": 4 });
+
+/** AT-FIN with its people entered on every open shift: its % counts them, and a blank max lines is no limit. */
+export const countsPeople = (gate: string, day: CapacityDay | undefined): boolean => {
+  const open = Object.values(day?.shifts ?? {}).filter((shift) => shift?.open);
+  return Object.prototype.hasOwnProperty.call(LINE_MP_GATES, gate) && !day?.off && open.length > 0 &&
+    open.every((shift) => typeof shift.manpower === "number");
+};
 
 /** Gates whose capacity counts manpower instead of MC (FIN, NON-FIN, MFIN): manpower × minutes × efficiency. MC and Daily
  *  MC are for information only there; no manpower entered counts 1. Backend has the same list. */
@@ -875,7 +903,8 @@ export const MANPOWER_ONLY_GATES: ReadonlySet<string> = new Set(["FIN", "NON-FIN
 export const manpowerFactor = (gate: string, cfg: ShiftConfig) =>
   MANPOWER_GATES.has(gate) && cfg.manpower !== null && cfg.manpower !== undefined ? cfg.manpower : 1;
 
-/** Shift capacity in minutes; defaults to 1 MC while MC is not entered, 0 when the shift is off. */
+/** Shift capacity in minutes for Capacity Configuration; defaults to 1 MC while MC is not entered, 0 when the shift is off.
+ *  AT-FIN counts its people once entered (0 lines still runs nothing). */
 export const shiftCapacityMin = (
   cfg: ShiftConfig,
   code: Shift,
@@ -885,7 +914,9 @@ export const shiftCapacityMin = (
 ): number | null => {
   if (!cfg.enabled) return 0;
   const mc = mcOverride !== undefined && mcOverride !== null ? mcOverride : (cfg.mcLines ?? 1);
-  const units = MANPOWER_ONLY_GATES.has(gate) ? (cfg.manpower ?? 1) : mc * manpowerFactor(gate, cfg);
+  const byPeople = Object.prototype.hasOwnProperty.call(LINE_MP_GATES, gate) && mc > 0;
+  const units = MANPOWER_ONLY_GATES.has(gate) ? (cfg.manpower ?? 1)
+    : byPeople ? (cfg.manpower ?? mc) : mc * manpowerFactor(gate, cfg);
   return round2(units * cfg.efficiency * shiftMinutesPerMachine(cfg, code, otOn, gate));
 };
 

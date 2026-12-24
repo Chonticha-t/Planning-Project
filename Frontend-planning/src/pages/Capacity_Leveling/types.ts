@@ -313,6 +313,8 @@ export interface GateCell {
   /** 0 when capacity is not configured; check `configured` before reading. On a gate with machine
    *  types (AT-FVAC) it is the fullest type's %, never below the gate's overall % (totalPct). */
   pct: number;
+  /** AT-FIN with its people entered: `pct` is the people its lines need ÷ the people there (withMpPlan). */
+  byPeople?: true;
   /** A gate with machine types only: load ÷ the capacity of every machine, all types together. */
   totalPct?: number;
   configured: boolean;

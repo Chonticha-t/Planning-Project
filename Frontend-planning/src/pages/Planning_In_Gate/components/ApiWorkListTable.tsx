@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import { ArrowDown, ArrowUp, ArrowUpToLine, Check, GripVertical } from "lucide-react";
 import type { BoardShiftAllocation, CapacityDay, LotItem } from "../../Capacity_Leveling/types";
 import { loadStatus } from "../../Capacity_Leveling/utils/levelingCalculations";
+import { mpDays } from "../../Capacity_Leveling/utils/mpLines";
 import { formatGateQuantity } from "../../Planning_Summary_Gate/utils/gateUnits";
 import { planStatus, summarizeActivePlan } from "../utils/savedPlan";
 import { ROUTING_MESSAGES, useLotRouting, type LotRouting } from "../hooks/useLotRouting";
@@ -45,6 +46,7 @@ interface Props {
   search: string;
   allocations: ReadonlyMap<string, BoardShiftAllocation>;
   capacity?: CapacityDay;
+  nightCardIds: ReadonlySet<string>;
   finished: FinishedState;
   /** The day shown (YYYY-MM-DD) and whether it is today: a lot that finished on another day shows that date. */
   date: string;
@@ -63,6 +65,7 @@ export function ApiWorkListTable({
   search,
   allocations,
   capacity,
+  nightCardIds,
   finished,
   date,
   isToday,
@@ -90,6 +93,11 @@ export function ApiWorkListTable({
   const display = useMemo(() => work[filter].filter(row => !query || [row.lot?.product, row.lot?.label, row.evidence?.product, row.evidence?.lotNo]
     .some(value => value?.toLowerCase().includes(query))), [work, filter, query]);
   const summary = useMemo(() => summarizeActivePlan(planOrder, capacity?.capacityMin), [planOrder, capacity?.capacityMin]);
+  // AT-FIN with its people entered: the same % as Capacity Leveling (people needed ÷ people there).
+  const people = useMemo(() => {
+    const gate = planOrder[0]?.gate;
+    return gate && capacity ? mpDays({ [gate]: { [date]: capacity } }, planOrder, { excludePassed: true, nightCardIds }).get(`${gate}|${date}`)?.people : null;
+  }, [planOrder, capacity, date, nightCardIds]);
   const currentPage = Math.min(page, Math.max(0, Math.ceil(display.length / PAGE_SIZE) - 1));
   const visible = display.slice(currentPage * PAGE_SIZE, (currentPage + 1) * PAGE_SIZE);
   const routing = useLotRouting(visible.flatMap(row => row.lot ? [row.lot] : []));
@@ -202,7 +210,7 @@ export function ApiWorkListTable({
               <td className="text-center border-r border-base-200">{unavailable}</td>
               <td className="text-center font-extrabold border-r border-base-200">{summary.lotCount}</td>
               <td className="px-2.5 text-right font-bold border-r border-base-200" title="Saved daily planning load; not remaining runtime">{summary.totalLoad === null ? unavailable : summary.totalLoad.toLocaleString()}</td>
-              <td className="px-3 border-r border-base-200"><CapacityBar pct={summary.pct} /></td>
+              <td className="px-3 border-r border-base-200"><CapacityBar pct={!people ? summary.pct : people.available ? people.pct : null} byPeople={Boolean(people)} /></td>
               <td className="text-center">{unavailable}</td>
             </tr>}
             {visible.map((row, index) => {
@@ -304,7 +312,7 @@ function PlannedAllocation({ allocation }: { allocation?: BoardShiftAllocation }
   );
 }
 
-function CapacityBar({ pct }: { pct: number | null }) {
+function CapacityBar({ pct, byPeople }: { pct: number | null; byPeople: boolean }) {
   if (pct === null) {
     return (
       <div className="flex items-center gap-2" title="Planning load relative to saved capacity; not actual utilization">
@@ -324,7 +332,8 @@ function CapacityBar({ pct }: { pct: number | null }) {
   return (
     <div
       className="flex items-center gap-2"
-      title={`Planning load: ${pct}% · ${status === "red" ? "Over capacity (>100%)" : status === "yellow" ? "High load (86–100%)" : "Normal load (≤85%)"}`}
+      title={byPeople ? `People needed: ${pct}% of the people there`
+        : `Planning load: ${pct}% · ${status === "red" ? "Over capacity (>100%)" : status === "yellow" ? "High load (86–100%)" : "Normal load (≤85%)"}`}
     >
       <div className="relative flex h-2 w-18 shrink-0 items-center rounded-full bg-slate-200/85">
         <div

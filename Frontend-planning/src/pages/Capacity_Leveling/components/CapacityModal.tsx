@@ -49,7 +49,7 @@ import { calendarShiftOpen, monthRange, shiftRuns, type FactoryCalendar } from "
 import { SHIFT_FIXED_MIN, GATE_SHIFT_MIN, MANPOWER_GATES, MANPOWER_ONLY_GATES, LINE_MP_GATES, formatMinutes, shiftCapacityMin } from "../utils/levelingCalculations";
 import { mcTypesLabel, mcTypesOf, sameMcTypes, withMcType } from "../utils/mcTypes";
 import { hasStandard, resetGateToStandard, standardChanges, standardLabel } from "../utils/capacityStandard";
-import { capacityFieldLabels, capacityFormula, formatHours, formulaLineMinutes } from "../utils/capacityFormula";
+import { capacityFieldLabels, capacityFormula, formatHours, formulaLineMinutes, mcText } from "../utils/capacityFormula";
 import { customMcError, hasShiftErrors, shiftErrors, type ShiftErrors, type ShiftField } from "../utils/capacityValidation";
 import type { EditingScope } from "../utils/editingPresence";
 import { fpcLineOf, gateInCategory, SMT_GATES } from "../../Planning_Summary_Gate/utils/gateUnits";
@@ -1199,7 +1199,7 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
                       <NumberInput
                         ariaLabel={`${SHIFT_NAME[code]} MC`}
                         value={shift.mcLines}
-                        placeholder="1"
+                        placeholder={mcText(activeGate, { ...shift, mcLines: null })}
                         suffix={fieldLabels.mcSuffix}
                         error={fieldError(code, "mcLines")}
                         onChange={(raw) => updateShift(code, { mcLines: optionalInt(raw) })}
@@ -1515,8 +1515,8 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
                     const fmtSide = (sh: ShiftConfig, s: Shift, dType: SpecialDay | undefined, mcVal: number | undefined) => {
                       if (!shiftRuns(sh.enabled, calOpen[s], dType)) return "Off";
                       if (mcVal !== undefined) return `${mcVal}${dType === "ot" ? "+OT" : ""}`;
-                      if (dType === "ot") return `${sh.mcLines ?? 1}+OT`;
-                      return `${sh.mcLines ?? 1}`;
+                      if (dType === "ot") return `${mcText(activeGate, sh)}+OT`;
+                      return mcText(activeGate, sh);
                     };
                     return `D ${fmtSide(dayCfg, "day", dayOv, dayMc)} · N ${fmtSide(nightCfg, "night", nightOv, nightMc)}`;
                   }
@@ -1532,8 +1532,8 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
                   const dRuns = shiftRuns(dayCfg.enabled, calOpen.day);
                   const nRuns = shiftRuns(nightCfg.enabled, calOpen.night);
                   if (!dRuns && !nRuns) return "Off";
-                  const dMc = dayCfg.mcLines ?? 1;
-                  const nMc = nightCfg.mcLines ?? 1;
+                  const dMc = mcText(activeGate, dayCfg);
+                  const nMc = mcText(activeGate, nightCfg);
                   if (dRuns && nRuns && dMc === nMc && dayCfg.otEnabled === nightCfg.otEnabled) {
                     return `${dMc} MC${dayCfg.otEnabled ? " · OT" : ""}`;
                   }
@@ -1541,7 +1541,7 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
                 }
                 const sh = gateCfg.shifts[overrideTarget];
                 if (!shiftRuns(sh.enabled, calOpen[overrideTarget])) return "Off";
-                return `${sh.mcLines ?? 1} MC${sh.otEnabled ? " · OT" : ""}`;
+                return `${mcText(activeGate, sh)} MC${sh.otEnabled ? " · OT" : ""}`;
               })();
 
               return (
@@ -2156,7 +2156,7 @@ const McCount: React.FC<{ gate: string; shift: ShiftConfig }> = ({ gate, shift }
   const types = mcTypesLabel(gate, shift.mcTypes);
   return (
     <>
-      {shift.mcLines ?? 1}
+      {mcText(gate, shift)}
       {types && <span className="ml-1 text-[11px] font-normal text-slate-400">({types})</span>}
     </>
   );

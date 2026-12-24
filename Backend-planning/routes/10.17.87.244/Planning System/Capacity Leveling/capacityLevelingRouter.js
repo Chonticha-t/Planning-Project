@@ -1285,7 +1285,7 @@ const createCapacityLevelingRouter = ({ pool, verifyPlanner, loadCalendar, cache
         ];
         const previousCards = buildArrivalCards(sourceRows, previousMoves, today, config).cards;
 
-        // AT-FIN: a save may not add work over its lines and people. Reset and sync compare with the reloaded
+        // AT-FIN: a save may not add work over its people and max lines. Reset and sync compare with the reloaded
         // Summary Gate rows, so only the planner's own moves and reorders count (mpLines.js).
         const checked = entries.filter((entry) => isMpGate(entry.gate));
         if (checked.length) {
@@ -1373,8 +1373,8 @@ const createCapacityLevelingRouter = ({ pool, verifyPlanner, loadCalendar, cache
         const list = outcome.days.slice(0, 5).map((day) =>
           `${day.date.slice(8, 10)}/${day.date.slice(5, 7)} (${day.overLots} lot${day.overLots === 1 ? "" : "s"} over)`).join(", ");
         return res.status(409).json({ status: "ERROR", code: outcome.conflict, days: outcome.days,
-          message: `${outcome.days[0].gate} was not saved: your changes put more work over its lines or people on ${list}${
-            outcome.days.length > 5 ? ` and ${outcome.days.length - 5} more days` : ""}. Open OT, add lines or people, or move lots, then save again.` });
+          message: `${outcome.days[0].gate} was not saved: your changes put more work over its capacity on ${list}${
+            outcome.days.length > 5 ? ` and ${outcome.days.length - 5} more days` : ""}. Open OT, add people or raise the max lines, or move lots, then save again.` });
       }
       if (outcome.conflict) {
         return res.status(409).json({ status: "ERROR", code: outcome.conflict,

@@ -116,3 +116,12 @@ test("invalid and overflowing numeric totals fail safely", () => {
   assert.equal(large.loadMin, null);
   assert.equal(large.pct, null);
 });
+
+test("a gate counted by people (AT-FIN) weighs in at the minutes its own % stands for, not at its lines entered", () => {
+  // 96% of its people run 960 minutes, though the lines entered give only 445.
+  const source = day({ GATE_A: cell({ loadMin: 960, capacityMin: 445, pct: 96, byPeople: true }), GATE_B: cell({ loadMin: 0, capacityMin: 1000, pct: 0 }) });
+  const total = dailyGateTotals(source, gates);
+  assert.deepEqual([total.capacityMin, total.pct, total.overloadGates], [2000, 48, 0]);
+  // While dragging, the weight follows the previewed %.
+  assert.equal(dailyGateTotals(day({ GATE_A: cell({ loadMin: 480, capacityMin: 445, pct: 96, previewPct: 48, byPeople: true }) }), [gates[0]]).capacityMin, 1000);
+});

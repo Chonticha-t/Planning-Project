@@ -1,7 +1,9 @@
 // AT-FIN (LINE_MP_GATES): the Save check. Lots are laid on real lines: a line belongs to one STD MP group
-// (the product's people per line) for one shift, a lot is never split, and the lines opened may not pass
-// the gate's lines or its people in the shift. Frontend Capacity_Leveling/utils/mpLines.ts has the same
-// rules for the board: change both together (test/mpLines.test.js compares them).
+// (the product's people per line) for one shift, a lot is never split, and lines open as long as the shift
+// has the people for one more, up to the max lines entered (blank = no max, but 1 while an open shift has no
+// people entered).
+// Frontend Capacity_Leveling/utils/mpLines.ts has the same rules for the board: change both together
+// (test/mpLines.test.js compares them).
 const { LINE_MP_GATES, GATE_SHIFT_MIN, SHIFTS } = require("./capacityLeveling");
 const { boardIdOf } = require("./capacityLevelingStore");
 
@@ -9,14 +11,18 @@ const units = (value) => Math.round(value * 100);
 const round2 = (value) => Math.round(value * 100) / 100;
 const isMpGate = (gate) => Object.hasOwn(LINE_MP_GATES, gate);
 
-// Lines, people and minutes of a day's shifts, from dayCapacity().
-const mpShifts = (gate, day) => Object.fromEntries(SHIFTS.map((code) => {
-  const shift = day.shifts[code];
-  const fixed = GATE_SHIFT_MIN[gate];
-  if (!shift?.open || day.off) return [code, { open: false, otOn: false, lines: 0, people: 0, lineMin: 0, fullMin: fixed.normal }];
-  const lineMin = shift.mc > 0 ? shift.capacityMin / shift.mc : (shift.otOn ? fixed.ot : fixed.normal);
-  return [code, { open: true, otOn: shift.otOn, lines: Math.floor(shift.mc), people: shift.manpower ?? null, lineMin, fullMin: lineMin }];
-}));
+// Lines, people and minutes of a day's shifts, from dayCapacity(). `lines` is null when no max is entered.
+const mpShifts = (gate, day) => {
+  const byPeople = SHIFTS.every((code) => !day.shifts[code]?.open || typeof day.shifts[code].manpower === "number");
+  return Object.fromEntries(SHIFTS.map((code) => {
+    const shift = day.shifts[code];
+    if (!shift?.open || day.off || shift.mc === 0) {
+      return [code, { open: false, otOn: false, lines: 0, people: 0, lineMin: 0, fullMin: GATE_SHIFT_MIN[gate].normal }];
+    }
+    const lineMin = shift.capacityMin / shift.mc;
+    return [code, { open: true, otOn: shift.otOn, lines: byPeople && shift.isDefaultMc ? null : Math.floor(shift.mc), people: shift.manpower ?? null, lineMin, fullMin: lineMin }];
+  }));
+};
 
 // Lays `lots` ({ id, loadMin, mp, night }) in queue order: D/S first, then N/S; see planMpLines in mpLines.ts.
 // overLots / overMin leave out lots longer than a shift with OT, which only warn.
@@ -38,7 +44,7 @@ const planMpLines = (gate, lots, shifts) => {
       const own = used[code].lines.filter((line) => line.mp === lot.mp);
       let line = own.find((item) => units(item.usedMin) + need <= units(shift.lineMin));
       if (!line) {
-        if (used[code].lines.length >= shift.lines || (shift.people !== null && used[code].people + lot.mp > shift.people)) {
+        if ((shift.lines !== null && used[code].lines.length >= shift.lines) || (shift.people !== null && used[code].people + lot.mp > shift.people)) {
           full.add(key);
           continue;
         }

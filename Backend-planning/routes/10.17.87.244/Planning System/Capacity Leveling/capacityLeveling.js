@@ -36,9 +36,10 @@ const MANPOWER_GATES = new Set(["FADL", "AT-FADL"]);
 // lines (MC) × minutes, and a lot's line load counts the product's own people:
 // pcs_lot / (uph × mp) × 60, uph being per person (UPH PCAP) and mp the IE sheet's MP in
 // planning.prd_process_resource. A product without mp counts the value here.
-// The shift's manpower there is everyone at the gate in that shift (2026-12-22). When entered it adds a
-// people check: people capacity = manpower × minutes × efficiency against people load = pcs_lot / uph × 60
-// (the lot's line minutes × its mp). The cell shows the higher of the two %. No manpower, no people check.
+// The shift's manpower there is everyone at the gate in that shift (2026-12-22). Entered on every open shift,
+// it limits the lines a shift opens together with MC, the most lines it may open (blank = no max), and the
+// page's % is the people those lines need ÷ the people there
+// (2026-12-24, mpLines.js and the frontend's mpLines.ts).
 // Frontend levelingCalculations.ts lists the same gates.
 const LINE_MP_GATES = Object.freeze({ "AT-FIN": 4 });
 // Gates whose minutes per line are set by the planners, not worked out from the shift length, breaks and

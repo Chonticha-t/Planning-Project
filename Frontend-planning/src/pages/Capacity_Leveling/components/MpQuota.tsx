@@ -1,6 +1,7 @@
 import React from "react";
 
-/** "Line 2/3" with a small bar: what the shift uses of the gate's lines or people. `total` null = not entered, no limit. */
+/** "Line 2/3" with a small bar: what the shift uses of the gate's lines or people. `total` null = no limit: people not
+ *  entered, or no max lines. */
 export const MpQuota: React.FC<{ label: "Line" | "People"; used: number; total: number | null }> = ({ label, used, total }) => (
   <span className="inline-flex min-w-0 items-center gap-1.5 whitespace-nowrap tabular-nums"
     title={total === null ? `${label}: ${used} used. Not entered in Capacity Configuration, so there is no limit.` : `${label}: ${used} of ${total} used, ${Math.max(0, total - used)} left`}>

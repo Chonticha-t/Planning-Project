@@ -36,8 +36,9 @@ import {
   formatPlanLabel,
   classifyPlanUpdates,
   LINE_MP_GATES,
+  withMpPlan,
 } from "../utils/levelingCalculations";
-import { allocateBoardShifts, allocatePreviewMoveShifts } from "../utils/boardShiftAllocation";
+import { allocateBoardShifts, allocatePreviewMoveShifts, mpDaysOn } from "../utils/boardShiftAllocation";
 import {
   applyBoardCardOrder,
   flattenBoardNightCardIds,
@@ -86,7 +87,7 @@ import { LevelingHeader } from "../components/LevelingHeader";
 import { GateLoadGrid } from "../components/GateLoadGrid";
 import { ReleaseBoard, type BoardJumpTarget } from "../components/ReleaseBoard";
 import { LotDetailSidePanel } from "../components/LotDetailSidePanel";
-import { mpDays, mpWorseDays } from "../utils/mpLines";
+import { countsPeople, isMpGate, mpDays, mpWorseDays } from "../utils/mpLines";
 import { GateDaySummaryCard } from "../components/GateDaySummaryCard";
 import { ConfirmMoveModal } from "../components/ConfirmMoveModal";
 import { ConfirmExcludeNeedWipModal } from "../components/ConfirmExcludeNeedWipModal";
@@ -864,14 +865,22 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
   }, [category, gates]);
 
   // Count arrivals using Summary Gate's process filter and distinct physical-lot rules.
-  const grid = useMemo(() => (data ? buildGrid(data, lots, false, category) : []), [data, lots, category]);
+  const loadGrid = useMemo(() => (data ? buildGrid(data, lots, false, category) : []), [data, lots, category]);
   // Moves change planned dates only; the Required grid is rebuilt when its own inputs change.
   const requiredKey = useMemo(() => requiredGridSignature(lots), [lots]);
-  // eslint-disable-next-line react-hooks/exhaustive-deps -- `lots` is covered by requiredKey
-  const requiredGrid = useMemo(() => (data ? buildGrid(data, lots, true, category) : []), [data, requiredKey, category]);
+  const requiredMpPlan = useMemo(
+    () => (data ? mpDaysOn(data, lots, (lot) => lot.baseDate, { capacity: resolveCapacityForCategory(data, "ALL", true) }) : new Map()),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `lots` is covered by requiredKey
+    [data, requiredKey]
+  );
+  const requiredGrid = useMemo(
+    () => (data ? withMpPlan(buildGrid(data, lots, true, category), requiredMpPlan) : []),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `lots` is covered by requiredKey
+    [data, requiredKey, category, requiredMpPlan]
+  );
   const plannedIndex = useMemo(() => plannedDateIndex(lots, data ?? undefined), [lots, data]);
 
-  const rangeDates = useMemo(() => new Set(grid.map((day) => day.date)), [grid]);
+  const rangeDates = useMemo(() => new Set(loadGrid.map((day) => day.date)), [loadGrid]);
   const savedBoardCardOrder = useMemo(() => readBoardCardOrder(data?.boardCardOrder), [data]);
   const savedBoardNightCards = useMemo(() => readBoardNightCards(data?.boardCardOrder), [data]);
   // Gates after Reset to Required start from the default order; the others from their saved order.
@@ -949,6 +958,8 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
     () => mpDays(data?.capacity ?? {}, allCategoryBoardLots, { excludePassed: true, nightCardIds: effectiveNightCardIds }),
     [data, allCategoryBoardLots, effectiveNightCardIds]
   );
+  // The planned grid; AT-FIN's % comes from its line plan.
+  const grid = useMemo(() => withMpPlan(loadGrid, mpPlan), [loadGrid, mpPlan]);
   // Days this draft makes worse. The plan before it is the saved one, or the source after Reset to Required.
   const saveOverDays = useMemo(() => {
     if (!saveModalOpen || !data) return [];
@@ -970,7 +981,7 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
   const deferredPreviewTargetDate = useDeferredValue(activePreviewTargetDate);
   const previewTarget = activeMovingLots.length > 0 ? deferredPreviewTargetDate : null;
   const previewCache = useMemo(
-    () => new Map<string, { grid: DayGateLoad[]; shifts: Map<string, BoardShiftAllocation> }>(),
+    () => new Map<string, { grid: DayGateLoad[]; impactRows: ReturnType<typeof computeMovePreview>["impactRows"]; shifts: Map<string, BoardShiftAllocation> }>(),
     // A new, empty cache whenever anything except the target date changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [data, grid, lots, allCategoryBoardLots, category, effectiveBoardCardOrder, manualOrderKeys, effectiveNightCardIds, activeMovingLots]
@@ -980,8 +991,14 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
     const cached = previewCache.get(previewTarget);
     if (cached) return cached;
     const ids = new Set(activeMovingLots.flatMap((lot) => lot.sourceIds || [lot.id]));
+    const movedMpPlan = isMpGate(activeMovingLots[0].gate)
+      ? mpDaysOn(data, lots, (lot) => (ids.has(lot.id) ? previewTarget : lot.plannedDate),
+          { order: effectiveBoardCardOrder, manualOrderKeys, nightCardIds: effectiveNightCardIds })
+      : undefined;
+    const { previewGrid, impactRows } = computeMovePreview(data, grid, lots, activeMovingLots, previewTarget, category, movedMpPlan);
     const entry = {
-      grid: computeMovePreview(data, grid, lots, activeMovingLots, previewTarget, category).previewGrid,
+      grid: previewGrid,
+      impactRows,
       shifts: allocatePreviewMoveShifts(
         data,
         lots,
@@ -1013,12 +1030,12 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
   const saveKpis = useMemo(() => {
     if (!saveModalOpen || category === "ALL" || !data) return kpis;
     return calculateKpis(
-      buildGrid(data, lots, false, "ALL"),
-      buildGrid(data, lots, true, "ALL"),
+      withMpPlan(buildGrid(data, lots, false, "ALL"), mpPlan),
+      withMpPlan(buildGrid(data, lots, true, "ALL"), requiredMpPlan),
       lots,
       data
     );
-  }, [saveModalOpen, category, data, lots, kpis]);
+  }, [saveModalOpen, category, data, lots, kpis, mpPlan, requiredMpPlan]);
   const draftChangesCount = useMemo(() => {
     const movedLots = lots.filter((lot) => lot.plannedDate !== draftCompareDate(lot, resetGates)).length;
     const orderKeys = new Set([...boardCardOrder.keys(), ...boardNightCards.keys()]);
@@ -1941,13 +1958,15 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
         const lotSubject = blockedLots.length === 1 ? "Lot takes" : `${blockedLots.length} lots take`;
         const shiftName = shift === "night" ? "Night Shift" : "Day Shift";
         const shortShift = shift === "night" ? "Night" : "Day";
+        const byPeople = countsPeople(firstMoving.gate, dayCap);
         toast.error(
           <div className="leading-snug">
             <div className="font-semibold text-[12.5px] tabular-nums">
-              {shiftName} full — {lotSubject} {needMin.toLocaleString()} min, only {leftMin.toLocaleString()} min free
+              {byPeople ? `No room in ${shiftName} for ${blockedLots.length === 1 ? "this lot" : `these ${blockedLots.length} lots`}`
+                : `${shiftName} full — ${lotSubject} ${needMin.toLocaleString()} min, only ${leftMin.toLocaleString()} min free`}
             </div>
             <div className="text-[11.5px] opacity-75 mt-0.5">
-              Drop above a {shortShift} card to swap, or add OT/MC
+              Drop above a {shortShift} card to swap, or add {byPeople ? "OT or people" : "OT/MC"}
             </div>
           </div>,
           { id: `${shift}-shift-full`, duration: 4000 }
@@ -3014,11 +3033,9 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
           <ConfirmMoveModal
             isOpen={Boolean(pendingMove)}
             data={data}
-            category={category}
             lots={pendingMove?.lots || []}
-            allLots={lots}
             targetDate={pendingMove?.targetDate || null}
-            gridData={grid}
+            impactRows={movePreview?.impactRows ?? []}
             plannedIndex={plannedIndex}
             onConfirm={handleMoveLots}
             onCancel={() => setPendingMove(null)}
