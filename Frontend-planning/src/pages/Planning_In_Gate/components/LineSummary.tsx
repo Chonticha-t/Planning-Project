@@ -1,31 +1,54 @@
 import type { ShiftCapacity } from "../../Capacity_Leveling/types";
+import { Plus } from "lucide-react";
 import type { LineBoardData } from "../hooks/useLineBoard";
+import { stopTakes } from "../utils/extraLines";
 
-const shiftText = (shift?: ShiftCapacity) =>
-  shift?.open ? `MC ${shift.mc ?? "—"}${shift.manpower ? ` · ${shift.manpower} man` : ""}${shift.otOn ? " · OT" : ""}` : "OFF";
+/** "MC 6 + Line 7 − Line 2 · 4 man": the lines set in capacity, those opened and closed during the shift, then people and OT. */
+const shiftText = (shift: ShiftCapacity | undefined, changes: string) =>
+  shift?.open ? `MC ${shift.mc ?? "—"}${changes}${shift.manpower ? ` · ${shift.manpower} man` : ""}${shift.otOn ? " · OT" : ""}` : "OFF";
 
 /**
  * The gate's day at a glance, above the Queue: lines open, each shift, and total lots.
  * `title` (on hover over the gate) tells which plan revision and In Gate order the queue follows.
  */
-export function LineSummary({ board, gate, title }: { board: LineBoardData; gate: string; title: string }) {
-  const { setup, lines, closed, placed, capacity } = board;
+export function LineSummary({ board, gate, title, onOpenMachine, openBlocked }: {
+  board: LineBoardData;
+  gate: string;
+  title: string;
+  /** Opens the "Open machine" dialog; absent on another day than today. */
+  onOpenMachine?: () => void;
+  /** Why no machine can be opened now, shown beside the disabled button. */
+  openBlocked?: string | null;
+}) {
+  const { setup, running, closed, placed, capacity, opened, stopped, lineTotal } = board;
+  const changesIn = (code: "day" | "night") => [
+    ...opened.filter((line) => line.shifts[code]).map((line) => ` + ${line.label}`),
+    ...stopped.filter((line) => stopTakes(line.stop, code)).map((line) => ` − ${line.label}`),
+  ].join("");
   const day = capacity?.shifts?.day;
   const night = capacity?.shifts?.night;
   return <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2 rounded-2xl border border-base-300 bg-base-100 px-4 py-3 text-xs tabular-nums shadow-xs sm:px-5">
     <div className="flex flex-wrap items-center gap-x-5 gap-y-1.5">
       <span className="cursor-help text-sm font-extrabold text-base-content" title={title}>{gate}</span>
       <span className="inline-flex items-baseline gap-1.5">
-        <span className="text-lg font-extrabold leading-none text-base-content">{lines.length}</span>
-        <span className="font-semibold text-base-content/50">/ {setup.options.length} lines</span>
+        <span className="text-lg font-extrabold leading-none text-base-content">{running}</span>
+        <span className="font-semibold text-base-content/50">/ {lineTotal} lines</span>
       </span>
       <Divider />
-      <ShiftInfo code="D/S" hours="08:00–20:00" text={shiftText(day)} open={Boolean(day?.open)} />
-      <ShiftInfo code="N/S" hours="20:00–08:00" text={shiftText(night)} open={Boolean(night?.open)} />
+      <ShiftInfo code="D/S" hours="08:00–20:00" text={shiftText(day, changesIn("day"))} open={Boolean(day?.open)} />
+      <ShiftInfo code="N/S" hours="20:00–08:00" text={shiftText(night, changesIn("night"))} open={Boolean(night?.open)} />
       {closed.length > 0 && <span className="text-base-content/45" title="Machines not running in the capacity setting">Off: {closed.map((option) => option.label).join(", ")}</span>}
     </div>
-    <div className="flex flex-wrap items-center gap-2">
+    <div className="flex flex-wrap items-center gap-3">
       <span className="font-semibold text-base-content/60"><span className="font-extrabold text-base-content">{placed.length}</span> lots</span>
+      {onOpenMachine && <span className="inline-flex flex-wrap items-center gap-2">
+        {openBlocked && <span id="open-machine-blocked" className="font-medium text-base-content/65">{openBlocked}</span>}
+        <button type="button" aria-describedby={openBlocked ? "open-machine-blocked" : undefined} disabled={Boolean(openBlocked)} onClick={onOpenMachine}
+          className="btn btn-xs btn-primary h-8 rounded-lg px-3 text-xs font-bold shadow-xs">
+          <Plus size={13} />
+          Open machine
+        </button>
+      </span>}
     </div>
     {setup.assumed && <p className="basis-full text-[11px] text-amber-700">
       Line count unavailable from the server. Restart the backend to read MC per shift; showing 1 line.

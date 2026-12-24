@@ -232,7 +232,7 @@ Prefix หลักของ API: `/api_p1/planning`
 | **Capacity Leveling**| `/capacity_leveling` | เกลี่ยโหลดตามกะ, ล็อกการ์ด, บันทึกแผน, ตรวจสอบ Presence |
 | **Forecast** | `/forecast` | ข้อมูลพยากรณ์ความต้องการผลิต, Customer Mix, Summary Cards |
 | **In-Gate Routing** | `/capacity_leveling/routing` | ข้อมูล Routing ของล็อต, Finished Today, สรุปรายเดือน |
-| **In-Gate Queue Order** | `/in_gate` | ลำดับคิวงานหน้า Gate รายวัน และประวัติการจัดลำดับ |
+| **In-Gate Queue Order** | `/in_gate` | ลำดับคิวงานหน้า Gate รายวัน และประวัติการจัดลำดับ รวมถึงเครื่องที่เปิดเพิ่มหรือปิดระหว่างกะของวันนี้ (`/in_gate/extra_machine`) |
 | **Planning Overview** | `/planning_overview` | PO Balance เทียบ B/L FG รายสินค้า (อ่านอย่างเดียว) |
 
 ---

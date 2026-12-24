@@ -68,7 +68,7 @@ export interface PlacedLot {
   loadMin: number | null;
   startMin: number;
   endMin: number;
-  /** Fixed machines exist for this product but none of them is open today. */
+  /** Fixed machines exist for this product but none of them is open today (known only when every line has a name). */
   fixedNotOpen: boolean;
 }
 
@@ -179,7 +179,7 @@ export function lineSetup(capacity: CapacityDay | undefined): LineSetup {
   return { lines: activeLines(options, null), capacityPerLineMin, assumed };
 }
 
-const lotLoad = (lot: LotItem): number | null => {
+export const lotLoad = (lot: LotItem): number | null => {
   const value = lot.loadMin ?? lot.routeRuntimeMin ?? null;
   return value !== null && Number.isFinite(value) && value > 0 ? value : null;
 };
@@ -233,17 +233,61 @@ const slice = (item: PlacedLot): ShiftSlice => {
   };
 };
 
+/** Where one lot runs: its line (index in the board's lines) and shift. `order` is its place in the queue. */
+export interface LotPlacement {
+  lot: LotItem;
+  order: number;
+  shift: BoardShift;
+  line: number;
+  fixedNotOpen: boolean;
+}
+
 /**
- * The List view spread over the lines. Each lot stays in the shift the List gives it (D/S, N/S, over
- * capacity) and keeps the List's queue order, so both views agree; SO priority only tags the lot.
- * Each lot goes to the line running that shift with the least work in it. A product with fixed machines goes only to those machines when one of
- * them runs the shift; a product with a machine type (Q, P on AT-FVAC) only to lines of that type.
+ * The line a lot goes to: of the lines running that shift, the one with the least work in it. A product
+ * with fixed machines goes only to those machines when one of them runs the shift; a product with a
+ * machine type (Q, P on AT-FVAC) only to lines of that type.
  */
-export function buildLineBoard<L extends LineOption>(
-  lots: readonly LotItem[],
-  lines: readonly L[],
-  shiftOf: (lot: LotItem) => BoardShift,
-  priorityOf: (lot: LotItem) => SoPriority | null = () => null,
+export function pickLine(
+  lot: LotItem, shift: BoardShift, lines: readonly LineOption[], used: (line: number) => number,
+): { line: number; fixedNotOpen: boolean } {
+  const all = lines.map((_, index) => index);
+  const running = shift === "day" || shift === "night" ? all.filter((index) => lines[index].shifts[shift]) : [];
+  const pool = running.length ? running : all;
+  const fixed = (lot.fixedMcNos ?? []).filter(Boolean);
+  const allowed = fixed.length ? pool.filter((index) => fixed.includes(lines[index].mcNo ?? "")) : [];
+  const type = lot.mcType?.trim().toUpperCase();
+  const typed = !allowed.length && type ? pool.filter((index) => lines[index].mcType?.trim().toUpperCase().startsWith(type)) : [];
+  const candidates = allowed.length ? allowed : typed.length ? typed : pool;
+  return {
+    line: candidates.reduce((best, index) => (used(index) < used(best) ? index : best)),
+    // A line without a machine name may be the fixed machine, so only named lines can rule it out.
+    fixedNotOpen: fixed.length > 0 && !allowed.length && pool.every((index) => lines[index].mcNo),
+  };
+}
+
+/** Each lot placed on a line, in the shift the List gives it (D/S, N/S, over capacity). */
+export function placeLots(
+  lots: readonly LotItem[], lines: readonly LineOption[], shiftOf: (lot: LotItem) => BoardShift,
+): LotPlacement[] {
+  if (!lines.length) return [];
+  const inShift = { day: lines.map(() => 0), night: lines.map(() => 0) };
+  const total = lines.map(() => 0);
+  return lots
+    .map((lot, order) => ({ lot, order, shift: shiftOf(lot) }))
+    .sort((a, b) => SHIFT_ORDER[a.shift] - SHIFT_ORDER[b.shift] || a.order - b.order)
+    .map(({ lot, order, shift }) => {
+      const timed = shift === "day" || shift === "night" ? inShift[shift] : null;
+      const target = pickLine(lot, shift, lines, (index) => (timed ?? total)[index]);
+      const load = lotLoad(lot) ?? 0;
+      total[target.line] += load;
+      if (timed) timed[target.line] += load;
+      return { lot, order, shift, ...target };
+    });
+}
+
+/** The columns of the placed lots, each shift in queue order. */
+export function boardColumns<L extends LineOption>(
+  lines: readonly L[], placements: readonly LotPlacement[], priorityOf: (lot: LotItem) => SoPriority | null = () => null,
 ): Array<BoardColumn<L>> {
   const columns: Array<BoardColumn<L>> = lines.map((line) => ({
     ...line,
@@ -256,40 +300,41 @@ export function buildLineBoard<L extends LineOption>(
       other: [],
     },
   }));
-  if (!columns.length) return columns;
-  const ranked = lots
-    .map((lot, index) => ({ lot, index, priority: priorityOf(lot), shift: shiftOf(lot) }))
-    .sort((a, b) => SHIFT_ORDER[a.shift] - SHIFT_ORDER[b.shift] || a.index - b.index);
-  for (const { lot, priority, shift } of ranked) {
-    const timed = shift === "day" || shift === "night" ? shift : null;
-    const running = timed ? columns.filter((column) => column.shifts[timed]) : [];
-    const pool = running.length ? running : columns;
-    const fixed = (lot.fixedMcNos ?? []).filter(Boolean);
-    const allowed = fixed.length ? pool.filter((column) => column.mcNo && fixed.includes(column.mcNo)) : [];
-    const type = lot.mcType?.trim().toUpperCase();
-    const typed = !allowed.length && type ? pool.filter((column) => column.mcType?.trim().toUpperCase().startsWith(type)) : [];
-    const candidates = allowed.length ? allowed : typed.length ? typed : pool;
-    const used = (column: BoardColumn<L>) => (timed ? column.plan[timed].usedMin : column.loadMin);
-    const target = candidates.reduce((best, column) => (used(column) < used(best) ? column : best));
+  const ranked = [...placements].sort((a, b) => SHIFT_ORDER[a.shift] - SHIFT_ORDER[b.shift] || a.order - b.order);
+  for (const { lot, shift, line, fixedNotOpen } of ranked) {
+    const target = columns[line];
     const loadMin = lotLoad(lot);
     const placed: PlacedLot = {
       lot,
-      priority,
+      priority: priorityOf(lot),
       loadMin,
       startMin: target.loadMin,
       endMin: target.loadMin + (loadMin ?? 0),
-      fixedNotOpen: fixed.length > 0 && allowed.length === 0,
+      fixedNotOpen,
     };
     target.loadMin += loadMin ?? 0;
     target.lots.push(placed);
-    if (timed) {
-      target.plan[timed].slices.push(slice(placed));
-      target.plan[timed].usedMin += loadMin ?? 0;
+    if (shift === "day" || shift === "night") {
+      target.plan[shift].slices.push(slice(placed));
+      target.plan[shift].usedMin += loadMin ?? 0;
     } else {
-      target.plan[shift as "over" | "other"].push(slice(placed));
+      target.plan[shift].push(slice(placed));
     }
   }
   return columns;
+}
+
+/**
+ * The List view spread over the lines. Each lot stays in the shift the List gives it (D/S, N/S, over
+ * capacity) and keeps the List's queue order, so both views agree; SO priority only tags the lot.
+ */
+export function buildLineBoard<L extends LineOption>(
+  lots: readonly LotItem[],
+  lines: readonly L[],
+  shiftOf: (lot: LotItem) => BoardShift,
+  priorityOf: (lot: LotItem) => SoPriority | null = () => null,
+): Array<BoardColumn<L>> {
+  return boardColumns(lines, placeLots(lots, lines, shiftOf), priorityOf);
 }
 
 /**

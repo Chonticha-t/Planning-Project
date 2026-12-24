@@ -18,6 +18,7 @@ import type { CountUnit, InGateCategory, InGateView, MonthOutputScope, WorkMode 
 import { gateRevisionLabel, gateRevisionOf, planStatus, savedPlanGates, savedViewRows } from "../utils/savedPlan";
 import { buildWorkRows } from "../utils/finishedPlan";
 import { factoryWorkDate, followToday } from "../utils/todayRollover";
+import { capacityLeft, factoryMinute } from "../utils/extraLines";
 import {
   buildSaveOrderItems,
   computeOrderDiff,
@@ -57,8 +58,10 @@ export default function usePlanningInGate() {
   const [month, setMonth] = useState(today.slice(0, 7));
   // A page left open past the 08:00 factory-day rollover moves to the new day; a date or month the user picked stays.
   const todayRef = useRef(today);
+  const [factoryNow, setFactoryNow] = useState(() => factoryMinute());
   useEffect(() => {
     function checkToday() {
+      setFactoryNow(factoryMinute());
       const next = factoryWorkDate();
       const previous = todayRef.current;
       if (next === previous) return;
@@ -138,13 +141,18 @@ export default function usePlanningInGate() {
     [categoryBoardLots, effectiveCardOrder],
   );
 
-  const allocations = useMemo(
+  const planAllocations = useMemo(
     () =>
       saved
         ? allocateBoardShifts(saved.snapshot, savedPlanLots, { excludePassed: true, nightCardIds: planNightCardIds })
         : new Map(),
     [saved, savedPlanLots, planNightCardIds],
   );
+  // Today each shift counts only the time left, so a lot that no longer fits shows in the next shift or over capacity.
+  const boardCapacity = useMemo(() => saved
+    ? Object.fromEntries(Object.entries(saved.snapshot.capacity).map(([name, days]) =>
+      [name, days[today] ? { ...days, [today]: capacityLeft(days[today], factoryNow) } : days]))
+    : {}, [saved, today, factoryNow]);
   const monthAllocations = useMemo(
     () =>
       saved
@@ -186,6 +194,14 @@ export default function usePlanningInGate() {
     () => dayWork.queue.map((row) => row.lot).filter((lot): lot is LotItem => Boolean(lot)),
     [dayWork.queue],
   );
+  // Today's queue shares the time left without the lots already finished; every other row keeps its planned shift.
+  const allocations = useMemo(
+    () => (date === today
+      ? new Map([...planAllocations, ...allocateBoardShifts({ capacity: boardCapacity }, activeQueueLots,
+        { excludePassed: true, nightCardIds: planNightCardIds })])
+      : planAllocations),
+    [date, today, planAllocations, boardCapacity, activeQueueLots, planNightCardIds],
+  );
   const activeQueueIdSet = useMemo(
     () => new Set(activeQueueLots.map((lot) => lot.id)),
     [activeQueueLots],
@@ -215,8 +231,8 @@ export default function usePlanningInGate() {
 
   const pendingDiff = useMemo(() => {
     if (!saved || !hasUnsavedChanges) return null;
-    return computeOrderDiff(saved.snapshot, savedDayPlanLots, dayPlanLots, excludedFromDayQueueIds, planNightCardIds);
-  }, [saved, hasUnsavedChanges, savedDayPlanLots, dayPlanLots, excludedFromDayQueueIds, planNightCardIds]);
+    return computeOrderDiff({ capacity: boardCapacity }, savedDayPlanLots, dayPlanLots, excludedFromDayQueueIds, planNightCardIds);
+  }, [saved, boardCapacity, hasUnsavedChanges, savedDayPlanLots, dayPlanLots, excludedFromDayQueueIds, planNightCardIds]);
 
   const currentOrder = useMemo(
     () => inGateOrders.orders.find((order) => order.gate === gate && order.date === date) ?? null,
@@ -393,7 +409,7 @@ export default function usePlanningInGate() {
             .filter((lot) => lot.passedGate || (scope.key === currentScopeKey && !activeQueueIdSet.has(lot.id)))
             .map((lot) => lot.id),
         );
-        const diff = computeOrderDiff(saved.snapshot, scope.beforeLots, scope.afterLots, inactiveSet, planNightCardIds);
+        const diff = computeOrderDiff({ capacity: boardCapacity }, scope.beforeLots, scope.afterLots, inactiveSet, planNightCardIds);
         const planRevision = gateRevisionOf(saved, scope.gate)?.revision;
         if (!planRevision) {
           throw new Error(`${scope.gate} has not been saved in Planning Leveling yet. Save it there before ordering its queue.`);
@@ -534,6 +550,7 @@ export default function usePlanningInGate() {
     saved, loading, error, reload, finished, monthly,
     gates, gate, setSelectedGate, gateRows, dayPlanLots, savedPlanLots, scheduledDates, queue, visible,
     allocations, monthAllocations, planNightCardIds, finishedRows, activeQueueLots,
+    dayCapacity: boardCapacity[gate]?.[date], factoryNow: date === today ? factoryNow : null,
     changeCategory, changeView, countText, refresh, exportPlan,
     hasUnsavedChanges, saving, currentOrder, hasSavedCurrentOrder, isCurrentScopeReset, canResetOrder,
     pendingDiff, historyRefreshToken,

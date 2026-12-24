@@ -5,6 +5,7 @@ import "../../Planning_Summary_Gate/gateTheme.css";
 import { useAuth } from "@/context/AuthContext";
 import { ConfirmReorderModal } from "../../Capacity_Leveling/components/ConfirmReorderModal";
 import type { LotItem } from "../../Capacity_Leveling/types";
+import { MANPOWER_ONLY_GATES } from "../../Capacity_Leveling/utils/levelingCalculations";
 import usePlanningInGate, { type StagedReorder } from "../hooks/usePlanningInGate";
 import { useInGateOrderHistory } from "../hooks/useInGateOrderHistory";
 import { InGateHeader } from "../components/InGateHeader";
@@ -17,9 +18,11 @@ import { useDebouncedValue } from "../hooks/useDebouncedValue";
 import { gateRevisionLabel, gateRevisionOf } from "../utils/savedPlan";
 import { SavedPlanSkeleton } from "../components/SavedPlanSkeleton";
 import { LineBoard } from "../components/LineBoard";
+import { useExtraMachines } from "../hooks/useExtraMachines";
 import { useGateMachines } from "../hooks/useGateMachines";
 import { useLineBoard } from "../hooks/useLineBoard";
 import { LineSummary } from "../components/LineSummary";
+import { MachineChangeModal } from "../components/MachineChangeModal";
 
 const Planning_In_Gate = () => {
   const { requirePlanner } = useAuth();
@@ -28,7 +31,7 @@ const Planning_In_Gate = () => {
     workMode, setWorkMode, outputScope, setOutputScope, exporting,
     saved, loading, error, reload, finished, monthly,
     gates, gate, setSelectedGate, gateRows, dayPlanLots, savedPlanLots, scheduledDates, visible,
-    allocations, monthAllocations, planNightCardIds, finishedRows, activeQueueLots,
+    allocations, monthAllocations, planNightCardIds, finishedRows, activeQueueLots, dayCapacity, factoryNow,
     changeCategory, changeView, countText, refresh, exportPlan,
     hasUnsavedChanges, saving, currentOrder, hasSavedCurrentOrder, isCurrentScopeReset, canResetOrder,
     pendingDiff, historyRefreshToken,
@@ -38,9 +41,26 @@ const Planning_In_Gate = () => {
   const [resetModalOpen, setResetModalOpen] = useState(false);
   const [pendingReorder, setPendingReorder] = useState<StagedReorder | null>(null);
   const [queueLayout, setQueueLayout] = useState<"list" | "lines">("lines");
+  // The machine dialog: { closing: "F-49-35" } closes that line, {} opens one more.
+  const [machineChange, setMachineChange] = useState<{ closing?: string } | null>(null);
+  const [justOpened, setJustOpened] = useState<{ mcNo: string } | null>(null);
   const showLines = view === "day" && Boolean(saved && gate);
   const gateMachines = useGateMachines(showLines);
-  const lineBoard = useLineBoard({ gate, lots: activeQueueLots, capacity: saved?.snapshot.capacity?.[gate]?.[date], machines: gateMachines, allocations });
+  const extraMachines = useExtraMachines(date, view === "day");
+  const lineBoard = useLineBoard({
+    gate, date, lots: activeQueueLots, capacity: dayCapacity, fullCapacity: saved?.snapshot.capacity?.[gate]?.[date],
+    machines: gateMachines, allocations, extras: extraMachines.machines, now: factoryNow, nightCardIds: planNightCardIds,
+  });
+  // Why the gate's machines cannot be opened or closed here at all; `openBlocked` adds what only stops opening one more.
+  const changeBlocked = MANPOWER_ONLY_GATES.has(gate) ? `${gate} counts people, not machines`
+    : extraMachines.schemaMissing ? "Not set up yet: database table missing"
+    : !extraMachines.ready ? extraMachines.error ?? "Loading…"
+    : !lineBoard.runs.day && !lineBoard.runs.night ? "The gate is closed today" : null;
+  const openBlocked = changeBlocked ?? (lineBoard.choices.length ? null
+    : lineBoard.stopped.length ? "No other machine to open. Reopen a closed one on its line."
+    : `All ${lineBoard.lines.length} machines are already open`);
+  const canClose = factoryNow !== null && !changeBlocked && extraMachines.closeReady;
+  const refreshAll = () => { refresh(); extraMachines.reload(); };
   const orderHistory = useInGateOrderHistory(gate, date, historyOpen, historyRefreshToken);
   // The queue follows the Capacity Leveling revision of the chosen gate (FVAC r3).
   const gateRevision = gateRevisionOf(saved, gate);
@@ -100,7 +120,7 @@ const Planning_In_Gate = () => {
       unit={unit} onUnitChange={setUnit} category={category} onCategoryChange={changeCategory}
       date={date} todayStr={today} onDateChange={setDate} orderBy="plan" onOrderByChange={() => {}}
       search={search} onSearchChange={setSearch}
-      searchLots={view === "month" ? gateRows.filter(row => row.plannedDate.startsWith(`${month}-`)) : dayPlanLots} onExcel={() => void exportPlan()} onRefresh={refresh}
+      searchLots={view === "month" ? gateRows.filter(row => row.plannedDate.startsWith(`${month}-`)) : dayPlanLots} onExcel={() => void exportPlan()} onRefresh={refreshAll}
       workMode={workMode} onWorkModeChange={setWorkMode} />
     {saved && error && <div role="alert" className="rounded-xl border border-warning/30 bg-warning/10 p-3 text-sm">
       {error} Showing the last loaded plan. <button type="button" className="btn btn-xs ml-2" onClick={reload}>Retry plan</button>
@@ -118,7 +138,9 @@ const Planning_In_Gate = () => {
           {error && <button type="button" className="btn btn-xs ml-2" onClick={reload}>Retry plan</button>}
         </div>}
         {/* The gate name only; the plan revision and order revision are on hover and in History. */}
-        {showLines && saved && <LineSummary board={lineBoard} gate={gate} title={[
+        {showLines && saved && <LineSummary board={lineBoard} gate={gate}
+          onOpenMachine={factoryNow === null ? undefined : () => void requirePlanner(() => setMachineChange({}))}
+          openBlocked={openBlocked} title={[
           gateRevision
             ? `${planLabel} · saved ${dayjs(gateRevision.savedAt).isValid() ? dayjs(gateRevision.savedAt).format("DD/MM HH:mm") : gateRevision.savedAt} · ${gateRevision.savedByName}\nLot status as at this save`
             : `${planLabel} · follows Summary Gate live`,
@@ -226,12 +248,16 @@ const Planning_In_Gate = () => {
                 activeQueueLots={activeQueueLots}
                 canEdit={workMode === "edit"}
                 onDragReorder={(movingLotId, targetLotId, position) => handleDragReorder(movingLotId, targetLotId, position, "queue")}
+                onCloseMachine={canClose ? (mcNo) => void requirePlanner(() => setMachineChange({ closing: mcNo })) : undefined}
+                onUndoChange={factoryNow === null ? undefined : (change) => void requirePlanner(() => void extraMachines.undo(change))}
+                saving={extraMachines.busy}
+                justOpened={justOpened}
               /> : <ApiWorkListTable
                 key={JSON.stringify([gateRevision?.revision ?? 0, category, gate, date])}
                 planOrder={dayPlanLots}
                 savedPlanLots={savedPlanLots}
                 search={tableSearch}
-                allocations={allocations}
+                allocations={lineBoard.allocations}
                 capacity={saved.snapshot.capacity?.[gate]?.[date]}
                 date={date}
                 isToday={date === today}
@@ -270,6 +296,15 @@ const Planning_In_Gate = () => {
               sourceCategory: category,
             } : undefined}
           />
+        )}
+        {machineChange && factoryNow !== null && (machineChange.closing ? canClose : !openBlocked) && (
+          <MachineChangeModal gate={gate} board={lineBoard} closing={machineChange.closing} now={factoryNow} busy={extraMachines.busy}
+            onCancel={() => setMachineChange(null)}
+            onConfirm={async (draft) => {
+              if (!await extraMachines.change(gate, draft)) return;
+              setMachineChange(null);
+              if (draft.action === "open") setJustOpened({ mcNo: draft.mcNo });
+            }} />
         )}
         {resetModalOpen && saved && (
           <ResetInGateOrderModal
