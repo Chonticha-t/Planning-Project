@@ -871,7 +871,7 @@ test("special days are one row per date of that gate and shift: changed dates wr
   assert.deepEqual(deletes.map((entry) => entry.params), [["FADL", "night", ["2026-11-22"]]]);
   const writes = pool.log.filter((entry) => entry.sql.startsWith("INSERT INTO planning.capacity_special_day"));
   assert.equal(writes.length, 1);
-  assert.deepEqual(writes[0].params, ["FADL", "night", ["2026-11-23"], ["off"], [null], "planner", "planner"]);
+  assert.deepEqual(writes[0].params, ["FADL", "night", ["2026-11-23"], ["off"], [null], [null], "planner", "planner"]);
   assert.ok(!pool.log.some((entry) => entry.sql.startsWith("INSERT INTO planning.capacity_setting")), "the shift settings did not change");
   const blocked = fakePool([]);
   await withApi(blocked, async (api) => {
@@ -910,6 +910,56 @@ test("an MC-only date is saved without a day type and never reopens a holiday sh
   assert.equal(dayCapacity(fadl, "2026-12-20", { day: true, night: true }).shifts.day.capacityMin, 5 * 465);
   // A saved "work" Special Day still opens a holiday.
   assert.equal(dayCapacity(fadl, "2026-12-21", { day: false, night: false }).shifts.day.capacityMin, 2 * 465);
+});
+
+test("AT-FVAC's Daily MC is a count per type: Q and P each keep their own capacity that day", () => {
+  const typed = { gate_name: "AT-FVAC", mc: 13, mc_types: { Q: 4, P: 9 } };
+  const config = buildCapacityConfig([row(typed), row({ ...typed, shift_code: "night" })], [
+    special("2026-12-25", { gate_name: "AT-FVAC", day_type: "work", mc: 12, mc_types: { P: 9, Q: 3 } }),
+  ]);
+  const atFvac = config.find((item) => item.gate === "AT-FVAC");
+  assert.deepEqual(atFvac.shifts.day.specialMc, { "2026-12-25": 12 });
+  assert.deepEqual(atFvac.shifts.day.specialMcTypes, { "2026-12-25": { Q: 3, P: 9 } });
+  const capacity = dayCapacity(atFvac, "2026-12-25", true);
+  // Day has one Q machine less; Night keeps the gate's own machines.
+  assert.deepEqual(capacity.mcTypeCapacityMin, { Q: 7 * 465, P: 18 * 465 });
+  assert.equal(capacity.capacityMin, 25 * 465);
+});
+
+test("saving AT-FVAC's Daily MC writes Q, P and their sum, and refuses a count that is not split", async () => {
+  const typed = { gate_name: "AT-FVAC", mc: 13, mc_types: { Q: 4, P: 9 } };
+  const pool = fakePool([
+    [/FROM planning\.capacity_setting/, [row(typed), row({ ...typed, shift_code: "night" })]],
+    [/FROM planning\.capacity_special_day/, [
+      special("2026-12-25", { gate_name: "AT-FVAC", day_type: "work", mc: 12, mc_types: { Q: 4, P: 8 } }),
+      special("2026-12-26", { gate_name: "AT-FVAC", day_type: "work", mc: 12, mc_types: { Q: 4, P: 8 } }),
+      // Saved before the types existed.
+      special("2026-12-28", { gate_name: "AT-FVAC", mc: 6 }),
+    ]],
+  ]);
+  const input = { ...shiftInput, mcTypes: { Q: 4, P: 9 } };
+  const stored = { "2026-12-25": 12, "2026-12-26": 12, "2026-12-28": 6 };
+  const days = { "2026-12-25": "work", "2026-12-26": "work" };
+  const save = (api, day) => api("/capacity", { method: "PUT", body: { gates: [{ gate: "AT-FVAC", shifts: {
+    day: { ...input, specialDays: days, ...day }, night: input } }] } });
+  const written = () => pool.log.filter((entry) => entry.sql.startsWith("INSERT INTO planning.capacity_special_day"));
+  await withApi(pool, async (api) => {
+    // The 25th keeps the sum 12 but moves a machine from Q to P; the client's own sum (99) is not used.
+    assert.equal((await save(api, { specialMc: { ...stored, "2026-12-25": 99 },
+      specialMcTypes: { "2026-12-25": { Q: 3, P: 9 }, "2026-12-26": { Q: 4, P: 8 } } })).status, 200);
+    assert.equal(written().length, 1);
+    assert.match(written()[0].sql, /mc_types = EXCLUDED\.mc_types/);
+    assert.deepEqual(written()[0].params, ["AT-FVAC", "day", ["2026-12-25"], ["work"], [12], ['{"Q":3,"P":9}'], "planner", "planner"]);
+
+    // A page loaded before this change sends no types: unchanged dates stay, a new count is refused.
+    assert.equal((await save(api, { specialMc: stored })).status, 200);
+    const refused = await save(api, { specialMc: { ...stored, "2026-12-26": 10 } });
+    assert.equal(refused.status, 400);
+    assert.match((await refused.json()).message, /AT-FVAC day 2026-12-26.*Q and P/);
+    assert.equal((await save(api, { specialMc: stored, specialMcTypes: { "2026-12-25": { Q: -1, P: 9 } } })).status, 400);
+    assert.equal((await save(api, { specialMcTypes: { "25/12": { Q: 1, P: 9 } } })).status, 400);
+    assert.equal(written().length, 1);
+  });
 });
 
 test("AT-FVAC MC is entered per machine type (Q and P) and saved as their sum", async () => {
@@ -3220,7 +3270,7 @@ test("GET /load?days=28 starts on DB CURRENT_DATE and returns 28 days without ne
   });
 });
 
-test("AT-FVAC dayCapacity includes per-type Q/P capacity and shift mcNos, omitting them on Daily MC override", () => {
+test("AT-FVAC dayCapacity includes per-type Q/P capacity and shift mcNos, omitting them on a Daily MC saved without types", () => {
   const atFvac = {
     gate: "AT-FVAC",
     group: "FPC",

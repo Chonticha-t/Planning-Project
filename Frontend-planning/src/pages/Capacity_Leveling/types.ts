@@ -130,7 +130,7 @@ export interface ShiftCapacity {
   mc?: number;
   /** People per line entered for this shift, when any. */
   manpower?: number | null;
-  /** Per-machine-type shift capacity in minutes (e.g. AT-FVAC: { Q, P }) when mc_types is set without Daily MC override. */
+  /** Per-machine-type shift capacity in minutes (e.g. AT-FVAC: { Q, P }) when mc_types is set, for the gate or for a Daily MC. */
   mcTypeCapacityMin?: Record<string, number> | null;
   /** Explicitly chosen machines for this shift (machines_classify.mc_no), when configured without Daily MC override. */
   mcNos?: string[] | null;
@@ -398,6 +398,8 @@ export interface ShiftConfig {
   specialDays: Record<string, SpecialDay>;
   /** Optional per-date MC overrides (whole number >= 0); absent dates inherit mcLines. */
   specialMc?: Record<string, number>;
+  /** The per-date MC per machine type on a gate in utils/mcTypes.ts; specialMc is their sum. */
+  specialMcTypes?: Record<string, Record<string, number | null>>;
 }
 
 export interface GateShiftConfig {

@@ -24,7 +24,7 @@ const {
 } = require("./capacityLevelingPlanMerge");
 const {
   LEVELING_GATES, SHIFTS, MC_TYPE_GATES, LINE_MP_GATES, ValidationError,
-  isDate, dayCapacity, buildCapacityConfig, parseSettingsPayload, sameShift, fitMcNos,
+  isDate, dayCapacity, buildCapacityConfig, parseSettingsPayload, sameShift, sameMcTypes, fitMcNos,
   arrivalWorkKey, buildArrivalCards, arrivalEndDate, parseGateSavePayload, resolveBoardCardOrder,
   mergeLiveStatusIntoLockedRows, keepPassedLockedRows, firstDayOfPreviousMonth, attachRouteRuntimes, attachProductMachineMeta, dropUnroutedFromSnapshot,
   consolidateLotArrivals, consolidateLotMoves, carryMovesToNewCards, renameMoveHistory,
@@ -49,7 +49,7 @@ const SETTINGS_SQL = `
   WHERE gate_name = ANY($1)`;
 
 const SPECIAL_DAY_SQL = `
-  SELECT gate_name, shift_code, to_char(special_date, 'YYYY-MM-DD') AS special_date, day_type, mc
+  SELECT gate_name, shift_code, to_char(special_date, 'YYYY-MM-DD') AS special_date, day_type, mc, mc_types
   FROM planning.capacity_special_day
   WHERE gate_name = ANY($1) AND special_date >= CURRENT_DATE - ${SPECIAL_WINDOW_DAYS}`;
 
@@ -90,15 +90,16 @@ const MACHINE_GATES_SQL = `
   WHERE TRIM(mc_no) = ANY($1)`;
 
 // The dates of one gate and shift set in one statement: a day type (off / ot / work) and/or a
-// machine count for that date. A date with neither is deleted instead.
+// machine count for that date (per type too on a gate in MC_TYPE_GATES). A date with neither is
+// deleted instead.
 const UPSERT_SPECIAL_DAYS_SQL = `
   INSERT INTO planning.capacity_special_day (
-    gate_name, shift_code, special_date, day_type, mc, updated_by, updated_by_name, updated_at
+    gate_name, shift_code, special_date, day_type, mc, mc_types, updated_by, updated_by_name, updated_at
   )
-  SELECT $1, $2, d.special_date, d.day_type, d.mc, $6, $7, CURRENT_TIMESTAMP
-  FROM unnest($3::date[], $4::varchar[], $5::int[]) AS d(special_date, day_type, mc)
+  SELECT $1, $2, d.special_date, d.day_type, d.mc, d.mc_types, $7, $8, CURRENT_TIMESTAMP
+  FROM unnest($3::date[], $4::varchar[], $5::int[], $6::jsonb[]) AS d(special_date, day_type, mc, mc_types)
   ON CONFLICT (gate_name, shift_code, special_date) DO UPDATE SET
-    day_type = EXCLUDED.day_type, mc = EXCLUDED.mc, updated_by = EXCLUDED.updated_by,
+    day_type = EXCLUDED.day_type, mc = EXCLUDED.mc, mc_types = EXCLUDED.mc_types, updated_by = EXCLUDED.updated_by,
     updated_by_name = EXCLUDED.updated_by_name, updated_at = CURRENT_TIMESTAMP`;
 
 const DELETE_SPECIAL_DAYS_SQL = `
@@ -937,7 +938,7 @@ const createCapacityLevelingRouter = ({ pool, verifyPlanner, loadCalendar, cache
           const existing = current.find((item) => item.gate === gate.gate);
           for (const code of SHIFTS) {
             const before = existing.shifts[code];
-            const { specialDays, specialMc, ...after } = gate.shifts[code];
+            const { specialDays, specialMc, specialMcTypes, ...after } = gate.shifts[code];
             if (!sameShift(before, after)) {
               await client.query(UPSERT_SETTING_SQL, settingParams(gate.gate, code, after, actor, actorName));
             }
@@ -946,17 +947,29 @@ const createCapacityLevelingRouter = ({ pool, verifyPlanner, loadCalendar, cache
             const beforeMc = before.specialMc || {};
             const nextDays = specialDays ?? beforeDays;
             const nextMc = specialMc ?? beforeMc;
+            const beforeTypes = before.specialMcTypes || {};
+            // A client that did not send the types keeps the stored ones while the date's MC is the same.
+            const nextTypes = specialMcTypes ??
+              Object.fromEntries(Object.entries(beforeTypes).filter(([date]) => beforeMc[date] === nextMc[date]));
             const changed = [...new Set([
               ...Object.keys(beforeDays), ...Object.keys(beforeMc),
               ...Object.keys(nextDays), ...Object.keys(nextMc),
-            ])].filter((date) => beforeDays[date] !== nextDays[date] || beforeMc[date] !== nextMc[date]).sort();
+            ])].filter((date) => beforeDays[date] !== nextDays[date] || beforeMc[date] !== nextMc[date] ||
+              !sameMcTypes(beforeTypes[date], nextTypes[date])).sort();
             const isSet = (date) => nextDays[date] !== undefined || nextMc[date] !== undefined;
             const cleared = changed.filter((date) => !isSet(date));
             const written = changed.filter(isSet);
+            // One count for a gate with machine types would let one type's free machines hide the other's overload.
+            const unsplit = MC_TYPE_GATES[gate.gate] &&
+              written.find((date) => nextMc[date] !== undefined && !nextTypes[date]);
+            if (unsplit) {
+              throw new ValidationError(`${gate.gate} ${code} ${unsplit}: enter the Daily MC as ${MC_TYPE_GATES[gate.gate].join(" and ")}.`);
+            }
             if (cleared.length) await client.query(DELETE_SPECIAL_DAYS_SQL, [gate.gate, code, cleared]);
             if (written.length) {
               await client.query(UPSERT_SPECIAL_DAYS_SQL, [gate.gate, code, written,
                 written.map((date) => nextDays[date] ?? null), written.map((date) => nextMc[date] ?? null),
+                written.map((date) => (nextTypes[date] ? JSON.stringify(nextTypes[date]) : null)),
                 actor, actorName]);
             }
           }
