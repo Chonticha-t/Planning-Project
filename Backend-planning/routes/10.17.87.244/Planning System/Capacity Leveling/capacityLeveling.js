@@ -265,7 +265,7 @@ const manpowerFactor = (gate, shift) =>
 
 // A special day replaces the calendar and the shift switch for that date and shift only.
 // When includeOt is false (Required baseline), both default OT and Special-Day OT overrides are omitted.
-const effectiveShift = (shift, { isWorkingDay, special, mcOverride, code, gate }, { includeOt = true } = {}) => {
+const effectiveShift = (shift, { isWorkingDay, special, mcOverride, mcTypesOverride, code, gate }, { includeOt = true } = {}) => {
   let open = shift.enabled && isWorkingDay;
   let otOn = includeOt ? shift.otEnabled : false;
   if (special === "off") open = false;
@@ -280,9 +280,11 @@ const effectiveShift = (shift, { isWorkingDay, special, mcOverride, code, gate }
   const units = manpowerOnly ? (shift.manpower ?? 1) : mc * manpowerFactor(gate, shift);
   const minPerMc = shiftMinutesPerMachine(shift, code, otOn, gate);
   const capacityMin = round2(units * shift.efficiency * minPerMc);
-  const typeKeys = !manpowerOnly && !hasMcOverride && shift.mcTypes ? MC_TYPE_GATES[gate] : null;
+  // A Daily MC brings its own count per type; one saved without types has no capacity per type.
+  const mcTypes = hasMcOverride ? mcTypesOverride : shift.mcTypes;
+  const typeKeys = !manpowerOnly && mcTypes ? MC_TYPE_GATES[gate] : null;
   const mcTypeCapacityMin = typeKeys
-    ? Object.fromEntries(typeKeys.map((type) => [type, round2((shift.mcTypes[type] ?? 0) * shift.efficiency * minPerMc)]))
+    ? Object.fromEntries(typeKeys.map((type) => [type, round2((mcTypes[type] ?? 0) * shift.efficiency * minPerMc)]))
     : null;
   const mcNos = !hasMcOverride && Array.isArray(shift.mcNos) && shift.mcNos.length > 0 ? shift.mcNos : null;
   // LINE_MP_GATES: everyone at the gate this shift × minutes, the people check. A Daily MC leaves it as is.
@@ -311,7 +313,8 @@ const dayCapacity = (gateConfig, date, working, options) => {
     const isWorkingDay = typeof working === "boolean" ? working : working?.[code] === true;
     shifts[code] = effectiveShift(
       shift,
-      { isWorkingDay, special: shift.specialDays?.[date], mcOverride: shift.specialMc?.[date], code, gate: gateConfig.gate },
+      { isWorkingDay, special: shift.specialDays?.[date], mcOverride: shift.specialMc?.[date],
+        mcTypesOverride: shift.specialMcTypes?.[date], code, gate: gateConfig.gate },
       options
     );
   }
@@ -392,8 +395,9 @@ const shiftFromRow = (row) => ({
 
 // The settings of every leveled gate and shift from planning.capacity_setting (one row each; a
 // missing row is the default shift) and planning.capacity_special_day (one row per date: a day
-// type, a machine count for that date, or both). Special days keep only the day type and MC, so a
-// later change of breaks or OT also applies to them.
+// type, a machine count for that date, or both; on a gate in MC_TYPE_GATES the count per type
+// too). Special days keep only the day type and MC, so a later change of breaks or OT also applies
+// to them.
 const buildCapacityConfig = (rows, specialRows = []) => LEVELING_GATES.map((gate) => {
   const shifts = {};
   for (const code of SHIFTS) {
@@ -406,6 +410,9 @@ const buildCapacityConfig = (rows, specialRows = []) => LEVELING_GATES.map((gate
       ),
       specialMc: Object.fromEntries(
         specials.filter((item) => countOrNull(item.mc) !== null).map((item) => [item.special_date, Number(item.mc)])
+      ),
+      specialMcTypes: Object.fromEntries(
+        specials.map((item) => [item.special_date, mcTypesFromRow(item)]).filter(([, types]) => types)
       ),
     };
   }
@@ -478,13 +485,13 @@ const sameMcNos = (a, b) => {
   return left.length === right.length && left.every((value, index) => value === right[index]);
 };
 
+const sumMcTypes = (types) => Object.values(types).reduce((sum, count) => sum + (count ?? 0), 0);
+
 const parseShift = (input, label, gate, code) => {
   if (!input || typeof input !== "object") throw new ValidationError(`${label} settings are missing.`);
   const mcTypes = parseMcTypes(input.mcTypes, label, gate);
   // With machine types, MC is their sum whatever the client sent.
-  const mcLines = mcTypes
-    ? Object.values(mcTypes).reduce((sum, count) => sum + (count ?? 0), 0)
-    : optionalCount(input.mcLines, `${label} MC`);
+  const mcLines = mcTypes ? sumMcTypes(mcTypes) : optionalCount(input.mcLines, `${label} MC`);
   const shift = {
     enabled: flag(input.enabled, `${label} shift active`),
     mcLines,
@@ -533,6 +540,18 @@ const parseShift = (input, label, gate, code) => {
       if (count !== null) parsedMc[date] = count;
     }
     shift.specialMc = parsedMc;
+  }
+  // Optional: the count per machine type of those dates (MC_TYPE_GATES); the date's MC is their sum.
+  if (input.specialMcTypes !== undefined) {
+    const entries = Object.entries(input.specialMcTypes ?? {});
+    if (input.specialMcTypes === null || typeof input.specialMcTypes !== "object" || entries.length > 400 ||
+      entries.some(([date]) => !isDate(date))) {
+      throw new ValidationError(`${label} daily MC per machine type must use valid YYYY-MM-DD dates.`);
+    }
+    shift.specialMcTypes = Object.fromEntries(entries
+      .map(([date, types]) => [date, parseMcTypes(types, `${label} ${date}`, gate)]).filter(([, types]) => types));
+    shift.specialMc = { ...shift.specialMc,
+      ...Object.fromEntries(Object.entries(shift.specialMcTypes).map(([date, types]) => [date, sumMcTypes(types)])) };
   }
   return shift;
 };
@@ -1126,7 +1145,7 @@ const resolveBoardCardOrder = (groups, cards, today, strict = false, { includePa
 module.exports = {
   LEVELING_GATES, GATE_GROUP, CAPACITY_RESOURCE_GROUPS, SHIFTS, SHIFT_FIXED_MIN, MC_TYPE_GATES, MANPOWER_GATES, MANPOWER_ONLY_GATES, LINE_MP_GATES, GATE_SHIFT_MIN, SPECIAL_ACTIONS, DEFAULT_SHIFT,
   ValidationError, isDate, dateRange, shiftMinutesPerMachine, manpowerFactor, effectiveShift, dayCapacity, capacityGrid, capacityGridsByGroup,
-  buildCapacityConfig, parseSettingsPayload, sameShift, fitMcNos,
+  buildCapacityConfig, parseSettingsPayload, sameShift, sameMcTypes, fitMcNos,
   workKey, occupancyCalendarRange, parsePlanPayload, parseGateSavePayload, arrivalWorkKey, buildArrivalCards, arrivalEndDate, resolveBoardCardOrder,
   carryMovesToNewCards, renameMoveHistory, consolidateLotArrivals, consolidateLotMoves,
   mergeLiveStatusIntoLockedRows, firstDayOfPreviousMonth, keepPassedLockedRows,
