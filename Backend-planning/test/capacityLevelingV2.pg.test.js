@@ -177,7 +177,7 @@ test("v2 tables: gates saved on their own, history, restore, In Gate order and o
   assert.equal(restored.status, 200, JSON.stringify(restored.json));
   assert.deepEqual(await q(`SELECT revision_no, save_mode, restored_from_revision_no, baseline_revision_no, note
     FROM planning.capacity_leveling_revision WHERE gate_name = 'FADL' AND revision_no = 3`),
-  [{ revision_no: 3, save_mode: "restore", restored_from_revision_no: 1, baseline_revision_no: 1, note: "Restored from FADL r1" }]);
+  [{ revision_no: 3, save_mode: "restore", restored_from_revision_no: 1, baseline_revision_no: 1, note: "Restored from FADL Version 1" }]);
   assert.deepEqual((await load()).boardCardOrder, []);
 
   // 7. Update Lots on FADL: a new lot arrives; the sync save takes a new FADL baseline and keeps the moves.
@@ -223,7 +223,7 @@ test("v2 tables: gates saved on their own, history, restore, In Gate order and o
   order = await api("/order", { method: "PUT", body: { gate: "FADL", date: "2026-11-16", planRevision,
     baseRevision: 1, cardIds: ids, resetToPlan: true } });
   assert.equal(order.status, 200, JSON.stringify(order.json));
-  assert.equal(order.json.data.historyEntry.reason, "Reset to FADL r4");
+  assert.equal(order.json.data.historyEntry.reason, "Reset to FADL Version 4");
   assert.deepEqual((await api("/order?gate=FADL&date=2026-11-16")).json.data.orders[0].cardIds, []);
   assert.equal((await api("/order", { method: "PUT", body: { gate: "FADL", date: "2026-11-16", planRevision: 99,
     baseRevision: 2, cardIds: ids } })).status, 404);

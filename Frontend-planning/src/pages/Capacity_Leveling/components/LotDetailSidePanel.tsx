@@ -303,7 +303,7 @@ const LotDetailSidePanelView: React.FC<LotDetailSidePanelProps> = ({
   // The gate's current revision. Show changes from the current revision and 2 prior revisions, plus active drafts.
   const gateRevision = data.revisions?.find((item) => item.gate === activeLot.gate) ?? null;
   const minShownRevision = gateRevision ? Math.max(1, gateRevision.revision - RECENT_REVISION_PREVIOUS_COUNT) : null;
-  const savedLabel = gateRevision ? `Saved ${activeLot.gate} r${gateRevision.revision}` : "Saved plan";
+  const savedLabel = gateRevision ? `Saved ${activeLot.gate} Version ${gateRevision.revision}` : "Saved plan";
   const historyEntries: MoveHistoryEntry[] = keepRecentRevisionsHistory(
     mergeMoveHistory(
       activeLot.moveHistory,
@@ -860,8 +860,8 @@ const LotDetailSidePanelView: React.FC<LotDetailSidePanelProps> = ({
               <div className="text-slate-500 text-[12.5px]">
                 {gateRevision && minShownRevision !== null
                   ? minShownRevision < gateRevision.revision
-                    ? `No changes in r${minShownRevision}–r${gateRevision.revision} (Base: ${formatDate(activeLot.baseDate)})`
-                    : `No changes in r${gateRevision.revision} (Base: ${formatDate(activeLot.baseDate)})`
+                    ? `No changes in Version ${minShownRevision}–${gateRevision.revision} (Base: ${formatDate(activeLot.baseDate)})`
+                    : `No changes in Version ${gateRevision.revision} (Base: ${formatDate(activeLot.baseDate)})`
                   : `No changes recorded (Base: ${formatDate(activeLot.baseDate)})`}
               </div>
             ) : (

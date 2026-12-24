@@ -1256,7 +1256,7 @@ test("restoring an older revision saves a new revision with its cards, order and
     const { data } = await (await api("/load?startdate=2026-11-12&stopdate=2026-11-20")).json();
     assert.equal(data.cards[0].plannedDate, "2026-11-18");
     assert.deepEqual(data.revisions.map(r => [r.revision, r.saveMode, r.restoredFrom, r.note]),
-      [[3, "restore", 1, "Restored from FADL r1"]]);
+      [[3, "restore", 1, "Restored from FADL Version 1"]]);
     assert.deepEqual([data.cards[0].moveHistory[0].revision, data.cards[0].moveHistory[0].fromDate, data.cards[0].moveHistory[0].toDate],
       [3, "2026-11-19", "2026-11-18"]);
   });

@@ -583,7 +583,7 @@ const parseGate = (value) => {
   return value;
 };
 const parseRevisionNo = (value) => {
-  if (typeof value !== "string" || !/^[1-9]\d{0,8}$/.test(value)) throw new ValidationError("The revision number is invalid.");
+  if (typeof value !== "string" || !/^[1-9]\d{0,8}$/.test(value)) throw new ValidationError("The version number is invalid.");
   return Number(value);
 };
 const addDays = (date, days) => new Date(Date.parse(`${date}T00:00:00Z`) + days * 86400000).toISOString().slice(0, 10);
@@ -767,7 +767,7 @@ const createCapacityLevelingRouter = ({ pool, verifyPlanner, loadCalendar, cache
       const revisionNo = parseRevisionNo(req.params.revision);
       const [row, current] = await Promise.all([store.readRevision(pool, gate, revisionNo), store.readCurrentRevisions(pool)]);
       if (!row) {
-        return res.status(404).json({ status: "ERROR", code: "REVISION_NOT_FOUND", message: `${gate} r${revisionNo} does not exist.` });
+        return res.status(404).json({ status: "ERROR", code: "REVISION_NOT_FOUND", message: `${gate} Version ${revisionNo} does not exist.` });
       }
       const [state, view] = await Promise.all([store.readBoardState(pool, [row]), store.readRevisionView(pool, gate, revisionNo)]);
       const info = { ...revisionInfo(row),
@@ -1402,7 +1402,7 @@ const createCapacityLevelingRouter = ({ pool, verifyPlanner, loadCalendar, cache
       const gate = parseGate(req.params.gate);
       const revisionNo = parseRevisionNo(req.params.revision);
       const baseRevision = req.body?.baseRevision;
-      if (!Number.isSafeInteger(baseRevision) || baseRevision < 1) throw new ValidationError("The gate revision is invalid.");
+      if (!Number.isSafeInteger(baseRevision) || baseRevision < 1) throw new ValidationError("The gate version is invalid.");
       const note = typeof req.body?.note === "string" ? req.body.note.trim().slice(0, 500) : "";
       const actor = actorOf(req);
       const outcome = await inTransaction(async (client) => {
@@ -1416,7 +1416,7 @@ const createCapacityLevelingRouter = ({ pool, verifyPlanner, loadCalendar, cache
         const view = await store.readRevisionView(client, gate, revisionNo);
         const next = Number(cur.revision_no) + 1;
         await store.saveRevisions(client, [{ gate, revisionNo: next, saveMode: "restore", restoredFrom: revisionNo,
-          note: note || `Restored from ${gate} r${revisionNo}`, savedBy: actor, savedByName: nameOf(req),
+          note: note || `Restored from ${gate} Version ${revisionNo}`, savedBy: actor, savedByName: nameOf(req),
           baselineRevisionNo: Number(restored.baseline_revision_no), cards: restoredCards,
           changes: restoreChanges(restoredCards, currentCards), view,
           releasedThroughDate: restored.released_through_date ?? null }]);
@@ -1428,10 +1428,10 @@ const createCapacityLevelingRouter = ({ pool, verifyPlanner, loadCalendar, cache
           message: `Someone saved ${gate} after you opened its history. Reload before restoring.` });
       }
       if (outcome.conflict) {
-        return res.status(409).json({ status: "ERROR", code: outcome.conflict, message: `${gate} r${revisionNo} is already the current plan.` });
+        return res.status(409).json({ status: "ERROR", code: outcome.conflict, message: `${gate} Version ${revisionNo} is already the current plan.` });
       }
       if (outcome.notFound) {
-        return res.status(404).json({ status: "ERROR", code: "REVISION_NOT_FOUND", message: `${gate} r${revisionNo} does not exist.` });
+        return res.status(404).json({ status: "ERROR", code: "REVISION_NOT_FOUND", message: `${gate} Version ${revisionNo} does not exist.` });
       }
       invalidatePlanCaches();
       presenceRouter.broadcastPlanSaved?.({
@@ -1442,7 +1442,7 @@ const createCapacityLevelingRouter = ({ pool, verifyPlanner, loadCalendar, cache
         restoredFrom: revisionNo,
       });
       return res.json({ status: "OK", data: { gate, revision: outcome.revision, restoredFrom: revisionNo },
-        message: `${gate} restored from r${revisionNo} as r${outcome.revision}.` });
+        message: `${gate} restored from Version ${revisionNo} as Version ${outcome.revision}.` });
     } catch (error) {
       return fail(res, error, "Unable to restore. Nothing was changed.");
     }

@@ -295,11 +295,11 @@ test("buildGateBoardExportFileName and formatFilterSummary reflect gate, revisio
 
   assert.equal(
     buildGateBoardExportFileName("FVAC", rev, false, ts),
-    "GateArrivalBoard_FVAC_r7_2026-12-04_09-30-15.xlsx"
+    "GateArrivalBoard_FVAC_Version_7_2026-12-04_09-30-15.xlsx"
   );
   assert.equal(
     buildGateBoardExportFileName("AT-FVAC", rev, true, ts),
-    "GateArrivalBoard_AT-FVAC_r7_draft_2026-12-04_09-30-15.xlsx"
+    "GateArrivalBoard_AT-FVAC_Version_7_draft_2026-12-04_09-30-15.xlsx"
   );
   assert.equal(
     buildGateBoardExportFileName("MMOT", null, false, ts),

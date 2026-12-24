@@ -250,11 +250,11 @@ export const HistoryPanel: React.FC<HistoryPanelProps> = ({
                     <div className="flex items-center gap-1.5 flex-wrap">
                       {e.revision !== undefined && (
                         <span className="inline-flex items-center px-2 py-0.5 rounded text-xs font-bold bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border border-emerald-500/20">
-                          Order r{e.revision}
+                          Order Version {e.revision}
                         </span>
                       )}
                       <span className="inline-flex items-center px-2 py-0.5 rounded text-xs font-bold bg-[#316be8]/10 text-[#316be8]">
-                        Plan r{e.planRevision}
+                        Plan Version {e.planRevision}
                       </span>
                       <span className="text-xs font-bold text-base-content">{e.savedBy}</span>
                       <span className="text-xs text-base-content/50">· {dayjs(e.savedAt).format("DD/MM HH:mm")}</span>
@@ -301,7 +301,7 @@ export const HistoryPanel: React.FC<HistoryPanelProps> = ({
                     <div className="flex items-center gap-1.5 flex-wrap">
                       {group.revision ? (
                         <span className="inline-flex items-center px-2 py-0.5 rounded text-xs font-bold bg-[#316be8]/10 text-[#316be8]">
-                          Plan r{group.revision}
+                          Plan Version {group.revision}
                         </span>
                       ) : (
                         <span className="inline-flex items-center px-2 py-0.5 rounded text-xs font-bold bg-amber-500/10 text-amber-700 dark:text-amber-400 border border-amber-500/20">

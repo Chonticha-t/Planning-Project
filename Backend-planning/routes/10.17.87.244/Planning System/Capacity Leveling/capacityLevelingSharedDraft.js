@@ -82,7 +82,7 @@ const parseCardId = (value) => {
 
 const parseBaseRevision = (value) => {
   if (!Number.isSafeInteger(value) || value < 0) {
-    throw new ValidationError("Invalid gate base revision.");
+    throw new ValidationError("Invalid gate base version.");
   }
   return value;
 };
@@ -382,7 +382,7 @@ const createSharedDraftRouter = ({
           code: "GATE_REVISION_CONFLICT",
           gates: [gate],
           currentRevision: currentRev,
-          message: `Someone saved ${gate} (r${currentRev}). Reloading latest plan…`,
+          message: `Someone saved ${gate} (Version ${currentRev}). Reloading latest plan…`,
         });
       }
 

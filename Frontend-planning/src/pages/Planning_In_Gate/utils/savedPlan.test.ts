@@ -119,7 +119,7 @@ test("the current plan lists each saved gate's revision and labels unsaved gates
   assert.deepEqual(result?.revisions.map(item => [item.gate, item.revision]), [["FVAC", 3], ["FADL", 1]]);
   assert.equal(result?.snapshot.cards.length, 3);
   assert.equal(gateRevisionOf(result, "FADL")?.revision, 1);
-  assert.equal(gateRevisionLabel(result, "FVAC"), "FVAC r3");
+  assert.equal(gateRevisionLabel(result, "FVAC"), "FVAC Version 3");
   assert.equal(gateRevisionLabel(result, "FIN"), "FIN (not saved)");
   assert.equal(gateRevisionOf(null, "FVAC"), null);
 });

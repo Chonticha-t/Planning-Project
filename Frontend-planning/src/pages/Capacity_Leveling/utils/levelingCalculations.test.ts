@@ -197,7 +197,7 @@ test("move history helpers filter kinds, format revision/draft actors, and hide 
   assert.deepEqual(filterMoveHistory(entries, "date").map(e => e.id), ["d1", "mh-saved-plan"]);
   assert.deepEqual(filterMoveHistory(entries, "reorder").map(e => e.id), ["r1"]);
 
-  assert.deepEqual(formatHistoryActor(entries[0]), { name: "Tong", badge: "r14", isDraft: false });
+  assert.deepEqual(formatHistoryActor(entries[0]), { name: "Tong", badge: "Version 14", isDraft: false });
   assert.deepEqual(formatHistoryActor(entries[1]), { name: "yo", badge: "Draft", isDraft: true });
   assert.deepEqual(formatHistoryActor(entries[2]), { name: "Saved FADL r3", badge: null, isDraft: false });
   assert.deepEqual(formatHistoryActor({ id: "x", changedBy: "Planner - Draft" }), { name: "Planner", badge: "Draft", isDraft: true });

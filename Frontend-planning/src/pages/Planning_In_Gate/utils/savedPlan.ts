@@ -21,7 +21,7 @@ export const gateRevisionOf = (saved: SavedGatePlan | null | undefined, gate: st
 /** "FVAC r3", or "FVAC (not saved)" for a gate that still follows Summary Gate live. */
 export const gateRevisionLabel = (saved: SavedGatePlan | null | undefined, gate: string): string => {
   const revision = gateRevisionOf(saved, gate);
-  return revision ? `${gate} r${revision.revision}` : `${gate} (not saved)`;
+  return revision ? `${gate} Version ${revision.revision}` : `${gate} (not saved)`;
 };
 
 const object = (value: unknown): value is Record<string, unknown> =>

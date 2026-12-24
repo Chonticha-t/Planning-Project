@@ -552,7 +552,7 @@ test("resetToPlan clears active card_ids while preserving revision lineage, hist
     const resetBody = await resetRes.json();
     assert.equal(resetBody.data.order.revision, 2);
     assert.deepEqual(resetBody.data.order.cardIds, []);
-    assert.equal(resetBody.data.historyEntry.reason, "Reset to FVAC r10");
+    assert.equal(resetBody.data.historyEntry.reason, "Reset to FVAC Version 10");
     assert.equal(resetBody.data.historyEntry.moves.length, 2);
 
     // 4. Subsequent reorder after reset works cleanly against baseRevision=2 -> rev 3
@@ -576,6 +576,6 @@ test("resetToPlan clears active card_ids while preserving revision lineage, hist
     // 5. History retains all 3 revisions newest first
     const hist = await (await fetch(`${base}/order/history?gate=FVAC&date=2026-11-23`)).json();
     assert.deepEqual(hist.data.entries.map((e) => e.revision), [3, 2, 1]);
-    assert.equal(hist.data.entries[1].reason, "Reset to FVAC r10");
+    assert.equal(hist.data.entries[1].reason, "Reset to FVAC Version 10");
   });
 });

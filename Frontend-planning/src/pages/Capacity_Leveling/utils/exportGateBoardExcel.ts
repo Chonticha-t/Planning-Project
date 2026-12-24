@@ -197,10 +197,10 @@ export const buildGateBoardExportFileName = (
 ): string => {
   const revTag = isDraftModified
     ? gateRevision
-      ? `r${gateRevision.revision}_draft`
+      ? `Version_${gateRevision.revision}_draft`
       : "draft"
     : gateRevision
-    ? `r${gateRevision.revision}`
+    ? `Version_${gateRevision.revision}`
     : "unsaved";
   const safeGate = boardGate.replace(/[^a-zA-Z0-9_-]/g, "_");
   const stamp = dayjs(timestamp).format("YYYY-MM-DD_HH-mm-ss");
@@ -384,10 +384,10 @@ export const buildGateBoardExportDataset = (
 
   const planLabel = isDraftModified
     ? gateRevision
-      ? `${boardGate} r${gateRevision.revision} + Unsaved Draft`
+      ? `${boardGate} Version ${gateRevision.revision} + Unsaved Draft`
       : `${boardGate} · Unsaved Draft`
     : gateRevision
-    ? `${boardGate} r${gateRevision.revision} · ${formatPlanLabel(gateRevision.savedAt)}`
+    ? `${boardGate} Version ${gateRevision.revision} · ${formatPlanLabel(gateRevision.savedAt)}`
     : `${boardGate} · Not saved`;
 
   return {

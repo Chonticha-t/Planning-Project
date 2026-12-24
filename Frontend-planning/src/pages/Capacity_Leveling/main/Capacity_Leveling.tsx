@@ -2688,7 +2688,7 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
     const viewed = preview.revisions?.[0];
     const current = viewed ? data?.revisions.find((item) => item.gate === viewed.gate) : undefined;
     return <Capacity_Leveling key={viewed ? `${viewed.gate}:${viewed.revision}` : "preview"} snapshot={preview}
-      activePlanLabel={current ? `${current.gate} r${current.revision}` : undefined} onExitPreview={() => setPreview(null)} onViewSnapshot={setPreview} />;
+      activePlanLabel={current ? `${current.gate} Version ${current.revision}` : undefined} onExitPreview={() => setPreview(null)} onViewSnapshot={setPreview} />;
   }
   const viewedRevision = readOnly ? data?.revisions?.[0] : undefined;
 
@@ -2697,7 +2697,7 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
       {readOnly && <div role="status" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950">
         <span>
           Viewing {viewedRevision
-            ? `${viewedRevision.gate} r${viewedRevision.revision} · saved ${formatPlanLabel(viewedRevision.savedAt)} by ${viewedRevision.savedByName}`
+            ? `${viewedRevision.gate} Version ${viewedRevision.revision} · saved ${formatPlanLabel(viewedRevision.savedAt)} by ${viewedRevision.savedByName}`
             : "a saved board"} · Read-only · Current: {activePlanLabel ?? "not saved"}
         </span>
         <div className="flex flex-wrap items-center gap-2 text-xs">

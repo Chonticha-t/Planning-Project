@@ -268,7 +268,7 @@ export const SavePlanModal: React.FC<SavePlanModalProps> = ({
                     key={gate}
                     type="button"
                     aria-pressed={active}
-                    title={summary || (current ? `r${current} → r${current + 1}` : "First save")}
+                    title={summary || (current ? `Version ${current} → Version ${current + 1}` : "First save")}
                     onClick={() => {
                       toggleGate(gate);
                       if (errorMsg) setErrorMsg("");

@@ -496,11 +496,11 @@ function createInGateOrderRouter({ pool, verifyPlanner }) {
         return res.status(404).json({
           status: "ERROR",
           code: "PLAN_NOT_FOUND",
-          message: `${payload.gate} r${payload.planRevision} is not a saved Planning Leveling revision. Reload and try again.`,
+          message: `${payload.gate} Version ${payload.planRevision} is not a saved Planning Leveling version. Reload and try again.`,
         });
       }
       const planRevision = planRes.rows[0].revision_no;
-      const planLabel = `${payload.gate} r${planRevision}`;
+      const planLabel = `${payload.gate} Version ${planRevision}`;
 
       // Read current active In Gate order for (gate_name, planned_date) under lock.
       const existingRes = await client.query(

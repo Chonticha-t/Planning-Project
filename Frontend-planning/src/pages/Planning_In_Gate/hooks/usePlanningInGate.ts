@@ -429,7 +429,7 @@ export default function usePlanningInGate() {
           items: buildSaveOrderItems(scope.afterLots),
           pushedOutLots: diff?.pushedOut ?? [],
           nowFitLots: diff?.nowFit ?? [],
-          reason: reason ?? (scope.isReset ? `Reset to ${scope.gate} r${planRevision}` : undefined),
+          reason: reason ?? (scope.isReset ? `Reset to ${scope.gate} Version ${planRevision}` : undefined),
           resetToPlan: scope.isReset,
         });
         savedKeys.push(scope.key);
@@ -439,8 +439,8 @@ export default function usePlanningInGate() {
       toast.success(
         scopesToSave.length === 1 && lastRevision !== null
           ? lastWasReset
-            ? `Queue order reset to ${gateRevisionLabel(saved, scopesToSave[0].gate)} (Order r${lastRevision})`
-            : `Queue order saved (Order r${lastRevision})`
+            ? `Queue order reset to ${gateRevisionLabel(saved, scopesToSave[0].gate)} (Order Version ${lastRevision})`
+            : `Queue order saved (Order Version ${lastRevision})`
           : `Queue order saved for ${savedKeys.length} gates/days`,
       );
     } catch (err: unknown) {
@@ -526,7 +526,7 @@ export default function usePlanningInGate() {
           mustOut: lot.mustOut, capturedStatus: planStatus(lot),
         })),
         columns: [
-          { header: "Gate revision", key: "planRevision", width: 18 },
+          { header: "Gate version", key: "planRevision", width: 18 },
           { header: "Saved at", key: "savedAt", width: 22 },
           { header: "Saved by", key: "savedBy", width: 20 },
           { header: "Plan order", key: "sequence", width: 12 },

@@ -1037,7 +1037,7 @@ const parseGateSavePayload = (body, today) => {
     }
     seen.add(entry.gate);
     const baseRevision = entry.baseRevision ?? 0;
-    if (!Number.isSafeInteger(baseRevision) || baseRevision < 0) throw new ValidationError("The gate revision is invalid.");
+    if (!Number.isSafeInteger(baseRevision) || baseRevision < 0) throw new ValidationError("The gate version is invalid.");
     const mode = entry.mode ?? "normal";
     if (!GATE_SAVE_MODES.includes(mode)) throw new ValidationError("The save mode is invalid.");
     const syncLots = mode === "sync" ? parseSyncLotList(entry.syncLots) : undefined;

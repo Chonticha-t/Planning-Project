@@ -52,7 +52,7 @@ export const ResetRequiredModal = ({ busy, error, gates, currentGate, onCancel, 
             currentGate={currentGate} disabled={busy} />
           <p className="text-base-content/60">
             Capacity settings and gate history are kept. Use <strong className="text-base-content">Save</strong> afterwards
-            to save each reset gate as a new revision.
+            to save each reset gate as a new version.
           </p>
         </div>
 

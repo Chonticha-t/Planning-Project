@@ -60,7 +60,7 @@ export const formatHistoryActor = (
 ): { name: string; badge: string | null; isDraft: boolean } => {
   const raw = (entry.changedBy ?? "").trim();
   if (typeof entry.revision === "number" && entry.revision > 0) {
-    return { name: raw || "Planner", badge: `r${entry.revision}`, isDraft: false };
+    return { name: raw || "Planner", badge: `Version ${entry.revision}`, isDraft: false };
   }
   if (entry.id === "mh-saved-plan") {
     return { name: raw || "Saved plan", badge: null, isDraft: false };

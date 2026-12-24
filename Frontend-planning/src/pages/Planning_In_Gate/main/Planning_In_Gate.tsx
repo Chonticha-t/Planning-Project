@@ -147,7 +147,7 @@ const Planning_In_Gate = () => {
             ? `${planLabel} · saved ${dayjs(gateRevision.savedAt).isValid() ? dayjs(gateRevision.savedAt).format("DD/MM HH:mm") : gateRevision.savedAt} · ${gateRevision.savedByName}\nLot status as at this save`
             : `${planLabel} · follows Summary Gate live`,
           hasSavedCurrentOrder && currentOrder && !isCurrentScopeReset
-            ? `In Gate order r${currentOrder.revision} · saved by ${currentOrder.updatedBy} · ${dayjs(currentOrder.updatedAt).format("DD/MM HH:mm")}`
+            ? `In Gate order Version ${currentOrder.revision} · saved by ${currentOrder.updatedBy} · ${dayjs(currentOrder.updatedAt).format("DD/MM HH:mm")}`
             : null,
         ].filter(Boolean).join("\n")} />}
         <div className="rounded-2xl bg-base-100 border border-base-300 shadow-xs overflow-visible">
@@ -232,7 +232,7 @@ const Planning_In_Gate = () => {
           {saved && !gate ? <div role="status" className="p-8 text-center text-sm">
             No gate in this category has been saved in Planning Leveling yet. Save the gate there, then refresh this page.
             <div className="mt-2 text-xs text-base-content/60">
-              Saved gates: {saved.revisions.map(revision => `${revision.gate} r${revision.revision}`).join(", ")}
+              Saved gates: {saved.revisions.map(revision => `${revision.gate} Version ${revision.revision}`).join(", ")}
             </div>
           </div>
           : view === "month" ? <div aria-busy={gateSwitching || undefined} className={`transition-opacity ${gateSwitching ? "opacity-50" : ""}`}><ApiMonthlySummary key={JSON.stringify([gateRevision?.revision ?? 0, category, gate, month])} rows={gateRows} snapshot={saved?.snapshot} month={month} today={today} unit={unit} search={tableSearch} planName={gateRevision ? planLabel : undefined} planScope={saved ? "current" : undefined} gate={gate} category={category} output={monthly} outputScope={outputScope} onOutputScopeChange={setOutputScope} allocations={monthAllocations} /></div> : saved ?

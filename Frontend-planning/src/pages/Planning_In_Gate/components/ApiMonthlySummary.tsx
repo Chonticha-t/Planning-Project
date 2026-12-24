@@ -355,7 +355,7 @@ export function ApiMonthlySummary({
             <button
               type="button"
               aria-pressed={outputScope === "all"}
-              title="Every lot logged at this gate this month: lots of the gate's last 20 saved revisions"
+              title="Every lot logged at this gate this month: lots of the gate's last 20 saved versions"
               onClick={() => onOutputScopeChange("all")}
               className={`btn btn-xs h-full min-h-0 rounded-md px-2.5 font-bold whitespace-nowrap transition-all ${outputScope === "all" ? "btn-primary shadow-xs" : "btn-ghost text-base-content/70 hover:bg-base-300/50"}`}
             >

@@ -147,7 +147,7 @@ export const LevelingHeader: React.FC<LevelingHeaderProps> = ({
               aria-label={`Open ${boardGate} history`}
               title={
                 gateRevision
-                  ? `${boardGate} r${gateRevision.revision} saved by ${gateRevision.savedByName} · ${formatPlanLabel(gateRevision.savedAt)} · Click to view ${boardGate} history`
+                  ? `${boardGate} Version ${gateRevision.revision} saved by ${gateRevision.savedByName} · ${formatPlanLabel(gateRevision.savedAt)} · Click to view ${boardGate} history`
                   : `${boardGate} has not been saved yet · Click to view gate history`
               }
               className="group inline-flex items-center gap-1.5 px-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 hover:text-slate-900 transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-[#4f46e5]"
@@ -157,7 +157,7 @@ export const LevelingHeader: React.FC<LevelingHeaderProps> = ({
                 className="text-slate-400 group-hover:text-[#4f46e5] shrink-0 transition-colors"
               />
               <span className="tabular-nums whitespace-nowrap">
-                {gateRevision ? `${boardGate} r${gateRevision.revision}` : boardGate}
+                {gateRevision ? `${boardGate} Version ${gateRevision.revision}` : boardGate}
               </span>
               {!isDraftModified && gateRevision && (
                 <span className="text-[11px] font-medium text-slate-400 tabular-nums whitespace-nowrap">
@@ -249,7 +249,7 @@ export const LevelingHeader: React.FC<LevelingHeaderProps> = ({
               !canSave && saveDisabledReason
                 ? saveDisabledReason
                 : isDraftModified
-                ? "Save the changed gates; each gate gets its own new revision"
+                ? "Save the changed gates; each gate gets its own new version"
                 : "Save gates"
             }
           >
