@@ -493,7 +493,9 @@ const GateLoadGridView: React.FC<GateLoadGridProps> = ({
                   const loadLabel = total.pct !== null ? `${total.pct}%`
                     : total.off && total.loadMin === 0 ? "OFF"
                     : total.capacityMin === 0 && total.incompleteGates === 0 ? "No capacity" : "N/A";
-                  const mainValue = unitMode === "pct" ? loadLabel
+                  // With AT-FIN (people) next to gates counted in minutes there is no common %: only the lots, without a load color.
+                  const lotsOnly = total.mixed && loadLabel !== "OFF";
+                  const mainValue = unitMode === "pct" && !lotsOnly ? loadLabel
                     : unitMode === "piece" ? formatGateQuantity(total.totalPcs, "piece")
                     : unitMode === "sheet" ? formatGateQuantity(total.totalSheets, "sheet")
                     : formatGateQuantity(total.lotCount, "lot");
@@ -501,6 +503,8 @@ const GateLoadGridView: React.FC<GateLoadGridProps> = ({
                   const isZero = total.lotCount === 0 && total.totalPcs === 0;
                   const totalStyle = isZero
                     ? "bg-slate-50/80 text-slate-400"
+                    : lotsOnly
+                    ? "bg-base-200 text-base-content"
                     : total.pct !== null
                     ? pctPillClass(total.pct)
                     : total.incompleteGates > 0
@@ -513,6 +517,8 @@ const GateLoadGridView: React.FC<GateLoadGridProps> = ({
                     ? "border-dashed border-[#4f46e5]"
                     : isZero
                     ? "border-dashed border-slate-300/55"
+                    : lotsOnly
+                    ? "border-slate-300/55"
                     : totalStatus === "red"
                     ? "border-rose-300/45"
                     : totalStatus === "yellow"
@@ -533,7 +539,7 @@ const GateLoadGridView: React.FC<GateLoadGridProps> = ({
                         onMouseEnter={(e) =>
                           openHoverTooltip(e.currentTarget, {
                             title: `TOTAL · ${dayjs(col.date).format("DD/MM/YYYY")}`,
-                            pctLabel: loadLabel,
+                            pctLabel: lotsOnly ? null : loadLabel,
                             inGatePcs: total.inGatePcs,
                             inGateSheets: total.inGateSheets,
                             inGateLots: total.inGateLots,
@@ -553,7 +559,7 @@ const GateLoadGridView: React.FC<GateLoadGridProps> = ({
                         <span className="max-w-full shrink-0 truncate text-[12px] font-extrabold leading-none">{mainValue}</span>
                         {!(loadLabel === "OFF" && total.lotCount === 0 && total.totalPcs === 0) && (
                           <span className="max-w-full shrink-0 truncate text-[9.5px] font-medium leading-none opacity-80">
-                            {unitMode === "pct"
+                            {unitMode === "pct" && !lotsOnly
                               ? `${formatGateQuantity(total.lotCount, "lot")} lots`
                               : unitMode === "piece"
                               ? `pcs · ${formatGateQuantity(total.lotCount, "lot")} lots`

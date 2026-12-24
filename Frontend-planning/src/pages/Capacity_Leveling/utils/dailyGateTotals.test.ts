@@ -117,11 +117,13 @@ test("invalid and overflowing numeric totals fail safely", () => {
   assert.equal(large.pct, null);
 });
 
-test("a gate counted by people (AT-FIN) weighs in at the minutes its own % stands for, not at its lines entered", () => {
-  // 96% of its people run 960 minutes, though the lines entered give only 445.
-  const source = day({ GATE_A: cell({ loadMin: 960, capacityMin: 445, pct: 96, byPeople: true }), GATE_B: cell({ loadMin: 0, capacityMin: 1000, pct: 0 }) });
-  const total = dailyGateTotals(source, gates);
-  assert.deepEqual([total.capacityMin, total.pct, total.overloadGates], [2000, 48, 0]);
-  // While dragging, the weight follows the previewed %.
-  assert.equal(dailyGateTotals(day({ GATE_A: cell({ loadMin: 480, capacityMin: 445, pct: 96, previewPct: 48, byPeople: true }) }), [gates[0]]).capacityMin, 1000);
+test("with AT-FIN (counted by people) among the gates there is no load %, only quantities", () => {
+  const mixedGates = [{ gate: "AT-FADL" }, { gate: "AT-FIN" }];
+  // AT-FIN's people are enough (96%) though its lines entered give only 445 minutes.
+  const total = dailyGateTotals(day({ "AT-FADL": cell({ loadMin: 10 }), "AT-FIN": cell({ loadMin: 960, capacityMin: 445, pct: 96, byPeople: true }) }), mixedGates);
+  assert.deepEqual([total.mixed, total.pct, total.lotCount, total.totalPcs, total.overloadGates], [true, null, 2, 200, 0]);
+  // While dragging, the previewed % decides whether it is over.
+  const preview = day({ "AT-FADL": cell({ loadMin: 10 }), "AT-FIN": cell({ pct: 96, previewPct: 104, byPeople: true }) });
+  assert.equal(dailyGateTotals(preview, mixedGates).overloadGates, 1);
+  assert.equal(dailyGateTotals(day({ GATE_A: cell(), GATE_B: cell() }), gates).mixed, false);
 });

@@ -1,4 +1,5 @@
 import type { DayGateLoad, GateInfo } from "../types";
+import { LINE_MP_GATES } from "./levelingCalculations.ts";
 
 const validNumber = (value: number | null | undefined): value is number =>
   typeof value === "number" && Number.isFinite(value) && value >= 0;
@@ -9,7 +10,10 @@ const add = (total: number | null, value: number | null | undefined): number | n
   return Number.isFinite(next) ? next : null;
 };
 
-/** Sum gate workloads, not unique factory output. Keep unknown values unknown. */
+/**
+ * Sum gate workloads, not unique factory output. Keep unknown values unknown.
+ * AT-FIN's % counts people and the others' minutes, so with AT-FIN among the gates there is no load % (`mixed`).
+ */
 export const dailyGateTotals = (day: DayGateLoad, gates: Pick<GateInfo, "gate">[]) => {
   let loadMin: number | null = 0;
   let capacityMin: number | null = 0;
@@ -29,6 +33,7 @@ export const dailyGateTotals = (day: DayGateLoad, gates: Pick<GateInfo, "gate">[
   let overloadGates = 0;
   let incompleteGates = 0;
   const visibleGates = [...new Set(gates.map(({ gate }) => gate))];
+  const mixed = visibleGates.some((gate) => Object.prototype.hasOwnProperty.call(LINE_MP_GATES, gate));
   let off = visibleGates.length > 0;
 
   for (const gate of visibleGates) {
@@ -45,10 +50,7 @@ export const dailyGateTotals = (day: DayGateLoad, gates: Pick<GateInfo, "gate">[
     const capacityKnown = cell.off || (cell.configured && validNumber(cell.capacityMin));
     if (!loadKnown || !capacityKnown) incompleteGates++;
     loadMin = add(loadMin, loadKnown ? cell.loadMin : null);
-    // AT-FIN counted by people has no fixed line minutes: it weighs in at the minutes its own % stands for.
-    const pct = cell.previewPct ?? cell.pct;
-    const ownCapacityMin = cell.byPeople && pct > 0 ? cell.loadMin / pct * 100 : cell.capacityMin;
-    capacityMin = add(capacityMin, cell.off ? 0 : capacityKnown ? ownCapacityMin : null);
+    capacityMin = add(capacityMin, cell.off ? 0 : capacityKnown ? cell.capacityMin : null);
     totalPcs = add(totalPcs, cell.totalPcs);
     totalSheets = add(totalSheets, cell.totalSheets);
     lotCount = add(lotCount, cell.lotCount);
@@ -62,14 +64,15 @@ export const dailyGateTotals = (day: DayGateLoad, gates: Pick<GateInfo, "gate">[
     comingLots = add(comingLots, cell.quantities?.coming.lot ?? 0);
     needWipPcs = add(needWipPcs, cell.quantities?.need_wip.piece ?? 0);
     needWipSheets = add(needWipSheets, cell.quantities?.need_wip.sheet ?? 0);
-    if (loadKnown && cell.loadMin > 0 && capacityKnown && (cell.off || cell.loadMin > ownCapacityMin!)) overloadGates++;
+    const over = cell.byPeople ? (cell.previewPct ?? cell.pct) > 100 : cell.loadMin > cell.capacityMin!;
+    if (loadKnown && cell.loadMin > 0 && capacityKnown && (cell.off || over)) overloadGates++;
   }
 
-  const ratio = loadMin !== null && capacityMin !== null && capacityMin > 0 ? loadMin / capacityMin * 100 : null;
+  const ratio = !mixed && loadMin !== null && capacityMin !== null && capacityMin > 0 ? loadMin / capacityMin * 100 : null;
   return {
     loadMin, capacityMin, totalPcs, totalSheets, lotCount, needCount, unidentifiedCount,
     inGatePcs, inGateSheets, inGateLots, comingPcs, comingSheets, comingLots, needWipPcs, needWipSheets,
     pct: ratio !== null && Number.isFinite(ratio) ? Math.round(ratio) : null,
-    overloadGates, incompleteGates, off,
+    overloadGates, incompleteGates, off, mixed,
   };
 };
