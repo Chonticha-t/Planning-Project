@@ -50,6 +50,7 @@ import {
   MANPOWER_GATES,
   MANPOWER_ONLY_GATES,
   shiftCapacityMin,
+  otText,
   shiftMinutesPerMachine,
   toCapacityLotItem,
   toLotItem,
@@ -747,6 +748,13 @@ test("FADL and AT-FADL multiply MC by manpower, as the backend does; other gates
   // AT-FIN: 2 lines × its fixed 445 (610 with OT); manpower is for information only (each product's MP is in its load).
   assert.equal(shiftCapacityMin({ ...shift, mcLines: 2, manpower: 2 }, "day", "AT-FIN"), 890);
   assert.equal(shiftCapacityMin({ ...shift, mcLines: 2, manpower: 2, otEnabled: true }, "day", "AT-FIN"), 1220);
+  // OT on 1 of AT-FIN's 4 lines: 3 × 445 + 610; on all of them, or on another gate, the whole shift.
+  assert.equal(shiftCapacityMin({ ...shift, mcLines: 4 }, "day", "AT-FIN", true, null, 1), 1945);
+  assert.equal(shiftCapacityMin({ ...shift, mcLines: 4 }, "day", "AT-FIN", true, null, 4), 2440);
+  assert.equal(shiftCapacityMin({ ...shift, mcLines: 4 }, "day", "AT-FIN", true, 3, 1), 1500);
+  assert.equal(shiftCapacityMin({ ...shift, mcLines: 4 }, "day", "FVAC", true, null, 1), 2460);
+  assert.deepEqual([otText(), otText(1), otText(2)], ["OT", "OT 1 line", "OT 2 lines"]);
+  assert.equal(otText(3, { 5: 2, 1: 1 }), "OT MP 1 ×1, MP 5 ×2");
   assert.equal(shiftCapacityMin(shift, "night", "FADL"), 9300);
   // A Daily MC replaces MC, not manpower.
   assert.equal(shiftCapacityMin(shift, "day", "FADL", false, 2), 2 * 4 * 465);

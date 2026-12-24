@@ -73,7 +73,7 @@ test("a lot longer than 445 minutes needs OT, one longer than 610 is a warning o
 
 test("OT is advised only where it helps, with the lines and people that would also do", () => {
   const shifts = { day: normal(5, 24), night: normal(5, 24) };
-  assert.deepEqual(adviseMpDay(GATE, [lot("a", 458.6, 1)], shifts), { ot: { shifts: ["day"], overLots: 0 }, capacity: null, moveLots: 1, moveToOt: 1 });
+  assert.deepEqual(adviseMpDay(GATE, [lot("a", 458.6, 1)], shifts), { ot: { shifts: ["day"], lines: { day: 1 }, overLots: 0, mps: [1] }, capacity: null, moveLots: 1, moveToOt: 1 });
   // One MP 7 line needs 7 people: OT cannot help a shift of 6.
   const people = adviseMpDay(GATE, [lot("a", 40, 7)], { day: normal(1, 6), night: normal(1, 6) });
   assert.deepEqual(people, { ot: null, capacity: { lines: 1, people: 7, linesNow: 1, peopleNow: 6, withOt: [] }, moveLots: 1, moveToOt: 0 });
@@ -89,6 +89,73 @@ const card = (id: string, loadMin: number, mp: number | null, extra: Partial<Lot
   id, label: id, gate: GATE, kind: "lot", plannedDate: DATE, loadMin, processGroup: "EFPC_AUTO", passedGate: false,
   allocations: [{ route_mp: mp }], ...extra,
 }) as unknown as LotItem;
+
+// OT on `count` of the lines; the others keep 445 minutes.
+const someOt = (lines: number, people: number | null, count: number) => ({ ...normal(lines, people), otOn: true, otLines: count, longMin: 610 });
+const someDay = (lines: number, people: number | null, count: number): MpShifts => ({ day: someOt(lines, people, count), night: OFF });
+
+test("OT on some lines: its minutes are counted for those lines only", () => {
+  const read = (over: object) => mpShifts(GATE, capacityDay({ mc: 4, otOn: true, ...over }, { open: false }))!.day;
+  const some = read({ otLines: 1, capacityMin: 1945 });
+  assert.deepEqual([some.lineMin, some.fullMin, some.otLines, some.longMin].map((value) => Math.round(value! * 100) / 100), [445, 445, 1, 610]);
+  // As many as the shift has lines is OT on every line.
+  const all = read({ otLines: 4, capacityMin: 2440 });
+  assert.deepEqual([all.lineMin, all.otLines], [610, undefined]);
+  // Today: both kinds of line lose the same share.
+  const half = read({ otLines: 1, capacityMin: 972.5, timeLeft: 0.5 });
+  assert.deepEqual([half.lineMin, half.longMin, half.fullMin].map((value) => Math.round(value! * 100) / 100), [222.5, 305, 445]);
+});
+
+test("OT on some lines goes to the lots longer than 445 minutes first, whatever the queue", () => {
+  // Two short lots ahead fill a line of the same group past 445 only when no long lot needs the OT line.
+  const lots = [lot("a", 400, 1), lot("b", 100, 1), lot("long", 479, 1)];
+  const plan = planMpLines(GATE, lots, someDay(3, 24, 1));
+  assert.deepEqual(lots.map(({ id }) => at(plan, id)), ["day:1-1", "day:1-2", "day:1-2"]);
+  assert.deepEqual(plan.shifts.day.lineList.map((line) => [line.usedMin, Boolean(line.ot)]), [[400, false], [579, true]]);
+  // A second long lot finds the only OT line taken; it holds nothing back.
+  const two = planMpLines(GATE, [lot("x", 479, 1), lot("y", 479, 2), lot("z", 100, 2)], someDay(4, 24, 1));
+  assert.deepEqual(["x", "y", "z"].map((id) => at(two, id)), ["day:1-1", "ot_lines", "day:2-1"]);
+  assert.match(mpCauseText(two.over[0], someDay(4, 24, 1), GATE), /no line with OT is free.*Open OT on more lines/);
+  assert.equal(at(planMpLines(GATE, [lot("w", 611, 1)], someDay(4, 24, 1)), "w"), "too_long");
+});
+
+test("what is left of the OT lines takes the lots that found no room, in queue order", () => {
+  const lots = [lot("a", 400, 1), lot("b", 150, 1), lot("c", 60, 1)];
+  // One line: b and c do not fit in 445 minutes. b takes the OT; c fits after it.
+  assert.deepEqual(lots.map(({ id }) => at(planMpLines(GATE, lots, someDay(2, 1, 1)), id)), ["day:1-1", "day:1-1", "day:1-1"]);
+  // Once a lot of the group finds no room in the OT either, a later one does not go before it.
+  const blocked = planMpLines(GATE, [lot("a", 400, 1), lot("b", 300, 1), lot("c", 60, 1)], someDay(2, 1, 1));
+  assert.deepEqual(["a", "b", "c"].map((id) => at(blocked, id)), ["day:1-1", "people", "people"]);
+  // The normal time of N/S is used before the OT of D/S.
+  const night = planMpLines(GATE, [lot("a", 400, 1), lot("b", 150, 1)], { day: someOt(2, 1, 1), night: normal(1, 1) });
+  assert.equal(at(night, "b"), "night:1-1");
+});
+
+test("OT lines given to MP groups are only for those groups", () => {
+  const lots = [lot("a", 479, 1), lot("b", 479, 5), lot("c", 479, 5)];
+  const day = (otMp: Record<string, number>, count: number): MpShifts => ({ day: { ...someOt(4, 24, count), otMp }, night: OFF });
+  const places = (shifts: MpShifts) => { const plan = planMpLines(GATE, lots, shifts); return lots.map(({ id }) => at(plan, id)); };
+  assert.deepEqual(places(day({ 5: 2 }, 2)), ["ot_lines", "day:5-1", "day:5-2"]);
+  assert.deepEqual(places(day({ 1: 1, 5: 1 }, 2)), ["day:1-1", "day:5-1", "ot_lines"]);
+  // What is left of the OT also stays in its group.
+  const more = [lot("a", 400, 1), lot("b", 150, 1)];
+  assert.equal(at(planMpLines(GATE, more, { day: { ...someOt(2, 1, 1), otMp: { 5: 1 } }, night: OFF }), "b"), "people");
+  assert.equal(at(planMpLines(GATE, more, { day: { ...someOt(2, 1, 1), otMp: { 1: 1 } }, night: OFF }), "b"), "day:1-1");
+});
+
+test("the advice opens OT on the fewest lines that help, and more of them when some already have it", () => {
+  const text = (lots: MpLot[], shifts: MpShifts) => mpAdviceText(adviseMpDay(GATE, lots, shifts))[0];
+  const long = [lot("a", 479, 1), lot("b", 479, 2), lot("c", 100, 5)];
+  assert.equal(text(long.slice(0, 1), dayOnly(4, 24)), "Open OT on 1 line of D/S for MP 1");
+  assert.equal(text(long, dayOnly(4, 24)), "Open OT on 2 lines of D/S for MP 1 and MP 2");
+  assert.equal(text(long, someDay(4, 24, 1)), "Open OT on 2 lines of D/S for MP 1 and MP 2");
+  // The OT line was given to a group that does not need it: the same number of lines, for the right group.
+  const wrong = { ...someDay(4, 24, 1), day: { ...someOt(4, 24, 1), otMp: { 5: 1 } } };
+  assert.equal(text(long.slice(0, 1), wrong), "Open OT on 1 line of D/S for MP 1");
+  // OT on every line names no group.
+  assert.equal(text(long.slice(0, 1), dayOnly(1, 24)), "Open OT on 1 line of D/S");
+  assert.equal(adviseMpDay(GATE, long, someDay(4, 24, 2)), null);
+});
 
 test("a lot whose line needs more people than the shift has says so, instead of offering OT", () => {
   const shifts = dayOnly(2, 6);
@@ -112,7 +179,7 @@ test("the day dialog names each lot in no shift with its product, why, and what 
   const long = [card("L1", 479.2, 1, { product: "VLO" }), card("ok", 100, 1, { product: "MCI" })];
   assert.deepEqual(mpOverGroups(of(long)), [{ mp: 1, cause: "needs_ot", lots: 1, products: [{ product: "VLO", lotNos: ["L1"], longestMin: 479.2 }], tooLong: true,
     why: "Needs 479 min, but a line has only 445 min in a normal shift. A lot cannot be split." }]);
-  assert.deepEqual(advice(long), ["Open OT on D/S", "Move 1 lot to a day with OT"]);
+  assert.deepEqual(advice(long), ["Open OT on 1 line of D/S", "Move 1 lot to a day with OT"]);
   const short = [card("a", 430, 4, { product: "A" }), card("b", 430, 4, { product: "B" }), card("c", 430, 4, { product: "B" }), card("d", 430, 4, { product: "A" })];
   assert.deepEqual(mpOverGroups(of(short)).map(({ products, tooLong }) => ({ products, tooLong })), [
     { products: [{ product: "B", lotNos: ["b", "c"], longestMin: 430 }, { product: "A", lotNos: ["d"], longestMin: 430 }], tooLong: false }]);

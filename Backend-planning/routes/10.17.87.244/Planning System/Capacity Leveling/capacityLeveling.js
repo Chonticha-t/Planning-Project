@@ -36,9 +36,11 @@ const MANPOWER_GATES = new Set(["FADL", "AT-FADL"]);
 // lines (MC) × minutes, and a lot's line load counts the product's own people:
 // pcs_lot / (uph × mp) × 60, uph being per person (UPH PCAP) and mp the IE sheet's MP in
 // planning.prd_process_resource. A product without mp counts the value here.
-// The shift's manpower there is everyone at the gate in that shift (2026-12-22). When entered it adds a
-// people check: people capacity = manpower × minutes × efficiency against people load = pcs_lot / uph × 60
-// (the lot's line minutes × its mp). The cell shows the higher of the two %. No manpower, no people check.
+// The shift's manpower there is everyone at the gate in that shift (2026-12-22): it limits the lines the shift
+// opens (mpLines.js); no manpower, no limit. A special day can open OT on some of the lines only
+// (capacity_special_day.ot_lines, 2026-12-24): those lines have the OT minutes, the others the normal ones.
+// ot_mp names the MP groups that get them ({ "1": 1, "5": 2 } = lines per group, adding up to ot_lines); without
+// it the line plan chooses.
 // Frontend levelingCalculations.ts lists the same gates.
 const LINE_MP_GATES = Object.freeze({ "AT-FIN": 4 });
 // Gates whose minutes per line are set by the planners, not worked out from the shift length, breaks and
@@ -264,7 +266,7 @@ const manpowerFactor = (gate, shift) =>
 
 // A special day replaces the calendar and the shift switch for that date and shift only.
 // When includeOt is false (Required baseline), both default OT and Special-Day OT overrides are omitted.
-const effectiveShift = (shift, { isWorkingDay, special, mcOverride, code, gate }, { includeOt = true } = {}) => {
+const effectiveShift = (shift, { isWorkingDay, special, mcOverride, otLines, otMp, code, gate }, { includeOt = true } = {}) => {
   let open = shift.enabled && isWorkingDay;
   let otOn = includeOt ? shift.otEnabled : false;
   if (special === "off") open = false;
@@ -278,7 +280,10 @@ const effectiveShift = (shift, { isWorkingDay, special, mcOverride, code, gate }
   const mc = hasMcOverride ? mcOverride : isDefaultMc ? 1 : shift.mcLines;
   const units = manpowerOnly ? (shift.manpower ?? 1) : mc * manpowerFactor(gate, shift);
   const minPerMc = shiftMinutesPerMachine(shift, code, otOn, gate);
-  const capacityMin = round2(units * shift.efficiency * minPerMc);
+  // OT on some lines of a LINE_MP_GATES gate; as many as the shift has lines (or more) is OT on every line.
+  const someOt = otOn && special === "ot" && Object.hasOwn(LINE_MP_GATES, gate) && otLines > 0 && otLines < mc ? otLines : 0;
+  const capacityMin = round2(shift.efficiency * (someOt
+    ? (mc - someOt) * shiftMinutesPerMachine(shift, code, false, gate) + someOt * minPerMc : units * minPerMc));
   const typeKeys = !manpowerOnly && !hasMcOverride && shift.mcTypes ? MC_TYPE_GATES[gate] : null;
   const mcTypeCapacityMin = typeKeys
     ? Object.fromEntries(typeKeys.map((type) => [type, round2((shift.mcTypes[type] ?? 0) * shift.efficiency * minPerMc)]))
@@ -286,10 +291,11 @@ const effectiveShift = (shift, { isWorkingDay, special, mcOverride, code, gate }
   const mcNos = !hasMcOverride && Array.isArray(shift.mcNos) && shift.mcNos.length > 0 ? shift.mcNos : null;
   // LINE_MP_GATES: everyone at the gate this shift × minutes, the people check. A Daily MC leaves it as is.
   const peopleCapacityMin = Object.hasOwn(LINE_MP_GATES, gate) && shift.manpower !== null && shift.manpower !== undefined
-    ? round2(shift.manpower * shift.efficiency * minPerMc) : null;
+    ? round2(shift.manpower * (someOt ? capacityMin / mc : shift.efficiency * minPerMc)) : null;
   return {
     open: true,
     otOn,
+    ...(someOt ? { otLines: someOt, ...(otMp ? { otMp } : {}) } : {}),
     capacityMin,
     isDefaultMc,
     // Lines (MC) and people this shift runs with, for display (Planning In Gate's line board).
@@ -310,7 +316,7 @@ const dayCapacity = (gateConfig, date, working, options) => {
     const isWorkingDay = typeof working === "boolean" ? working : working?.[code] === true;
     shifts[code] = effectiveShift(
       shift,
-      { isWorkingDay, special: shift.specialDays?.[date], mcOverride: shift.specialMc?.[date], code, gate: gateConfig.gate },
+      { isWorkingDay, special: shift.specialDays?.[date], mcOverride: shift.specialMc?.[date], otLines: shift.specialOtLines?.[date], otMp: shift.specialOtMp?.[date], code, gate: gateConfig.gate },
       options
     );
   }
@@ -361,6 +367,15 @@ const mcTypesFromRow = (row) => {
   ]));
 };
 
+// OT lines per MP group, { mp: lines } with zero lines left out, or null when nothing (valid) is in it.
+const parseOtMp = (value) => {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const groups = Object.entries(value).map(([mp, lines]) => [Number(mp), Number(lines)]).filter(([, lines]) => lines !== 0);
+  if (!groups.length || groups.some(([mp, lines]) => !(mp > 0) || !Number.isFinite(mp) || positiveInt(lines) === null)) return null;
+  return Object.fromEntries(groups.map(([mp, lines]) => [String(mp), lines]));
+};
+const otMpLines = (groups) => Object.values(groups).reduce((sum, lines) => sum + lines, 0);
+
 const countOrNull = (value) => (value === null || value === undefined ? null : Number(value));
 
 // The machines chosen for a gate and shift (capacity_setting.mc_nos, a JSON array of
@@ -392,12 +407,18 @@ const shiftFromRow = (row) => ({
 // The settings of every leveled gate and shift from planning.capacity_setting (one row each; a
 // missing row is the default shift) and planning.capacity_special_day (one row per date: a day
 // type, a machine count for that date, or both). Special days keep only the day type and MC, so a
-// later change of breaks or OT also applies to them.
+// later change of breaks or OT also applies to them. A gate in LINE_MP_GATES also keeps how many lines
+// work OT that date (specialOtLines); without it an OT date is OT on every line.
 const buildCapacityConfig = (rows, specialRows = []) => LEVELING_GATES.map((gate) => {
   const shifts = {};
   for (const code of SHIFTS) {
     const row = rows.find((item) => item.gate_name === gate && item.shift_code === code);
     const specials = specialRows.filter((item) => item.gate_name === gate && item.shift_code === code);
+    const otLines = Object.hasOwn(LINE_MP_GATES, gate)
+      ? specials.filter((item) => item.day_type === "ot" && Number(item.ot_lines) > 0) : [];
+    // Groups that do not add up to ot_lines are ignored: the lines are then given out by the line plan.
+    const otMp = otLines.map((item) => [item.special_date, parseOtMp(item.ot_mp), Number(item.ot_lines)])
+      .filter(([, groups, lines]) => groups && otMpLines(groups) === lines).map(([date, groups]) => [date, groups]);
     shifts[code] = {
       ...(row ? shiftFromRow(row) : DEFAULT_SHIFT),
       specialDays: Object.fromEntries(
@@ -406,6 +427,9 @@ const buildCapacityConfig = (rows, specialRows = []) => LEVELING_GATES.map((gate
       specialMc: Object.fromEntries(
         specials.filter((item) => countOrNull(item.mc) !== null).map((item) => [item.special_date, Number(item.mc)])
       ),
+      ...(otLines.length
+        ? { specialOtLines: Object.fromEntries(otLines.map((item) => [item.special_date, Number(item.ot_lines)])) } : {}),
+      ...(otMp.length ? { specialOtMp: Object.fromEntries(otMp) } : {}),
     };
   }
   return { gate, group: GATE_GROUP[gate], shifts };
@@ -532,6 +556,28 @@ const parseShift = (input, label, gate, code) => {
       if (count !== null) parsedMc[date] = count;
     }
     shift.specialMc = parsedMc;
+  }
+  // Optional: how many lines work OT on an OT date, for a gate that counts lines (LINE_MP_GATES).
+  if (input.specialOtLines !== undefined) {
+    const entries = Object.entries(input.specialOtLines ?? {});
+    if (input.specialOtLines === null || typeof input.specialOtLines !== "object" || entries.length > 400 ||
+      entries.some(([date, value]) => !isDate(date) || positiveInt(value) === null)) {
+      throw new ValidationError(`${label} OT lines must be valid dates with whole numbers of one or more.`);
+    }
+    if (entries.length && !Object.hasOwn(LINE_MP_GATES, gate)) {
+      throw new ValidationError(`${gate} opens OT for the whole shift, not per line.`);
+    }
+    shift.specialOtLines = Object.fromEntries(entries.map(([date, value]) => [date, Number(value)]));
+  }
+  // Optional: the MP groups those lines belong to; they must add up to the date's OT lines.
+  if (input.specialOtMp !== undefined) {
+    const entries = input.specialOtMp && typeof input.specialOtMp === "object"
+      ? Object.entries(input.specialOtMp).map(([date, value]) => [date, parseOtMp(value)]) : null;
+    if (!entries || entries.length > 400 || entries.some(([date, groups]) => !isDate(date) || !groups ||
+      otMpLines(groups) !== shift.specialOtLines?.[date])) {
+      throw new ValidationError(`${label} OT lines per MP group must add up to the OT lines of the date.`);
+    }
+    shift.specialOtMp = Object.fromEntries(entries);
   }
   return shift;
 };
@@ -1125,7 +1171,7 @@ const resolveBoardCardOrder = (groups, cards, today, strict = false, { includePa
 module.exports = {
   LEVELING_GATES, GATE_GROUP, CAPACITY_RESOURCE_GROUPS, SHIFTS, SHIFT_FIXED_MIN, MC_TYPE_GATES, MANPOWER_GATES, MANPOWER_ONLY_GATES, LINE_MP_GATES, GATE_SHIFT_MIN, SPECIAL_ACTIONS, DEFAULT_SHIFT,
   ValidationError, isDate, dateRange, shiftMinutesPerMachine, manpowerFactor, effectiveShift, dayCapacity, capacityGrid, capacityGridsByGroup,
-  buildCapacityConfig, parseSettingsPayload, sameShift, fitMcNos,
+  buildCapacityConfig, otMpLines, parseSettingsPayload, sameShift, fitMcNos,
   workKey, occupancyCalendarRange, parsePlanPayload, parseGateSavePayload, arrivalWorkKey, buildArrivalCards, arrivalEndDate, resolveBoardCardOrder,
   carryMovesToNewCards, renameMoveHistory, consolidateLotArrivals, consolidateLotMoves,
   mergeLiveStatusIntoLockedRows, firstDayOfPreviousMonth, keepPassedLockedRows,

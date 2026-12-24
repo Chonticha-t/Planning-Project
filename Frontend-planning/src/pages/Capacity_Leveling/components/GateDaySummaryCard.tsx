@@ -4,8 +4,8 @@ import { AnimatePresence, motion } from "motion/react";
 import dayjs from "dayjs";
 import { Moon, Sun, X } from "lucide-react";
 import type { CapacityDay, DayGateLoad, LoadStatus } from "../types";
-import { cellPct, loadStatus } from "../utils/levelingCalculations";
-import { adviseMpDay, mpAdviceText, mpOverGroups, mpShifts, planMpLines, type MpDay, type MpLot } from "../utils/mpLines";
+import { cellPct, loadStatus, otText } from "../utils/levelingCalculations";
+import { adviseMpDay, mpAdviceText, mpLineMin, mpLongestMin, mpOverGroups, mpShifts, planMpLines, type MpDay, type MpLot } from "../utils/mpLines";
 
 interface GateDaySummaryCardProps {
   /** The Gate Load by Day cell that was clicked; the card is open while both are set. */
@@ -31,31 +31,36 @@ const lotsText = (n: number) => `${n} ${n === 1 ? "lot" : "lots"}`;
 const minText = (value: number) => Math.round(value).toLocaleString("en-US");
 
 // Every bar of the dialog shares these columns and one scale, so a lot can be compared with a line by eye.
-const ROW = "grid grid-cols-[96px_1fr_64px] items-center gap-4";
+const ROW = "grid grid-cols-[108px_1fr_64px] items-center gap-4";
 const FILL = "bg-[#6366f1]";
 /** Minutes the full bar width stands for: the longest line, or the longest lot that no line can take. */
 const scaleOf = (day: MpDay) => Math.max(1,
-  ...SHIFTS.map(({ code }) => (day.shifts[code].open ? day.shifts[code].lineMin : 0)),
+  ...SHIFTS.flatMap(({ code }) => {
+    const shift = day.plan.shifts[code];
+    return shift.open ? [shift.lineMin, ...shift.lineList.map((line) => mpLineMin(shift, line))] : [];
+  }),
   ...mpOverGroups(day).filter((group) => group.tooLong).flatMap((group) => group.products.map((item) => item.longestMin)));
 
 /** The lots that run in no shift: one too long for a line is drawn past the line's end, then why and what would help. */
 const OverLots: React.FC<{ day: MpDay; scale: number }> = ({ day, scale }) => {
   const advice = mpAdviceText(adviseMpDay(day.gate, day.lots, day.shifts));
-  const lineMin = Math.max(0, ...SHIFTS.map(({ code }) => (day.shifts[code].open ? day.shifts[code].lineMin : 0)));
+  // A lot that only lacks an OT line is drawn against a normal line, any other against the longest one.
+  const endOf = (cause: string) => Math.max(0, ...SHIFTS.map(({ code }) => (!day.shifts[code].open ? 0
+    : cause === "ot_lines" ? day.shifts[code].lineMin : mpLongestMin(day.shifts[code]))));
   const at = (min: number) => `${(min / scale) * 100}%`;
   return (
     <section className="shrink-0 space-y-5 text-[13px] leading-relaxed">
-      {mpOverGroups(day).map((group) => (
+      {mpOverGroups(day).map((group) => ({ ...group, lineMin: endOf(group.cause) })).map(({ lineMin, ...group }) => (
         <div key={`${group.mp}|${group.cause}`} className="space-y-2">
           {group.products.map(({ product, lotNos, longestMin }) => (
             <div key={product}>
               <p className="break-words"><span className="text-sm font-bold">{product}</span> <span className="ml-1.5 text-base-content/65">{lotNos.join(", ")}</span></p>
               {group.tooLong && lineMin > 0 && (
                 <div className={`${ROW} pb-1 pt-7`}>
-                  <span className="text-base-content/65">{lotsText(lotNos.length)}</span>
-                  <div className="relative h-6" role="img" aria-label={`${minText(longestMin)} min, a line ends at ${minText(lineMin)} min`}>
-                    <span className={`absolute inset-y-0 left-0 rounded-l-md ${FILL}`} style={{ width: at(Math.min(lineMin, longestMin)) }} />
-                    <span className="absolute inset-y-0 rounded-r-md bg-rose-600" style={{ left: `calc(${at(lineMin)} + 2px)`, width: `calc(${at(Math.max(0, longestMin - lineMin))} - 2px)` }} />
+                  <span className="whitespace-nowrap" title={`${group.mp} people per line`}><b>MP {group.mp}</b> <span className="ml-1 text-base-content/65">{lotsText(lotNos.length)}</span></span>
+                  <div className="relative h-3" role="img" aria-label={`${minText(longestMin)} min, a line ends at ${minText(lineMin)} min`}>
+                    <span className={`absolute inset-y-0 left-0 rounded-l ${FILL}`} style={{ width: at(Math.min(lineMin, longestMin)) }} />
+                    <span className="absolute inset-y-0 rounded-r bg-rose-600" style={{ left: `calc(${at(lineMin)} + 2px)`, width: `calc(${at(Math.max(0, longestMin - lineMin))} - 2px)` }} />
                     <span aria-hidden className="absolute -bottom-1.5 -top-2 border-l-[1.5px] border-dashed border-base-content/70" style={{ left: at(lineMin) }} />
                     <span className="absolute -top-7 -translate-x-full whitespace-nowrap text-xs text-base-content/70" style={{ left: at(lineMin) }}>End of a line, {minText(lineMin)} min</span>
                   </div>
@@ -79,10 +84,10 @@ const OverLots: React.FC<{ day: MpDay; scale: number }> = ({ day, scale }) => {
 
 /** One line: a block per lot (its product, lot no. and minutes on hover), the pale rest is free time. */
 const LineBar: React.FC<{ lots: MpLot[]; lineMin: number; scale: number; label: string }> = ({ lots, lineMin, scale, label }) => (
-  <div role="img" aria-label={label} className="flex h-6 rounded-md bg-[#6366f1]/10" style={{ width: `${(lineMin / scale) * 100}%` }}>
+  <div role="img" aria-label={label} className="flex h-3 rounded bg-[#6366f1]/10" style={{ width: `${(lineMin / scale) * 100}%` }}>
     {lots.map((lot) => (
       <span key={lot.id} className="group relative h-full shrink-0 pr-0.5" style={{ width: `${lineMin > 0 ? (lot.loadMin / lineMin) * 100 : 0}%` }}>
-        <span className={`block h-full ${FILL} transition-colors group-first:rounded-l-md group-last:rounded-r-md group-hover:bg-[#4338ca]`} />
+        <span className={`block h-full ${FILL} transition-colors group-first:rounded-l group-last:rounded-r group-hover:bg-[#4338ca]`} />
         <span className="pointer-events-none absolute bottom-full left-1/2 z-10 mb-1.5 -translate-x-1/2 whitespace-nowrap rounded-lg bg-slate-800 px-2.5 py-1.5 text-xs text-white opacity-0 shadow-lg transition-opacity group-hover:opacity-100">
           <b>{minText(lot.loadMin)} min</b> <span className="ml-1 text-white/80">{lot.product} {lot.label}</span>
         </span>
@@ -102,7 +107,7 @@ const ShiftLines: React.FC<{ day: MpDay; shift: (typeof SHIFTS)[number]; scale: 
       <div className="flex items-center gap-2">
         <Icon size={16} className={tone} />
         <h4 className="text-sm font-bold">{name}</h4>
-        {shift.open && shift.otOn && <span className="rounded border border-slate-300 bg-base-200 px-1 py-0.5 text-[10px] font-bold leading-none">OT</span>}
+        {shift.open && shift.otOn && <span className="rounded border border-slate-300 bg-base-200 px-1 py-0.5 text-[10px] font-bold leading-none">{otText(shift.otLines, shift.otMp)}</span>}
         <span className="ml-auto flex gap-5 text-base-content/65">
           {!shift.open ? "Off" : <>
             <span><b className="text-base-content">{shift.linesUsed}</b> / {shift.lines} lines</span>
@@ -116,8 +121,8 @@ const ShiftLines: React.FC<{ day: MpDay; shift: (typeof SHIFTS)[number]; scale: 
             const lots = line.lotIds.flatMap((id) => byId.get(id) ?? []);
             return (
               <div key={`${line.mp}|${line.no}`} className={ROW}>
-                <span className="whitespace-nowrap" title={`${line.mp} people on this line`}><b>MP {line.mp}</b> <span className="ml-1 text-base-content/65">{lotsText(lots.length)}</span></span>
-                <LineBar lots={lots} lineMin={shift.lineMin} scale={scale} label={`MP ${line.mp}, ${lotsText(lots.length)}, ${minText(line.usedMin)} of ${minText(shift.lineMin)} min`} />
+                <span className="whitespace-nowrap" title={`${line.mp} people on this line`}><b>MP {line.mp}</b>{line.ot && <b className="ml-1 text-[11px] text-[#4f46e5]" title="This line works OT">OT</b>} <span className="ml-1 text-base-content/65">{lotsText(lots.length)}</span></span>
+                <LineBar lots={lots} lineMin={mpLineMin(shift, line)} scale={scale} label={`MP ${line.mp}, ${lotsText(lots.length)}, ${minText(line.usedMin)} of ${minText(mpLineMin(shift, line))} min`} />
                 <span className="text-right">{minText(line.usedMin)} min</span>
               </div>
             );
@@ -198,7 +203,7 @@ const SummaryDialog: React.FC<GateDaySummaryCardProps & { gate: string; date: st
             </div>
             <div className="mt-1 text-[13px] text-base-content/65 tabular-nums">
               {dayjs(date).format("ddd DD/MM/YYYY")}{lotCount > 0 && `, ${lotsText(lotCount)}`}
-              {pct !== null && <>, <span className={`font-bold ${INK[loadStatus(pct)]}`}>{pct}%</span> of the line time</>}
+              {pct !== null && <>, <span className={`font-bold ${INK[loadStatus(pct)]}`}>{pct}%</span> load</>}
             </div>
           </div>
           <button

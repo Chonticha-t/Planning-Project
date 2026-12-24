@@ -1,10 +1,10 @@
 import React, { useState } from "react";
 import { createPortal } from "react-dom";
 import dayjs from "dayjs";
-import { X } from "lucide-react";
+import { TriangleAlert, X } from "lucide-react";
 import type { DayGateLoad, GateInfo, GateMcTypeCell, PlanMode, LevelingKpiData, ProcessCategory } from "../types";
 import { formatGateQuantity } from "../../Planning_Summary_Gate/utils/gateUnits";
-import { LINE_MP_GATES, loadStatus, pctPillClass } from "../utils/levelingCalculations";
+import { LINE_MP_GATES, loadStatus, otText, pctPillClass } from "../utils/levelingCalculations";
 import { dailyGateTotals } from "../utils/dailyGateTotals";
 import { mcTypesOf } from "../utils/mcTypes";
 import { mpShiftGroups, type MpDay } from "../utils/mpLines";
@@ -363,6 +363,8 @@ const GateLoadGridView: React.FC<GateLoadGridProps> = ({
                       ? "bg-[#fef3c7] text-[#92400e] border border-amber-300/45 font-bold"
                       : "bg-[#d1fae5] text-[#065f46] border border-emerald-300/45 font-semibold";
                     // A gate with machine types (AT-FVAC): one tile per type, because a lot runs only on its own type.
+                    // AT-FIN: lots that run on no line, whatever the %. The plan is not made for the drag preview.
+                    const overLots = unitMode === "pct" && !hasPreview ? mpDay?.plan.over.length ?? 0 : 0;
                     const typedPct = unitMode === "pct" && typeDefs && displayBreakdown ? typeDefs : null;
                     const cellStyle = typedPct
                       ? `text-slate-600 border ${status === "red" ? "bg-[#fee2e2] border-rose-300/45" : status === "yellow" ? "bg-[#fef3c7] border-amber-300/45" : "bg-[#d1fae5] border-emerald-300/45"}`
@@ -430,7 +432,15 @@ const GateLoadGridView: React.FC<GateLoadGridProps> = ({
                                 </span>
                                 <span className="text-[9.5px] font-medium opacity-80 leading-none whitespace-nowrap">
                                   {lots} lots
+                                  {overLots > 0 && gInfo.needCount > 0 ? ` · ${gInfo.needCount} WIP` : ""}
+                                  {overLots > 0 && gInfo.unidentifiedCount > 0 ? ` · ${gInfo.unidentifiedCount} no ID` : ""}
                                 </span>
+                                {overLots > 0 && (
+                                  <span className="flex items-center gap-0.5 text-[9px] font-bold leading-none whitespace-nowrap text-amber-700">
+                                    <TriangleAlert size={9} strokeWidth={2.5} aria-hidden />
+                                    {overLots} {overLots === 1 ? "doesn't" : "don't"} fit
+                                  </span>
+                                )}
                               </>
                             ))}
 
@@ -466,7 +476,7 @@ const GateLoadGridView: React.FC<GateLoadGridProps> = ({
                               </span>
                             </>
                           )}
-                          {!typedPct && (gInfo.needCount > 0 || gInfo.unidentifiedCount > 0) && (
+                          {!typedPct && !overLots && (gInfo.needCount > 0 || gInfo.unidentifiedCount > 0) && (
                             <span className="text-[9px] opacity-80 leading-none whitespace-nowrap">
                               {gInfo.needCount > 0 ? `${gInfo.needCount} Input WIP` : ""}
                               {gInfo.unidentifiedCount > 0 ? ` ${gInfo.unidentifiedCount} no lot ID` : ""}
@@ -866,7 +876,7 @@ const GateLoadGridView: React.FC<GateLoadGridProps> = ({
                           <div key={code} className="flex flex-col">
                             <div className="flex items-center justify-between gap-2 whitespace-nowrap">
                               <span className="font-semibold">{code === "day" ? "D/S" : "N/S"}:</span>
-                              <span className="font-bold">Line {shift.linesUsed}/{shift.lines} · People {shift.peopleUsed}/{shift.people ?? "–"}</span>
+                              <span className="font-bold">Line {shift.linesUsed}/{shift.lines} · People {shift.peopleUsed}/{shift.people ?? "–"}{shift.otOn && ` · ${otText(shift.otLines, shift.otMp)}`}</span>
                             </div>
                             {shift.lineList.length > 0 && (
                               <span className="text-right text-slate-500">
@@ -878,7 +888,7 @@ const GateLoadGridView: React.FC<GateLoadGridProps> = ({
                       })}
                       {hoverTooltip.mpDay.plan.over.length > 0 && (
                         <span className="font-bold text-rose-600">
-                          {hoverTooltip.mpDay.plan.over.length} lot{hoverTooltip.mpDay.plan.over.length === 1 ? "" : "s"} over capacity. Click for what to change.
+                          {hoverTooltip.mpDay.plan.over.length} lot{hoverTooltip.mpDay.plan.over.length === 1 ? " does" : "s do"} not fit. Click for what to change.
                         </span>
                       )}
                     </div>

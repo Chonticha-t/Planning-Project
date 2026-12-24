@@ -186,7 +186,7 @@ export const fetchLevelingData = async (
 };
 
 export const fetchCapacity = async (signal?: AbortSignal, resourceGroup?: CapacityResourceGroup | "ALL") => {
-  const { data } = await axios.get<{ data: { gates: GateShiftConfig[]; revision: string; resourceGroup?: string } }>(`${BASE}/capacity`, {
+  const { data } = await axios.get<{ data: { gates: GateShiftConfig[]; revision: string; resourceGroup?: string; otLinesReady?: boolean; otMpReady?: boolean } }>(`${BASE}/capacity`, {
     params: resourceGroup ? { resourceGroup } : undefined,
     signal,
   });
@@ -213,8 +213,13 @@ export const saveCapacity = async (
   baseRevision: string,
   resourceGroup?: CapacityResourceGroup | "ALL"
 ) => {
+  // OT lines are always sent: a shift without them tells the server to clear the stored ones, not to keep them.
+  const withOtLines = gates.map((gate) => ({ ...gate, shifts: {
+    day: { ...gate.shifts.day, specialOtLines: gate.shifts.day.specialOtLines ?? {}, specialOtMp: gate.shifts.day.specialOtMp ?? {} },
+    night: { ...gate.shifts.night, specialOtLines: gate.shifts.night.specialOtLines ?? {}, specialOtMp: gate.shifts.night.specialOtMp ?? {} },
+  } }));
   const { data } = await axios.put<{ data: { gates: GateShiftConfig[] } }>(`${BASE}/capacity`, {
-    gates,
+    gates: withOtLines,
     baseRevision,
     ...(resourceGroup ? { resourceGroup } : {}),
   });

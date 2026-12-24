@@ -31,6 +31,14 @@ test("one column per line of an MP group; lots on no line are listed apart with 
   assert.match(board.allocations.get("D")?.reason ?? "", /MP 4 lines/);
 });
 
+test("an OT line shows its 610 minutes, the other lines 445", () => {
+  const some = day(3, 24) as CapacityDay;
+  some.shifts.day = { ...some.shifts.day, otOn: true, otLines: 1, capacityMin: 2 * 445 + 610 };
+  const board = buildMpBoard("AT-FIN", DATE, [lot("A", 479, 1), lot("B", 100, 5)], some, none)!;
+  assert.deepEqual(board.columns.map((column) => [column.mcType, Math.round(column.plan.day.capacityMin!)]), [["MP 1", 610], ["MP 5", 445]]);
+  assert.equal(board.over.length, 0);
+});
+
 test("today counts the time left: at 14:00 half of D/S is gone, and at 21:00 D/S has ended", () => {
   const lots = [lot("A", 300, 4), lot("B", 200, 4)];
   const at14 = buildMpBoard("AT-FIN", DATE, lots, capacityLeft(day(1, 4), 14 * 60), none)!;

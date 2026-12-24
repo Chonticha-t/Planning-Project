@@ -46,11 +46,11 @@ import {
   type CapacityMachine,
 } from "../utils/mcNos";
 import { calendarShiftOpen, monthRange, shiftRuns, type FactoryCalendar } from "../utils/capacityCalendar";
-import { SHIFT_FIXED_MIN, GATE_SHIFT_MIN, MANPOWER_GATES, MANPOWER_ONLY_GATES, LINE_MP_GATES, formatMinutes, shiftCapacityMin } from "../utils/levelingCalculations";
+import { SHIFT_FIXED_MIN, GATE_SHIFT_MIN, MANPOWER_GATES, MANPOWER_ONLY_GATES, LINE_MP_GATES, formatMinutes, otText, shiftCapacityMin } from "../utils/levelingCalculations";
 import { mcTypesLabel, mcTypesOf, sameMcTypes, withMcType } from "../utils/mcTypes";
 import { hasStandard, resetGateToStandard, standardChanges, standardLabel } from "../utils/capacityStandard";
 import { capacityFieldLabels, capacityFormula, formatHours, formulaLineMinutes } from "../utils/capacityFormula";
-import { customMcError, hasShiftErrors, shiftErrors, type ShiftErrors, type ShiftField } from "../utils/capacityValidation";
+import { customMcError, otLinesError, otMpError, hasShiftErrors, shiftErrors, type ShiftErrors, type ShiftField } from "../utils/capacityValidation";
 import type { EditingScope } from "../utils/editingPresence";
 import { fpcLineOf, gateInCategory, SMT_GATES } from "../../Planning_Summary_Gate/utils/gateUnits";
 import "./capacityModal.css";
@@ -65,6 +65,8 @@ interface CapacityModalProps {
   initialCategory?: ProcessCategory;
   initialTab?: "standard" | "special" | "table";
   initialDate?: string | null;
+  /** The MP groups (people per line) of the lots on the plan, per gate that has them. */
+  mpGroups?: Record<string, number[]>;
 }
 
 const RESOURCE_GROUP_OPTIONS: { id: CapacityResourceGroup; label: string; gateGroup: "FPC" | "SMT" }[] = [
@@ -193,6 +195,7 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
   initialCategory,
   initialTab,
   initialDate,
+  mpGroups,
 }) => {
   const { requirePlanner } = useAuth();
   const confirm = useConfirm();
@@ -253,6 +256,13 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
   const [specialAction, setSpecialAction] = useState<SpecialAction>("mc");
   const [customMcValue, setCustomMcValue] = useState<number>(1);
   const [customMcWithOt, setCustomMcWithOt] = useState<boolean>(false);
+  // AT-FIN: OT on every line, or on some of them only (when the database has the ot_lines column).
+  const [otLinesReady, setOtLinesReady] = useState(false);
+  const [otOnSomeLines, setOtOnSomeLines] = useState(false);
+  const [otLineCount, setOtLineCount] = useState(1);
+  const [otMpReady, setOtMpReady] = useState(false);
+  const [otByGroup, setOtByGroup] = useState(false);
+  const [otGroupLines, setOtGroupLines] = useState<Record<string, number>>({});
   const [monthOffset, setMonthOffset] = useState(0);
   const [summaryMode, setSummaryMode] = useState<"standard" | "overrides">("standard");
   const paintModeRef = useRef<"set" | "clear" | null>(null);
@@ -330,6 +340,8 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
       const orig = splitByLine(all.gates);
       setOriginalByGroup(orig);
       setRevision(all.revision);
+      setOtLinesReady(all.otLinesReady === true);
+      setOtMpReady(all.otMpReady === true);
       setConflict(false);
       setConfigsByGroup(toConfigMap(orig));
       setIsDirty(false);
@@ -657,8 +669,33 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
       ? `All gates (${targetEntries.length})`
       : `All ${RESOURCE_GROUP_LABEL[gateScope]} (${targetEntries.length})`;
 
+  /** AT-FIN counts lines: its Custom MC is a number of lines, and OT can be opened on some of them. */
+  const countsLines = !isMultiGate && Object.prototype.hasOwnProperty.call(LINE_MP_GATES, activeGate);
+  const countUnit = (n: number) => (countsLines ? (n === 1 ? "line" : "lines") : "MC");
+  const actionWithOt = specialAction === "ot" || (specialAction === "mc" && customMcWithOt);
+  /** Lines the chosen action gives the dates; the larger shift when both are edited (the other gets OT on all its lines). */
+  const actionLines = specialAction === "mc" ? Math.max(0, Math.floor(customMcValue)) : Math.max(...targetShifts.map((s) => gateCfg.shifts[s].mcLines ?? 1));
+  /** With one line, "all" and "some" are the same, so there is nothing to choose. */
+  const canPickOtLines = countsLines && otLinesReady && actionWithOt && actionLines > 1;
+  const someOt = canPickOtLines && otOnSomeLines;
+  /** The MP groups OT lines can be given to: those of the plan, and those already stored. */
+  const otGroups = !countsLines ? [] : [...new Set([
+    ...(mpGroups?.[activeGate] ?? []),
+    ...SHIFTS.flatMap((s) => Object.values(gateCfg.shifts[s].specialOtMp ?? {}).flatMap((groups) => Object.keys(groups).map(Number))),
+  ])].sort((a, b) => a - b);
+  const canPickOtMp = someOt && otMpReady && otGroups.length > 0;
+  /** Lines per MP group as chosen, without the groups that get none; null leaves the groups to the plan (Auto). */
+  const chosenOtMp = canPickOtMp && otByGroup
+    ? Object.fromEntries(otGroups.map((mp) => [String(mp), otGroupLines[mp] ?? 0]).filter(([, lines]) => lines !== 0)) as Record<string, number>
+    : null;
+  const otLineTotal = chosenOtMp ? Object.values(chosenOtMp).reduce((sum, lines) => sum + lines, 0) : otLineCount;
+  const otLinesErr = !someOt ? null : chosenOtMp ? otMpError(chosenOtMp, actionLines) : otLinesError(otLineCount, actionLines);
+  /** What is stored for the OT lines of a shift with this many lines; nothing means every line. */
+  const otToStore = (lines: number): { lines?: number; mp?: Record<string, number> } =>
+    (someOt && otLineTotal < lines ? { lines: otLineTotal, ...(chosenOtMp ? { mp: chosenOtMp } : {}) } : {});
+
   const overrideCapMin = (otOn: boolean, mcOverride?: number): number | null => {
-    const values = targetShifts.map((s) => shiftCapacityMin({ ...gateCfg.shifts[s], enabled: true }, s, activeGate, otOn, mcOverride));
+    const values = targetShifts.map((s) => shiftCapacityMin({ ...gateCfg.shifts[s], enabled: true }, s, activeGate, otOn, mcOverride, someOt && !otLinesErr ? otLineTotal : null));
     return values.some((v) => v === null) ? null : values.reduce<number>((sum, v) => sum + (v ?? 0), 0);
   };
 
@@ -676,6 +713,16 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
     return values.every((v) => v === values[0]) ? values[0] : "mix";
   };
 
+  const otLinesFor = (date: string): { lines?: number; mp?: Record<string, number> } | "mix" => {
+    const values = targetEntries.flatMap(({ resourceGroup: rg, gate: g }) =>
+      targetShifts.map((s) => {
+        const { specialOtLines, specialOtMp } = configsByGroup[rg][g].shifts[s];
+        return { lines: specialOtLines?.[date], mp: specialOtMp?.[date] };
+      })
+    );
+    return values.every((v) => otText(v.lines, v.mp) === otText(values[0].lines, values[0].mp)) ? values[0] : "mix";
+  };
+
   const writeOverride = (date: string, mode: "set" | "clear") => {
     setConfigsByGroup((prev) => {
       if (!prev) return prev;
@@ -691,6 +738,10 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
         for (const s of targetShifts) {
           const special = { ...shifts[s].specialDays };
           const specialMc = { ...(shifts[s].specialMc || {}) };
+          const specialOtLines = { ...(shifts[s].specialOtLines || {}) };
+          const specialOtMp = { ...(shifts[s].specialOtMp || {}) };
+          delete specialOtLines[date];
+          delete specialOtMp[date];
           if (mode === "clear") {
             delete special[date];
             delete specialMc[date];
@@ -701,7 +752,14 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
             special[date] = specialAction;
             if (specialAction === "off") delete specialMc[date];
           }
-          shifts[s] = { ...shifts[s], specialDays: special, specialMc };
+          const ot = mode === "set" && special[date] === "ot" ? otToStore(specialMc[date] ?? shifts[s].mcLines ?? 1) : {};
+          if (ot.lines !== undefined) specialOtLines[date] = ot.lines;
+          if (ot.mp) specialOtMp[date] = ot.mp;
+          shifts[s] = {
+            ...shifts[s], specialDays: special, specialMc,
+            specialOtLines: Object.keys(specialOtLines).length ? specialOtLines : undefined,
+            specialOtMp: Object.keys(specialOtMp).length ? specialOtMp : undefined,
+          };
         }
         next[rg][g] = { ...gate, shifts };
       }
@@ -713,12 +771,18 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
   const startPaint = (date: string) => {
     // An invalid Custom MC count is shown under its field and is never painted
     if (specialAction === "mc" && customMcErr) return;
+    if (otLinesErr) return;
     const curDay = overrideFor(date);
     const curMc = mcOverrideFor(date);
-    const already =
+    const sameOtLines = !actionWithOt || targetEntries.every(({ resourceGroup: rg, gate: g }) => targetShifts.every((s) => {
+      const shift = configsByGroup[rg][g].shifts[s];
+      const ot = otToStore(specialAction === "mc" ? actionLines : shift.mcLines ?? 1);
+      return otText(shift.specialOtLines?.[date], shift.specialOtMp?.[date]) === otText(ot.lines, ot.mp);
+    }));
+    const already = sameOtLines && (
       specialAction === "mc"
         ? curMc === Math.max(0, Math.floor(customMcValue)) && curDay === (customMcWithOt ? "ot" : "work")
-        : specialAction !== "clear" && curDay === specialAction && curMc === undefined;
+        : specialAction !== "clear" && curDay === specialAction && curMc === undefined);
     const mode = specialAction === "clear" || already ? "clear" : "set";
     paintModeRef.current = mode;
     writeOverride(date, mode);
@@ -1271,12 +1335,92 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
      Special Days & Daily MC tab: choose what to apply on the left, click or drag dates on the right.
      --------------------------------------------------------------------------------------------- */
   const actionItems: { id: SpecialAction; label: string; swatch: string | null; sub: string }[] = [
-    { id: "mc", label: "Custom MC", swatch: STATUS_STYLE.mc.swatch, sub: isMultiGate ? `${targetEntries.length} gates` : formatMinutes(overrideCapMin(customMcWithOt, customMcValue)) },
+    { id: "mc", label: countsLines ? "Custom lines" : "Custom MC", swatch: STATUS_STYLE.mc.swatch, sub: isMultiGate ? `${targetEntries.length} gates` : formatMinutes(overrideCapMin(customMcWithOt, customMcValue)) },
     { id: "ot", label: "Open OT", swatch: STATUS_STYLE.ot.swatch, sub: isMultiGate ? `${targetEntries.length} gates` : formatMinutes(overrideCapMin(true)) },
     { id: "work", label: "Normal working day", swatch: STATUS_STYLE.work.swatch, sub: isMultiGate ? `${targetEntries.length} gates` : formatMinutes(overrideCapMin(false)) },
     { id: "off", label: "Day off", swatch: STATUS_STYLE.off.swatch, sub: "0 min" },
     { id: "clear", label: "Clear", swatch: null, sub: "Back to standard" },
   ];
+
+  /** AT-FIN: which of the lines work OT on the dates. */
+  const renderOtLines = () => canPickOtLines && (
+    <div role="radiogroup" aria-label="Which lines work OT" className="space-y-1 px-3 pb-2.5 pl-[34px] text-[12px] text-slate-600">
+      <label className="flex h-7 cursor-pointer items-center gap-2">
+        <input type="radio" name="cap-ot-lines" checked={!otOnSomeLines} onChange={() => setOtOnSomeLines(false)} className="radio radio-xs radio-primary" />
+        OT on all lines
+      </label>
+      <div className="flex min-h-8 items-start gap-2">
+        <label className="flex h-8 cursor-pointer items-center gap-2 whitespace-nowrap">
+          <input type="radio" name="cap-ot-lines" checked={otOnSomeLines} onChange={() => setOtOnSomeLines(true)} className="radio radio-xs radio-primary" />
+          Some lines
+        </label>
+        {someOt && !canPickOtMp && (
+          <NumberInput
+            ariaLabel="Lines with OT"
+            value={otLineCount}
+            suffix={`of ${actionLines}`}
+            error={otLinesErr}
+            onChange={(raw) => {
+              const n = Number(raw);
+              if (Number.isFinite(n)) setOtLineCount(n);
+            }}
+          />
+        )}
+      </div>
+      {canPickOtMp && (
+        <div role="radiogroup" aria-label="Which MP groups work OT" className="space-y-1 pl-6">
+          <div className="flex min-h-8 items-start gap-2">
+            <label className="flex h-8 cursor-pointer items-center gap-2 whitespace-nowrap">
+              <input type="radio" name="cap-ot-mp" checked={!otByGroup} onChange={() => setOtByGroup(false)} className="radio radio-xs radio-primary" />
+              Auto
+            </label>
+            {!otByGroup && (
+              <NumberInput
+                ariaLabel="Lines with OT"
+                value={otLineCount}
+                suffix={`of ${actionLines}`}
+                error={otLinesErr}
+                onChange={(raw) => {
+                  const n = Number(raw);
+                  if (Number.isFinite(n)) setOtLineCount(n);
+                }}
+              />
+            )}
+          </div>
+          <label className="flex h-7 cursor-pointer items-center gap-2">
+            <input type="radio" name="cap-ot-mp" checked={otByGroup} onChange={() => setOtByGroup(true)} className="radio radio-xs radio-primary" />
+            Choose MP group
+          </label>
+          {otByGroup && (
+            <div className="space-y-1 pl-6">
+              {otGroups.map((mp) => (
+                <div key={mp} className="flex items-center gap-2">
+                  <span className="w-10 font-semibold text-slate-700">MP {mp}</span>
+                  <NumberInput
+                    ariaLabel={`Lines with OT for MP ${mp}`}
+                    value={otGroupLines[mp] ?? 0}
+                    suffix={otGroupLines[mp] === 1 ? "line" : "lines"}
+                    onChange={(raw) => {
+                      const n = Number(raw);
+                      if (Number.isFinite(n)) setOtGroupLines((prev) => ({ ...prev, [mp]: n }));
+                    }}
+                  />
+                </div>
+              ))}
+              <p className={`leading-snug ${otLinesErr ? "font-semibold text-rose-600" : "text-slate-500"}`}>
+                {otLinesErr ?? (otLineTotal === actionLines ? "That is every line, so all lines work OT." : `${otLineTotal} of ${actionLines} lines work OT.`)}
+              </p>
+            </div>
+          )}
+        </div>
+      )}
+      {someOt && !chosenOtMp && (
+        <p className="leading-snug text-slate-500">
+          OT goes to the lots longer than {GATE_SHIFT_MIN[activeGate]?.normal} min first. See which line in the day card.
+        </p>
+      )}
+    </div>
+  );
 
   const renderSpecial = () => (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden tabular-nums md:flex-row">
@@ -1378,9 +1522,9 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
                   {item.id === "mc" && active && (
                     <div className="flex items-start justify-between gap-2 px-3 pb-2.5 pl-[34px]">
                       <NumberInput
-                        ariaLabel="Custom MC count"
+                        ariaLabel={countsLines ? "Custom line count" : "Custom MC count"}
                         value={customMcValue}
-                        suffix="MC"
+                        suffix={countsLines ? "lines" : "MC"}
                         error={customMcErr}
                         onChange={(raw) => {
                           const n = Number(raw);
@@ -1398,6 +1542,7 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
                       </label>
                     </div>
                   )}
+                  {active && renderOtLines()}
                 </div>
               );
             })}
@@ -1488,6 +1633,7 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
               const ov = overrideFor(date);
               const mcOv = mcOverrideFor(date);
               const hasCustomMc = mcOv !== undefined;
+              const otOv = ov === "ot" ? otLinesFor(date) : {};
               const dayOv = isMultiGate ? undefined : dayCfg.specialDays[date];
               const nightOv = isMultiGate ? undefined : nightCfg.specialDays[date];
               const dayMc = isMultiGate ? undefined : dayCfg.specialMc?.[date];
@@ -1496,6 +1642,8 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
               const status: keyof typeof STATUS_STYLE | null =
                 ov === "off"
                   ? "off"
+                  : otOv === "mix"
+                  ? "mix"
                   : hasCustomMc && mcOv !== "mix"
                   ? "mc"
                   : ov === "ot"
@@ -1508,21 +1656,24 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
 
               const badgeText = (() => {
                 if (ov === "off") return "Off";
-                if (hasCustomMc && mcOv !== "mix") return `${mcOv} MC${ov === "ot" ? " · OT" : ""}`;
-                if (ov === "mix" || mcOv === "mix") {
+                if (hasCustomMc && mcOv !== "mix" && otOv !== "mix") {
+                  return `${mcOv} ${countUnit(mcOv)}${ov === "ot" ? ` · OT${otOv.lines ? ` ${otOv.lines}` : ""}` : ""}`;
+                }
+                if (ov === "mix" || mcOv === "mix" || otOv === "mix") {
                   // Single gate in Both mode: show exact Day / Night values instead of "Mixed"
                   if (!isMultiGate && overrideTarget === "both") {
                     const fmtSide = (sh: ShiftConfig, s: Shift, dType: SpecialDay | undefined, mcVal: number | undefined) => {
                       if (!shiftRuns(sh.enabled, calOpen[s], dType)) return "Off";
-                      if (mcVal !== undefined) return `${mcVal}${dType === "ot" ? "+OT" : ""}`;
-                      if (dType === "ot") return `${sh.mcLines ?? 1}+OT`;
+                      const ot = dType === "ot" ? `+OT${sh.specialOtLines?.[date] ? ` ${sh.specialOtLines[date]}` : ""}` : "";
+                      if (mcVal !== undefined) return `${mcVal}${ot}`;
+                      if (ot) return `${sh.mcLines ?? 1}${ot}`;
                       return `${sh.mcLines ?? 1}`;
                     };
                     return `D ${fmtSide(dayCfg, "day", dayOv, dayMc)} · N ${fmtSide(nightCfg, "night", nightOv, nightMc)}`;
                   }
                   return "Mixed";
                 }
-                return ov ? SPECIAL_LABEL[ov] : null;
+                return ov === "ot" ? otText(otOv.lines, otOv.mp) : ov ? SPECIAL_LABEL[ov] : null;
               })();
 
               // Muted standard value on dates without a special day, when viewing a single gate
@@ -1535,13 +1686,13 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
                   const dMc = dayCfg.mcLines ?? 1;
                   const nMc = nightCfg.mcLines ?? 1;
                   if (dRuns && nRuns && dMc === nMc && dayCfg.otEnabled === nightCfg.otEnabled) {
-                    return `${dMc} MC${dayCfg.otEnabled ? " · OT" : ""}`;
+                    return `${dMc} ${countUnit(dMc)}${dayCfg.otEnabled ? " · OT" : ""}`;
                   }
                   return `D ${dRuns ? dMc : "Off"} · N ${nRuns ? nMc : "Off"}`;
                 }
                 const sh = gateCfg.shifts[overrideTarget];
                 if (!shiftRuns(sh.enabled, calOpen[overrideTarget])) return "Off";
-                return `${sh.mcLines ?? 1} MC${sh.otEnabled ? " · OT" : ""}`;
+                return `${sh.mcLines ?? 1} ${countUnit(sh.mcLines ?? 1)}${sh.otEnabled ? " · OT" : ""}`;
               })();
 
               return (
@@ -1552,7 +1703,7 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
                   title={
                     isMultiGate
                       ? `${dateObj.format("ddd DD/MM")} · Calendar: ${holidayLabel}`
-                      : `${dateObj.format("ddd DD/MM")} · Calendar: ${holidayLabel} · Day: ${dayMc !== undefined ? `${dayMc} MC ` : ""}${dayOv ? SPECIAL_LABEL[dayOv] : "standard"} · Night: ${nightMc !== undefined ? `${nightMc} MC ` : ""}${nightOv ? SPECIAL_LABEL[nightOv] : "standard"}`
+                      : `${dateObj.format("ddd DD/MM")} · Calendar: ${holidayLabel} · Day: ${dayMc !== undefined ? `${dayMc} ${countUnit(dayMc)} ` : ""}${dayOv === "ot" ? otText(dayCfg.specialOtLines?.[date], dayCfg.specialOtMp?.[date]) : dayOv ? SPECIAL_LABEL[dayOv] : "standard"} · Night: ${nightMc !== undefined ? `${nightMc} ${countUnit(nightMc)} ` : ""}${nightOv === "ot" ? otText(nightCfg.specialOtLines?.[date], nightCfg.specialOtMp?.[date]) : nightOv ? SPECIAL_LABEL[nightOv] : "standard"}`
                   }
                   onMouseDown={(e) => {
                     if (e.button !== 0) return;
@@ -1588,7 +1739,7 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
                     )}
                   </span>
                   {badgeText && status ? (
-                    <span className={`self-start truncate rounded px-1.5 py-0.5 text-[11px] font-semibold leading-tight ${STATUS_STYLE[status].pill}`}>
+                    <span className={`max-w-full self-start truncate rounded px-1.5 py-0.5 text-[11px] font-semibold leading-tight ${STATUS_STYLE[status].pill}`}>
                       {badgeText}
                     </span>
                   ) : baseSubText ? (
@@ -1608,7 +1759,7 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
         <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-[12px] text-slate-500">
           {(
             [
-              { key: "mc", label: "Custom MC" },
+              { key: "mc", label: countsLines ? "Custom lines" : "Custom MC" },
               { key: "ot", label: "OT" },
               { key: "work", label: "Normal" },
               { key: "off", label: "Off" },
@@ -1645,6 +1796,8 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
       shift: Shift;
       dayType?: SpecialDay;
       mc?: number;
+      otLines?: number;
+      otMp?: Record<string, number>;
       effectiveMin: number | null;
     };
 
@@ -1657,11 +1810,12 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
         for (const date of dates) {
           const dayType = sh.specialDays?.[date];
           const mc = sh.specialMc?.[date];
+          const otLines = sh.specialOtLines?.[date];
           const effectiveMin =
             dayType === "off"
               ? 0
-              : shiftCapacityMin({ ...sh, enabled: true }, s, gate, dayType === "ot" ? true : dayType === "work" ? false : sh.otEnabled, mc);
-          allOverrides.push({ resourceGroup: rg, gate, date, shift: s, dayType, mc, effectiveMin });
+              : shiftCapacityMin({ ...sh, enabled: true }, s, gate, dayType === "ot" ? true : dayType === "work" ? false : sh.otEnabled, mc, otLines);
+          allOverrides.push({ resourceGroup: rg, gate, date, shift: s, dayType, mc, otLines, otMp: sh.specialOtMp?.[date], effectiveMin });
         }
       }
     }
@@ -1674,6 +1828,10 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
         const curShift = curGate.shifts[item.shift];
         const nextDays = { ...curShift.specialDays };
         const nextMc = { ...(curShift.specialMc || {}) };
+        const nextOtLines = { ...(curShift.specialOtLines || {}) };
+        const nextOtMp = { ...(curShift.specialOtMp || {}) };
+        delete nextOtLines[item.date];
+        delete nextOtMp[item.date];
         delete nextDays[item.date];
         delete nextMc[item.date];
         return {
@@ -1682,7 +1840,14 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
             ...prev[item.resourceGroup],
             [item.gate]: {
               ...curGate,
-              shifts: { ...curGate.shifts, [item.shift]: { ...curShift, specialDays: nextDays, specialMc: nextMc } },
+              shifts: {
+                ...curGate.shifts,
+                [item.shift]: {
+                  ...curShift, specialDays: nextDays, specialMc: nextMc,
+                  specialOtLines: Object.keys(nextOtLines).length ? nextOtLines : undefined,
+                  specialOtMp: Object.keys(nextOtMp).length ? nextOtMp : undefined,
+                },
+              },
             },
           },
         };
@@ -1701,7 +1866,8 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
     const itemStatus = (it: OverrideItem): keyof typeof STATUS_STYLE =>
       it.dayType === "off" ? "off" : it.mc !== undefined ? "mc" : it.dayType === "ot" ? "ot" : "work";
     const itemLabel = (it: OverrideItem) =>
-      it.dayType === "off" ? "Day off" : it.mc !== undefined ? `${it.mc} MC${it.dayType === "ot" ? " · OT" : ""}` : it.dayType ? SPECIAL_LABEL[it.dayType] : "Custom";
+      it.dayType === "off" ? "Day off" : it.mc !== undefined ? `${it.mc} MC${it.dayType === "ot" ? ` · ${otText(it.otLines, it.otMp)}` : ""}`
+        : it.dayType === "ot" ? otText(it.otLines, it.otMp) : it.dayType ? SPECIAL_LABEL[it.dayType] : "Custom";
 
     const baseMc = (code: Shift) =>
       allEntries.reduce((sum, { resourceGroup: rg, gate }) => {
@@ -2214,7 +2380,12 @@ const NumberInput: React.FC<{
           readOnly={readOnly}
           disabled={disabled}
           tabIndex={readOnly ? -1 : undefined}
-          onChange={(e) => onChange(e.target.value)}
+          // A click selects the number, so typing replaces it; a cleared field shows 0, which must not leave "01".
+          onFocus={(e) => e.target.select()}
+          onChange={(e) => {
+            e.target.value = e.target.value.replace(/^0+(?=\d)/, "");
+            onChange(e.target.value);
+          }}
           className="w-full min-w-0 bg-transparent text-right text-[13px] font-medium text-slate-900 outline-none placeholder:text-slate-400 disabled:cursor-not-allowed"
         />
         {suffix && <span className="ml-1.5 shrink-0 text-[12px] text-slate-400">{suffix}</span>}

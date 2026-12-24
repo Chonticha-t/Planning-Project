@@ -882,6 +882,109 @@ test("special days are one row per date of that gate and shift: changed dates wr
   assert.equal(blocked.log.length, 0);
 });
 
+test("AT-FIN can open OT on some lines: the capacity counts those lines only, and other gates never do", () => {
+  const read = (specials) => buildCapacityConfig([row({ gate_name: "AT-FIN", mc: 4, manpower: 24 }), row({ gate_name: "AT-FIN", shift_code: "night", mc: 4, manpower: 24 }),
+    row({ mc: 4 })], specials);
+  const config = read([
+    special("2026-12-25", { gate_name: "AT-FIN", day_type: "ot", ot_lines: 1 }),
+    special("2026-12-26", { gate_name: "AT-FIN", day_type: "ot", mc: 3, ot_lines: 2 }),
+    special("2026-12-28", { gate_name: "AT-FIN", day_type: "ot", ot_lines: 4 }),
+    special("2026-12-29", { gate_name: "AT-FIN", day_type: "ot" }),
+    special("2026-12-25", { day_type: "ot", ot_lines: 1 }),
+  ]);
+  const fin = config.find((item) => item.gate === "AT-FIN");
+  assert.deepEqual(fin.shifts.day.specialOtLines, { "2026-12-25": 1, "2026-12-26": 2, "2026-12-28": 4 });
+  const on = (date, options) => dayCapacity(fin, date, true, options);
+  const { otOn, otLines, capacityMin } = on("2026-12-25").shifts.day;
+  assert.deepEqual([otOn, otLines, capacityMin, on("2026-12-25").capacityMin], [true, 1, 3 * 445 + 610, 3725]);
+  assert.equal(on("2026-12-26").shifts.day.capacityMin, 445 + 2 * 610);
+  // OT on as many lines as there are, or without a number, is OT on every line.
+  for (const date of ["2026-12-28", "2026-12-29"]) {
+    assert.deepEqual([on(date).shifts.day.capacityMin, on(date).shifts.day.otLines], [4 * 610, undefined]);
+  }
+  // The Required baseline has no OT at all.
+  assert.equal(on("2026-12-25", { includeOt: false }).shifts.day.capacityMin, 4 * 445);
+  const fadl = config.find((item) => item.gate === "FADL");
+  assert.equal(fadl.shifts.day.specialOtLines, undefined);
+  assert.equal(dayCapacity(fadl, "2026-12-25", true).shifts.day.capacityMin, 4 * 615);
+});
+
+test("OT lines are saved with their OT date, cleared with it, and refused on a database without the column", async () => {
+  const settings = [/FROM planning\.capacity_setting/, [row({ gate_name: "AT-FIN", mc: 4 }), row({ gate_name: "AT-FIN", shift_code: "night", mc: 4 })]];
+  const stored = [/FROM planning\.capacity_special_day/, [
+    special("2026-12-25", { gate_name: "AT-FIN", day_type: "ot", ot_lines: 1 }), special("2026-12-26", { gate_name: "AT-FIN", day_type: "ot", ot_lines: 2 })]];
+  const column = [/information_schema\.columns/, [{ column_name: "ot_lines" }]];
+  const input = { ...shiftInput, mcLines: 4 };
+  const body = (day, gate = "AT-FIN") => ({ gates: [{ gate, shifts: { day: { ...input, ...day }, night: input } }] });
+  const put = async (pool, sent) => {
+    let result;
+    await withApi(pool, async (api) => { const response = await api("/capacity", { method: "PUT", body: sent }); result = [response.status, (await response.json()).code]; });
+    return [result, pool.log.filter((entry) => entry.sql.startsWith("INSERT INTO planning.capacity_special_day"))];
+  };
+  const days = { "2026-12-25": "ot", "2026-12-26": "work", "2026-12-28": "ot" };
+  // 25th goes from 1 to 2 lines, 26th is no longer OT, 28th is OT on every line.
+  const [ok, writes] = await put(fakePool([column, settings, stored]), body({ specialDays: days, specialOtLines: { "2026-12-25": 2, "2026-12-26": 3 } }));
+  assert.equal(ok[0], 200);
+  assert.match(writes[0].sql, /ot_lines = EXCLUDED\.ot_lines/);
+  assert.deepEqual(writes[0].params, ["AT-FIN", "day", Object.keys(days), ["ot", "work", "ot"], [null, null, null], "planner", "planner", [2, null, null]]);
+  // {} clears the number; a client that does not send it keeps it.
+  const [, cleared] = await put(fakePool([column, settings, stored]), body({ specialDays: { "2026-12-25": "ot", "2026-12-26": "ot" }, specialOtLines: {} }));
+  assert.deepEqual(cleared[0].params.at(-1), [null, null]);
+  const [, kept] = await put(fakePool([column, settings, stored]), body({ specialDays: { "2026-12-25": "ot", "2026-12-26": "ot" } }));
+  assert.equal(kept.length, 0);
+  // Without the column: OT lines are refused and nothing is written, everything else still saves.
+  const [missing, none] = await put(fakePool([settings]), body({ specialDays: { "2026-12-25": "ot" }, specialOtLines: { "2026-12-25": 1 } }));
+  assert.deepEqual([missing, none.length], [[503, "SCHEMA_NOT_READY"], 0]);
+  const [plain, plainWrites] = await put(fakePool([settings]), body({ specialDays: { "2026-12-25": "ot" }, specialOtLines: {} }));
+  assert.deepEqual([plain[0], plainWrites[0].params.length], [200, 7]);
+  for (const wrong of [body({ specialOtLines: { "2026-12-25": 0 } }), body({ specialOtLines: { "2026-12-25": 1.5 } }), body({ specialOtLines: { "2026-12-25": 1 } }, "FADL")]) {
+    assert.equal((await put(fakePool([column]), wrong))[0][0], 400);
+  }
+});
+
+test("OT lines given to MP groups are read, saved with the OT lines, and refused on a database without ot_mp", async () => {
+  const setting = [row({ gate_name: "AT-FIN", mc: 4 }), row({ gate_name: "AT-FIN", shift_code: "night", mc: 4 })];
+  const ot = (date, lines, groups) => special(date, { gate_name: "AT-FIN", day_type: "ot", ot_lines: lines, ot_mp: groups });
+  const fin = buildCapacityConfig(setting, [ot("2026-12-25", 3, { 5: 2, 1: 1 }), ot("2026-12-26", 1, { 1: 2 }), ot("2026-12-28", 4, { 1: 4 }), ot("2026-12-29", 2, null)])
+    .find((item) => item.gate === "AT-FIN");
+  // Groups that do not add up to the OT lines are left to the plan.
+  assert.deepEqual(fin.shifts.day.specialOtMp, { "2026-12-25": { 1: 1, 5: 2 }, "2026-12-28": { 1: 4 } });
+  const on = (date) => dayCapacity(fin, date, true).shifts.day;
+  assert.deepEqual([on("2026-12-25").otMp, on("2026-12-25").capacityMin], [{ 1: 1, 5: 2 }, 445 + 3 * 610]);
+  // OT on every line has no groups.
+  assert.deepEqual([on("2026-12-26").otMp, on("2026-12-28").otMp, on("2026-12-28").capacityMin], [undefined, undefined, 4 * 610]);
+
+  const settings = [/FROM planning\.capacity_setting/, setting];
+  const stored = [/FROM planning\.capacity_special_day/, [ot("2026-12-25", 2, { 1: 2 })]];
+  const columns = (...names) => [/information_schema\.columns/, names.map((column_name) => ({ column_name }))];
+  const both = columns("ot_mp", "ot_lines");
+  const input = { ...shiftInput, mcLines: 4 };
+  const body = (day, gate = "AT-FIN") => ({ gates: [{ gate, shifts: { day: { ...input, specialDays: { "2026-12-25": "ot" }, ...day }, night: input } }] });
+  const put = async (pool, sent) => {
+    let status;
+    await withApi(pool, async (api) => { status = (await api("/capacity", { method: "PUT", body: sent })).status; });
+    return [status, pool.log.filter((entry) => entry.sql.startsWith("INSERT INTO planning.capacity_special_day"))];
+  };
+  const [ok, writes] = await put(fakePool([both, settings, stored]), body({ specialOtLines: { "2026-12-25": 2 }, specialOtMp: { "2026-12-25": { 1: 1, 4: 0, 5: 1 } } }));
+  assert.equal(ok, 200);
+  assert.match(writes[0].sql, /\$8::int\[\], \$9::jsonb\[\]/);
+  assert.deepEqual(writes[0].params.slice(-2), [[2], ['{"1":1,"5":1}']]);
+  // {} goes back to Auto, a client that does not send the groups keeps them, and another number of lines drops them.
+  assert.deepEqual((await put(fakePool([both, settings, stored]), body({ specialOtLines: { "2026-12-25": 2 }, specialOtMp: {} })))[1][0].params.slice(-2), [[2], [null]]);
+  assert.equal((await put(fakePool([both, settings, stored]), body({})))[1].length, 0);
+  assert.deepEqual((await put(fakePool([both, settings, stored]), body({ specialOtLines: { "2026-12-25": 1 } })))[1][0].params.slice(-2), [[1], [null]]);
+  const [missing, none] = await put(fakePool([columns("ot_lines"), settings]), body({ specialOtLines: { "2026-12-25": 1 }, specialOtMp: { "2026-12-25": { 1: 1 } } }));
+  assert.deepEqual([missing, none.length], [503, 0]);
+  for (const groups of [{ 1: 1 }, { 1: 1.5, 2: 0.5 }, { x: 2 }, { 0: 2 }, { 1: 3, 2: -1 }, []]) {
+    assert.equal((await put(fakePool([both]), body({ specialOtLines: { "2026-12-25": 2 }, specialOtMp: { "2026-12-25": groups } })))[0], 400, JSON.stringify(groups));
+  }
+  assert.equal((await put(fakePool([both]), body({ specialOtMp: { "2026-12-25": { 1: 1 } } }, "FADL")))[0], 400);
+  await withApi(fakePool([both, settings, stored]), async (api) => {
+    const { data } = await (await api("/capacity?process_group=ALL")).json();
+    assert.deepEqual([data.otLinesReady, data.otMpReady], [true, true]);
+  });
+});
+
 test("an MC-only date is saved without a day type and never reopens a holiday shift", async () => {
   const pool = fakePool([[/FROM planning\.capacity_setting/, [
     row({ gate_name: "FADL", mc: 2 }), row({ gate_name: "FADL", shift_code: "night", mc: 2 }),

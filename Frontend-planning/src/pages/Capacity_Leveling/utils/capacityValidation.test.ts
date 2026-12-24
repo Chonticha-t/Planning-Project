@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { countError, customMcError, minutesError, shiftErrors } from "./capacityValidation.ts";
+import { countError, customMcError, otLinesError, otMpError, minutesError, shiftErrors } from "./capacityValidation.ts";
 import type { ShiftConfig } from "../types.ts";
 
 const shift = (patch: Partial<ShiftConfig> = {}): ShiftConfig => ({
@@ -64,4 +64,12 @@ test("custom MC must be a whole number of zero or more", () => {
   assert.equal(customMcError(3), null);
   assert.ok(customMcError(-1));
   assert.ok(customMcError(1.2));
+});
+
+test("lines with OT are 1 up to the lines of the dates", () => {
+  assert.deepEqual([1, 4].map((value) => otLinesError(value, 4)), [null, null]);
+  for (const value of [0, 5, 1.5]) assert.equal(otLinesError(value, 4), "Enter 1–4.");
+  assert.equal(otLinesError(1, 0), "No lines on these dates.");
+  assert.deepEqual([otMpError({ 1: 1, 5: 2 }, 4), otMpError({ 1: 4 }, 4)], [null, null]);
+  for (const groups of [{}, { 1: 3, 5: 2 }, { 1: 1.5 }, { 1: 3, 5: -1 }] as Record<string, number>[]) assert.equal(otMpError(groups, 4), "Enter 1–4 lines in total.");
 });

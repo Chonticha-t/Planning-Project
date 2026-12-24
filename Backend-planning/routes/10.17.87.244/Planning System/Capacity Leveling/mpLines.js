@@ -9,35 +9,55 @@ const units = (value) => Math.round(value * 100);
 const round2 = (value) => Math.round(value * 100) / 100;
 const isMpGate = (gate) => Object.hasOwn(LINE_MP_GATES, gate);
 
-// Lines, people and minutes of a day's shifts, from dayCapacity().
+// Lines, people and minutes of a day's shifts, from dayCapacity(). With OT on some lines only, `otLines` lines may
+// run `longMin` minutes and lineMin / fullMin are the normal minutes; `otMp` gives them to MP groups (lines per mp).
 const mpShifts = (gate, day) => Object.fromEntries(SHIFTS.map((code) => {
   const shift = day.shifts[code];
   const fixed = GATE_SHIFT_MIN[gate];
   if (!shift?.open || day.off) return [code, { open: false, otOn: false, lines: 0, people: 0, lineMin: 0, fullMin: fixed.normal }];
-  const lineMin = shift.mc > 0 ? shift.capacityMin / shift.mc : (shift.otOn ? fixed.ot : fixed.normal);
-  return [code, { open: true, otOn: shift.otOn, lines: Math.floor(shift.mc), people: shift.manpower ?? null, lineMin, fullMin: lineMin }];
+  const ratio = fixed.ot / fixed.normal;
+  const otLines = shift.otOn && shift.otLines > 0 && shift.otLines < shift.mc ? shift.otLines : 0;
+  const lineMin = shift.mc > 0 ? shift.capacityMin / (shift.mc - otLines + otLines * ratio) : (shift.otOn ? fixed.ot : fixed.normal);
+  return [code, { open: true, otOn: shift.otOn, lines: Math.floor(shift.mc), people: shift.manpower ?? null, lineMin, fullMin: lineMin,
+    ...(otLines ? { otLines, longMin: lineMin * ratio, ...(shift.otMp ? { otMp: shift.otMp } : {}) } : {}) }];
 }));
 
 // Lays `lots` ({ id, loadMin, mp, night }) in queue order: D/S first, then N/S; see planMpLines in mpLines.ts.
+// With OT on some lines, the lots longer than a normal shift take the OT lines first; what is left of them then
+// takes the lots that found no room, in queue order.
 // overLots / overMin leave out lots longer than a shift with OT, which only warn.
 const planMpLines = (gate, lots, shifts) => {
   const ratio = GATE_SHIFT_MIN[gate].ot / GATE_SHIFT_MIN[gate].normal;
   const used = Object.fromEntries(SHIFTS.map((code) => [code, { lines: [], people: 0 }]));
   const placed = new Map();
   const full = new Set();
-  let overLots = 0;
-  let overMin = 0;
+  const waiting = [];
+  const put = (lot, code, line, asOt) => {
+    if (asOt) line.ot = true;
+    line.usedMin = round2(line.usedMin + lot.loadMin);
+    placed.set(lot.id, { shift: code, mp: lot.mp, no: line.no });
+  };
+  const otLeft = (code, mp) => {
+    const { otMp, otLines = 0 } = shifts[code];
+    return used[code].lines.filter((line) => line.ot && (!otMp || line.mp === mp)).length < (otMp ? otMp[mp] ?? 0 : otLines);
+  };
   for (const lot of lots) {
     const need = units(lot.loadMin);
     const tried = (lot.night ? ["night"] : SHIFTS).filter((code) => shifts[code].open);
     let done = false;
     for (const code of tried) {
       const shift = shifts[code];
-      const key = `${code}|${lot.mp}`;
-      if (need > units(shift.lineMin) || full.has(key)) continue;
+      const long = need > units(shift.lineMin);
+      const key = `${code}|${lot.mp}${long ? "|ot" : ""}`;
+      if (need > units(shift.longMin ?? shift.lineMin) || full.has(key)) continue;
       const own = used[code].lines.filter((line) => line.mp === lot.mp);
-      let line = own.find((item) => units(item.usedMin) + need <= units(shift.lineMin));
+      const room = (item) => units(item.usedMin) + need <= units(item.ot || long ? shift.longMin : shift.lineMin);
+      let line = own.find((item) => (!long || item.ot || otLeft(code, lot.mp)) && room(item));
       if (!line) {
+        if (long && !otLeft(code, lot.mp)) {
+          full.add(key);
+          continue;
+        }
         if (used[code].lines.length >= shift.lines || (shift.people !== null && used[code].people + lot.mp > shift.people)) {
           full.add(key);
           continue;
@@ -46,14 +66,29 @@ const planMpLines = (gate, lots, shifts) => {
         used[code].lines.push(line);
         used[code].people += lot.mp;
       }
-      line.usedMin = round2(line.usedMin + lot.loadMin);
-      placed.set(lot.id, { shift: code, mp: lot.mp, no: line.no });
+      put(lot, code, line, long);
       done = true;
       break;
     }
-    if (done) continue;
-    const tooLong = tried.length > 0 &&
-      tried.every((code) => need > units(shifts[code].fullMin * (shifts[code].otOn ? 1 : ratio)));
+    if (!done) waiting.push({ lot, need, tried });
+  }
+  let overLots = 0;
+  let overMin = 0;
+  const noOt = new Set();
+  for (const { lot, need, tried } of waiting) {
+    const code = tried.find((item) => {
+      const key = `${item}|${lot.mp}`;
+      const shift = shifts[item];
+      if (!shift.otLines || need > units(shift.lineMin) || noOt.has(key)) return false;
+      const line = used[item].lines.find((own) => own.mp === lot.mp && (own.ot || otLeft(item, lot.mp))
+        && units(own.usedMin) + need <= units(shift.longMin));
+      if (line) put(lot, item, line, true);
+      else noOt.add(key);
+      return Boolean(line);
+    });
+    if (code) continue;
+    const tooLong = tried.length > 0 && tried.every((item) =>
+      need > units(shifts[item].fullMin * (shifts[item].otOn && !shifts[item].otLines ? 1 : ratio)));
     if (tooLong) continue;
     overLots += 1;
     overMin += lot.loadMin;

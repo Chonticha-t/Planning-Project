@@ -24,7 +24,7 @@ const {
 } = require("./capacityLevelingPlanMerge");
 const {
   LEVELING_GATES, SHIFTS, MC_TYPE_GATES, LINE_MP_GATES, ValidationError,
-  isDate, dayCapacity, buildCapacityConfig, parseSettingsPayload, sameShift, fitMcNos,
+  isDate, dayCapacity, buildCapacityConfig, otMpLines, parseSettingsPayload, sameShift, fitMcNos,
   arrivalWorkKey, buildArrivalCards, arrivalEndDate, parseGateSavePayload, resolveBoardCardOrder,
   mergeLiveStatusIntoLockedRows, keepPassedLockedRows, firstDayOfPreviousMonth, attachRouteRuntimes, attachProductMachineMeta, dropUnroutedFromSnapshot,
   consolidateLotArrivals, consolidateLotMoves, carryMovesToNewCards, renameMoveHistory,
@@ -48,9 +48,12 @@ const SETTINGS_SQL = `
   FROM planning.capacity_setting
   WHERE gate_name = ANY($1)`;
 
+// ot_lines and ot_mp (OT on some of AT-FIN's lines, and of which MP groups) are read through to_jsonb, so a
+// database without the columns gives null and every reader keeps working.
 const SPECIAL_DAY_SQL = `
-  SELECT gate_name, shift_code, to_char(special_date, 'YYYY-MM-DD') AS special_date, day_type, mc
-  FROM planning.capacity_special_day
+  SELECT gate_name, shift_code, to_char(special_date, 'YYYY-MM-DD') AS special_date, day_type, mc,
+         (to_jsonb(d) ->> 'ot_lines')::int AS ot_lines, to_jsonb(d) -> 'ot_mp' AS ot_mp
+  FROM planning.capacity_special_day AS d
   WHERE gate_name = ANY($1) AND special_date >= CURRENT_DATE - ${SPECIAL_WINDOW_DAYS}`;
 
 const UPSERT_SETTING_SQL = `
@@ -91,15 +94,29 @@ const MACHINE_GATES_SQL = `
 
 // The dates of one gate and shift set in one statement: a day type (off / ot / work) and/or a
 // machine count for that date. A date with neither is deleted instead.
-const UPSERT_SPECIAL_DAYS_SQL = `
+// ot_lines and ot_mp are written only on a database that has them (`otColumns`, their names in OT_COLUMNS order).
+const OT_COLUMNS = { ot_lines: "int[]", ot_mp: "jsonb[]" };
+const upsertSpecialDaysSql = (otColumns) => {
+  const names = otColumns.map((name) => `, ${name}`).join("");
+  return `
   INSERT INTO planning.capacity_special_day (
-    gate_name, shift_code, special_date, day_type, mc, updated_by, updated_by_name, updated_at
+    gate_name, shift_code, special_date, day_type, mc${names}, updated_by, updated_by_name, updated_at
   )
-  SELECT $1, $2, d.special_date, d.day_type, d.mc, $6, $7, CURRENT_TIMESTAMP
-  FROM unnest($3::date[], $4::varchar[], $5::int[]) AS d(special_date, day_type, mc)
+  SELECT $1, $2, d.special_date, d.day_type, d.mc${otColumns.map((name) => `, d.${name}`).join("")}, $6, $7, CURRENT_TIMESTAMP
+  FROM unnest($3::date[], $4::varchar[], $5::int[]${otColumns.map((name, index) => `, $${index + 8}::${OT_COLUMNS[name]}`).join("")})
+    AS d(special_date, day_type, mc${names})
   ON CONFLICT (gate_name, shift_code, special_date) DO UPDATE SET
-    day_type = EXCLUDED.day_type, mc = EXCLUDED.mc, updated_by = EXCLUDED.updated_by,
+    day_type = EXCLUDED.day_type, mc = EXCLUDED.mc, ${otColumns.map((name) => `${name} = EXCLUDED.${name}, `).join("")}updated_by = EXCLUDED.updated_by,
     updated_by_name = EXCLUDED.updated_by_name, updated_at = CURRENT_TIMESTAMP`;
+};
+
+const OT_COLUMNS_SQL = `
+  SELECT column_name FROM information_schema.columns
+  WHERE table_schema = 'planning' AND table_name = 'capacity_special_day' AND column_name IN ('ot_lines', 'ot_mp')`;
+const readOtColumns = async (db) => {
+  const found = new Set((await db.query(OT_COLUMNS_SQL)).rows.map((row) => row.column_name));
+  return Object.keys(OT_COLUMNS).filter((name) => found.has(name));
+};
 
 const DELETE_SPECIAL_DAYS_SQL = `
   DELETE FROM planning.capacity_special_day
@@ -675,6 +692,10 @@ const createCapacityLevelingRouter = ({ pool, verifyPlanner, loadCalendar, cache
     if (error instanceof ValidationError) {
       return res.status(400).json({ status: "ERROR", code: "INVALID_REQUEST", message: error.message });
     }
+    if (error?.code === "OT_LINES_NOT_READY") {
+      return res.status(503).json({ status: "ERROR", code: "SCHEMA_NOT_READY",
+        message: `OT on some lines is not set up yet: planning.capacity_special_day has no ${error.column} column. Nothing was changed.` });
+    }
     // 42P01 / 42703: the capacity tables have not been created or upgraded yet.
     if (error?.code === "42P01" || error?.code === "42703") {
       return res.status(503).json({ status: "ERROR", code: "SCHEMA_NOT_READY",
@@ -876,8 +897,9 @@ const createCapacityLevelingRouter = ({ pool, verifyPlanner, loadCalendar, cache
     res.set("Cache-Control", "no-store");
     try {
       const resourceGroup = parseResourceGroup(req.query.resourceGroup);
-      const gates = await readConfig(pool);
-      return res.json({ status: "OK", data: { gates, resourceGroup, revision: capacityRevision(gates) } });
+      const [gates, otColumns] = await Promise.all([readConfig(pool), readOtColumns(pool)]);
+      return res.json({ status: "OK", data: { gates, resourceGroup, revision: capacityRevision(gates),
+        otLinesReady: otColumns.includes("ot_lines"), otMpReady: otColumns.length === 2 } });
     } catch (error) {
       return fail(res, error, "Unable to load capacity settings. Please try again.");
     }
@@ -933,31 +955,46 @@ const createCapacityLevelingRouter = ({ pool, verifyPlanner, loadCalendar, cache
             throw new ValidationError(`${unknown.mcNo} is not a machine of ${unknown.gate} in machines_classify.`);
           }
         }
+        const otColumns = await readOtColumns(client);
         for (const gate of gates) {
           const existing = current.find((item) => item.gate === gate.gate);
           for (const code of SHIFTS) {
             const before = existing.shifts[code];
-            const { specialDays, specialMc, ...after } = gate.shifts[code];
+            const { specialDays, specialMc, specialOtLines, specialOtMp, ...after } = gate.shifts[code];
             if (!sameShift(before, after)) {
               await client.query(UPSERT_SETTING_SQL, settingParams(gate.gate, code, after, actor, actorName));
             }
-            if (!specialDays && !specialMc) continue;
+            if (!specialDays && !specialMc && !specialOtLines && !specialOtMp) continue;
             const beforeDays = before.specialDays || {};
             const beforeMc = before.specialMc || {};
             const nextDays = specialDays ?? beforeDays;
             const nextMc = specialMc ?? beforeMc;
+            const beforeOt = before.specialOtLines || {};
+            // OT lines belong to an OT date: they go when the date is set to anything else.
+            const nextOt = Object.fromEntries(Object.entries(specialOtLines ?? beforeOt).filter(([date]) => nextDays[date] === "ot"));
+            const beforeOtMp = before.specialOtMp || {};
+            const nextOtMp = Object.fromEntries(Object.entries(specialOtMp ?? beforeOtMp)
+              .filter(([date, groups]) => nextOt[date] === otMpLines(groups)));
+            for (const [column, dates] of [["ot_lines", nextOt], ["ot_mp", nextOtMp]]) {
+              if (Object.keys(dates).length && !otColumns.includes(column)) {
+                throw Object.assign(new Error(`${column} is missing`), { code: "OT_LINES_NOT_READY", column });
+              }
+            }
+            const otMpText = (groups) => (groups ? JSON.stringify(groups) : null);
             const changed = [...new Set([
               ...Object.keys(beforeDays), ...Object.keys(beforeMc),
               ...Object.keys(nextDays), ...Object.keys(nextMc),
-            ])].filter((date) => beforeDays[date] !== nextDays[date] || beforeMc[date] !== nextMc[date]).sort();
+            ])].filter((date) => beforeDays[date] !== nextDays[date] || beforeMc[date] !== nextMc[date] ||
+              beforeOt[date] !== nextOt[date] || otMpText(beforeOtMp[date]) !== otMpText(nextOtMp[date])).sort();
             const isSet = (date) => nextDays[date] !== undefined || nextMc[date] !== undefined;
             const cleared = changed.filter((date) => !isSet(date));
             const written = changed.filter(isSet);
             if (cleared.length) await client.query(DELETE_SPECIAL_DAYS_SQL, [gate.gate, code, cleared]);
             if (written.length) {
-              await client.query(UPSERT_SPECIAL_DAYS_SQL, [gate.gate, code, written,
+              await client.query(upsertSpecialDaysSql(otColumns), [gate.gate, code, written,
                 written.map((date) => nextDays[date] ?? null), written.map((date) => nextMc[date] ?? null),
-                actor, actorName]);
+                actor, actorName, ...otColumns.map((column) => written.map((date) =>
+                  (column === "ot_lines" ? nextOt[date] ?? null : otMpText(nextOtMp[date]))))]);
             }
           }
         }

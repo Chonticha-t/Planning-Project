@@ -1,6 +1,6 @@
 import type { BoardShiftAllocation, CapacityDay, LotItem } from "../../Capacity_Leveling/types";
 import { allocateBoardShifts } from "../../Capacity_Leveling/utils/boardShiftAllocation.ts";
-import { isMpGate, mpDays, type MpDay } from "../../Capacity_Leveling/utils/mpLines.ts";
+import { isMpGate, mpDays, mpLineMin, type MpDay } from "../../Capacity_Leveling/utils/mpLines.ts";
 import { boardColumns, boardShiftOf, type BoardColumn, type LineOption, type LotPlacement, type ShiftSlice } from "./lineBoard.ts";
 
 /*
@@ -42,9 +42,11 @@ export function buildMpBoard(
       // A shift that is over keeps its state, so the board says it ended.
       || Boolean(capacity.shifts[code]?.open && capacity.shifts[code].timeLeft === 0);
     const shifts = { day: runs("day"), night: runs("night") };
+    const minutes = (code: Shift) => (shifts[code]
+      ? mpLineMin(day.shifts[code], day.plan.shifts[code].lineList.find((line) => line.mp === mp && line.no === no)) : 0);
     return {
       key: `mp:${mp}:${no}`, label: `Line ${no}`, mcNo: null, mcType: `MP ${mp}`, open: true, shifts,
-      shiftMin: { day: shifts.day ? day.shifts.day.lineMin : 0, night: shifts.night ? day.shifts.night.lineMin : 0 },
+      shiftMin: { day: minutes("day"), night: minutes("night") },
     };
   }));
   const index = new Map(lines.map((line, at) => [line.key, at]));

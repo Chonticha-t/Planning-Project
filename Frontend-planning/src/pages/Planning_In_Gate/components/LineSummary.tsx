@@ -2,6 +2,7 @@ import type { ShiftCapacity } from "../../Capacity_Leveling/types";
 import { Plus } from "lucide-react";
 import type { LineBoardData } from "../hooks/useLineBoard";
 import { MpQuota } from "../../Capacity_Leveling/components/MpQuota";
+import { otText } from "../../Capacity_Leveling/utils/levelingCalculations";
 import { stopTakes } from "../utils/extraLines";
 
 /** "MC 6 + Line 7 − Line 2 · 4 man": the lines set in capacity, those opened and closed during the shift, then people and OT. */
@@ -42,7 +43,7 @@ export function LineSummary({ board, gate, title, onOpenMachine, openBlocked }: 
         const ended = Boolean(mp && shift?.open && shift.timeLeft === 0);
         return <span key={code} className="inline-flex flex-wrap items-center gap-x-3 gap-y-1">
           <ShiftInfo code={code === "day" ? "D/S" : "N/S"} hours={code === "day" ? "08:00–20:00" : "20:00–08:00"} open={Boolean(shift?.open)}
-            text={!mp || !shift?.open ? shiftText(shift, changesIn(code)) : ended ? "Shift ended" : shift.otOn ? "OT" : ""} />
+            text={!mp || !shift?.open ? shiftText(shift, changesIn(code)) : ended ? "Shift ended" : shift.otOn ? otText(shift.otLines, shift.otMp) : ""} />
           {quota?.open && <>
             <MpQuota label="Line" used={quota.linesUsed} total={quota.lines} />
             <MpQuota label="People" used={quota.peopleUsed} total={quota.people} />

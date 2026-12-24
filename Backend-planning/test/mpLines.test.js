@@ -41,6 +41,41 @@ test("backend and board lay the same lots on the same lines, for random days", a
     assert.deepEqual([[...back.placed], back.overLots, back.overMin], [[...board.placed], board.overLots, board.overMin], `round ${round}`);
     if (back.overLots) withOver += 1;
   }
+  // OT on some of the lines, today's lines and people included.
+  let withSomeOt = 0;
+  let withGroups = 0;
+  for (let round = 0; round < 600; round += 1) {
+    // Half of the OT days give the lines to MP groups, the others leave them to the plan.
+    const groups = (lines) => {
+      const byMp = {};
+      for (let index = 0; index < lines; index += 1) { const mp = pick([1, 2, 3, 4]); byMp[mp] = (byMp[mp] ?? 0) + 1; }
+      return byMp;
+    };
+    const ot = (lines) => ({ specialDays: { [DAY]: "ot" }, specialOtLines: { [DAY]: lines }, ...(random() < 0.5 ? { specialOtMp: { [DAY]: groups(lines) } } : {}) });
+    const one = () => ({ mcLines: pick([2, 3, 4]), manpower: pick([null, 6, 8, 12]), efficiency: pick([1, 1, 0.9]),
+      ...(random() < 0.7 ? ot(pick([1, 1, 2, 5])) : {}) });
+    const day = dayCapacity(gateConfig(one(), one()), DAY, true);
+    const lots = Array.from({ length: Math.floor(random() * 25) }, (_, index) => ({
+      id: `L${index}`, loadMin: Math.round((random() < 0.2 ? 440 + random() * 200 : 10 + random() * 250) * 100) / 100,
+      mp: pick([1, 2, 3, 4]), night: random() < 0.15,
+    }));
+    const back = planMpLines(GATE, lots, mpShifts(GATE, day));
+    const board = front.planMpLines(GATE, lots, front.mpShifts(GATE, day));
+    assert.deepEqual([[...back.placed], back.overLots, back.overMin], [[...board.placed], board.overLots, board.overMin], `some OT, round ${round}`);
+    assert.equal(back.placed.size + board.over.length, lots.length);
+    for (const code of ["day", "night"]) {
+      const plan = board.shifts[code];
+      const ot = plan.lineList.filter((line) => line.ot);
+      assert.ok(ot.length <= (plan.otLines ?? 0), "no more OT lines than opened");
+      if (plan.otMp) {
+        for (const { mp } of ot) assert.ok(ot.filter((line) => line.mp === mp).length <= (plan.otMp[mp] ?? 0), "a group has only the OT lines it was given");
+        if (ot.length) withGroups += 1;
+      }
+      for (const line of plan.lineList) assert.ok(line.usedMin <= front.mpLineMin(plan, line) + 0.01, "no line runs past its own time");
+      if (ot.length) withSomeOt += 1;
+    }
+  }
+  assert.ok(withSomeOt > 50 && withGroups > 50, "the random days use the OT lines, given to groups or not");
   assert.ok(withOver > 50 && withOver < 400, "the random days cover both days that fit and days that do not");
 });
 

@@ -124,6 +124,10 @@ export interface LotItem {
 export interface ShiftCapacity {
   open: boolean;
   otOn: boolean;
+  /** AT-FIN: OT on this many of the shift's lines only; absent when every line works OT (or none does). */
+  otLines?: number;
+  /** AT-FIN: the MP groups those lines belong to (lines per mp); absent when the line plan chooses. */
+  otMp?: Record<string, number>;
   capacityMin: number | null;
   isDefaultMc?: boolean;
   /** Lines/machines (MC, or the Daily MC) this open shift runs with. Absent on a closed shift or an older API. */
@@ -386,6 +390,10 @@ export interface ShiftConfig {
   specialDays: Record<string, SpecialDay>;
   /** Optional per-date MC overrides (whole number >= 0); absent dates inherit mcLines. */
   specialMc?: Record<string, number>;
+  /** AT-FIN: lines that work OT on an OT date; a date without a number is OT on every line. */
+  specialOtLines?: Record<string, number>;
+  /** AT-FIN: the MP groups of those lines (date → mp → lines), adding up to specialOtLines; without it the plan chooses. */
+  specialOtMp?: Record<string, Record<string, number>>;
 }
 
 export interface GateShiftConfig {

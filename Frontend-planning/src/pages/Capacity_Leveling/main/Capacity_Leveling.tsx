@@ -949,6 +949,14 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
     () => mpDays(data?.capacity ?? {}, allCategoryBoardLots, { excludePassed: true, nightCardIds: effectiveNightCardIds }),
     [data, allCategoryBoardLots, effectiveNightCardIds]
   );
+  // The MP groups Capacity Configuration can give OT lines to.
+  const mpGroups = useMemo(() => {
+    const groups: Record<string, number[]> = {};
+    for (const { gate, lots: dayLots } of mpPlan.values()) {
+      groups[gate] = [...new Set([...(groups[gate] ?? []), ...dayLots.map((lot) => lot.mp)])];
+    }
+    return groups;
+  }, [mpPlan]);
   // Days this draft makes worse. The plan before it is the saved one, or the source after Reset to Required.
   const saveOverDays = useMemo(() => {
     if (!saveModalOpen || !data) return [];
@@ -3076,6 +3084,7 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
         initialCategory={category}
         initialTab={capacityModalTarget.tab}
         initialDate={capacityModalTarget.date}
+        mpGroups={mpGroups}
       />
     </div>
   );

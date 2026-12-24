@@ -53,6 +53,18 @@ export const shiftErrors = (shift: ShiftConfig, code: Shift): ShiftErrors => {
 
 export const hasShiftErrors = (errors: ShiftErrors) => Object.keys(errors).length > 0;
 
+/** Error of the number of lines that work OT on the Special Days & Daily MC tab (AT-FIN). */
+export const otLinesError = (value: number, lines: number): string | null =>
+  Number.isInteger(value) && value >= 1 && value <= lines ? null : lines > 0 ? `Enter 1–${lines}.` : "No lines on these dates.";
+
+/** Error of the OT lines given to MP groups (lines per mp), or null: whole numbers adding up to 1..lines. */
+export const otMpError = (groups: Record<string, number>, lines: number): string | null => {
+  const counts = Object.values(groups);
+  const total = counts.reduce((sum, count) => sum + count, 0);
+  return counts.every((count) => Number.isInteger(count) && count >= 0) && total >= 1 && total <= lines
+    ? null : `Enter 1–${lines} lines in total.`;
+};
+
 /** Error of the Custom MC count on the Special Days & Daily MC tab. */
 export const customMcError = (value: number): string | null =>
   Number.isInteger(value) && value >= 0 ? null : "Enter a whole number, 0 or more.";

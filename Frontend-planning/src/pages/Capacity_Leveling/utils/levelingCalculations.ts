@@ -875,19 +875,30 @@ export const MANPOWER_ONLY_GATES: ReadonlySet<string> = new Set(["FIN", "NON-FIN
 export const manpowerFactor = (gate: string, cfg: ShiftConfig) =>
   MANPOWER_GATES.has(gate) && cfg.manpower !== null && cfg.manpower !== undefined ? cfg.manpower : 1;
 
-/** Shift capacity in minutes; defaults to 1 MC while MC is not entered, 0 when the shift is off. */
+/** Shift capacity in minutes; defaults to 1 MC while MC is not entered, 0 when the shift is off. `otLines`: OT on some of
+ *  the lines of a gate in LINE_MP_GATES only; none, or as many as the shift has, is OT on every line. */
 export const shiftCapacityMin = (
   cfg: ShiftConfig,
   code: Shift,
   gate: string,
   otOn = cfg.otEnabled,
-  mcOverride?: number | null
+  mcOverride?: number | null,
+  otLines?: number | null
 ): number | null => {
   if (!cfg.enabled) return 0;
   const mc = mcOverride !== undefined && mcOverride !== null ? mcOverride : (cfg.mcLines ?? 1);
+  if (otOn && otLines && otLines < mc && Object.prototype.hasOwnProperty.call(LINE_MP_GATES, gate)) {
+    return round2(cfg.efficiency * ((mc - otLines) * shiftMinutesPerMachine(cfg, code, false, gate)
+      + otLines * shiftMinutesPerMachine(cfg, code, true, gate)));
+  }
   const units = MANPOWER_ONLY_GATES.has(gate) ? (cfg.manpower ?? 1) : mc * manpowerFactor(gate, cfg);
   return round2(units * cfg.efficiency * shiftMinutesPerMachine(cfg, code, otOn, gate));
 };
+
+/** "OT", "OT 1 line" when only some of the shift's lines work OT, or "OT MP 1 ×1, MP 5 ×2" when the planner chose the groups. */
+export const otText = (otLines?: number | null, otMp?: Record<string, number> | null): string => (!otLines ? "OT"
+  : otMp ? `OT ${Object.entries(otMp).sort(([a], [b]) => Number(a) - Number(b)).map(([mp, lines]) => `MP ${mp} ×${lines}`).join(", ")}`
+    : `OT ${otLines} ${otLines === 1 ? "line" : "lines"}`);
 
 export const formatMinutes = (value: number | null) =>
   value === null ? "Set MC" : `${Math.round(value).toLocaleString()} min`;

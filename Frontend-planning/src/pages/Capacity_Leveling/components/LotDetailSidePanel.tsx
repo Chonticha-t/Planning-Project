@@ -11,7 +11,7 @@ import {
   ArrowRight,
 } from "lucide-react";
 import type { CapacityDay, LotItem, LotNoteEntry, DayGateLoad, MoveHistoryEntry, LevelingData, ProcessCategory } from "../types";
-import { adjacentGateDates, expandBoardLots, occupancyWindow, buildGrid, cellPct, formatMinutes, isNeedWipLabel, loadStatus, lotKind, moveWarning, plannedArrivalDate, WARNING_TEXT, ZERO_LOAD_TEXT, zeroLoadReason } from "../utils/levelingCalculations";
+import { adjacentGateDates, expandBoardLots, occupancyWindow, buildGrid, cellPct, formatMinutes, isNeedWipLabel, loadStatus, lotKind, moveWarning, otText, plannedArrivalDate, WARNING_TEXT, ZERO_LOAD_TEXT, zeroLoadReason } from "../utils/levelingCalculations";
 import { mcTypesOf } from "../utils/mcTypes";
 import { checkFixedMachineStatus } from "../utils/fixedMachines";
 import { DatePickerPopover } from "./DatePickerPopover";
@@ -730,14 +730,14 @@ const LotDetailSidePanelView: React.FC<LotDetailSidePanelProps> = ({
                         Day {dayCapacity.shifts.day.open ? formatMinutes(dayCapacity.shifts.day.capacityMin) : "Off"}
                       </span>
                       {dayCapacity.shifts.day.open && dayCapacity.shifts.day.otOn && (
-                        <span className="px-1 py-0.5 rounded bg-amber-100 text-amber-800 text-[10px] font-semibold leading-none">OT</span>
+                        <span className="px-1 py-0.5 rounded bg-amber-100 text-amber-800 text-[10px] font-semibold leading-none">{otText(dayCapacity.shifts.day.otLines, dayCapacity.shifts.day.otMp)}</span>
                       )}
                       <span className="text-slate-300">·</span>
                       <span>
                         Night {dayCapacity.shifts.night.open ? formatMinutes(dayCapacity.shifts.night.capacityMin) : "Off"}
                       </span>
                       {dayCapacity.shifts.night.open && dayCapacity.shifts.night.otOn && (
-                        <span className="px-1 py-0.5 rounded bg-amber-100 text-amber-800 text-[10px] font-semibold leading-none">OT</span>
+                        <span className="px-1 py-0.5 rounded bg-amber-100 text-amber-800 text-[10px] font-semibold leading-none">{otText(dayCapacity.shifts.night.otLines, dayCapacity.shifts.night.otMp)}</span>
                       )}
                     </div>
                   </div>
