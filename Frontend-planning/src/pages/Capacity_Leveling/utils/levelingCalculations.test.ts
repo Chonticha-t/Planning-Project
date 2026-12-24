@@ -43,6 +43,7 @@ import {
   isNeedWipLabel,
   loadStatus,
   lotKind,
+  lateLotsOn,
   moveWarning,
   occupancyWindow,
   withMpPlan,
@@ -1078,6 +1079,11 @@ test("arrival warnings compare projected completion and every allocation with ne
   assert.equal(moveWarning(lots[0], "2026-11-18", plannedDateIndex(movedNext, source), source), "late");
   const other = { ...rows[0], pri: 99, next_arrive_by: "2026-11-17" };
   assert.equal(moveWarning({ ...lots[0], allocations: [rows[0], other] }, "2026-11-16", undefined, source), "order");
+
+  const index = plannedDateIndex(lots, source);
+  assert.deepEqual(lateLotsOn([lots[0]], "2026-11-16", index, source), []);
+  assert.deepEqual(lateLotsOn([lots[0]], "2026-11-17", index, source), [lots[0]]);
+  assert.deepEqual(lateLotsOn([lots[0]], "2026-11-18", index, source), [lots[0]]);
 });
 
 test("buildGrid sums runtime_min across distinct physical lots and handles default 1 MC", () => {

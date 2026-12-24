@@ -120,7 +120,7 @@ export const ConfirmExcludeNeedWipModal: React.FC<ConfirmExcludeNeedWipModalProp
 
             {/* Body */}
             <div className="p-5 flex flex-col gap-3.5 tabular-nums overflow-y-auto min-h-0">
-              {/* Card Info Box (matches ConfirmMoveModal) */}
+              {/* Card Info Box */}
               <div className="rounded-xl border border-base-200 bg-base-200/40 p-3.5 flex flex-col gap-2.5">
                 <div className="flex items-start justify-between gap-3">
                   <div className="min-w-0 flex-1">
@@ -170,7 +170,7 @@ export const ConfirmExcludeNeedWipModal: React.FC<ConfirmExcludeNeedWipModalProp
                 </div>
               </div>
 
-              {/* Load Impact Table (matches ConfirmMoveModal) */}
+              {/* Load Impact Table */}
               {hasLoadImpact && (
                 <div>
                   <div className="text-[10.5px] font-semibold uppercase text-base-content/50 tracking-wide mb-1.5">
@@ -212,7 +212,7 @@ export const ConfirmExcludeNeedWipModal: React.FC<ConfirmExcludeNeedWipModalProp
               </p>
             </div>
 
-            {/* Footer (matches ConfirmMoveModal) */}
+            {/* Footer */}
             <div className="px-5 py-3 border-t border-base-300 bg-base-200/20 flex items-center justify-end gap-2">
               <button
                 type="button"

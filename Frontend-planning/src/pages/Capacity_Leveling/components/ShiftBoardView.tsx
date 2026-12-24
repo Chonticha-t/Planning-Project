@@ -1,8 +1,8 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "motion/react";
 import dayjs from "dayjs";
-import { Info, Moon, MoreVertical, PackagePlus, Redo2, Sun, Trash2, Undo2, X } from "lucide-react";
+import { Info, Moon, MoreVertical, PackagePlus, Sun, Trash2, X } from "lucide-react";
 import type {
   BoardShiftAllocation,
   DayGateLoad,
@@ -32,6 +32,8 @@ import {
   type GatePeerActivityIndex,
   type LivePeerActivity,
 } from "../utils/editingPresence";
+import { nextCardSelection } from "../utils/cardSelection";
+import { MoveToMenu } from "./MoveToMenu";
 import { ShiftNoteSlot } from "./ShiftNoteSlot";
 
 interface ShiftBoardViewProps {
@@ -45,9 +47,12 @@ interface ShiftBoardViewProps {
   warnings: Map<string, MoveWarning>;
   selectedLot: LotItem | null;
   onSelectLot: (lot: LotItem) => void;
-  isEditMode: boolean;
+  /** At least one card is selected: a plain click then adds or removes cards. */
+  isSelecting: boolean;
+  /** Days on which the gate is open, for "Move to". */
+  planningDays: DayGateLoad[];
+  plannedIndex: Map<string, string>;
   selectedLotIds: ReadonlySet<string>;
-  onToggleSelection: (id: string) => void;
   onSelectionChange: (ids: string[]) => void;
   dayPositions?: ReadonlyMap<string, { position: number; total: number }>;
   readOnly?: boolean;
@@ -74,14 +79,6 @@ interface ShiftBoardViewProps {
   onColDragOver: (e: React.DragEvent<HTMLElement>, dayDate: string) => void;
   onColDrop: (e: React.DragEvent<HTMLElement>, dayDate: string) => void;
   onMoveLots: (lots: LotItem[], targetDate: string) => void;
-  isDraftModified?: boolean;
-  canUndo?: boolean;
-  canRedo?: boolean;
-  undoLabel?: string | null;
-  redoLabel?: string | null;
-  onUndo?: () => void;
-  onRedo?: () => void;
-  onFocusedLotChange?: (hasFocused: boolean) => void;
   onFocusedLotItemChange?: (lot: LotItem | null) => void;
   peerIndex?: GatePeerActivityIndex;
   onRequestExcludeNeedWip?: (lot: LotItem) => void;
@@ -145,9 +142,10 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
   warnings,
   selectedLot,
   onSelectLot,
-  isEditMode,
+  isSelecting,
+  planningDays,
+  plannedIndex,
   selectedLotIds,
-  onToggleSelection,
   onSelectionChange,
   dayPositions,
   readOnly = false,
@@ -174,14 +172,6 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
   onColDragOver,
   onColDrop,
   onMoveLots,
-  isDraftModified = false,
-  canUndo = false,
-  canRedo = false,
-  undoLabel = null,
-  redoLabel = null,
-  onUndo,
-  onRedo,
-  onFocusedLotChange,
   onFocusedLotItemChange,
   peerIndex,
   onRequestExcludeNeedWip,
@@ -223,10 +213,10 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
     }
   }, [selectedLot]);
 
-  // Clear highlight when switching gates or entering Edit mode.
+  // Clear highlight when switching gates or starting a selection.
   useEffect(() => {
     setFocusedLot(null);
-  }, [boardGate, isEditMode]);
+  }, [boardGate, isSelecting]);
 
   // Focus the exact card when jumping to a lot from Plan Updates (runs after boardGate reset).
   useEffect(() => {
@@ -267,30 +257,43 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
     };
   }, [focusedLot, selectedLot]);
 
-  const highlightedProduct = isEditMode ? null : (selectedLot?.product ?? focusedLot?.product ?? null);
-  const activeCardId = isEditMode ? null : (selectedLot?.id ?? focusedLot?.id ?? null);
+  const highlightedProduct = isSelecting ? null : (selectedLot?.product ?? focusedLot?.product ?? null);
+  const activeCardId = isSelecting ? null : (selectedLot?.id ?? focusedLot?.id ?? null);
 
   const focusedLotItem = useMemo(() => {
-    if (isEditMode || !focusedLot || selectedLot) return null;
+    if (isSelecting || !focusedLot || selectedLot) return null;
     for (const dayLots of lotsByDate.values()) {
       for (const lot of dayLots) {
         if (lot.id === focusedLot.id) return lot;
       }
     }
     return null;
-  }, [isEditMode, focusedLot, selectedLot, lotsByDate]);
+  }, [isSelecting, focusedLot, selectedLot, lotsByDate]);
 
   useEffect(() => {
-    onFocusedLotChange?.(Boolean(focusedLotItem));
     onFocusedLotItemChange?.(focusedLotItem);
-  }, [focusedLotItem, onFocusedLotChange, onFocusedLotItemChange]);
+  }, [focusedLotItem, onFocusedLotItemChange]);
   useEffect(
-    () => () => {
-      onFocusedLotChange?.(false);
-      onFocusedLotItemChange?.(null);
-    },
-    [onFocusedLotChange, onFocusedLotItemChange]
+    () => () => onFocusedLotItemChange?.(null),
+    [onFocusedLotItemChange]
   );
+
+  // Selecting works like a file list: checkbox or Ctrl click for one card, Shift click for every card in between.
+  const selectionAnchorRef = useRef<string | null>(null);
+  const selectCard = (lot: LotItem, mode: "toggle" | "range", fromHighlight: boolean) => {
+    const cards = scrollContainerRef.current?.querySelectorAll<HTMLElement>("[data-lot-id]:not([data-passed-gate])") ?? [];
+    const next = nextCardSelection({
+      current: isSelecting ? selectedLotIds : new Set(),
+      clickedId: lot.id,
+      focusedId: fromHighlight ? activeCardId : null,
+      anchorId: selectionAnchorRef.current,
+      visibleIds: Array.from(cards, (card) => card.dataset.lotId ?? ""),
+      mode,
+    });
+    selectionAnchorRef.current = next.anchorId;
+    if (selectedLot) onSelectLot(selectedLot); // closes the detail drawer
+    onSelectionChange(next.ids);
+  };
 
   const toggleGroupSelection = (groupLots: LotItem[]) => {
     if (groupLots.length === 0) return;
@@ -481,13 +484,41 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
         : null,
       lotNote ? `Note (${lotNote.updatedBy}): ${lotNote.note}` : null,
       passed
-        ? isEditMode
+        ? isSelecting
           ? "Already passed this gate · cannot be moved"
           : "No load counted · Double-click for details"
-        : isEditMode
+        : isSelecting
         ? "Click to select / deselect"
-        : "Click to highlight · Double-click for details",
+        : readOnly
+        ? "Click to highlight · Double-click for details"
+        : "Drag to move · Click to highlight · Double-click for details · Ctrl or Shift + click to select",
     ].filter(Boolean);
+
+    // The queue number turns into a checkbox under the pointer, so selecting needs no mode and moves no text.
+    const renderSelectSlot = (numberClass: string) => (
+      <span className="relative inline-flex size-4 shrink-0 items-center justify-center">
+        <span
+          className={`text-center text-[10px] font-mono font-semibold tabular-nums ${numberClass} ${
+            readOnly ? "" : isBatchSelected ? "invisible" : "group-hover:invisible group-has-focus-visible:invisible [@media(hover:none)]:invisible"
+          }`}
+        >
+          {queuePos}
+        </span>
+        {!readOnly && (
+          <input
+            type="checkbox"
+            aria-label={`Select ${lot.product} ${lot.label}`}
+            title="Select (Shift + click selects every card in between)"
+            checked={isBatchSelected}
+            onClick={(e) => e.stopPropagation()}
+            onChange={(e) => selectCard(lot, (e.nativeEvent as MouseEvent).shiftKey ? "range" : "toggle", false)}
+            className={`absolute inset-0 m-auto size-3.5 cursor-pointer rounded accent-[#4f46e5] ${
+              isBatchSelected ? "" : "opacity-0 group-hover:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100"
+            }`}
+          />
+        )}
+      </span>
+    );
 
     const hasTopBadges = Boolean(lot.hasTf2 || lot.hasAtTf2 || isRemovedWip || isPendingLot);
 
@@ -585,9 +616,10 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
           draggable={!readOnly && !passed}
           onDragStart={(e) => onDragStart(e, lot)}
           onDragEnd={onDragEnd}
-          onClick={() => {
-            if (isEditMode) {
-              if (!passed) onToggleSelection(lot.id);
+          onClick={(e) => {
+            const range = e.shiftKey;
+            if (!readOnly && (isSelecting || range || e.ctrlKey || e.metaKey)) {
+              if (!passed) selectCard(lot, range ? "range" : "toggle", true);
               return;
             }
             if (selectedLot) {
@@ -602,7 +634,7 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
             );
           }}
           onDoubleClick={() => {
-            if (isEditMode) return;
+            if (isSelecting) return;
             setFocusedLot({ id: lot.id, product: lot.product });
             onSelectLot(lot);
           }}
@@ -619,25 +651,7 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
           {isNeedCard ? (
             <>
               <div className="flex items-center gap-2 min-w-0 flex-1">
-                {isEditMode && (
-                  <input
-                    type="checkbox"
-                    aria-label={`Select ${lot.product} ${lot.label}`}
-                    checked={isBatchSelected}
-                    onClick={(e) => e.stopPropagation()}
-                    onChange={() => onToggleSelection(lot.id)}
-                    className="w-3.5 h-3.5 rounded border border-base-300 text-[#4f46e5] accent-[#4f46e5] shrink-0 cursor-pointer"
-                  />
-                )}
-                {queuePos !== undefined && (
-                  <span
-                    className={`w-4 text-center text-[10px] font-mono font-semibold tabular-nums shrink-0 ${
-                      isDarkCard ? "text-white/80" : "text-orange-600/60"
-                    }`}
-                  >
-                    {queuePos}
-                  </span>
-                )}
+                {renderSelectSlot(isDarkCard ? "text-white/80" : "text-orange-600/60")}
                 {moved && (
                   <span
                     aria-label={isLate ? "Moved (Late)" : isEarly ? "Moved (Early · Coming)" : "Moved (On time)"}
@@ -704,27 +718,7 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
           ) : (
             <>
               <div className="flex items-center gap-2 min-w-0">
-                {isEditMode && !passed && (
-                  <input
-                    type="checkbox"
-                    aria-label={`Select ${lot.product} ${lot.label}`}
-                    checked={isBatchSelected}
-                    onClick={(e) => e.stopPropagation()}
-                    onChange={() => onToggleSelection(lot.id)}
-                    className="w-3.5 h-3.5 rounded border border-base-300 text-[#4f46e5] accent-[#4f46e5] shrink-0 cursor-pointer"
-                  />
-                )}
-                {queuePos !== undefined && (
-                  <span
-                    className={`w-4 text-center text-[10px] font-mono font-semibold tabular-nums shrink-0 ${
-                      isDarkCard
-                        ? "text-white/80"
-                        : "text-base-content/40"
-                    }`}
-                  >
-                    {queuePos}
-                  </span>
-                )}
+                {!passed && renderSelectSlot(isDarkCard ? "text-white/80" : "text-base-content/40")}
                 {passed && (
                   <svg
                     width="13"
@@ -1081,18 +1075,18 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
               <div className="flex items-center justify-between gap-1">
                 <div
                   className={`flex items-center gap-1.5 min-w-0 ${
-                    isEditMode && activeColLots.length > 0 ? "cursor-pointer select-none" : ""
+                    isSelecting && activeColLots.length > 0 ? "cursor-pointer select-none" : ""
                   }`}
                   onClick={() => {
-                    if (isEditMode && activeColLots.length > 0) toggleGroupSelection(activeColLots);
+                    if (isSelecting && activeColLots.length > 0) toggleGroupSelection(activeColLots);
                   }}
                   title={
-                    isEditMode && activeColLots.length > 0
+                    isSelecting && activeColLots.length > 0
                       ? `Select all lots on ${col.dayLabel} ${col.displayDate}`
                       : undefined
                   }
                 >
-                  {isEditMode && activeColLots.length > 0 && (
+                  {isSelecting && activeColLots.length > 0 && (
                     <GroupCheckbox
                       lots={activeColLots}
                       selectedLotIds={selectedLotIds}
@@ -1273,15 +1267,15 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
               >
                 <div
                   onClick={() => {
-                    if (isEditMode && dayLots.length > 0) toggleGroupSelection(dayLots);
+                    if (isSelecting && dayLots.length > 0) toggleGroupSelection(dayLots);
                   }}
                   className={`flex items-center justify-between text-[11px] px-3 py-1.5 bg-slate-50/80 border-b border-slate-200 text-base-content/75 ${
-                    isEditMode && dayLots.length > 0
+                    isSelecting && dayLots.length > 0
                       ? "cursor-pointer select-none hover:bg-slate-100"
                       : ""
                   }`}
                   title={
-                    isEditMode && dayLots.length > 0
+                    isSelecting && dayLots.length > 0
                       ? `Select all Day Shift lots (${dayLots.length})`
                       : dayOff
                       ? dayOff.reason
@@ -1291,7 +1285,7 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
                   }
                 >
                   <span className="inline-flex items-center gap-1.5 font-semibold min-w-0">
-                    {isEditMode && dayLots.length > 0 && (
+                    {isSelecting && dayLots.length > 0 && (
                       <GroupCheckbox
                         lots={dayLots}
                         selectedLotIds={selectedLotIds}
@@ -1362,7 +1356,6 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
                   shift="day"
                   entry={shiftNotes?.[shiftNoteKey(boardGate, col.date, "day")]}
                   readOnly={readOnly}
-                  isEditMode={isEditMode}
                   onNoteChange={onShiftNoteChange}
                 />
               </div>
@@ -1384,15 +1377,15 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
               >
                 <div
                   onClick={() => {
-                    if (isEditMode && nightLots.length > 0) toggleGroupSelection(nightLots);
+                    if (isSelecting && nightLots.length > 0) toggleGroupSelection(nightLots);
                   }}
                   className={`flex items-center justify-between text-[11px] px-3 py-1.5 bg-slate-50/80 border-b border-slate-200 text-base-content/75 ${
-                    isEditMode && nightLots.length > 0
+                    isSelecting && nightLots.length > 0
                       ? "cursor-pointer select-none hover:bg-slate-100"
                       : ""
                   }`}
                   title={
-                    isEditMode && nightLots.length > 0
+                    isSelecting && nightLots.length > 0
                       ? `Select all Night Shift lots (${nightLots.length})`
                       : nightOff
                       ? nightOff.reason
@@ -1402,7 +1395,7 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
                   }
                 >
                   <span className="inline-flex items-center gap-1.5 font-semibold min-w-0">
-                    {isEditMode && nightLots.length > 0 && (
+                    {isSelecting && nightLots.length > 0 && (
                       <GroupCheckbox
                         lots={nightLots}
                         selectedLotIds={selectedLotIds}
@@ -1473,7 +1466,6 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
                   shift="night"
                   entry={shiftNotes?.[shiftNoteKey(boardGate, col.date, "night")]}
                   readOnly={readOnly}
-                  isEditMode={isEditMode}
                   onNoteChange={onShiftNoteChange}
                 />
               </div>
@@ -1483,21 +1475,21 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
                 <div className="flex flex-col">
                   <div
                     onClick={() => {
-                      if (isEditMode) toggleGroupSelection(overLots);
+                      if (isSelecting) toggleGroupSelection(overLots);
                     }}
                     className={`flex items-center justify-between text-[11px] px-3 py-1.5 bg-base-100 border-b border-slate-200 text-rose-600 ${
-                      isEditMode
+                      isSelecting
                         ? "cursor-pointer select-none hover:bg-slate-50"
                         : ""
                     }`}
                     title={
-                      isEditMode
+                      isSelecting
                         ? `Select all Overflow lots (${overLots.length})`
                         : undefined
                     }
                   >
                     <span className="inline-flex items-center gap-1.5 font-semibold">
-                      {isEditMode && (
+                      {isSelecting && (
                         <GroupCheckbox
                           lots={overLots}
                           selectedLotIds={selectedLotIds}
@@ -1520,23 +1512,23 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
                 <div className="flex flex-col">
                   <div
                     onClick={() => {
-                      if (isEditMode) toggleGroupSelection(otherLots);
+                      if (isSelecting) toggleGroupSelection(otherLots);
                     }}
                     className={`flex items-center justify-between text-[11px] px-3 py-1.5 border-b ${
                       hasInputWip
                         ? `bg-orange-50/75 border-orange-200/75 text-orange-800 ${
-                            isEditMode
+                            isSelecting
                               ? "cursor-pointer select-none hover:bg-orange-100/70"
                               : ""
                           }`
                         : `bg-slate-50/80 border-slate-200 text-base-content/75 ${
-                            isEditMode
+                            isSelecting
                               ? "cursor-pointer select-none hover:bg-slate-100"
                               : ""
                           }`
                     }`}
                     title={
-                      isEditMode
+                      isSelecting
                         ? `Select all ${otherSectionLabel} lots (${otherLots.length})`
                         : hasInputWip && !hasNoShift
                         ? "Planned Input WIP (not counted in load)"
@@ -1544,7 +1536,7 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
                     }
                   >
                     <span className="inline-flex items-center gap-1.5 font-semibold">
-                      {isEditMode && (
+                      {isSelecting && (
                         <GroupCheckbox
                           lots={otherLots}
                           selectedLotIds={selectedLotIds}
@@ -1647,9 +1639,17 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
         <div
           role="region"
           aria-label="Highlighted lot actions"
-          className="fixed bottom-5 left-1/2 -translate-x-1/2 z-[110] flex items-center gap-2.5 rounded-full border border-slate-300 bg-base-100/95 backdrop-blur-sm pl-3.5 pr-2 py-1.5 shadow-xl text-xs"
+          className="fixed bottom-5 left-1/2 z-[110] flex max-w-[95vw] -translate-x-1/2 items-center gap-2 rounded-2xl border border-slate-300 bg-base-100 py-1.5 pl-2 pr-2.5 text-xs shadow-xl"
         >
-          <span className="inline-block h-2 w-2 rounded-full bg-[#4f46e5] shrink-0" />
+          <button
+            type="button"
+            onClick={() => setFocusedLot(null)}
+            title="Clear highlight (Esc)"
+            aria-label="Clear highlight"
+            className="inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-lg text-base-content/60 transition-colors hover:bg-base-200 hover:text-base-content"
+          >
+            <X size={15} />
+          </button>
           <div className="flex items-center gap-2 min-w-0">
             <span className="font-bold text-base-content truncate max-w-[180px]">
               {focusedLotItem.product}
@@ -1658,51 +1658,17 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
               {focusedLotItem.label}
             </span>
           </div>
-          <div className="h-4 w-px bg-base-300 shrink-0" />
           <button
             type="button"
             onClick={() => onSelectLot(focusedLotItem)}
-            className="inline-flex items-center gap-1 rounded-full bg-[#4f46e5] hover:bg-[#4338ca] px-3 py-1 text-[11.5px] font-semibold text-white shadow-2xs transition-colors cursor-pointer shrink-0"
+            className="ml-1 inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border border-base-300 bg-base-100 px-3 text-xs font-semibold text-base-content transition-colors hover:bg-base-200"
           >
-            <Info size={12} />
+            <Info size={13} />
             <span>View Details</span>
           </button>
-          {!readOnly && isDraftModified && (canUndo || canRedo) && (
-            <>
-              <div className="h-4 w-px bg-base-300 shrink-0" />
-              <div className="inline-flex items-center gap-0.5 shrink-0">
-                <button
-                  type="button"
-                  disabled={!canUndo}
-                  onClick={() => onUndo?.()}
-                  title={undoLabel ? `Undo: ${undoLabel} (Ctrl+Z)` : "Undo (Ctrl+Z)"}
-                  aria-label="Undo"
-                  className="inline-flex h-6 w-6 items-center justify-center rounded-full hover:bg-base-200 text-base-content disabled:opacity-30 disabled:pointer-events-none transition-colors cursor-pointer"
-                >
-                  <Undo2 size={13} />
-                </button>
-                <button
-                  type="button"
-                  disabled={!canRedo}
-                  onClick={() => onRedo?.()}
-                  title={redoLabel ? `Redo: ${redoLabel} (Ctrl+Y)` : "Redo (Ctrl+Y)"}
-                  aria-label="Redo"
-                  className="inline-flex h-6 w-6 items-center justify-center rounded-full hover:bg-base-200 text-base-content disabled:opacity-30 disabled:pointer-events-none transition-colors cursor-pointer"
-                >
-                  <Redo2 size={13} />
-                </button>
-              </div>
-            </>
+          {!readOnly && !focusedLotItem.passedGate && (
+            <MoveToMenu lots={[focusedLotItem]} gate={boardGate} days={planningDays} data={data} plannedIndex={plannedIndex} onMove={onMoveLots} />
           )}
-          <button
-            type="button"
-            onClick={() => setFocusedLot(null)}
-            title="Clear highlight (Esc)"
-            aria-label="Clear highlight"
-            className="inline-flex h-6 w-6 items-center justify-center rounded-full text-base-content/50 hover:text-base-content hover:bg-base-200 transition-colors cursor-pointer shrink-0"
-          >
-            <X size={13} />
-          </button>
         </div>
       )}
       {typeof document !== "undefined" &&

@@ -30,6 +30,7 @@ import {
   isMoved,
   isNeedWipLabel,
   INPUT_WIP_LABEL,
+  lateLotsOn,
   moveWarning,
   occupancyWindow,
   plannedDateIndex,
@@ -92,9 +93,8 @@ import { ReleaseBoard, type BoardJumpTarget } from "../components/ReleaseBoard";
 import { LotDetailSidePanel } from "../components/LotDetailSidePanel";
 import { countsPeople, isMpGate, mpDays, mpWorseDays } from "../utils/mpLines";
 import { GateDaySummaryCard } from "../components/GateDaySummaryCard";
-import { ConfirmMoveModal } from "../components/ConfirmMoveModal";
 import { ConfirmExcludeNeedWipModal } from "../components/ConfirmExcludeNeedWipModal";
-import { ConfirmReorderModal } from "../components/ConfirmReorderModal";
+import { dismissBoardToast, showBoardToast } from "../components/BoardToast";
 import { CapacityModal } from "../components/CapacityModal";
 import { SavePlanModal } from "../components/SavePlanModal";
 import { ResetRequiredModal } from "../components/ResetRequiredModal";
@@ -142,6 +142,20 @@ type UndoEntry =
       beforeNight: string[] | null;
       afterNight: string[] | null;
     };
+
+const stepLabel = (step: UndoEntry | undefined, key: "undoLabel" | "redoLabel"): string | null =>
+  step ? `${step.gate} · ${step[key]}` : null;
+
+interface StagedReorder {
+  mode: "card" | "shift";
+  movingIds: string[];
+  targetId?: string;
+  position?: "before" | "after";
+  targetShift: Shift | null;
+  /** The day's cards in order, before and after the change. */
+  before: LotItem[];
+  after: LotItem[];
+}
 
 interface CapacityLevelingProps {
   snapshot?: LevelingData;
@@ -273,24 +287,6 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
   } | null>(null);
   const [saveModalOpen, setSaveModalOpen] = useState(false);
   const [historyModalOpen, setHistoryModalOpen] = useState(false);
-  const [pendingMove, setPendingMove] = useState<{
-    lots: LotItem[];
-    targetDate: string;
-  } | null>(null);
-  const [pendingReorder, setPendingReorder] = useState<{
-    mode: "card" | "shift";
-    movingIds: string[];
-    targetId?: string;
-    position?: "before" | "after";
-    targetDate: string;
-    targetShift: Shift | null;
-    before: LotItem[];
-    after: LotItem[];
-    beforeNightCardIds: ReadonlySet<string>;
-    afterNightCardIds: ReadonlySet<string>;
-  } | null>(null);
-  const handleCancelReorder = useCallback(() => setPendingReorder(null), []);
-
   // keep: reload and keep every draft (the live gates stay live). saved: drop every draft and live gate.
   // dropDraftGates: gates whose draft is thrown away on this load (Reset to Required starts them from
   // the source dates, so dates moved earlier, saved or not, must not come back).
@@ -299,7 +295,6 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
     requestRef.current?.abort();
     const controller = new AbortController();
     requestRef.current = controller;
-    setPendingReorder(null);
     setLoading(true);
     try {
       if (mode === "saved") setLiveGates(new Set(), new Set(), {});
@@ -791,7 +786,6 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
         setPassedDraftNotices((prev) => prev.filter((item) => !chosenSet.has(item.gate)));
         setSelectedLotId(null);
         setSelectedLotIds(new Set());
-        setPendingMove(null);
         setDraggedLot(null);
         setHoverTargetDate(null);
         setPlanMode("planned");
@@ -939,9 +933,8 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
         ? gateLots.filter((lot) => selectedLotIds.has(lot.id))
         : [draggedLot];
     }
-    return pendingMove?.lots || [];
-  }, [draggedLot, selectedLotIds, gateLots, pendingMove]);
-  const activePreviewTargetDate = hoverTargetDate || pendingMove?.targetDate || null;
+    return [];
+  }, [draggedLot, selectedLotIds, gateLots]);
 
   // Allocate shifts on ALL lots (matching Planning In Gate) because gate capacity is shared across categories.
   const baseShiftAllocations = useMemo(
@@ -980,7 +973,7 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
 
   // Dragging across columns changes the target often; the heavy preview follows it at lower priority,
   // and each target date is computed once per drag (dragging back to a date reuses its result).
-  const deferredPreviewTargetDate = useDeferredValue(activePreviewTargetDate);
+  const deferredPreviewTargetDate = useDeferredValue(hoverTargetDate);
   const previewTarget = activeMovingLots.length > 0 ? deferredPreviewTargetDate : null;
   const previewCache = useMemo(
     () => new Map<string, { grid: DayGateLoad[]; impactRows: ReturnType<typeof computeMovePreview>["impactRows"]; shifts: Map<string, BoardShiftAllocation> }>(),
@@ -988,16 +981,20 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [data, grid, lots, allCategoryBoardLots, category, effectiveBoardCardOrder, manualOrderKeys, effectiveNightCardIds, activeMovingLots]
   );
+  const previewMove = useCallback((board: LevelingData, moving: LotItem[], targetDate: string) => {
+    const ids = new Set(moving.flatMap((lot) => lot.sourceIds || [lot.id]));
+    const movedMpPlan = isMpGate(moving[0].gate)
+      ? mpDaysOn(board, lots, (lot) => (ids.has(lot.id) ? targetDate : lot.plannedDate),
+          { order: effectiveBoardCardOrder, manualOrderKeys, nightCardIds: effectiveNightCardIds })
+      : undefined;
+    return computeMovePreview(board, grid, lots, moving, targetDate, category, movedMpPlan);
+  }, [lots, grid, category, effectiveBoardCardOrder, manualOrderKeys, effectiveNightCardIds]);
   const movePreview = useMemo(() => {
     if (!data || !previewTarget) return null;
     const cached = previewCache.get(previewTarget);
     if (cached) return cached;
     const ids = new Set(activeMovingLots.flatMap((lot) => lot.sourceIds || [lot.id]));
-    const movedMpPlan = isMpGate(activeMovingLots[0].gate)
-      ? mpDaysOn(data, lots, (lot) => (ids.has(lot.id) ? previewTarget : lot.plannedDate),
-          { order: effectiveBoardCardOrder, manualOrderKeys, nightCardIds: effectiveNightCardIds })
-      : undefined;
-    const { previewGrid, impactRows } = computeMovePreview(data, grid, lots, activeMovingLots, previewTarget, category, movedMpPlan);
+    const { previewGrid, impactRows } = previewMove(data, activeMovingLots, previewTarget);
     const entry = {
       grid: previewGrid,
       impactRows,
@@ -1014,7 +1011,7 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
     };
     previewCache.set(previewTarget, entry);
     return entry;
-  }, [previewCache, previewTarget, data, lots, grid, category, effectiveBoardCardOrder, manualOrderKeys, effectiveNightCardIds, activeMovingLots, baseShiftAllocations]);
+  }, [previewCache, previewTarget, previewMove, data, lots, effectiveBoardCardOrder, manualOrderKeys, effectiveNightCardIds, activeMovingLots, baseShiftAllocations]);
 
   const shiftAllocations = movePreview?.shifts ?? baseShiftAllocations;
   const displayGrid = movePreview?.grid ?? grid;
@@ -1310,8 +1307,6 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
       setPassedDraftNotices((prev) => prev.filter((item) => item.gate !== gate));
       setSelectedLotId(null);
       setSelectedLotIds(new Set());
-      setPendingMove(null);
-      setPendingReorder(null);
       setDraggedLot(null);
       setHoverTargetDate(null);
       void pushSharedDraftOp(gate, {
@@ -1454,34 +1449,47 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
           summary: direction === "undo" ? `undid ${step.undoLabel}` : `redid ${step.redoLabel}`,
         });
       }
-      setPendingMove(null);
-      setPendingReorder(null);
       setSelectedLotIds(new Set());
     },
     [pushSharedDraftOp]
   );
 
-  const handleUndo = useCallback(() => {
+  const undoRef = useRef<(stepId?: string) => void>(() => {});
+  const redoRef = useRef<(stepId?: string) => void>(() => {});
+
+  // stepId comes from a toast: its button only acts while that step is still the last one.
+  const handleUndo = useCallback((stepId?: string) => {
     if (readOnly || loading || saving) return;
     const current = undoStackRef.current;
     if (current.length === 0) return;
     const top = current[current.length - 1];
+    if (stepId && top.id !== stepId) return dismissBoardToast();
     setUndoStack(current.slice(0, -1));
     setRedoStack((prev) => [...prev.slice(-(MAX_UNDO_STEPS - 1)), top]);
     applyPersonalStep(top, "undo");
-    toast.success(`Undone: ${top.undoLabel}`, { id: "undo-redo", duration: 2500 });
+    showBoardToast({ text: "Change undone", details: [{ text: `${top.gate} · ${top.undoLabel}` }], actionLabel: "Redo", onAction: () => redoRef.current(top.id) });
   }, [readOnly, loading, saving, applyPersonalStep]);
 
-  const handleRedo = useCallback(() => {
+  const handleRedo = useCallback((stepId?: string) => {
     if (readOnly || loading || saving) return;
     const current = redoStackRef.current;
     if (current.length === 0) return;
     const top = current[current.length - 1];
+    if (stepId && top.id !== stepId) return dismissBoardToast();
     setRedoStack(current.slice(0, -1));
     setUndoStack((prev) => [...prev.slice(-(MAX_UNDO_STEPS - 1)), top]);
     applyPersonalStep(top, "redo");
-    toast.success(`Redone: ${top.redoLabel}`, { id: "undo-redo", duration: 2500 });
+    showBoardToast({ text: "Change redone", details: [{ text: `${top.gate} · ${top.redoLabel}` }], actionLabel: "Undo", onAction: () => undoRef.current(top.id) });
   }, [readOnly, loading, saving, applyPersonalStep]);
+  undoRef.current = handleUndo;
+  redoRef.current = handleRedo;
+
+  // The toast's button must not outlive its steps: a save, a discard, a saved version on screen, or leaving the page.
+  const noBoardSteps = undoStack.length === 0 && redoStack.length === 0;
+  useEffect(() => {
+    if (!readOnly && (noBoardSteps || preview)) dismissBoardToast();
+  }, [readOnly, noBoardSteps, preview]);
+  useEffect(() => () => dismissBoardToast(), []);
 
   // Ctrl+Z (Undo) and Ctrl+Y / Ctrl+Shift+Z (Redo) shortcuts
   useEffect(() => {
@@ -1519,17 +1527,12 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
       const [gate, date] = JSON.parse(key) as [string, string];
       planScope(gate, date);
     }
-    for (const lot of pendingMove?.lots ?? []) {
-      planScope(lot.gate, lot.plannedDate);
-      planScope(lot.gate, pendingMove!.targetDate);
-    }
-    for (const lot of pendingReorder?.before ?? []) planScope(lot.gate, lot.plannedDate);
     if (draggedLot) {
       planScope(draggedLot.gate, draggedLot.plannedDate);
       if (hoverTargetDate) planScope(draggedLot.gate, hoverTargetDate);
     }
     return uniqueScopes(scopes);
-  }, [capacityEditingScopes, lots, isDraftModified, boardCardOrder, pendingMove, pendingReorder, draggedLot, hoverTargetDate]);
+  }, [capacityEditingScopes, lots, isDraftModified, boardCardOrder, draggedLot, hoverTargetDate]);
   const liveActivity = useMemo<LiveBoardActivity | null>(() => {
     if (readOnly || preview || planMode !== "planned" || !boardGate) return null;
     const labelOf = (items: readonly LotItem[]) => {
@@ -1549,31 +1552,6 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
         targetDate: hoverTargetDate,
         reorderCardKey: reorderHoverTarget ? cardPresenceKey(reorderHoverTarget.lot) : null,
         reorderPosition: reorderHoverTarget ? reorderHoverTarget.position : null,
-      };
-    }
-    if (pendingMove && pendingMove.lots.length > 0) {
-      return {
-        gate: pendingMove.lots[0].gate,
-        action: "dragging",
-        cardKeys: pendingMove.lots.slice(0, 64).map(cardPresenceKey),
-        primaryLabel: labelOf(pendingMove.lots),
-        targetDate: pendingMove.targetDate,
-        reorderCardKey: null,
-        reorderPosition: null,
-      };
-    }
-    if (pendingReorder && pendingReorder.before.length > 0) {
-      const movingSet = new Set(pendingReorder.movingIds);
-      const movingLots = pendingReorder.before.filter((lot) => movingSet.has(lot.id));
-      const targetLot = pendingReorder.before.find((lot) => lot.id === pendingReorder.targetId) ?? null;
-      return {
-        gate: pendingReorder.before[0].gate,
-        action: "dragging",
-        cardKeys: movingLots.slice(0, 64).map(cardPresenceKey),
-        primaryLabel: labelOf(movingLots),
-        targetDate: null,
-        reorderCardKey: targetLot ? cardPresenceKey(targetLot) : null,
-        reorderPosition: targetLot ? pendingReorder.position : null,
       };
     }
     if (selectedLotIds.size > 0) {
@@ -1630,8 +1608,6 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
     activeMovingLots,
     hoverTargetDate,
     reorderHoverTarget,
-    pendingMove,
-    pendingReorder,
     selectedLotIds,
     boardLots,
     selectedLot,
@@ -1829,6 +1805,14 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
     );
   }, []);
 
+  const commitReorderRef = useRef<(staged: StagedReorder) => void>(() => {});
+  const commitMoveRef = useRef<(lotsToMove: LotItem[], targetDate: string) => void>(() => {});
+  // Moving cards needs a planner. Right after a sign-in the page has not rendered with the new user yet,
+  // so the change waits a moment and then runs through the newest handler.
+  const runAsPlanner = useCallback((action: () => void) => {
+    void requirePlanner(canEditPlanning ? action : () => { window.setTimeout(action, 50); });
+  }, [canEditPlanning, requirePlanner]);
+
   const handleStageReorder = useCallback((movingIds: string[], targetId: string, position: "before" | "after") => {
     if (saving || loading || readOnly || !data) return;
     const board = buildBoardLots(data, lots);
@@ -1857,27 +1841,18 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
     );
     if (!result.changed) return;
     const sameDay = (lot: LotItem) => lot.gate === target.gate && lot.plannedDate === target.plannedDate;
-    const key = JSON.stringify([target.gate, target.plannedDate]);
-    const beforeNightCardIds = new Set(effectiveBoardNightCards.get(key) ?? []);
-    const afterNightCardIds = new Set(result.nightCards.get(key) ?? []);
+    const staged: StagedReorder = {
+      mode: "card",
+      movingIds,
+      targetId,
+      position,
+      targetShift,
+      before: applyBoardCardOrder(board, effectiveBoardCardOrder, manualOrderKeys).filter(sameDay),
+      after: applyBoardCardOrder(board, result.order, manualOrderKeys).filter(sameDay),
+    };
     setDraggedLot(null);
     setHoverTargetDate(null);
-    // Leveling (moving/reordering cards) requires a planner login.
-    void requirePlanner(() => {
-      setSelectedLotId(null);
-      setPendingReorder({
-        mode: "card",
-        movingIds,
-        targetId,
-        position,
-        targetDate: target.plannedDate,
-        targetShift,
-        before: applyBoardCardOrder(board, effectiveBoardCardOrder, manualOrderKeys).filter(sameDay),
-        after: applyBoardCardOrder(board, result.order, manualOrderKeys).filter(sameDay),
-        beforeNightCardIds,
-        afterNightCardIds,
-      });
-    });
+    runAsPlanner(() => commitReorderRef.current(staged));
   }, [
     saving,
     loading,
@@ -1890,7 +1865,7 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
     effectiveBoardCardOrder,
     manualOrderKeys,
     effectiveBoardNightCards,
-    requirePlanner,
+    runAsPlanner,
   ]);
 
   const handleStageMoveToShift = useCallback(
@@ -2000,10 +1975,9 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
       const key = JSON.stringify([firstMoving.gate, targetDate]);
       const beforeDay = applyBoardCardOrder(board, effectiveBoardCardOrder, manualOrderKeys).filter(sameDay);
       const afterDay = applyBoardCardOrder(board, result.order, manualOrderKeys).filter(sameDay);
-      const beforeNightCardIds = new Set(effectiveBoardNightCards.get(key) ?? []);
       const afterNightCardIds = new Set(result.nightCards.get(key) ?? []);
       // If dragging Overflow card(s) onto a full Night Shift changes neither position nor shift (still Overflow),
-      // explain that Night Shift is full instead of opening a no-op Over -> Over confirmation modal.
+      // explain that Night Shift is full instead of recording a change that does nothing.
       if (
         targetShift === "night" &&
         movingNotInTarget.length > 0 &&
@@ -2021,19 +1995,7 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
       }
       setDraggedLot(null);
       setHoverTargetDate(null);
-      void requirePlanner(() => {
-        setSelectedLotId(null);
-        setPendingReorder({
-          mode: "shift",
-          movingIds,
-          targetDate,
-          targetShift,
-          before: beforeDay,
-          after: afterDay,
-          beforeNightCardIds,
-          afterNightCardIds,
-        });
-      });
+      runAsPlanner(() => commitReorderRef.current({ mode: "shift", movingIds, targetShift, before: beforeDay, after: afterDay }));
     },
     [
       saving,
@@ -2049,7 +2011,7 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
       manualOrderKeys,
       effectiveBoardNightCards,
       baseShiftAllocations,
-      requirePlanner,
+      runAsPlanner,
     ]
   );
 
@@ -2081,20 +2043,15 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
     handleStageReorder([lot.id], target.id, clampedIndex < currentIndex ? "before" : "after");
   }, [allBoardLots, handleStageReorder]);
 
-  const handleConfirmReorder = useCallback(() => {
-    if (saving || loading || readOnly || !data || !pendingReorder) return;
-    if (!canEditPlanning) {
-      void requirePlanner();
-      return;
-    }
-    const { mode, movingIds, targetId, position, targetShift, before } = pendingReorder;
+  const commitReorder = useCallback((staged: StagedReorder) => {
+    if (saving || loading || readOnly || !data) return;
+    const { mode, movingIds, targetId, position, targetShift, before, after } = staged;
     const board = buildBoardLots(data, lots);
     const ordered = applyBoardCardOrder(board, effectiveBoardCardOrder, manualOrderKeys);
     const currentDay = ordered.filter((lot) => lot.gate === before[0].gate && lot.plannedDate === before[0].plannedDate);
-    // Do not apply a confirmation to cards whose order or merged source allocations have changed.
+    // A sign-in can come between the drop and this point: do not apply it to a day that changed meanwhile.
     if (currentDay.length !== before.length || currentDay.some((lot, index) =>
       lot.id !== before[index].id || JSON.stringify(lot.sourceIds) !== JSON.stringify(before[index].sourceIds))) {
-      setPendingReorder(null);
       toast.error("Plan changed — please try again");
       return;
     }
@@ -2121,10 +2078,7 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
               manualOrderKeys
             )
           : { order: effectiveBoardCardOrder, nightCards: effectiveBoardNightCards, changed: false };
-    if (!result.changed) {
-      setPendingReorder(null);
-      return;
-    }
+    if (!result.changed) return;
     const gate = before[0].gate;
     const date = before[0].plannedDate;
     const groupKey = JSON.stringify([gate, date]);
@@ -2154,12 +2108,17 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
     const dayStr = dayjs(date).format("DD/MM");
     let undoLabel = `${movingIds.length} lots · ${dayStr} (${mode === "shift" && targetShift ? `revert ${targetShift === "night" ? "N/S" : "D/S"}` : "revert order"})`;
     let redoLabel = `${movingIds.length} lots · ${dayStr} (${mode === "shift" && targetShift ? (targetShift === "night" ? "to N/S" : "to D/S") : "reorder"})`;
+    const toShift = shiftNote && targetShift ? ` · ${targetShift === "night" ? "Night" : "Day"} Shift` : "";
+    let toastText = `Reordered ${movingIds.length} lots${toShift}`;
     if (movingIds.length === 1) {
       const movedId = movingIds[0];
-      const beforePos = before.findIndex((item) => item.id === movedId) + 1;
-      const afterPos = pendingReorder.after.findIndex((item) => item.id === movedId) + 1;
+      // The queue number on the card: lots that already passed the gate have none.
+      const queuePos = (day: LotItem[]) => day.filter((item) => !item.passedGate).findIndex((item) => item.id === movedId) + 1;
+      const beforePos = queuePos(before);
+      const afterPos = queuePos(after);
       const movedLot = before.find((item) => item.id === movedId);
       const lotLabel = movedLot?.label ?? "1 lot";
+      toastText = `Moved ${lotLabel} to #${afterPos}${toShift}`;
       if (mode === "shift" && targetShift && beforePos === afterPos) {
         undoLabel = `${lotLabel} · ${dayStr} (${targetShift === "night" ? "N/S → D/S" : "D/S → N/S"})`;
         redoLabel = `${lotLabel} · ${dayStr} (${targetShift === "night" ? "D/S → N/S" : "N/S → D/S"})`;
@@ -2201,7 +2160,22 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
       return nextMap;
     });
     setLots((current) => appendMoveHistory(current, history));
-    setPendingReorder(null);
+    setSelectedLotIds(new Set());
+    // A new order can push other lots of the day out of its shifts.
+    const overCount = (day: LotItem[], nightCardIds: ReadonlySet<string>) => {
+      const shifts = allocateBoardShifts(data, day, { excludePassed: true, nightCardIds });
+      return day.filter((lot) => shifts.get(lot.id)?.status === "over").length;
+    };
+    const pushedOver = overCount(after, nextNightSet) - overCount(before, prevNightSet);
+    showBoardToast({
+      text: toastText,
+      details: [
+        { text: `${gate} · ${dayjs(date).format("ddd DD/MM")}` },
+        ...(pushedOver > 0 ? [{ text: `${pushedOver} more in Overflow`, alert: true }] : []),
+      ],
+      actionLabel: "Undo",
+      onAction: () => undoRef.current(reorderEventId),
+    });
     void pushSharedDraftOp(gate, {
       type: "reorder",
       baseRevision,
@@ -2222,14 +2196,13 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
     manualOrderKeys,
     effectiveBoardNightCards,
     baseShiftAllocations,
-    pendingReorder,
     user,
-    canEditPlanning,
-    requirePlanner,
     pushSharedDraftOp,
   ]);
+  commitReorderRef.current = commitReorder;
 
-  // Stage the whole group without changing dates until the confirmation succeeds.
+  // Checks the whole group, then moves it at once. Nothing asks first: the toast says what is late or
+  // overloaded and offers Undo, and Save checks the gate again.
   const handleStageMoveLots = useCallback(
     (lotsToStage: LotItem[], targetDate: string) => {
       if (readOnly) return;
@@ -2276,13 +2249,12 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
       }
       const changedLots = lotsToStage.filter((lot) => lot.plannedDate !== targetDate);
       if (changedLots.length === 0) return;
-      // Leveling (moving cards) requires a planner login.
-      void requirePlanner(() => {
+      runAsPlanner(() => {
         setSelectedLotId(null);
-        setPendingMove({ lots: changedLots, targetDate });
+        commitMoveRef.current(changedLots, targetDate);
       });
     },
-    [lots, today, isValidMoveTarget, data, readOnly, requirePlanner]
+    [lots, today, isValidMoveTarget, data, readOnly, runAsPlanner]
   );
 
   const handleStageMoveLot = useCallback((lot: LotItem, targetDate: string) => {
@@ -2433,21 +2405,19 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
     [readOnly, excludingNeedWip, canEditPlanning, requirePlanner, load]
   );
 
-  const handleMoveLots = useCallback(
+  const commitMove = useCallback(
     (lotsToMove: LotItem[], targetDate: string) => {
-      if (readOnly) return;
-      if (!canEditPlanning) {
-        void requirePlanner();
-        return;
-      }
+      if (readOnly || !data) return;
       const ids = new Set(lotsToMove.flatMap((lot) => lot.sourceIds || [lot.id]));
       const stagedDates = new Map(lotsToMove.flatMap((lot) => (lot.sourceIds || [lot.id]).map((id) => [id, lot.plannedDate] as const)));
       const currentLots = expandBoardLots(lots, lotsToMove);
       if (currentLots.length !== ids.size || currentLots.some((lot) =>
-        lot.plannedDate !== stagedDates.get(lot.id) || !isValidMoveTarget(lot.gate, targetDate) || !data || !occupancyWindow(data, lot, targetDate))) {
+        lot.plannedDate !== stagedDates.get(lot.id) || !isValidMoveTarget(lot.gate, targetDate) || !occupancyWindow(data, lot, targetDate))) {
         toast.error("Selected lots or date are no longer available");
         return;
       }
+      const targetLoad = previewMove(data, lotsToMove, targetDate).impactRows.find((row) => row.isTarget);
+      const late = lateLotsOn(lotsToMove, targetDate, plannedIndex, data);
       const moveTimestamp = Date.now();
       const eventId = `mh-${moveTimestamp}-${++moveSequenceRef.current}`;
       const boardIds = new Map(lotsToMove.flatMap((lot) => (lot.sourceIds ?? [lot.id]).map((id) => [id, lot.id] as const)));
@@ -2519,7 +2489,6 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
         };
       }));
       setSelectedLotIds(new Set());
-      setPendingMove(null);
       if (afterMoves.length > 0) {
         void pushSharedDraftOp(gate, {
           type: "move",
@@ -2528,13 +2497,23 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
           moves: afterMoves,
         });
       }
-      toast.success(
-        `Moved ${lotsToMove.length} ${lotsToMove.length === 1 ? "lot" : "lots"} to ${dayjs(targetDate).format("DD/MM/YY")} (${gate})`,
-        { id: "move-lots", duration: 2500 }
-      );
+      const pct = (value: number | null) => (value === null ? "—" : `${value}%`);
+      showBoardToast({
+        text: `Moved ${subject} to ${dayjs(targetDate).format("ddd DD/MM")}`,
+        details: [
+          targetLoad && targetLoad.afterPct !== null
+            ? { text: `${gate} load ${pct(targetLoad.beforePct)} → ${pct(targetLoad.afterPct)}`, alert: targetLoad.afterPct > 100 }
+            : { text: gate },
+          ...(late.length === 0 ? []
+            : [{ text: lotsToMove.length === 1 ? "Finishes late" : `${late.length} of ${lotsToMove.length} finish late`, alert: true }]),
+        ],
+        actionLabel: "Undo",
+        onAction: () => undoRef.current(eventId),
+      });
     },
-    [lots, isValidMoveTarget, user, data, readOnly, canEditPlanning, requirePlanner, pushSharedDraftOp]
+    [lots, isValidMoveTarget, user, data, readOnly, plannedIndex, previewMove, pushSharedDraftOp]
   );
+  commitMoveRef.current = commitMove;
 
   // Each chosen gate is saved as its own revision; the other gates keep their draft.
   const handleConfirmSave = useCallback(
@@ -2638,7 +2617,6 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
     if (mode === "required") {
       setSelectedLotId(null);
       setSelectedLotIds(new Set());
-      setPendingMove(null);
       setDraggedLot(null);
       setHoverTargetDate(null);
     }
@@ -2649,12 +2627,6 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
   }, []);
   const handleSelectLot = useCallback((lot: LotItem) => setSelectedLotId((prev) => (prev === lot.id ? null : lot.id)), []);
   const handleSelectionChange = useCallback((ids: string[]) => setSelectedLotIds(new Set(ids)), []);
-  const handleToggleSelection = useCallback((id: string) => setSelectedLotIds((prev) => {
-    const next = new Set(prev);
-    if (next.has(id)) next.delete(id);
-    else next.add(id);
-    return next;
-  }), []);
   const handleDragEnd = useCallback(() => setDraggedLot(null), []);
   const handleCloseLotDetail = useCallback(() => setSelectedLotId(null), []);
   const selectedLotGate = selectedLot?.gate;
@@ -2732,7 +2704,6 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
           setCategory(next);
           setSelectedLotIds(new Set());
           setSelectedLotId(null);
-          setPendingMove(null);
           setDraggedLot(null);
           setHoverTargetDate(null);
           setSelectedGridGate(null);
@@ -2946,7 +2917,6 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
                 onSelectLot={handleSelectLot}
                 selectedLotIds={selectedLotIds}
                 onSelectionChange={handleSelectionChange}
-                onToggleSelection={handleToggleSelection}
                 onMoveLots={handleStageMoveLots}
                 onReorderLots={handleStageReorder}
                 onMoveToShift={handleStageMoveToShift}
@@ -2957,7 +2927,6 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
                 onHoverTargetDate={setHoverTargetDate}
                 hoverTargetDate={hoverTargetDate}
                 activeMovingLots={activeMovingLots}
-                activePreviewTargetDate={activePreviewTargetDate}
                 focusedDate={focusedBoardDate}
                 jumpTarget={boardJumpTarget}
                 newLotKeys={justAddedLotKeys}
@@ -2967,8 +2936,8 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
                 isDraftModified={isDraftModified}
                 canUndo={undoStack.length > 0}
                 canRedo={redoStack.length > 0}
-                undoLabel={undoStack[undoStack.length - 1]?.undoLabel ?? null}
-                redoLabel={redoStack[redoStack.length - 1]?.redoLabel ?? null}
+                undoLabel={stepLabel(undoStack[undoStack.length - 1], "undoLabel")}
+                redoLabel={stepLabel(redoStack[redoStack.length - 1], "redoLabel")}
                 onUndo={handleUndo}
                 onRedo={handleRedo}
                 editingPresence={!readOnly && <EditingPresence {...presence} scopes={editingScopes} username={user?.username} />}
@@ -3021,28 +2990,6 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
             onLotNoteChange={handleLotNoteChange}
           />
 
-          {/* Confirm popup when a card is dropped on another date */}
-          {pendingReorder && <ConfirmReorderModal
-            data={data}
-            before={pendingReorder.before}
-            after={pendingReorder.after}
-            movingIds={pendingReorder.movingIds}
-            beforeNightCardIds={pendingReorder.beforeNightCardIds}
-            afterNightCardIds={pendingReorder.afterNightCardIds}
-            onConfirm={handleConfirmReorder}
-            onCancel={handleCancelReorder}
-          />}
-          <ConfirmMoveModal
-            isOpen={Boolean(pendingMove)}
-            data={data}
-            lots={pendingMove?.lots || []}
-            targetDate={pendingMove?.targetDate || null}
-            impactRows={movePreview?.impactRows ?? []}
-            plannedIndex={plannedIndex}
-            onConfirm={handleMoveLots}
-            onCancel={() => setPendingMove(null)}
-          />
-
           <ConfirmExcludeNeedWipModal
             isOpen={Boolean(pendingExcludeNeedWip)}
             lot={pendingExcludeNeedWip}
@@ -3080,7 +3027,6 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
         setHistoryModalOpen(false);
         setSelectedLotId(null);
         setSelectedLotIds(new Set());
-        setPendingMove(null);
         setDraggedLot(null);
         setHoverTargetDate(null);
         (onViewSnapshot ?? setPreview)(next);

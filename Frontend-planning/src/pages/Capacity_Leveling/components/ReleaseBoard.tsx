@@ -2,7 +2,6 @@ import React, { useCallback, useMemo, useRef, useEffect, useState } from "react"
 import dayjs from "dayjs";
 import toast from "react-hot-toast";
 import {
-  Calendar,
   Check,
   ChevronDown,
   ChevronLeft,
@@ -12,7 +11,6 @@ import {
   Maximize2,
   Minimize2,
   PackagePlus,
-  Pencil,
   Redo2,
   Search,
   Undo2,
@@ -40,6 +38,7 @@ import {
   indexGatePeerActivities,
   type LivePeerActivity,
 } from "../utils/editingPresence";
+import { MoveToMenu } from "./MoveToMenu";
 import { ShiftBoardView } from "./ShiftBoardView";
 import { ExcludedNeedWipPopover } from "./ExcludedNeedWipPopover";
 import type { ExcludedNeedWipItem } from "../types";
@@ -81,8 +80,6 @@ interface ReleaseBoardProps {
   onSelectLot: (lot: LotItem) => void;
   selectedLotIds: ReadonlySet<string>;
   onSelectionChange: (ids: string[]) => void;
-  /** Adds or removes one card from the batch selection; must be stable for memoized cards. */
-  onToggleSelection: (id: string) => void;
   onMoveLots: (lots: LotItem[], targetDate: string) => void;
   onReorderLots: (movingIds: string[], targetId: string, position: "before" | "after") => void;
   onMoveToShift?: (movingIds: string[], targetDate: string, targetShift: Shift) => void;
@@ -93,7 +90,6 @@ interface ReleaseBoardProps {
   onHoverTargetDate: (targetDate: string | null) => void;
   hoverTargetDate: string | null;
   activeMovingLots: LotItem[];
-  activePreviewTargetDate: string | null;
   focusedDate?: string | null;
   newLotKeys?: ReadonlySet<string>;
   lotNotes?: Readonly<Record<string, LotNoteEntry>>;
@@ -142,7 +138,6 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
   onSelectLot,
   selectedLotIds,
   onSelectionChange,
-  onToggleSelection,
   onMoveLots,
   onReorderLots,
   onMoveToShift,
@@ -153,7 +148,6 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
   onHoverTargetDate,
   hoverTargetDate,
   activeMovingLots,
-  activePreviewTargetDate,
   focusedDate = null,
   newLotKeys,
   lotNotes,
@@ -513,58 +507,8 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
   const boardRootRef = useRef<HTMLDivElement>(null);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   useDragAutoScroll(scrollContainerRef, Boolean(draggedLot) && !readOnly);
-  const [isEditMode, setIsEditMode] = useState(false);
-  const [hasFocusedLot, setHasFocusedLot] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [exporting, setExporting] = useState(false);
-  const [batchTargetDate, setBatchTargetDate] = useState("");
-  const [dateDropdownOpen, setDateDropdownOpen] = useState(false);
-  const dateDropdownRef = useRef<HTMLDivElement>(null);
-
-  const exitEditMode = useCallback(() => {
-    onSelectionChange([]);
-    setBatchTargetDate("");
-    setDateDropdownOpen(false);
-    setIsEditMode(false);
-  }, [onSelectionChange]);
-
-  useEffect(() => {
-    if (!isEditMode) return;
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !dateDropdownOpen && !searchDropdownOpen) {
-        exitEditMode();
-      }
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [isEditMode, dateDropdownOpen, searchDropdownOpen, exitEditMode]);
-
-  useEffect(() => {
-    if (!isFullscreen) return;
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !searchDropdownOpen && !isEditMode) setIsFullscreen(false);
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [isFullscreen, searchDropdownOpen, isEditMode]);
-
-  useEffect(() => {
-    if (!dateDropdownOpen) return;
-    const handleOutsideClick = (e: MouseEvent) => {
-      if (dateDropdownRef.current && !dateDropdownRef.current.contains(e.target as Node)) {
-        setDateDropdownOpen(false);
-      }
-    };
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setDateDropdownOpen(false);
-    };
-    document.addEventListener("mousedown", handleOutsideClick);
-    document.addEventListener("keydown", handleKeyDown);
-    return () => {
-      document.removeEventListener("mousedown", handleOutsideClick);
-      document.removeEventListener("keydown", handleKeyDown);
-    };
-  }, [dateDropdownOpen]);
 
   const [reorderTarget, setReorderTarget] = useState<{
     lotId: string;
@@ -812,6 +756,27 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
       ),
     [filteredLots, canShowPastRail, showPastDays, filteredPastLots, selectedLotIds]
   );
+  // Cards are selected straight on the board (checkbox, Ctrl or Shift click); there is no edit mode.
+  const isSelecting = !readOnly && selectedLots.length > 0;
+  useEffect(() => {
+    if (!isSelecting) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || searchDropdownOpen || document.querySelector('[aria-modal="true"]')) return;
+      onSelectionChange([]);
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [isSelecting, searchDropdownOpen, onSelectionChange]);
+
+  useEffect(() => {
+    if (!isFullscreen) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !searchDropdownOpen && !isSelecting) setIsFullscreen(false);
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [isFullscreen, searchDropdownOpen, isSelecting]);
+
   const movingIds = useMemo(() => new Set(activeMovingLots.map((lot) => lot.id)), [activeMovingLots]);
   const planningDates = useMemo(() => new Set(planningDays.map((day) => day.date)), [planningDays]);
   const selectableLots = useMemo(
@@ -821,7 +786,6 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
       ),
     [filteredLots, canShowPastRail, showPastDays, filteredPastLots]
   );
-  const currentTargetDate = hoverTargetDate || activePreviewTargetDate;
 
   const scrollBoard = (dir: "left" | "right") => {
     if (!scrollContainerRef.current) return;
@@ -1532,16 +1496,6 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
         </button>
       )}
 
-      {isEditMode && (
-        <button
-          type="button"
-          onClick={() => onSelectionChange(selectableLots.map((lot) => lot.id))}
-          disabled={selectableLots.length === 0}
-          className="btn btn-xs btn-ghost text-xs text-primary font-semibold shrink-0"
-        >
-          Select all ({selectableLots.length})
-        </button>
-      )}
     </div>
   );
 
@@ -1653,7 +1607,7 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
           )}
         </div>
 
-        {/* Right: (Scroll Controls when single-row Fullscreen) + Live Presence Avatars + Excel + Edit Mode + Maximize */}
+        {/* Right: (Scroll Controls when single-row Fullscreen) + Live Presence Avatars + Undo / Redo + Excel + Maximize */}
         <div className="flex items-center gap-2 shrink-0 flex-wrap xl:flex-nowrap">
           {mergeFullscreenToolbar && (
             <>
@@ -1669,6 +1623,33 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
             </>
           )}
 
+          {/* The only Undo / Redo of the board: always here, greyed out when there is nothing to do. */}
+          {!readOnly && (
+            <div role="group" aria-label="Undo and redo" className="inline-flex h-7 shrink-0 items-center rounded-lg border border-base-content/9 bg-base-100">
+              <button
+                type="button"
+                disabled={!canUndo}
+                onClick={() => onUndo?.()}
+                title={canUndo ? `Undo ${undoLabel ?? ""} (Ctrl+Z)` : "Nothing to undo"}
+                aria-label="Undo"
+                className="inline-flex h-full w-8 cursor-pointer items-center justify-center rounded-l-lg text-base-content/80 transition-colors hover:bg-base-200 disabled:cursor-default disabled:text-base-content/25 disabled:hover:bg-transparent"
+              >
+                <Undo2 size={14} />
+              </button>
+              <span aria-hidden="true" className="h-4 w-px bg-base-content/10" />
+              <button
+                type="button"
+                disabled={!canRedo}
+                onClick={() => onRedo?.()}
+                title={canRedo ? `Redo ${redoLabel ?? ""} (Ctrl+Y)` : "Nothing to redo"}
+                aria-label="Redo"
+                className="inline-flex h-full w-8 cursor-pointer items-center justify-center rounded-r-lg text-base-content/80 transition-colors hover:bg-base-200 disabled:cursor-default disabled:text-base-content/25 disabled:hover:bg-transparent"
+              >
+                <Redo2 size={14} />
+              </button>
+            </div>
+          )}
+
           <button
             type="button"
             disabled={exporting || boardDays.length === 0}
@@ -1678,27 +1659,6 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
           >
             <FileSpreadsheet size={13} className="shrink-0" />
             <span>{exporting ? "Exporting…" : "Excel"}</span>
-          </button>
-
-          <button
-            type="button"
-            disabled={readOnly}
-            aria-pressed={isEditMode}
-            onClick={() => {
-              if (isEditMode) {
-                exitEditMode();
-              } else {
-                setIsEditMode(true);
-              }
-            }}
-            className={`inline-flex h-7 items-center gap-1.5 rounded-lg border px-3 text-xs font-semibold transition-colors cursor-pointer shrink-0 ${
-              isEditMode
-                ? "border-primary bg-primary text-primary-content"
-                : "border-base-content/9 bg-base-100 text-base-content/70 hover:bg-base-200"
-            }`}
-          >
-            {isEditMode ? <Check size={13} /> : <Pencil size={13} />}
-            <span>{isEditMode ? "Done" : "Edit"}</span>
           </button>
 
           {/* Expand / Maximize Board Toggle */}
@@ -1727,221 +1687,33 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
         </div>
       )}
 
-      {/* Floating Bottom Bar for Edit Mode (always visible while editing, with clear exit button) */}
-      {isFiltered && (
-        <button
-          type="button"
-          onClick={clearAllFilters}
-          title="Clear all filters"
-          className="inline-flex h-7 shrink-0 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-semibold text-slate-600 hover:border-slate-300 hover:bg-slate-100 hover:text-slate-900 transition-colors cursor-pointer"
-        >
-          <X size={12} className="shrink-0" />
-          <span>Clear</span>
-        </button>
-      )}
-
-      {isEditMode && (
+      {/* Selected cards: what is picked and what can be done with it */}
+      {isSelecting && (
         <div
           role="region"
-          aria-label="Edit mode actions"
-          className="fixed bottom-5 left-1/2 -translate-x-1/2 z-[110] flex items-center gap-2.5 rounded-2xl border border-slate-300 bg-base-100/95 backdrop-blur-sm px-3.5 py-2 shadow-xl text-xs max-w-[95vw]"
+          aria-label="Selected cards"
+          className="fixed bottom-5 left-1/2 z-[110] flex max-w-[95vw] -translate-x-1/2 items-center gap-2 rounded-2xl border border-slate-300 bg-base-100 py-1.5 pl-2 pr-2.5 text-xs shadow-xl"
         >
-          {/* Left: Mode / Count Badge */}
-          {selectedLots.length > 0 ? (
-            <span className="inline-flex items-center justify-center px-2.5 py-1 rounded-full text-xs font-bold bg-[#4f46e5] text-white tabular-nums shadow-2xs shrink-0">
-              {selectedLots.length} {selectedLots.length === 1 ? "lot" : "lots"} selected
-            </span>
-          ) : (
-            <div className="flex items-center gap-2 shrink-0">
-              <span className="inline-block h-2 w-2 rounded-full bg-[#4f46e5]" />
-              <span className="font-semibold text-base-content">Edit mode</span>
-              <span className="text-base-content/55 hidden sm:inline">
-                Select cards to move
-              </span>
-            </div>
-          )}
-
-          {/* Middle: Batch Move Controls (when cards are selected) */}
-          {selectedLots.length > 0 && (
-            <>
-              <div className="h-5 w-px bg-base-300 shrink-0" />
-
-              {/* Custom Aligned Date Dropdown (opens upward) */}
-              <div className="relative" ref={dateDropdownRef}>
-                <button
-                  type="button"
-                  onClick={() => setDateDropdownOpen((prev) => !prev)}
-                  className="h-8 px-3 rounded-lg border border-base-300 bg-base-100 text-xs font-medium text-base-content hover:bg-base-200/60 inline-flex items-center gap-2 cursor-pointer shadow-2xs transition-colors whitespace-nowrap"
-                >
-                  <Calendar size={13} className="text-[#4f46e5] shrink-0" />
-                  <span className="tabular-nums">
-                    {batchTargetDate ? (
-                      <span className="inline-flex items-center gap-1.5">
-                        <span className="font-bold text-[#4f46e5] uppercase text-[11px]">
-                          {dayjs(batchTargetDate).format("ddd")}
-                        </span>
-                        <span>{dayjs(batchTargetDate).format("DD/MM/YYYY")}</span>
-                      </span>
-                    ) : (
-                      "Choose target date"
-                    )}
-                  </span>
-                  <ChevronDown
-                    size={13}
-                    className={`text-base-content/40 transition-transform shrink-0 ${
-                      dateDropdownOpen ? "rotate-180" : ""
-                    }`}
-                  />
-                </button>
-
-                {dateDropdownOpen && (
-                  <div className="absolute right-0 bottom-full mb-2 z-[120] w-52 max-h-64 overflow-y-auto rounded-xl border border-base-300 bg-base-100 p-1.5 shadow-xl thin-scrollbar">
-                    {planningDays.map((day) => {
-                      const isSelected = batchTargetDate === day.date;
-                      return (
-                        <button
-                          key={day.date}
-                          type="button"
-                          onClick={() => {
-                            setBatchTargetDate(day.date);
-                            setDateDropdownOpen(false);
-                          }}
-                          className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs transition-colors cursor-pointer text-left ${
-                            isSelected
-                              ? "bg-[#eef2ff] text-[#4f46e5] font-bold"
-                              : "text-base-content hover:bg-base-200/70"
-                          }`}
-                        >
-                          <div className="flex items-center gap-2 tabular-nums">
-                            <span
-                              className={`w-9 text-[11px] font-bold uppercase shrink-0 ${
-                                isSelected ? "text-[#4f46e5]" : "text-base-content/50"
-                              }`}
-                            >
-                              {dayjs(day.date).format("ddd")}
-                            </span>
-                            <span className="font-mono text-xs font-semibold tracking-wide">
-                              {dayjs(day.date).format("DD/MM/YYYY")}
-                            </span>
-                          </div>
-                          {isSelected && <Check size={14} className="text-[#4f46e5] shrink-0" />}
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
-
-              <button
-                type="button"
-                disabled={!planningDates.has(batchTargetDate)}
-                onClick={() => onMoveLots(selectedLots, batchTargetDate)}
-                className="btn btn-xs h-8 px-3.5 rounded-lg bg-[#4f46e5] hover:bg-[#4338ca] text-white border-none text-xs font-semibold disabled:bg-base-200 disabled:text-base-content/30 cursor-pointer shadow-2xs shrink-0"
-              >
-                Move {selectedLots.length > 1 ? `(${selectedLots.length})` : ""}
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  onSelectionChange([]);
-                  setBatchTargetDate("");
-                  setDateDropdownOpen(false);
-                }}
-                className="btn btn-xs btn-ghost h-8 px-2.5 rounded-lg text-xs font-medium text-base-content/60 hover:text-base-content hover:bg-base-200 cursor-pointer shrink-0"
-              >
-                Clear
-              </button>
-            </>
-          )}
-
-          {isDraftModified && canUndo && (
-            <>
-              <div className="h-5 w-px bg-base-300 shrink-0" />
-
-              {/* Undo / Redo curved arrow buttons */}
-              <div className="inline-flex items-center gap-0.5 shrink-0">
-                <button
-                  type="button"
-                  disabled={!canUndo}
-                  onClick={() => onUndo?.()}
-                  title={undoLabel ? `Undo: ${undoLabel} (Ctrl+Z)` : "Undo (Ctrl+Z)"}
-                  aria-label="Undo"
-                  className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-base-300 bg-base-100 hover:bg-base-200 text-base-content disabled:opacity-35 disabled:pointer-events-none transition-colors cursor-pointer"
-                >
-                  <Undo2 size={14} />
-                </button>
-                <button
-                  type="button"
-                  disabled={!canRedo}
-                  onClick={() => onRedo?.()}
-                  title={redoLabel ? `Redo: ${redoLabel} (Ctrl+Y)` : "Redo (Ctrl+Y)"}
-                  aria-label="Redo"
-                  className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-base-300 bg-base-100 hover:bg-base-200 text-base-content disabled:opacity-35 disabled:pointer-events-none transition-colors cursor-pointer"
-                >
-                  <Redo2 size={14} />
-                </button>
-              </div>
-            </>
-          )}
-
-          <div className="h-5 w-px bg-base-300 shrink-0" />
-
-          {/* Right: Clear Exit Edit Mode button */}
           <button
             type="button"
-            onClick={exitEditMode}
-            title="Exit edit mode (Esc)"
-            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-slate-300 bg-base-100 hover:bg-base-200 px-3 text-xs font-semibold text-base-content transition-colors cursor-pointer shrink-0"
+            onClick={() => onSelectionChange([])}
+            title="Clear selection (Esc)"
+            aria-label="Clear selection"
+            className="inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-lg text-base-content/60 transition-colors hover:bg-base-200 hover:text-base-content"
           >
-            <X size={13} />
-            <span>Exit Edit</span>
+            <X size={15} />
           </button>
-        </div>
-      )}
-
-      {/* Standalone Floating Undo / Redo Pill (when not in Edit mode, no highlight bar, and draft still has changes) */}
-      {!isEditMode && !hasFocusedLot && !readOnly && isDraftModified && canUndo && (
-        <div
-          role="region"
-          aria-label="Undo and redo actions"
-          className="fixed bottom-5 left-1/2 -translate-x-1/2 z-[110] inline-flex items-center gap-1.5 rounded-full border border-slate-300 bg-base-100/95 backdrop-blur-sm pl-1.5 pr-3.5 py-1.5 shadow-xl max-w-[92vw]"
-        >
-          <div className="inline-flex items-center gap-0.5 shrink-0">
+          <span className="shrink-0 whitespace-nowrap font-semibold tabular-nums text-base-content">{selectedLots.length} selected</span>
+          {selectedLots.length < selectableLots.length && (
             <button
               type="button"
-              disabled={!canUndo}
-              onClick={() => onUndo?.()}
-              title={undoLabel ? `Undo: ${undoLabel} (Ctrl+Z)` : "Undo (Ctrl+Z)"}
-              aria-label="Undo"
-              className="inline-flex h-7 w-7 items-center justify-center rounded-full hover:bg-base-200 text-base-content disabled:opacity-30 disabled:pointer-events-none transition-colors cursor-pointer"
+              onClick={() => onSelectionChange(selectableLots.map((lot) => lot.id))}
+              className="h-8 shrink-0 cursor-pointer whitespace-nowrap rounded-lg px-2.5 font-semibold tabular-nums text-[#4f46e5] transition-colors hover:bg-base-200"
             >
-              <Undo2 size={14} />
+              Select all {selectableLots.length}
             </button>
-            <button
-              type="button"
-              disabled={!canRedo}
-              onClick={() => onRedo?.()}
-              title={redoLabel ? `Redo: ${redoLabel} (Ctrl+Y)` : "Redo (Ctrl+Y)"}
-              aria-label="Redo"
-              className="inline-flex h-7 w-7 items-center justify-center rounded-full hover:bg-base-200 text-base-content disabled:opacity-30 disabled:pointer-events-none transition-colors cursor-pointer"
-            >
-              <Redo2 size={14} />
-            </button>
-          </div>
-          {(undoLabel || redoLabel) && (
-            <>
-              <div className="h-4 w-px bg-base-300 shrink-0" />
-              <div className="flex items-center gap-1.5 text-xs whitespace-nowrap truncate">
-                <span className="text-[11px] font-medium text-base-content/55 shrink-0">
-                  {canUndo ? "Undo:" : "Redo:"}
-                </span>
-                <span className="font-semibold text-base-content tabular-nums truncate">
-                  {canUndo ? undoLabel : redoLabel}
-                </span>
-              </div>
-            </>
           )}
+          <MoveToMenu lots={selectedLots} gate={boardGate} days={planningDays} data={data} plannedIndex={plannedIndex} onMove={onMoveLots} />
         </div>
       )}
 
@@ -2012,9 +1784,10 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
           warnings={warnings}
           selectedLot={selectedLot}
           onSelectLot={onSelectLot}
-          isEditMode={isEditMode}
+          isSelecting={isSelecting}
+          planningDays={planningDays}
+          plannedIndex={plannedIndex}
           selectedLotIds={selectedLotIds}
-          onToggleSelection={onToggleSelection}
           onSelectionChange={onSelectionChange}
           dayPositions={dayPositions}
           readOnly={readOnly}
@@ -2028,7 +1801,7 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
           draggedLot={draggedLot}
           activeMovingLots={activeMovingLots}
           movingIds={movingIds}
-          currentTargetDate={currentTargetDate}
+          currentTargetDate={hoverTargetDate}
           afterMustStartDates={afterMustStartDates}
           onDragStart={handleCardDragStart}
           onDragEnd={handleCardDragEnd}
@@ -2041,14 +1814,6 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
           onColDragOver={handleColDragOver}
           onColDrop={handleColDrop}
           onMoveLots={onMoveLots}
-          isDraftModified={isDraftModified}
-          canUndo={canUndo}
-          canRedo={canRedo}
-          undoLabel={undoLabel}
-          redoLabel={redoLabel}
-          onUndo={onUndo}
-          onRedo={onRedo}
-          onFocusedLotChange={setHasFocusedLot}
           onFocusedLotItemChange={onFocusedLotItemChange}
           peerIndex={peerIndex}
           onRequestExcludeNeedWip={onRequestExcludeNeedWip}

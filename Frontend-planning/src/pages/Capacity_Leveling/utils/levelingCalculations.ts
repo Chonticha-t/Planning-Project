@@ -135,6 +135,10 @@ export const moveWarning = (
   return "none";
 };
 
+/** The cards that would finish after must-out, or after their next gate, on that date. */
+export const lateLotsOn = (lots: LotItem[], date: string, planned?: Map<string, string>, data?: LevelingData): LotItem[] =>
+  lots.filter((lot) => ["late", "order"].includes(moveWarning(lot, date, planned, data)));
+
 export const WARNING_TEXT: Record<Exclude<MoveWarning, "none">, string> = {
   early: "Coming · Earlier than previous gate (turns green once In gate)",
   late: "Finishes after must-out",

@@ -15,7 +15,6 @@ interface ShiftNoteSlotProps {
   shift: Shift;
   entry?: ShiftNoteEntry;
   readOnly?: boolean;
-  isEditMode?: boolean;
   onNoteChange?: (gate: string, date: string, shift: Shift, entry: ShiftNoteEntry | null) => void;
 }
 
@@ -25,7 +24,6 @@ const ShiftNoteSlotView: React.FC<ShiftNoteSlotProps> = ({
   shift,
   entry,
   readOnly = false,
-  isEditMode = false,
   onNoteChange,
 }) => {
   const { requirePlanner } = useAuth();
@@ -39,10 +37,10 @@ const ShiftNoteSlotView: React.FC<ShiftNoteSlotProps> = ({
     note: entry?.note ?? "",
   });
 
-  // Close inline editor if gate/date changes or edit-select mode starts.
+  // Close inline editor if gate/date changes.
   useEffect(() => {
     setEditing(false);
-  }, [gate, date, shift, isEditMode]);
+  }, [gate, date, shift]);
 
   useEffect(() => {
     if (!editing) return;
@@ -53,7 +51,7 @@ const ShiftNoteSlotView: React.FC<ShiftNoteSlotProps> = ({
     }
   }, [editing]);
 
-  const canEdit = !readOnly && !isEditMode;
+  const canEdit = !readOnly;
   const trimmedDraft = draft.trim();
   const dirty = trimmedDraft !== editingBaseRef.current.note;
   const canSave = canEdit && dirty && !saving;
