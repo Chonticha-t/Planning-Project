@@ -1427,6 +1427,41 @@ test("classifyPlanUpdates offers new lots whose arrival date has passed, on that
   );
 });
 
+test("classifyPlanUpdates offers late Input WIP and flags every Input WIP update that lands on a past date", () => {
+  const need = (prdName: string, arriveBy: string, qty = 100) =>
+    ({ gate: "FVAC", prdName, dueDate: "2027-01-04", arriveBy, mustOut: "", qty, rowCount: 1, processGroup: "EFPC_GEN", prdCategory: "FPC" });
+  const savedNeed = (prdName: string, baseDate: string, plannedDate = baseDate) => ({
+    ...card({ id: prdName, workKey: `NEED|${prdName}`, gate: "FVAC", kind: "need", gateState: "need_wip", prdName, lotNo: "NEED WIP", qty: 100, dueDate: "2027-01-04", baseDate, plannedDate }),
+    prdCategory: null,
+  });
+  const updates = classifyPlanUpdates(
+    [
+      savedNeed("P-DATE", "2026-12-28"), savedNeed("P-MOVED", "2026-12-28", "2026-12-29"),
+      savedNeed("P-QTY", "2026-12-20"), savedNeed("P-LOT", "2026-12-28"),
+    ],
+    {
+      lots: [{ key: "", gate: "FVAC", lotNo: "L1", prdName: "P-LOT", dueDate: "2027-01-04", mustOut: "", processGroup: null, prdCategory: null, arriveBy: "2026-12-22", gateState: "coming" }],
+      needWips: [
+        need("P-LATE", "2026-12-15"), need("P-TODAY", "2026-12-25"), need("P-FAR", "2027-01-22"),
+        need("P-DATE", "2026-12-21"), need("P-MOVED", "2026-12-21"), need("P-QTY", "2026-12-20", 300),
+      ],
+    },
+    "2026-12-25", "2027-01-21", new Set(["FVAC"])
+  );
+  assert.deepEqual(
+    Object.fromEntries(updates.map((u) => [u.prdName, [u.needChangeKind ?? u.category, u.arriveBy, u.pastDate]])),
+    {
+      "P-LOT": ["need_to_lot", "2026-12-22", true],
+      "P-LATE": ["new", "2026-12-15", true],
+      "P-TODAY": ["new", "2026-12-25", false],
+      "P-DATE": ["date", "2026-12-21", true],
+      // The planner's own date is kept, and a changed quantity does not move the card.
+      "P-MOVED": ["date", "2026-12-21", false],
+      "P-QTY": ["qty", "2026-12-20", false],
+    }
+  );
+});
+
 test("Capacity Leveling displays Need WIP variants as Input WIP without breaking lot kind detection", () => {
   const fromEmpty = toCapacityLotItem(card({ id: "n1", lotNo: "", kind: "need", gateState: "need_wip" }));
   const fromRaw = toCapacityLotItem(card({ id: "n2", lotNo: "NEED WIP", kind: "need", gateState: "need_wip" }));

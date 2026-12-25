@@ -1079,7 +1079,7 @@ export interface PlanUpdateItem {
   badge: string;
   badgeTone: PlanUpdateBadgeTone;
   actionLabel: PlanUpdateAction;
-  /** New lot whose arrival date is before the board's first day: Add puts it on that past date. */
+  /** Applying this item puts a card on its own date, which is before the board's first day. */
   pastDate?: boolean;
   arriveBy: string;
   dueDate: string;
@@ -1427,6 +1427,7 @@ export const classifyPlanUpdates = (
             badge: "Input WIP",
             badgeTone: "emerald",
             actionLabel: "Replace",
+            pastDate: candidates.some((lot) => Boolean(lot.arriveBy) && lot.arriveBy < firstDay),
             arriveBy: primary.arriveBy || saved.arriveBy,
             dueDate: saved.dueDate,
             processGroup: primary.processGroup ?? saved.processGroup,
@@ -1493,6 +1494,8 @@ export const classifyPlanUpdates = (
               : `${delta > 0 ? `+${formatWholeQty(delta)}` : formatWholeQty(delta)} pcs`,
             badgeTone: "amber",
             actionLabel: "Update",
+            // A card the planner moved keeps the planner's date.
+            pastDate: arriveChanged && liveNeed.arriveBy < firstDay && saved.plannedDate === saved.arriveBy,
             arriveBy: liveNeed.arriveBy || saved.arriveBy,
             dueDate: saved.dueDate,
             processGroup: liveNeed.processGroup ?? saved.processGroup,
@@ -1510,10 +1513,10 @@ export const classifyPlanUpdates = (
       }
     }
 
-    // Newly added Need WIP rows inside [firstDay, lastDay]
+    // Newly added Need WIP rows up to lastDay; one whose date has passed is offered on that date, like a new lot.
     for (const [key, liveNeed] of liveNeedsByKey) {
       if (savedActiveNeeds.has(key) || handledNeedKeys.has(key)) continue;
-      if (!liveNeed.arriveBy || liveNeed.arriveBy < firstDay || liveNeed.arriveBy > lastDay) continue;
+      if (!liveNeed.arriveBy || liveNeed.arriveBy > lastDay) continue;
       updates.push({
         id: `need_changed|new|${key}|${liveNeed.arriveBy}`,
         category: "need_changed",
@@ -1527,6 +1530,7 @@ export const classifyPlanUpdates = (
         badge: "New Need",
         badgeTone: "indigo",
         actionLabel: "Update",
+        pastDate: liveNeed.arriveBy < firstDay,
         arriveBy: liveNeed.arriveBy,
         dueDate: liveNeed.dueDate,
         processGroup: liveNeed.processGroup ?? null,

@@ -232,6 +232,8 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
   const [lotNotes, setLotNotes] = useState<Readonly<Record<string, LotNoteEntry>>>({});
   const [shiftNotes, setShiftNotes] = useState<Readonly<Record<string, ShiftNoteEntry>>>({});
   const [justAddedLotKeys, setJustAddedLotKeys] = useState<ReadonlySet<string>>(() => new Set());
+  /** Per gate, the past date the last applied Plan Updates put a card on (the board opens there once). */
+  const [pastFocusByGate, setPastFocusByGate] = useState<Readonly<Record<string, string>>>({});
   const [updateLotsModalOpen, setUpdateLotsModalOpen] = useState(false);
   const [draftChangesOpen, setDraftChangesOpen] = useState(false);
   // Unsaved moves survive a reload (for example after capacity settings change).
@@ -735,6 +737,7 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
           if (incomingKeys.length > 0) {
             setJustAddedLotKeys((prev) => new Set([...prev, ...incomingKeys]));
           }
+          setPastFocusByGate(selection.pastDateByGate);
           setUpdateLotsModalOpen(false);
           // Undo steps hold earlier card references from before the plan updates were applied.
           setUndoStack([]);
@@ -2950,6 +2953,7 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
                 focusedDate={focusedBoardDate}
                 jumpTarget={boardJumpTarget}
                 newLotKeys={justAddedLotKeys}
+                pastFocusByGate={pastFocusByGate}
                 lotNotes={lotNotes}
                 shiftNotes={shiftNotes}
                 onShiftNoteChange={handleShiftNoteChange}

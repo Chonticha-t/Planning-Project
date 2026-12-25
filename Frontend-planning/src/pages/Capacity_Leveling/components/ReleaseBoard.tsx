@@ -92,6 +92,8 @@ interface ReleaseBoardProps {
   activeMovingLots: LotItem[];
   focusedDate?: string | null;
   newLotKeys?: ReadonlySet<string>;
+  /** Per gate, the past date the last applied Plan Updates put a card on. */
+  pastFocusByGate?: Readonly<Record<string, string>>;
   lotNotes?: Readonly<Record<string, LotNoteEntry>>;
   shiftNotes?: Readonly<Record<string, ShiftNoteEntry>>;
   onShiftNoteChange?: (gate: string, date: string, shift: Shift, entry: ShiftNoteEntry | null) => void;
@@ -152,6 +154,7 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
   activeMovingLots,
   focusedDate = null,
   newLotKeys,
+  pastFocusByGate,
   lotNotes,
   shiftNotes,
   onShiftNoteChange,
@@ -321,31 +324,33 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
   );
 
   const hasNewLots = Boolean(newLotKeys && newLotKeys.size > 0);
-  const newPastDates = useMemo(
-    () => (hasNewLots ? pastLots.filter(isNewLot).map((lot) => lot.plannedDate).sort() : []),
-    [hasNewLots, pastLots, isNewLot]
-  );
-  const newPastLotsCount = newPastDates.length;
-  const firstNewPastDate = newPastDates[0] ?? null;
   const newLotsInGateCount = useMemo(
-    () => (hasNewLots ? lots.filter(isNewLot).length : 0) + newPastLotsCount,
-    [hasNewLots, lots, isNewLot, newPastLotsCount]
+    () => (hasNewLots ? lots.filter(isNewLot).length + pastLots.filter(isNewLot).length : 0),
+    [hasNewLots, lots, pastLots, isNewLot]
   );
 
-  // Lots just added on a past date would be hidden in the closed Past rail: open it at their first day.
+  // A card just added on a past date would be hidden in the closed Past rail: open it at that day,
+  // once for each gate of the applied updates.
+  const openedPastFocus = useRef<{ focus: typeof pastFocusByGate; gates: Set<string> }>({ focus: undefined, gates: new Set() });
   useEffect(() => {
-    if (!firstNewPastDate) return;
+    if (openedPastFocus.current.focus !== pastFocusByGate) {
+      openedPastFocus.current = { focus: pastFocusByGate, gates: new Set() };
+    }
+    const { gates } = openedPastFocus.current;
+    const date = pastFocusByGate?.[boardGate];
+    if (!date || gates.has(boardGate)) return;
     setShowPastDays(true);
     const timer = window.setTimeout(() => {
+      gates.add(boardGate);
       const scroller = scrollContainerRef.current;
-      const col = scroller?.querySelector<HTMLElement>(`[data-day-col="${firstNewPastDate}"]`);
+      const col = scroller?.querySelector<HTMLElement>(`[data-day-col="${date}"]`);
       if (!scroller || !col) return;
       // The Past rail (40px) stays on the left edge.
       const left = scroller.scrollLeft + col.getBoundingClientRect().left - scroller.getBoundingClientRect().left - 40;
       scroller.scrollTo({ left: Math.max(0, left), behavior: "smooth" });
     }, 150);
     return () => window.clearTimeout(timer);
-  }, [boardGate, firstNewPastDate, newPastLotsCount]);
+  }, [boardGate, pastFocusByGate]);
 
   useEffect(() => {
     if (!hasNewLots) setNewOnlyFilter(false);

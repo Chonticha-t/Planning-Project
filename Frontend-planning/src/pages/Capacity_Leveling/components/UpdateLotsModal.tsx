@@ -39,6 +39,8 @@ export interface UpdateLotsSelection {
   selectedCount: number;
   /** Newly pulled real lot keys ("gate|lotNo|arriveBy") for board highlight. */
   addedLotKeys: string[];
+  /** Per gate, the earliest past date an applied item puts a card on; the board opens its Past days there. */
+  pastDateByGate: Record<string, string>;
   /** Concise human-readable summary for toast and shared draft log. */
   summaryText: string;
 }
@@ -285,8 +287,10 @@ const buildSelectionFromItems = (
 ): UpdateLotsSelection => {
   const tokensByGate = new Map<string, Set<string>>();
   const addedLotKeys = new Set<string>();
+  const pastDateByGate: Record<string, string> = {};
 
   for (const item of items) {
+    if (item.pastDate && !(pastDateByGate[item.gate] <= item.arriveBy)) pastDateByGate[item.gate] = item.arriveBy;
     let set = tokensByGate.get(item.gate);
     if (!set) {
       set = new Set<string>();
@@ -317,6 +321,7 @@ const buildSelectionFromItems = (
     syncLotsByGate,
     selectedCount: items.length,
     addedLotKeys: [...addedLotKeys],
+    pastDateByGate,
     summaryText: buildActionSummary(items),
   };
 };
@@ -777,6 +782,7 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
         syncLotsByGate: {},
         selectedCount: 0,
         addedLotKeys: [],
+        pastDateByGate: {},
         summaryText: `Refresh ${refreshGate}`,
       });
       return;
@@ -1546,7 +1552,7 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
                           </p>
                           {pastDateCount > 0 && (
                             <p className="mt-0.5 text-[12px] font-semibold text-rose-600">
-                              {pastDateCount} {pastDateCount === 1 ? "lot" : "lots"} will be added on a past date
+                              {pastDateCount} {meta.id === "new_lots" ? "lot" : "item"}{pastDateCount === 1 ? "" : "s"} will be added on a past date
                             </p>
                           )}
                           <div className="mt-2.5 flex items-center gap-2">
@@ -1665,9 +1671,10 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
                       if (band.key === "date") {
                         return (
                           <div className="text-right leading-tight">
-                            <div className={`font-mono text-[12px] font-semibold ${band.accentCls}`}>
+                            <div className={`font-mono text-[12px] font-semibold ${item.pastDate ? "text-rose-600" : band.accentCls}`}>
                               {fmtPlanDate(item.newPlanDate ?? item.arriveBy)}
                             </div>
+                            {item.pastDate && <div className="text-[10.5px] font-semibold text-rose-600">past date</div>}
                             {delta !== 0 && (
                               <div className="font-mono text-[10.5px] text-slate-400">
                                 {fmtDeltaPcs(delta)}
@@ -1853,10 +1860,16 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
                                       {item.prdName || "—"}
                                     </div>
                                   )}
-                                  <span className="shrink-0 whitespace-nowrap text-[11.5px] text-slate-500">
-                                    · {band.key === "date" ? "Current plan" : "Plan"}{" "}
-                                    <span className="font-mono font-medium text-slate-700">{fmtPlanDate(planDateOf(item))}</span>
-                                  </span>
+                                  {item.pastDate && band.key !== "date" ? (
+                                    <span className="shrink-0 whitespace-nowrap text-[11.5px] font-semibold text-rose-600">
+                                      · Plan <span className="font-mono">{fmtPlanDate(planDateOf(item))}</span> · past date
+                                    </span>
+                                  ) : (
+                                    <span className="shrink-0 whitespace-nowrap text-[11.5px] text-slate-500">
+                                      · {band.key === "date" ? "Current plan" : "Plan"}{" "}
+                                      <span className="font-mono font-medium text-slate-700">{fmtPlanDate(planDateOf(item))}</span>
+                                    </span>
+                                  )}
                                 </div>
                                 {showGateCol && (
                                   <span className={`text-[11px] font-semibold ${gateTextClass(item.gate)}`}>
