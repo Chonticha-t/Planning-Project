@@ -17,7 +17,7 @@ Gate: Capacity Configuration, Planning Leveling, other days and saved revisions 
 
 ## Table
 
-Run on both databases (10.17.87.244 and 10.17.88.61). Until it exists the board works as before and the
+smartfactory's `capacity_leveling_v2` creates it on both databases (10.17.87.244 and 10.17.88.61). Until it exists the board works as before and the
 button is disabled.
 
 ```sql
@@ -47,8 +47,8 @@ ALTER TABLE planning.in_gate_extra_machine
   ADD COLUMN IF NOT EXISTS action varchar(5) NOT NULL DEFAULT 'open' CHECK (action IN ('open', 'close'));
 ```
 
-smartfactory owns the schema: add this to `capacity_leveling_v2`, and add the table to
-`planning_db_sync` (key `extra_machine_id`), otherwise a failover starts without the day's opened machines.
+smartfactory owns the schema: change it in `capacity_leveling_v2`. `planning_db_sync` copies the table (key
+`extra_machine_id`), so a failover starts with the day's opened machines.
 
 ## How the board uses it
 
