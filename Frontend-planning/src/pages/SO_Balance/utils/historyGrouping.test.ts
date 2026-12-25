@@ -2,7 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import type { SOBalanceHistoryRow } from "../types.ts";
-import { computeLatestLinesTotal, groupHistoryByLine } from "./historyGrouping.ts";
+import { computeLatestLinesTotal, computeSoReturnTotal, groupHistoryByLine } from "./historyGrouping.ts";
 import { isSoReturn } from "./soBalanceUtils.ts";
 
 const row = (overrides: Partial<SOBalanceHistoryRow>): SOBalanceHistoryRow => ({
@@ -140,9 +140,12 @@ test("SO Return (2Z) lines are kept apart from the total that matches the main t
     ["2Z-0", false, true],
   ]);
   assert.equal(computeLatestLinesTotal(groups), 300);
+  assert.equal(computeSoReturnTotal(groups), 200);
 });
 
 test("a due date with only SO Return lines has a calculated total of 0", () => {
   const groups = groupHistoryByLine([row({ so_no: "2Z-1", po_no: "PO-1", po_bal: 400 })]);
   assert.equal(computeLatestLinesTotal(groups), 0);
+  assert.equal(computeSoReturnTotal(groups), 400);
+  assert.equal(computeSoReturnTotal(groupHistoryByLine([row({})])), null);
 });
