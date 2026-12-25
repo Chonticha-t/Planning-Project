@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import type { GateShiftConfig, ShiftConfig } from "../types";
 import { hasStandard, resetGateToStandard, standardChanges, standardLabel, standardShift } from "./capacityStandard.ts";
+import { gatePeople } from "./capacityFormula.ts";
 import { shiftCapacityMin } from "./levelingCalculations.ts";
 
 const shift = (patch: Partial<ShiftConfig> = {}): ShiftConfig => ({
@@ -84,9 +85,9 @@ test("AT-FADL standard capacity counts manpower with MC: 4 lines × 3 man (Man /
   assert.equal(shiftCapacityMin(day, "day", "AT-FADL"), 445 * 4 * 3);
 });
 
-test("AT-FIN standard capacity counts its 24 people, not its lines", () => {
-  const day = resetGateToStandard(gate("AT-FIN")).shifts.day;
-  assert.equal(shiftCapacityMin(day, "day", "AT-FIN"), 445 * 24);
+test("AT-FIN standard capacity counts its 24 people per shift, not its lines", () => {
+  const { day, night } = resetGateToStandard(gate("AT-FIN")).shifts;
+  assert.equal(gatePeople("AT-FIN", [day, night]), 48);
 });
 
 test("SMT gates have no standard and are left as they are", () => {

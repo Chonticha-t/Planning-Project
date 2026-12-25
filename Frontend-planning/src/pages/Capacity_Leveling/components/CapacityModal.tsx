@@ -25,6 +25,7 @@ import {
   Plus,
   AlertTriangle,
   Loader2,
+  Users,
 } from "lucide-react";
 
 import { useAuth } from "@/context/AuthContext";
@@ -56,7 +57,7 @@ import { SHIFT_FIXED_MIN, GATE_SHIFT_MIN, MANPOWER_GATES, MANPOWER_ONLY_GATES, L
 import { mcTypesLabel, mcTypesOf, sameMcTypes, sumMcTypes, withMcType, type McTypes } from "../utils/mcTypes";
 import { dailyMcText, dateStatus, gatesOnDate, gatesOnDateText, SPECIAL_LABEL, withSpecialDay, type GatesOnDate } from "../utils/specialDays";
 import { hasStandard, resetGateToStandard, standardChanges, standardLabel } from "../utils/capacityStandard";
-import { capacityFieldLabels, capacityFormula, formatHours, formulaLineMinutes, mcText } from "../utils/capacityFormula";
+import { capacityBasis, capacityFieldLabels, capacityFormula, formatHours, formulaLineMinutes, gatePeople, lineLimitText, mcText } from "../utils/capacityFormula";
 import { customMcError, hasShiftErrors, shiftErrors, type ShiftErrors, type ShiftField } from "../utils/capacityValidation";
 import type { EditingScope } from "../utils/editingPresence";
 import { fpcLineOf, gateInCategory, SMT_GATES } from "../../Planning_Summary_Gate/utils/gateUnits";
@@ -165,7 +166,17 @@ const calcGateDayMin = (cfg: GateShiftConfig): number | null => {
   return vals.some((v) => v === null) ? null : Math.round(vals.reduce<number>((sum, v) => sum + (v ?? 0), 0));
 };
 
-const shortCap = (value: number | null) => (value === null ? "Set MC" : `${value.toLocaleString()}m`);
+/** People of the day where the gate's % counts them (AT-FIN); null where its capacity is minutes. */
+const gateDayPeople = (cfg: GateShiftConfig) => gatePeople(cfg.gate, SHIFTS.map((code) => cfg.shifts[code]));
+
+/** A gate's capacity per day: "47 PPL" or "5,340 min". */
+const dayCapacityText = (cfg: GateShiftConfig) => {
+  const people = gateDayPeople(cfg);
+  return people !== null ? `${people} PPL` : formatMinutes(calcGateDayMin(cfg));
+};
+
+/** The same, short, next to a gate's name: "47 PPL" or "5,340m". */
+const shortCap = (cfg: GateShiftConfig) => dayCapacityText(cfg).replace(/ min$/, "m");
 
 const breaksOf = (s: ShiftConfig) => (s.break1 ? s.break1Min : 0) + (s.break2 ? s.break2Min : 0) + (s.lunch ? s.lunchMin : 0);
 
@@ -581,6 +592,7 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
     dayCfg.lunchMin !== nightCfg.lunchMin;
   const shiftCap = (code: Shift) => shiftCapacityMin(gateCfg.shifts[code], code, activeGate, gateCfg.shifts[code].otEnabled);
   const activeCapMin = calcGateDayMin(gateCfg);
+  const activePeople = gateDayPeople(gateCfg);
   const fieldLabels = capacityFieldLabels(activeGate);
   const activeMcTypes = mcTypesOf(activeGate);
   const activeMachines = machinesOfGate(machines, activeGate);
@@ -702,8 +714,13 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
     const values = targetShifts.map((s) => shiftCapacityMin({ ...gateCfg.shifts[s], enabled: true }, s, activeGate, otOn, mcOverride));
     return values.some((v) => v === null) ? null : values.reduce<number>((sum, v) => sum + (v ?? 0), 0);
   };
+  /** What a date would run with, next to each action: AT-FIN's limits, minutes on every other gate. */
+  const overrideText = (otOn: boolean, mcOverride?: number): string =>
+    capacityBasis(activeGate) === "lineMp"
+      ? lineLimitText(activeGate, targetShifts.map((s) => gateCfg.shifts[s]), otOn, mcOverride)
+      : formatMinutes(overrideCapMin(otOn, mcOverride));
 
-  const overrideFor = (date: string): SpecialDay | undefined | "mix" => {
+  const overrideFor= (date: string): SpecialDay | undefined | "mix" => {
     const values = targetEntries.flatMap(({ resourceGroup: rg, gate: g }) =>
       targetShifts.map((s) => configsByGroup[rg][g].shifts[s].specialDays[date])
     );
@@ -1077,7 +1094,7 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
                           )}
                         </span>
                         <span className={`text-[11.5px] ${isActive ? "font-medium text-white/80" : "font-medium text-slate-600"}`}>
-                          {shortCap(calcGateDayMin(configsByGroup[opt.id][g]))}
+                          {shortCap(configsByGroup[opt.id][g])}
                         </span>
                       </button>
                     </li>
@@ -1125,15 +1142,17 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
           <dl className="grid grid-cols-[34%_1fr_1fr] divide-x divide-slate-200 rounded-lg border border-slate-200">
             {(
               [
-                { label: "Capacity per day", Icon: Gauge, iconCls: "text-slate-400", minutes: activeCapMin, open: true, strong: true, pad: "px-5" },
-                { label: "Day shift", Icon: Sun, iconCls: "text-amber-500", minutes: shiftCap("day"), open: dayCfg.enabled, strong: false, pad: "px-4" },
-                { label: "Night shift", Icon: Moon, iconCls: "text-indigo-500", minutes: shiftCap("night"), open: nightCfg.enabled, strong: false, pad: "px-4" },
+                { label: activePeople === null ? "Capacity per day" : "People per day", Icon: activePeople === null ? Gauge : Users, iconCls: "text-slate-400", minutes: activeCapMin, people: activePeople, open: true, strong: true, pad: "px-5" },
+                { label: "Day shift", Icon: Sun, iconCls: "text-amber-500", minutes: shiftCap("day"), people: gatePeople(activeGate, [dayCfg]), open: dayCfg.enabled, strong: false, pad: "px-4" },
+                { label: "Night shift", Icon: Moon, iconCls: "text-indigo-500", minutes: shiftCap("night"), people: gatePeople(activeGate, [nightCfg]), open: nightCfg.enabled, strong: false, pad: "px-4" },
               ] as const
-            ).map(({ label, Icon, iconCls, minutes, open, strong, pad }) => {
-              const value = open ? formatMinutes(minutes) : "Off";
+            ).map(({ label, Icon, iconCls, minutes, people, open, strong, pad }) => {
+              // Minutes on every card while the day is not counted by people (a shift's people still blank).
+              const byPeople = activePeople !== null && people !== null;
+              const value = !open ? "Off" : byPeople ? `${people} PPL` : formatMinutes(minutes);
               // The same capacity in hours, small, next to the minutes.
               const hours = (min: number | null) =>
-                open && min !== null ? <span className="ml-1.5 text-[11px] font-normal text-slate-400">{formatHours(min)}</span> : null;
+                open && !byPeople && min !== null ? <span className="ml-1.5 text-[11px] font-normal text-slate-400">{formatHours(min)}</span> : null;
               return (
                 <div key={label} className={`${pad} py-3`}>
                   <dt className="flex items-center gap-1.5 text-[12px] text-slate-500">
@@ -1274,8 +1293,9 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
                   ),
                   { error: rowHasError("manpower") }
                 )}
-                {/* The shift's capacity written out as the formula this gate uses (utils/capacityFormula.ts). */}
-                {settingRow("Capacity per shift", (code, shift) => {
+                {/* The shift's capacity written out as the formula this gate uses (utils/capacityFormula.ts). A gate counted
+                    by its people has none: the fields above are its limits. */}
+                {activePeople === null && settingRow("Capacity per shift", (code, shift) => {
                   const line = capacityFormula(activeGate, shift, code);
                   const minutes = formulaLineMinutes(line);
                   return (
@@ -1324,9 +1344,9 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
      Special Days & Daily MC tab: choose what to apply on the left, click or drag dates on the right.
      --------------------------------------------------------------------------------------------- */
   const actionItems: { id: SpecialAction; label: string; sub: string }[] = [
-    { id: "mc", label: "Custom MC", sub: isMultiGate ? `${targetEntries.length} gates` : formatMinutes(overrideCapMin(customMcWithOt, customMcCount)) },
-    { id: "ot", label: "Open OT", sub: isMultiGate ? `${targetEntries.length} gates` : formatMinutes(overrideCapMin(true)) },
-    { id: "work", label: "Normal day", sub: isMultiGate ? `${targetEntries.length} gates` : formatMinutes(overrideCapMin(false)) },
+    { id: "mc", label: "Custom MC", sub: isMultiGate ? `${targetEntries.length} gates` : overrideText(customMcWithOt, customMcCount) },
+    { id: "ot", label: "Open OT", sub: isMultiGate ? `${targetEntries.length} gates` : overrideText(true) },
+    { id: "work", label: "Normal day", sub: isMultiGate ? `${targetEntries.length} gates` : overrideText(false) },
     { id: "off", label: "Day off", sub: "0 min" },
     { id: "clear", label: "Clear", sub: "Back to standard" },
   ];
@@ -1374,7 +1394,7 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
                   value: `${opt.id}|${g}`,
                   label: g,
                   group: opt.label,
-                  hint: shortCap(calcGateDayMin(configsByGroup[opt.id][g])),
+                  hint: shortCap(configsByGroup[opt.id][g]),
                 }))
               )}
             />
@@ -1444,8 +1464,11 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
                     <span className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-md ${active ? style.solid : style.soft}`}>
                       <style.Icon size={15} />
                     </span>
-                    <span className={`flex-1 text-[13px] leading-tight ${active ? "font-semibold text-slate-900" : "font-medium text-slate-700"}`}>{item.label}</span>
-                    <span className={`shrink-0 text-[12px] ${active ? "font-semibold text-slate-800" : "text-slate-500"}`}>{item.sub}</span>
+                    {/* AT-FIN's longer text goes under the label when it does not fit beside it. */}
+                    <span className="flex min-w-0 flex-1 flex-wrap items-baseline justify-between gap-x-2">
+                      <span className={`text-[13px] leading-tight ${active ? "font-semibold text-slate-900" : "font-medium text-slate-700"}`}>{item.label}</span>
+                      <span className={`text-[12px] ${active ? "font-semibold text-slate-800" : "text-slate-500"}`}>{item.sub}</span>
+                    </span>
                   </label>
                   {item.id === "mc" && active && (
                     <div className="space-y-1.5 px-2.5 pb-2">
@@ -1708,7 +1731,8 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
       dayType?: SpecialDay;
       /** The Daily MC as text ("12 MC", "Q 3 · P 9"). */
       mc?: string;
-      effectiveMin: number | null;
+      /** The shift's capacity on that date: minutes, or AT-FIN's limits. */
+      capacity: string;
     };
 
     const allOverrides: OverrideItem[] = [];
@@ -1720,11 +1744,14 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
         for (const date of dates) {
           const dayType = sh.specialDays?.[date];
           const mc = dailyMcText(gate, sh, date);
-          const effectiveMin =
+          const otOn = dayType === "ot" ? true : dayType === "work" ? false : sh.otEnabled;
+          const capacity =
             dayType === "off"
-              ? 0
-              : shiftCapacityMin({ ...sh, enabled: true }, s, gate, dayType === "ot" ? true : dayType === "work" ? false : sh.otEnabled, sh.specialMc?.[date]);
-          allOverrides.push({ resourceGroup: rg, gate, date, shift: s, dayType, mc, effectiveMin });
+              ? "0 min"
+              : capacityBasis(gate) === "lineMp"
+              ? lineLimitText(gate, [sh], otOn, sh.specialMc?.[date])
+              : formatMinutes(shiftCapacityMin({ ...sh, enabled: true }, s, gate, otOn, sh.specialMc?.[date]));
+          allOverrides.push({ resourceGroup: rg, gate, date, shift: s, dayType, mc, capacity });
         }
       }
     }
@@ -1784,7 +1811,7 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
 
     const th = "px-3 py-1.5 text-[12px] font-semibold text-slate-700";
     // The header names the unit, so a capacity is only its number ("Set MC" while it has none).
-    const capText = (min: number | null) => (min === null ? shortCap(null) : Math.round(min).toLocaleString());
+    const capText = (min: number | null) => (min === null ? "Set MC" : Math.round(min).toLocaleString());
 
     return (
       <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-hidden px-5 py-4 tabular-nums">
@@ -1877,6 +1904,8 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
                       </tr>
                       {gatesInGroup.map((gateName) => {
                         const g = configsByGroup[opt.id][gateName];
+                        // AT-FIN's capacity is its people, already in the MP columns.
+                        const byPeople = gateDayPeople(g) !== null;
                         const gateItems = allOverrides.filter((it) => it.resourceGroup === opt.id && it.gate === gateName);
                         const changed = changedKeys.has(`${opt.id}|${gateName}`);
                         return (
@@ -1915,12 +1944,12 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
                                   <td className="whitespace-nowrap px-3 py-[7px] text-center">
                                     {s.otEnabled && <span className={`inline-block rounded px-1.5 py-0.5 text-[11px] font-semibold leading-none ${STATUS_STYLE.ot.pill}`}>OT</span>}
                                   </td>
-                                  <td className="whitespace-nowrap px-3 py-[7px] text-right text-slate-800">{capText(shiftCapacityMin(s, code, gateName, s.otEnabled))}</td>
+                                  <td className="whitespace-nowrap px-3 py-[7px] text-right text-slate-800">{byPeople ? "—" : capText(shiftCapacityMin(s, code, gateName, s.otEnabled))}</td>
                                 </React.Fragment>
                               );
                             })}
                             <td className="whitespace-nowrap border-l border-slate-200 px-3 py-[7px] text-right font-semibold text-indigo-700">
-                              {capText(calcGateDayMin(g))}
+                              {byPeople ? "—" : capText(calcGateDayMin(g))}
                             </td>
                             <td className="border-l border-slate-200 py-1 pl-3 pr-4" onClick={(e) => e.stopPropagation()}>
                               {gateItems.length > 0 && (
@@ -2024,7 +2053,7 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
                               <span className={`inline-block rounded px-1.5 py-0.5 text-[11.5px] font-semibold ${STATUS_STYLE[itemStatus(it)].pill}`}>{itemLabel(it)}</span>
                             </td>
                             <td className="whitespace-nowrap px-3 py-2.5 text-right font-semibold text-slate-800">
-                              {it.dayType === "off" ? "0 min" : formatMinutes(it.effectiveMin)}
+                              {it.capacity}
                             </td>
                             <td className="whitespace-nowrap py-2.5 pl-3 pr-4 text-right">
                               <div className="inline-flex items-center gap-1">
@@ -2238,11 +2267,11 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
 
             {activeChanges.length > 0 && (
               <div className="flex items-center justify-between rounded-md bg-slate-50 px-3 py-2 text-[12.5px]">
-                <span className="font-medium text-slate-600">Capacity per day</span>
+                <span className="font-medium text-slate-600">{activePeople === null ? "Capacity per day" : "People per day"}</span>
                 <span>
-                  <span className="text-slate-400">{formatMinutes(activeCapMin)}</span>
+                  <span className="text-slate-400">{dayCapacityText(gateCfg)}</span>
                   <span className="mx-1.5 text-slate-300">→</span>
-                  <span className="font-semibold text-indigo-600">{formatMinutes(calcGateDayMin(resetGateToStandard(gateCfg)))}</span>
+                  <span className="font-semibold text-indigo-600">{dayCapacityText(resetGateToStandard(gateCfg))}</span>
                 </span>
               </div>
             )}
