@@ -1,5 +1,5 @@
 import type { LevelingData, LotItem } from "../../Capacity_Leveling/types";
-import { applyBoardCardOrder, type BoardCardOrder } from "../../Capacity_Leveling/utils/boardCardOrder.ts";
+import { applyBoardCardOrder, markManualOrder, type BoardCardOrder } from "../../Capacity_Leveling/utils/boardCardOrder.ts";
 import { allocateBoardShifts } from "../../Capacity_Leveling/utils/boardShiftAllocation.ts";
 import type { InGateQueueOrder, OrderDiff, OrderMove } from "../types";
 
@@ -29,6 +29,8 @@ export const hasActiveInGateOrder = (order: InGateQueueOrder | null | undefined)
  * Option A overlay: apply saved Planning In Gate queue orders on top of the
  * Capacity Leveling plan's boardCardOrder per (gate, planned_date).
  * Scopes listed in `resetScopes` fall back to `planOrder`.
+ * A saved queue was arranged by a planner, so lots that reached the gate since the plan was saved
+ * keep their place in it; only the plan's own order moves them up.
  */
 export function mergeInGateOrders(
   planOrder: BoardCardOrder,
@@ -41,7 +43,7 @@ export function mergeInGateOrders(
     if (!order.gate || !order.date || !hasActiveInGateOrder(order)) continue;
     const key = orderScopeKey(order.gate, order.date);
     if (resetScopes?.has(key)) continue;
-    merged.set(key, order.cardIds);
+    merged.set(key, markManualOrder(order.cardIds));
   }
   return merged;
 }
