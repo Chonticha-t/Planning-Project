@@ -190,6 +190,14 @@ MARIADB_PORTS_10_17_87_50=3306
 MARIADB_USER_NAME_10_17_87_50=your_username
 MARIADB_PASSWORD_10_17_87_50=your_password
 MARIADB_DATABASE_NAME_10_17_87_50=your_database
+
+# กุญแจสำหรับเซ็น login ต้องเป็นข้อความสุ่มยาวๆ และห้ามเผยแพร่ ทุก process ของ Backend ต้องใช้ค่าเดียวกัน
+# สร้างได้ด้วย: node -e "console.log(require('crypto').randomBytes(48).toString('base64url'))"
+# ถ้าไม่ตั้ง ระบบจะสุ่มกุญแจเอง ทุกคนต้อง login ใหม่ทุกครั้งที่ restart
+PLANNING_JWT_SECRET=
+
+# ใช้เฉพาะฐานข้อมูลใหม่ที่ยังไม่มีบัญชี admin: รหัสผ่านของบัญชี admin แรก
+# PLANNING_ADMIN_PASSWORD=
 ```
 
 เริ่มรัน Backend:

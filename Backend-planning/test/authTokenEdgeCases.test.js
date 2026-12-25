@@ -8,9 +8,11 @@ const express = require("express");
 const crypto = require("node:crypto");
 
 const authPath = path.join(__dirname, "../routes/10.17.87.244/Planning System/Auth/Auth.js");
+// Auth.js runs in a vm: its own neighbours (./sessionKey, ./loginAttempts) are loaded from its folder.
+const requireFromAuth = require("node:module").createRequire(authPath);
 const SECRET = "test-secret";
-// The fallback secret written in Auth.js, used when no secret is configured.
-const SOURCE_SECRET = /"(fujikura_[^"]+)"/.exec(fs.readFileSync(authPath, "utf8"))?.[1];
+// The key that used to be written in Auth.js. It is public (git history), so it must never work.
+const RETIRED_SECRET = "fujikura_smart_planning_jwt_secret_2026";
 
 const b64 = (value) => Buffer.from(JSON.stringify(value)).toString("base64url");
 const sign = (payload, { secret = SECRET, header = { alg: "HS256", typ: "JWT" } } = {}) => {
@@ -30,7 +32,7 @@ async function withAuth(env, run) {
   };
   const context = {
     module: { exports: {} },
-    require: (name) => (name === "../../config" ? { pool_smart: pool } : require(name)),
+    require: (name) => (name === "../../config" ? { pool_smart: pool } : requireFromAuth(name)),
     process: { env }, Buffer, console: { error() {}, log() {}, warn() {} },
   };
   vm.runInNewContext(fs.readFileSync(authPath, "utf8"), context, { filename: authPath });
@@ -80,8 +82,8 @@ test("alg none, a swapped payload and a token signed with another secret are rej
   const [h, , s] = viewer.split(".");
   const swapped = `${h}.${b64({ role: "admin", exp: future() })}.${s}`;
   assert.equal((await call("/planning", { body: {}, authorization: `Bearer ${swapped}` })).status, 401);
-  assert.equal((await call("/planning", { body: {}, authorization: `Bearer ${sign({ role: "admin", exp: future() }, { secret: SOURCE_SECRET })}` })).status, 401,
-    "with a configured secret, the source-code fallback secret does not work");
+  assert.equal((await call("/planning", { body: {}, authorization: `Bearer ${sign({ role: "admin", exp: future() }, { secret: RETIRED_SECRET })}` })).status, 401,
+    "with a configured secret, the old key from the source code does not work");
 }));
 
 test("a token without exp, or that expires this second, is rejected", async () => withSecret(async ({ call }) => {

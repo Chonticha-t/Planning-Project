@@ -7,6 +7,8 @@ const express = require("express");
 const crypto = require("node:crypto");
 
 const authPath = path.join(__dirname, "../routes/10.17.87.244/Planning System/Auth/Auth.js");
+// Auth.js runs in a vm: its own neighbours (./sessionKey, ./loginAttempts) are loaded from its folder.
+const requireFromAuth = require("node:module").createRequire(authPath);
 
 async function harness(run) {
   const users = [
@@ -33,7 +35,7 @@ async function harness(run) {
     },
     async connect() { connections++; return { query: pool.query, release() { releases++; } }; },
   };
-  const context = { module: { exports: {} }, require(name) { return name === "../../config" ? { pool_smart: pool } : require(name); }, process: { env: { PLANNING_JWT_SECRET: "test-secret" } }, Buffer, console: { error() {} } };
+  const context = { module: { exports: {} }, require(name) { return name === "../../config" ? { pool_smart: pool } : requireFromAuth(name); }, process: { env: { PLANNING_JWT_SECRET: "test-secret" } }, Buffer, console: { error() {}, warn() {} } };
   vm.runInNewContext(fs.readFileSync(authPath, "utf8"), context, { filename: authPath });
   const auth = context.module.exports;
   await auth.initAuthDb();
