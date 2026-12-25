@@ -22,6 +22,7 @@ import type {
 } from "../types";
 import {
   buildGrid,
+  boardLotsInCategory,
   buildBoardLots,
   expandBoardLots,
   lotKind,
@@ -42,11 +43,13 @@ import {
   classifyPlanUpdates,
   LINE_MP_GATES,
   withMpPlan,
+  type BoardCardCache,
 } from "../utils/levelingCalculations";
 import { allocateBoardShifts, allocatePreviewMoveShifts, mpDaysOn } from "../utils/boardShiftAllocation";
 import {
   applyBoardCardOrder,
   flattenBoardNightCardIds,
+  lotsOnDays,
   moveBoardCardsToShift,
   readBoardCardOrder,
   readBoardNightCards,
@@ -915,13 +918,21 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
     () => new Set(boardCardOrder.keys()),
     [boardCardOrder]
   );
+  // Every card of every gate in the default order. Building it is the slowest step of a move, so the
+  // board, the draft checks and the move handlers all read this one, and unchanged cards are kept.
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- a new, empty cache for each loaded plan
+  const boardCardCache = useMemo<BoardCardCache>(() => new Map(), [data]);
+  const sourceBoardLots = useMemo(
+    () => (data ? buildBoardLots(data, lots, "ALL", boardCardCache) : []),
+    [data, lots, boardCardCache]
+  );
   const allCategoryBoardLots = useMemo(
-    () => data ? applyBoardCardOrder(buildBoardLots(data, lots, "ALL"), effectiveBoardCardOrder, manualOrderKeys) : [],
-    [data, lots, effectiveBoardCardOrder, manualOrderKeys]
+    () => applyBoardCardOrder(sourceBoardLots, effectiveBoardCardOrder, manualOrderKeys),
+    [sourceBoardLots, effectiveBoardCardOrder, manualOrderKeys]
   );
   const allBoardLots = useMemo(
-    () => !data ? [] : category === "ALL" ? allCategoryBoardLots : applyBoardCardOrder(buildBoardLots(data, lots, category), effectiveBoardCardOrder, manualOrderKeys),
-    [data, lots, category, effectiveBoardCardOrder, manualOrderKeys, allCategoryBoardLots]
+    () => !data ? [] : category === "ALL" ? allCategoryBoardLots : applyBoardCardOrder(boardLotsInCategory(data, lots, sourceBoardLots, category), effectiveBoardCardOrder, manualOrderKeys),
+    [data, lots, sourceBoardLots, category, effectiveBoardCardOrder, manualOrderKeys, allCategoryBoardLots]
   );
   // Includes cards whose lot already passed the gate: the board shows them marked as passed.
   const gateLots = useMemo(
@@ -1032,8 +1043,8 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
   const displayGrid = movePreview?.grid ?? grid;
 
   const kpis = useMemo(
-    () => calculateKpis(grid, requiredGrid, lots, data ?? undefined, { category, visibleGates: visibleGridGates }),
-    [grid, requiredGrid, lots, data, category, visibleGridGates]
+    () => calculateKpis(grid, requiredGrid, lots, data ?? undefined, { category, visibleGates: visibleGridGates, planned: plannedIndex }),
+    [grid, requiredGrid, lots, data, category, visibleGridGates, plannedIndex]
   );
   const saveMissingPlanningCards = useMemo(() => {
     if (category === "ALL") return kpis.missingPlanningCards;
@@ -1059,7 +1070,7 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
   const gateDrafts = useMemo(() => {
     if (!data) return [];
     const hasOrderEdits = boardCardOrder.size > 0 || boardNightCards.size > 0;
-    const boardLotsForOrder = hasOrderEdits ? buildBoardLots(data, lots) : [];
+    const boardLotsForOrder = hasOrderEdits ? sourceBoardLots : [];
     return summarizeGateDrafts(
       lots,
       boardLotsForOrder,
@@ -1076,6 +1087,7 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
   }, [
     data,
     lots,
+    sourceBoardLots,
     boardCardOrder,
     boardNightCards,
     savedBoardCardOrder,
@@ -1090,7 +1102,7 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
   const gateDraftDetails = useMemo<GateDraftDetail[]>(() => {
     if (!data || gateDrafts.length === 0) return [];
     const hasOrderEdits = boardCardOrder.size > 0 || boardNightCards.size > 0;
-    const boardForOrder = hasOrderEdits ? buildBoardLots(data, lots) : [];
+    const boardForOrder = hasOrderEdits ? sourceBoardLots : [];
     const groupKey = (gate: string, date: string) => JSON.stringify([gate, date]);
 
     const reorderedByGate = new Map<string, DraftReorderedDay[]>();
@@ -1107,8 +1119,9 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
         }
         return groups;
       };
-      const savedSeq = sequence(applyBoardCardOrder(boardForOrder, savedBoardCardOrder));
-      const effectiveSeq = sequence(applyBoardCardOrder(boardForOrder, effectiveBoardCardOrder, manualOrderKeys));
+      const editedDays = lotsOnDays(boardForOrder, localKeys);
+      const savedSeq = sequence(applyBoardCardOrder(editedDays, savedBoardCardOrder));
+      const effectiveSeq = sequence(applyBoardCardOrder(editedDays, effectiveBoardCardOrder, manualOrderKeys));
       for (const [key, ids] of effectiveSeq) {
         const idSet = new Set(ids);
         const savedNight = new Set([...(savedBoardNightCards.get(key) ?? [])].filter((id) => idSet.has(id)));
@@ -1232,6 +1245,7 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
     data,
     gateDrafts,
     lots,
+    sourceBoardLots,
     boardCardOrder,
     boardNightCards,
     savedBoardCardOrder,
@@ -1249,13 +1263,14 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
     if (resetGates.size > 0 || syncGates.size > 0) return true;
     if (lots.some((lot) => lot.plannedDate !== lot.savedDate)) return true;
     if (!data || (boardCardOrder.size === 0 && boardNightCards.size === 0)) return false;
-    const board = buildBoardLots(data, lots);
+    const localKeys = new Set([...boardCardOrder.keys(), ...boardNightCards.keys()]);
+    // Without a reset, every other day keeps its saved order.
+    const board = lotsOnDays(sourceBoardLots, localKeys);
     const saved = applyBoardCardOrder(board, savedBoardCardOrder);
     if (applyBoardCardOrder(board, effectiveBoardCardOrder, manualOrderKeys).some((lot, index) => lot.id !== saved[index].id)) {
       return true;
     }
-    const localNightKeys = new Set([...boardCardOrder.keys(), ...boardNightCards.keys()]);
-    for (const key of localNightKeys) {
+    for (const key of localKeys) {
       const [gate, date] = JSON.parse(key) as [string, string];
       const dayIds = new Set(board.filter((lot) => lot.gate === gate && lot.plannedDate === date).map((lot) => lot.id));
       const savedNight = new Set([...(savedBoardNightCards.get(key) ?? [])].filter((id) => dayIds.has(id)));
@@ -1266,6 +1281,7 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
   }, [
     lots,
     data,
+    sourceBoardLots,
     boardCardOrder,
     boardNightCards,
     savedBoardCardOrder,
@@ -1834,7 +1850,7 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
 
   const handleStageReorder = useCallback((movingIds: string[], targetId: string, position: "before" | "after") => {
     if (saving || loading || readOnly || !data) return;
-    const board = buildBoardLots(data, lots);
+    const board = sourceBoardLots;
     const passedIds = new Set(board.filter((lot) => lot.passedGate).map((lot) => lot.id));
     if (passedIds.has(targetId) || movingIds.some((id) => passedIds.has(id))) return;
     const target = board.find((lot) => lot.id === targetId);
@@ -1877,7 +1893,7 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
     loading,
     readOnly,
     data,
-    lots,
+    sourceBoardLots,
     today,
     notifyPastDayReorderBlocked,
     baseShiftAllocations,
@@ -1890,7 +1906,7 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
   const handleStageMoveToShift = useCallback(
     (movingIds: string[], targetDate: string, targetShift: Shift) => {
       if (saving || loading || readOnly || !data || movingIds.length === 0) return;
-      const board = buildBoardLots(data, lots);
+      const board = sourceBoardLots;
       const passedIds = new Set(board.filter((lot) => lot.passedGate).map((lot) => lot.id));
       if (movingIds.some((id) => passedIds.has(id))) return;
       const firstMoving = board.find((lot) => lot.id === movingIds[0]);
@@ -2021,7 +2037,7 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
       loading,
       readOnly,
       data,
-      lots,
+      sourceBoardLots,
       today,
       notifyPastDayReorderBlocked,
       allCategoryBoardLots,
@@ -2065,7 +2081,7 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
   const commitReorder = useCallback((staged: StagedReorder) => {
     if (saving || loading || readOnly || !data) return;
     const { mode, movingIds, targetId, position, targetShift, before, after } = staged;
-    const board = buildBoardLots(data, lots);
+    const board = sourceBoardLots;
     const ordered = applyBoardCardOrder(board, effectiveBoardCardOrder, manualOrderKeys);
     const currentDay = ordered.filter((lot) => lot.gate === before[0].gate && lot.plannedDate === before[0].plannedDate);
     // A sign-in can come between the drop and this point: do not apply it to a day that changed meanwhile.
@@ -2212,7 +2228,7 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
     loading,
     readOnly,
     data,
-    lots,
+    sourceBoardLots,
     boardCardOrder,
     boardNightCards,
     effectiveBoardCardOrder,
@@ -2543,7 +2559,7 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
           // Only moved cards are stored; unmoved cards keep following the gate's saved source rows.
           const entries = buildGateSaveEntries(
             lots,
-            buildBoardLots(data, lots),
+            sourceBoardLots,
             effectiveBoardCardOrder,
             today,
             [...chosen],
@@ -2608,7 +2624,7 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
         }
       });
     },
-    [data, saving, requirePlanner, lots, today, load, effectiveBoardCardOrder, manualOrderKeys, effectiveBoardNightCards, readOnly, boardCardOrder, boardNightCards, setLiveGates]
+    [data, saving, requirePlanner, lots, sourceBoardLots, today, load, effectiveBoardCardOrder, manualOrderKeys, effectiveBoardNightCards, readOnly, boardCardOrder, boardNightCards, setLiveGates]
   );
 
   // After a restore in gate History: that gate drops its draft and reloads on its new revision.

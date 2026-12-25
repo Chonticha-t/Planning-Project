@@ -25,6 +25,9 @@
 .cap-dialog-in { animation: cap-dialog-in 350ms cubic-bezier(0.21, 1.02, 0.73, 1) both; }
 .cap-dialog-out { animation: cap-dialog-out 220ms cubic-bezier(0.4, 0, 0.2, 1) both; }
 
+/* The gates card waits a moment, so it does not flash while the pointer crosses the calendar. */
+.cap-card-in { animation: cap-backdrop-in 120ms ease-out 100ms both; }
+
 /* Paint the large dialog (and its shadow) on its own layer up front, so the first frame does not hitch. */
 .cap-dialog-in,
 .cap-dialog-out {
@@ -36,7 +39,8 @@
   .cap-backdrop-in,
   .cap-backdrop-out,
   .cap-dialog-in,
-  .cap-dialog-out {
+  .cap-dialog-out,
+  .cap-card-in {
     animation-duration: 1ms;
   }
 }
