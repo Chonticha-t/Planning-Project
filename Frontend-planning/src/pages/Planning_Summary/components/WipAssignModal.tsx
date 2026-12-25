@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from "react";
+import React, { useState, useEffect } from "react";
 import { createPortal } from "react-dom";
 import { motion, AnimatePresence } from "motion/react";
 import {
@@ -10,11 +10,13 @@ import {
 import type { PlanningSummaryRow } from "../types";
 import { toDMY } from "../../SO_Balance/utils/soBalanceUtils";
 import { useConfirm } from "@/components/ConfirmDialog";
+import { useProductDueDates } from "../hooks/useProductDueDates";
 
 interface WipAssignModalProps {
   isOpen: boolean;
   row: PlanningSummaryRow | null;
-  allRows: PlanningSummaryRow[];
+  /** The rows on the page. They follow its search and filters, so they may miss due dates. */
+  pageRows: PlanningSummaryRow[];
   onClose: () => void;
   onAssign: (row: PlanningSummaryRow, targetDueDate: string) => Promise<void> | void;
   onUnassign: (row: PlanningSummaryRow) => Promise<void> | void;
@@ -23,7 +25,7 @@ interface WipAssignModalProps {
 export const WipAssignModal: React.FC<WipAssignModalProps> = ({
   isOpen,
   row,
-  allRows,
+  pageRows,
   onClose,
   onAssign,
   onUnassign,
@@ -32,49 +34,23 @@ export const WipAssignModal: React.FC<WipAssignModalProps> = ({
   const [selectedDueDate, setSelectedDueDate] = useState<string>("");
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
 
-  // Collect all Due Dates available for this product
-  const productDueDates = useMemo(() => {
-    if (!row) return [];
-    const dateMap = new Map<
-      string,
-      {
-        due_date: string;
-        day_left?: number | null;
-        priority?: string | null;
-      }
-    >();
+  const { dueDates, loading, failed, retry } = useProductDueDates(
+    isOpen && row ? row.prd_name : null,
+    pageRows
+  );
 
-    for (const r of allRows) {
-      if (r.prd_name === row.prd_name && r.due_date) {
-        if (!dateMap.has(r.due_date)) {
-          dateMap.set(r.due_date, {
-            due_date: r.due_date,
-            day_left: r.day_left,
-            priority: r.priority,
-          });
-        }
-      }
-    }
-
-    return Array.from(dateMap.values()).sort((a, b) =>
-      a.due_date.localeCompare(b.due_date)
-    );
-  }, [row, allRows]);
-
+  // Only when the window opens for a lot: the page refreshes behind it, and that must not undo
+  // the date the planner has just picked.
   useEffect(() => {
-    if (row) {
-      if (row.assigned_due_date) {
-        setSelectedDueDate(row.assigned_due_date);
-      } else {
-        const defaultDate = row.due_date || (productDueDates[0]?.due_date ?? "");
-        setSelectedDueDate(defaultDate);
-      }
-    }
-  }, [row, productDueDates]);
+    if (row) setSelectedDueDate(row.assigned_due_date || row.due_date || "");
+  }, [row]);
 
   if (!isOpen || !row) return null;
 
-  const currentTargetDate = selectedDueDate;
+  // A date that has left the list (it became Ready meanwhile) can no longer be confirmed.
+  const currentTargetDate = dueDates.some((d) => d.due_date === selectedDueDate)
+    ? selectedDueDate
+    : "";
   const isAlreadyAssigned = Boolean(row.assigned_due_date);
 
   const handleConfirm = async () => {
@@ -243,11 +219,39 @@ export const WipAssignModal: React.FC<WipAssignModalProps> = ({
             {/* Target Due Date Selection */}
             <div className="flex flex-col gap-2">
               <label className="text-xs font-bold text-base-content uppercase tracking-wider">
-                Select Target Due Date ({productDueDates.length})
+                Select Target Due Date{loading ? "" : ` (${dueDates.length})`}
               </label>
 
+              {loading && (
+                <div
+                  role="status"
+                  className="flex items-center gap-2 p-2.5 text-xs text-base-content/60"
+                >
+                  <span className="loading loading-spinner loading-xs" />
+                  Loading all due dates of this product...
+                </div>
+              )}
+
+              {failed && (
+                <div
+                  role="alert"
+                  className="flex items-center justify-between gap-3 px-3 py-2 rounded-xl border border-amber-300 bg-amber-50 text-xs text-amber-900"
+                >
+                  <span>
+                    Could not load all due dates. Only the ones on the page are shown.
+                  </span>
+                  <button
+                    type="button"
+                    onClick={retry}
+                    className="shrink-0 font-bold underline cursor-pointer"
+                  >
+                    Try again
+                  </button>
+                </div>
+              )}
+
               <div className="flex flex-col gap-1.5 max-h-48 overflow-y-auto pr-1">
-                {productDueDates.map((item) => {
+                {dueDates.map((item) => {
                   const isSelected = selectedDueDate === item.due_date;
                   const isCurrent = item.due_date === row.due_date;
                   return (

@@ -1102,7 +1102,7 @@ const PlanningSummaryTable = memo(
         <WipAssignModal
           isOpen={Boolean(selectedWipRow)}
           row={selectedWipRow}
-          allRows={rows}
+          pageRows={rows}
           onClose={handleCloseWipModal}
           onAssign={handleAssignWip}
           onUnassign={handleUnassignWip}
