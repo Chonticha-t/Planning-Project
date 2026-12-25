@@ -47,6 +47,12 @@ export const flattenBoardNightCardIds = (nightCards?: BoardNightCardMap): Set<st
   return all;
 };
 
+/** The cards of the given gate/day keys, in the order they have in `lots`. */
+export const lotsOnDays = (lots: LotItem[], keys: ReadonlySet<string>): LotItem[] => {
+  const dates = new Set([...keys].map((key) => (JSON.parse(key) as [string, string])[1]));
+  return lots.filter((lot) => dates.has(lot.plannedDate) && keys.has(groupKey(lot)));
+};
+
 /** Save current identities only, including cards hidden by the process filter. */
 export const serializeBoardCardOrder = (
   lots: LotItem[],
@@ -94,13 +100,13 @@ export const applyBoardCardOrder = (
   order: BoardCardOrder,
   manualOrderKeys?: ReadonlySet<string>,
 ): LotItem[] => {
+  const keys = lots.map(groupKey);
   const groups = new Map<string, LotItem[]>();
-  for (const lot of lots) {
-    const key = groupKey(lot);
-    const group = groups.get(key) ?? [];
+  lots.forEach((lot, index) => {
+    const group = groups.get(keys[index]) ?? [];
     group.push(lot);
-    groups.set(key, group);
-  }
+    groups.set(keys[index], group);
+  });
   for (const [key, group] of groups) {
     const ids = order.get(key);
     if (!ids) continue;
@@ -135,8 +141,7 @@ export const applyBoardCardOrder = (
     }
   }
   const offsets = new Map<string, number>();
-  return lots.map((lot) => {
-    const key = groupKey(lot);
+  return keys.map((key) => {
     const index = offsets.get(key) ?? 0;
     offsets.set(key, index + 1);
     return groups.get(key)![index];
