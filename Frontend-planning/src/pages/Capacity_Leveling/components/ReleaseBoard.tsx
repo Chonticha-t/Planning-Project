@@ -321,10 +321,31 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
   );
 
   const hasNewLots = Boolean(newLotKeys && newLotKeys.size > 0);
-  const newLotsInGateCount = useMemo(
-    () => (hasNewLots ? lots.filter(isNewLot).length : 0),
-    [hasNewLots, lots, isNewLot]
+  const newPastDates = useMemo(
+    () => (hasNewLots ? pastLots.filter(isNewLot).map((lot) => lot.plannedDate).sort() : []),
+    [hasNewLots, pastLots, isNewLot]
   );
+  const newPastLotsCount = newPastDates.length;
+  const firstNewPastDate = newPastDates[0] ?? null;
+  const newLotsInGateCount = useMemo(
+    () => (hasNewLots ? lots.filter(isNewLot).length : 0) + newPastLotsCount,
+    [hasNewLots, lots, isNewLot, newPastLotsCount]
+  );
+
+  // Lots just added on a past date would be hidden in the closed Past rail: open it at their first day.
+  useEffect(() => {
+    if (!firstNewPastDate) return;
+    setShowPastDays(true);
+    const timer = window.setTimeout(() => {
+      const scroller = scrollContainerRef.current;
+      const col = scroller?.querySelector<HTMLElement>(`[data-day-col="${firstNewPastDate}"]`);
+      if (!scroller || !col) return;
+      // The Past rail (40px) stays on the left edge.
+      const left = scroller.scrollLeft + col.getBoundingClientRect().left - scroller.getBoundingClientRect().left - 40;
+      scroller.scrollTo({ left: Math.max(0, left), behavior: "smooth" });
+    }, 150);
+    return () => window.clearTimeout(timer);
+  }, [boardGate, firstNewPastDate, newPastLotsCount]);
 
   useEffect(() => {
     if (!hasNewLots) setNewOnlyFilter(false);

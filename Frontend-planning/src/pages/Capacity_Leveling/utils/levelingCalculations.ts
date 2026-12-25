@@ -1079,6 +1079,8 @@ export interface PlanUpdateItem {
   badge: string;
   badgeTone: PlanUpdateBadgeTone;
   actionLabel: PlanUpdateAction;
+  /** New lot whose arrival date is before the board's first day: Add puts it on that past date. */
+  pastDate?: boolean;
   arriveBy: string;
   dueDate: string;
   processGroup: string | null;
@@ -1538,9 +1540,10 @@ export const classifyPlanUpdates = (
     }
   }
 
-  // 3. New real lots inside [firstDay, lastDay] not already in saved cards or claimed by need_to_lot
+  // 3. New real lots up to lastDay not already in saved cards or claimed by need_to_lot. A lot whose arrival
+  // date has passed is still offered (pastDate): it is added on that date, never moved to today.
   for (const [lgKey, live] of liveLotsByGateLot) {
-    if (!live.arriveBy || live.arriveBy < firstDay || live.arriveBy > lastDay) continue;
+    if (!live.arriveBy || live.arriveBy > lastDay) continue;
     if (anySavedGateLot.has(lgKey) || claimedNewLots.has(lgKey)) continue;
     updates.push({
       id: `new_lot|${lgKey}|${live.arriveBy}`,
@@ -1555,6 +1558,7 @@ export const classifyPlanUpdates = (
       badge: "New lot",
       badgeTone: "indigo",
       actionLabel: "Add",
+      pastDate: live.arriveBy < firstDay,
       arriveBy: live.arriveBy,
       dueDate: live.dueDate || "",
       processGroup: live.processGroup ?? null,

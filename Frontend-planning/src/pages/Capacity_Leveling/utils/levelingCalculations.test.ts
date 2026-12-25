@@ -1403,6 +1403,30 @@ test("classifyPlanUpdates classifies all 7 categories with strict priority dedup
   assert.equal(withPassed.some((u) => u.lotNo === "L-GHOST"), false);
 });
 
+test("classifyPlanUpdates offers new lots whose arrival date has passed, on that date", () => {
+  const live = (lotNo: string, arriveBy: string) => ({
+    key: `FVAC|${lotNo}|${arriveBy}`, gate: "FVAC", lotNo, prdName: "P", dueDate: "2027-01-05", mustOut: "",
+    processGroup: "EFPC_GEN", prdCategory: "FPC", arriveBy, gateState: "in_gate",
+  });
+  const saved = [
+    { ...card({ id: "c-in-plan", workKey: "LOT|L-IN-PLAN", gate: "FVAC", lotNo: "L-IN-PLAN", dueDate: "2027-01-05", arriveBy: "2026-12-20" }), prdCategory: null },
+    { ...card({ id: "c-passed", workKey: "LOT|L-PASSED", gate: "FVAC", lotNo: "L-PASSED", passedGate: true, arriveBy: "2026-12-20" }), prdCategory: null },
+  ];
+  const updates = classifyPlanUpdates(
+    saved,
+    { lots: [live("L-TODAY", "2026-12-25"), live("L-LATE", "2026-12-23"), live("L-FAR", "2027-01-22"), live("L-IN-PLAN", "2026-12-20"), live("L-PASSED", "2026-12-20")] },
+    "2026-12-25", "2027-01-21", new Set(["FVAC"])
+  );
+  // The late lot comes first and keeps its own date; lots already in the plan or beyond the range are not offered.
+  assert.deepEqual(
+    updates.map((u) => [u.category, u.lotNo, u.arriveBy, u.pastDate, u.addedLotKeys]),
+    [
+      ["new_lot", "L-LATE", "2026-12-23", true, ["FVAC|L-LATE|2026-12-23"]],
+      ["new_lot", "L-TODAY", "2026-12-25", false, ["FVAC|L-TODAY|2026-12-25"]],
+    ]
+  );
+});
+
 test("Capacity Leveling displays Need WIP variants as Input WIP without breaking lot kind detection", () => {
   const fromEmpty = toCapacityLotItem(card({ id: "n1", lotNo: "", kind: "need", gateState: "need_wip" }));
   const fromRaw = toCapacityLotItem(card({ id: "n2", lotNo: "NEED WIP", kind: "need", gateState: "need_wip" }));

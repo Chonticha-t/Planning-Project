@@ -1514,6 +1514,7 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
                         ? affectedGates.join(", ")
                         : `${affectedGates.slice(0, 4).join(", ")} +${affectedGates.length - 4}`;
                     const menuOpen = openRowMenu === meta.id;
+                    const pastDateCount = items.filter((i) => i.pastDate).length;
 
                     return (
                       <div
@@ -1543,6 +1544,11 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
                             {meta.desc}{" "}
                             <span className="text-slate-600">({gateText})</span>
                           </p>
+                          {pastDateCount > 0 && (
+                            <p className="mt-0.5 text-[12px] font-semibold text-rose-600">
+                              {pastDateCount} {pastDateCount === 1 ? "lot" : "lots"} will be added on a past date
+                            </p>
+                          )}
                           <div className="mt-2.5 flex items-center gap-2">
                             <button
                               type="button"
@@ -2254,8 +2260,10 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
                                   <div className="truncate text-[12.5px] font-semibold text-slate-900" title={item.prdName}>
                                     {item.prdName || "—"}
                                   </div>
-                                  <div className="mt-0.5 text-[11.5px] text-slate-500">
-                                    Plan <span className="font-mono font-medium text-slate-700">{fmtPlanDate(item.arriveBy)}</span>
+                                  <div className={`mt-0.5 text-[11.5px] ${item.pastDate ? "font-semibold text-rose-600" : "text-slate-500"}`}>
+                                    Plan{" "}
+                                    <span className={`font-mono ${item.pastDate ? "" : "font-medium text-slate-700"}`}>{fmtPlanDate(item.arriveBy)}</span>
+                                    {item.pastDate && " · past date"}
                                   </div>
                                 </div>
                                 <span className="truncate font-mono text-[12.5px] font-medium text-[#4338ca]" title={item.lotNo}>
@@ -2576,8 +2584,8 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
                                       <span className="text-slate-400">→</span>{" "}
                                     </>
                                   )}
-                                  <span className="font-normal text-slate-600">
-                                    {item.newText}
+                                  <span className={item.pastDate ? "font-semibold text-rose-600" : "font-normal text-slate-600"}>
+                                    {item.newText}{item.pastDate && " · past date"}
                                   </span>
                                 </>
                               )}
