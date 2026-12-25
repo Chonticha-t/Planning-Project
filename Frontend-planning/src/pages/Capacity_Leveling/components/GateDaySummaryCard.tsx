@@ -31,7 +31,7 @@ const lotsText = (n: number) => `${n} ${n === 1 ? "lot" : "lots"}`;
 const minText = (value: number) => Math.round(value).toLocaleString("en-US");
 
 // Every bar of the dialog shares these columns and one scale, so a lot can be compared with a line by eye.
-const ROW = "grid grid-cols-[96px_1fr_64px] items-center gap-4";
+const ROW = "grid grid-cols-[96px_1fr_96px] items-center gap-4";
 const FILL = "bg-[#6366f1]";
 /** Minutes the full bar width stands for: the longest line, or the longest lot that no line can take. */
 const scaleOf = (day: MpDay) => Math.max(1,
@@ -119,7 +119,7 @@ const ShiftLines: React.FC<{ day: MpDay; shift: (typeof SHIFTS)[number]; scale: 
               <div key={`${line.mp}|${line.no}`} className={ROW}>
                 <span className="whitespace-nowrap" title={`${line.mp} people on this line`}><b>MP {line.mp}</b> <span className="ml-1 text-base-content/65">{lotsText(lots.length)}</span></span>
                 <LineBar lots={lots} lineMin={shift.lineMin} scale={scale} label={`MP ${line.mp}, ${lotsText(lots.length)}, ${minText(line.usedMin)} of ${minText(shift.lineMin)} min`} />
-                <span className="text-right">{minText(line.usedMin)} min</span>
+                <span className="whitespace-nowrap text-right"><b>{minText(line.usedMin)}</b> <span className="text-base-content/65">/ {minText(shift.lineMin)} min</span></span>
               </div>
             );
           })}
