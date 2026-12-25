@@ -1573,7 +1573,9 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
                   >
                     {gate}
                     {dirtyGates?.has(gate) && (
-                      <span aria-label="unsaved changes" className="absolute -top-0.5 -right-0.5 h-2 w-2 rounded-full bg-amber-500 ring-2 ring-base-100" />
+                      // Inside the button: the row scrolls sideways, so anything past the button's edge is cut off.
+                      <span role="img" aria-label="unsaved changes"
+                        className={`absolute top-[3px] right-[3px] size-1.5 rounded-full ${boardGate === gate ? "bg-amber-300" : "bg-amber-500"}`} />
                     )}
                   </button>
                 </React.Fragment>
