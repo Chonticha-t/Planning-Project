@@ -278,6 +278,9 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
   const [customMcWithOt, setCustomMcWithOt] = useState<boolean>(false);
   const [monthOffset, setMonthOffset] = useState(0);
   const [summaryMode, setSummaryMode] = useState<"standard" | "overrides">("standard");
+  /** Special dates list: the gate it is filtered to ("" = every gate), and the months opened or folded by hand. */
+  const [listGate, setListGate] = useState("");
+  const [monthsOpen, setMonthsOpen] = useState<Record<string, boolean>>({});
   const paintModeRef = useRef<"set" | "clear" | null>(null);
   /** The date whose gates card is open ("2 of 3 gates" under the pointer), and where its tile is. */
   const [gatesCard, setGatesCard] = useState<{ date: string; anchor: DOMRect } | null>(null);
@@ -389,6 +392,8 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
     setCustomMcTypes(null);
     setCustomMcWithOt(false);
     setGatesCard(null);
+    setListGate("");
+    setMonthsOpen({});
     if (initialGate) setSelectedGate(initialGate);
     if (initialTab) setActiveTab(initialTab);
     if (initialDate) {
@@ -1725,6 +1730,20 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
     }
     allOverrides.sort((a, b) => a.date.localeCompare(b.date) || a.gate.localeCompare(b.gate) || a.shift.localeCompare(b.shift));
 
+    const gateKeyOf = (it: OverrideItem) => `${it.resourceGroup}|${it.gate}`;
+    const rowsPerGate = new Map<string, number>();
+    for (const it of allOverrides) rowsPerGate.set(gateKeyOf(it), (rowsPerGate.get(gateKeyOf(it)) ?? 0) + 1);
+    // Every gate again once the filtered gate has no special date left.
+    const gateFilter = rowsPerGate.has(listGate) ? listGate : "";
+    // Already in date order, so the months are too. Past months start folded.
+    const thisMonth = dayjs().format("YYYY-MM");
+    const overridesByMonth = new Map<string, OverrideItem[]>();
+    for (const it of allOverrides) {
+      if (gateFilter && gateKeyOf(it) !== gateFilter) continue;
+      const month = it.date.slice(0, 7);
+      overridesByMonth.set(month, [...(overridesByMonth.get(month) ?? []), it]);
+    }
+
     const clearSingleOverride = (item: OverrideItem) => {
       setConfigsByGroup((prev) => {
         if (!prev) return prev;
@@ -1779,6 +1798,26 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
               Special dates
               <span className="font-normal">{allOverrides.length}</span>
             </button>
+            {summaryMode === "overrides" && rowsPerGate.size > 1 && (
+              <div className="ml-2 w-[210px]">
+                <Dropdown
+                  ariaLabel="Show gate"
+                  value={gateFilter}
+                  onChange={setListGate}
+                  options={[
+                    { value: "", label: "All gates", hint: String(allOverrides.length) },
+                    ...allEntries
+                      .filter((e) => rowsPerGate.has(`${e.resourceGroup}|${e.gate}`))
+                      .map((e) => ({
+                        value: `${e.resourceGroup}|${e.gate}`,
+                        label: e.gate,
+                        group: RESOURCE_GROUP_LABEL[e.resourceGroup],
+                        hint: String(rowsPerGate.get(`${e.resourceGroup}|${e.gate}`)),
+                      })),
+                  ]}
+                />
+              </div>
+            )}
           </div>
           <div className="flex items-center gap-5 text-[13px] text-slate-700">
             <span className="inline-flex items-center gap-1.5">
@@ -1935,8 +1974,8 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
           ) : (
             <div className="min-h-0 flex-1 overflow-auto rounded-lg border border-slate-200">
               <table className="w-full border-collapse text-[13px]">
-                <thead className="sticky top-0 z-10 bg-white">
-                  <tr className="border-b border-slate-300 [&>th]:py-2">
+                <thead className="sticky -top-px z-10 bg-white">
+                  <tr className="h-9 border-b border-slate-300">
                     <th className={`${th} pl-4 text-left`}>Date</th>
                     <th className={`${th} text-left`}>Gate</th>
                     <th className={`${th} text-left`}>Shift</th>
@@ -1948,48 +1987,69 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-200 border-b border-slate-200">
-                  {allOverrides.map((it) => (
-                    <tr key={`${it.resourceGroup}-${it.gate}-${it.date}-${it.shift}`} className="group hover:bg-indigo-50">
-                      <td className="whitespace-nowrap py-2.5 pl-4 pr-3 font-medium text-slate-900">
-                        {dayjs(it.date).format("DD MMM YYYY")} <span className="font-normal text-slate-600">{dayjs(it.date).format("ddd")}</span>
-                      </td>
-                      <td className="whitespace-nowrap px-3 py-2.5">
-                        <span className="font-semibold text-slate-900">{it.gate}</span>
-                        <span className="ml-1.5 text-[12px] text-slate-600">{RESOURCE_GROUP_LABEL[it.resourceGroup]}</span>
-                      </td>
-                      <td className="whitespace-nowrap px-3 py-2.5 text-slate-700">
-                        <span className="inline-flex items-center gap-1.5">
-                          {it.shift === "day" ? <Sun size={13} className="text-amber-500" /> : <Moon size={13} className="text-indigo-500" />}
-                          {SHIFT_NAME[it.shift]}
-                        </span>
-                      </td>
-                      <td className="whitespace-nowrap px-3 py-2.5">
-                        <span className={`inline-block rounded px-1.5 py-0.5 text-[11.5px] font-semibold ${STATUS_STYLE[itemStatus(it)].pill}`}>{itemLabel(it)}</span>
-                      </td>
-                      <td className="whitespace-nowrap px-3 py-2.5 text-right font-semibold text-slate-800">
-                        {it.dayType === "off" ? "0 min" : formatMinutes(it.effectiveMin)}
-                      </td>
-                      <td className="whitespace-nowrap py-2.5 pl-3 pr-4 text-right">
-                        <div className="inline-flex items-center gap-1">
-                          <button
-                            type="button"
-                            onClick={() => openOnCalendar(it)}
-                            className="rounded px-2 py-1 text-[12.5px] font-medium text-indigo-700 hover:bg-indigo-100 cursor-pointer"
-                          >
-                            Edit
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => clearSingleOverride(it)}
-                            title="Remove this special date"
-                            className="rounded px-2 py-1 text-[12.5px] font-medium text-slate-700 hover:bg-rose-50 hover:text-rose-700 cursor-pointer"
-                          >
-                            Remove
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  ))}
+                  {[...overridesByMonth].map(([month, items]) => {
+                    const open = monthsOpen[month] ?? month >= thisMonth;
+                    return (
+                      <React.Fragment key={month}>
+                        <tr>
+                          {/* Stays under the column names (h-9) while its month scrolls; tucked 1px under them, so no row shows between. */}
+                          <th scope="rowgroup" colSpan={6} className="sticky top-[calc(2.25rem-2px)] z-[5] bg-indigo-50 p-0 text-left">
+                            <button
+                              type="button"
+                              aria-expanded={open}
+                              onClick={() => setMonthsOpen((prev) => ({ ...prev, [month]: !open }))}
+                              className="flex w-full cursor-pointer items-center gap-1.5 px-3.5 py-1.5 text-[12.5px] font-semibold text-indigo-800 hover:bg-indigo-100 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-indigo-500"
+                            >
+                              <ChevronRight size={14} className={`shrink-0 transition-transform ${open ? "rotate-90" : ""}`} />
+                              {dayjs(`${month}-01`).format("MMMM YYYY")} <span className="font-normal">{items.length}</span>
+                            </button>
+                          </th>
+                        </tr>
+                        {open && items.map((it) => (
+                          <tr key={`${it.resourceGroup}-${it.gate}-${it.date}-${it.shift}`} className="group hover:bg-indigo-50">
+                            <td className="whitespace-nowrap py-2.5 pl-4 pr-3 font-medium text-slate-900">
+                              {dayjs(it.date).format("DD MMM")} <span className="font-normal text-slate-600">{dayjs(it.date).format("ddd")}</span>
+                            </td>
+                            <td className="whitespace-nowrap px-3 py-2.5">
+                              <span className="font-semibold text-slate-900">{it.gate}</span>
+                              <span className="ml-1.5 text-[12px] text-slate-600">{RESOURCE_GROUP_LABEL[it.resourceGroup]}</span>
+                            </td>
+                            <td className="whitespace-nowrap px-3 py-2.5 text-slate-700">
+                              <span className="inline-flex items-center gap-1.5">
+                                {it.shift === "day" ? <Sun size={13} className="text-amber-500" /> : <Moon size={13} className="text-indigo-500" />}
+                                {SHIFT_NAME[it.shift]}
+                              </span>
+                            </td>
+                            <td className="whitespace-nowrap px-3 py-2.5">
+                              <span className={`inline-block rounded px-1.5 py-0.5 text-[11.5px] font-semibold ${STATUS_STYLE[itemStatus(it)].pill}`}>{itemLabel(it)}</span>
+                            </td>
+                            <td className="whitespace-nowrap px-3 py-2.5 text-right font-semibold text-slate-800">
+                              {it.dayType === "off" ? "0 min" : formatMinutes(it.effectiveMin)}
+                            </td>
+                            <td className="whitespace-nowrap py-2.5 pl-3 pr-4 text-right">
+                              <div className="inline-flex items-center gap-1">
+                                <button
+                                  type="button"
+                                  onClick={() => openOnCalendar(it)}
+                                  className="rounded px-2 py-1 text-[12.5px] font-medium text-indigo-700 hover:bg-indigo-100 cursor-pointer"
+                                >
+                                  Edit
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => clearSingleOverride(it)}
+                                  title="Remove this special date"
+                                  className="rounded px-2 py-1 text-[12.5px] font-medium text-slate-700 hover:bg-rose-50 hover:text-rose-700 cursor-pointer"
+                                >
+                                  Remove
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+                        ))}
+                      </React.Fragment>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
