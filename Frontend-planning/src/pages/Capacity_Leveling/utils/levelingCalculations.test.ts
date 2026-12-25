@@ -753,9 +753,9 @@ test("FADL and AT-FADL multiply MC by manpower, as the backend does; other gates
   assert.equal(shiftCapacityMin(shift, "day", "FADL"), 9300);
   // AT-FADL: 4 lines × 3 man (Man / Line) × 465.
   assert.equal(shiftCapacityMin({ ...shift, mcLines: 4, manpower: 3 }, "day", "AT-FADL"), 5580);
-  // AT-FIN: its people × 445 (610 with OT), whatever the lines; lines × minutes while no manpower is entered; 0 lines run nothing.
-  assert.equal(shiftCapacityMin({ ...shift, mcLines: 2, manpower: 24 }, "day", "AT-FIN"), 24 * 445);
-  assert.equal(shiftCapacityMin({ ...shift, mcLines: 2, manpower: 24, otEnabled: true }, "day", "AT-FIN"), 24 * 610);
+  // AT-FIN: its lines × 445 (610 with OT), as the backend's capacityMin; its people are never turned into minutes.
+  assert.equal(shiftCapacityMin({ ...shift, mcLines: 2, manpower: 24 }, "day", "AT-FIN"), 890);
+  assert.equal(shiftCapacityMin({ ...shift, mcLines: 2, manpower: 24, otEnabled: true }, "day", "AT-FIN"), 1220);
   assert.equal(shiftCapacityMin({ ...shift, mcLines: 2, manpower: null }, "day", "AT-FIN"), 890);
   assert.equal(shiftCapacityMin({ ...shift, mcLines: 0, manpower: 24 }, "day", "AT-FIN"), 0);
   assert.equal(shiftCapacityMin(shift, "night", "FADL"), 9300);

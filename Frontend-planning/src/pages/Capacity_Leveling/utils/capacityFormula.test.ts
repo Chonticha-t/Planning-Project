@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import type { ShiftConfig } from "../types";
-import { capacityBasis, capacityFieldLabels, capacityFormula, formatHours, formulaLineMinutes, mcText } from "./capacityFormula.ts";
+import { capacityBasis, capacityFieldLabels, capacityFormula, formatHours, formulaLineMinutes, gatePeople, lineLimitText, mcText } from "./capacityFormula.ts";
 
 const shift = (patch: Partial<ShiftConfig> = {}): ShiftConfig => ({
   enabled: true, mcLines: 1, mcTypes: null, manpower: null, minPerShift: 540, otEnabled: false, otMinutes: 150,
@@ -33,9 +33,8 @@ test("a blank max lines reads as no max on AT-FIN once its people are entered, e
 
 test("the formula text matches the capacity the board uses", () => {
   assert.equal(capacityFormula("AT-FADL", shift({ mcLines: 4, manpower: 3 }), "day"), "4 lines × 3 PPL × 465 min = 5,580 min");
-  // AT-FIN: its people; the lines only while no manpower is entered, or when set to 0.
-  assert.equal(capacityFormula("AT-FIN", shift({ mcLines: 2, manpower: 6 }), "night"), "6 PPL × 445 min = 2,670 min");
-  assert.equal(capacityFormula("AT-FIN", shift({ mcLines: 0, manpower: 6 }), "night"), "0 lines × 445 min = 0 min");
+  // AT-FIN: its lines, shown only while its people are not the capacity (gatePeople is null).
+  assert.equal(capacityFormula("AT-FIN", shift({ mcLines: 2, manpower: 6 }), "night"), "2 lines × 445 min = 890 min");
   assert.equal(capacityFormula("AT-FIN", shift({ mcLines: 2 }), "night"), "2 lines × 445 min = 890 min");
   // No manpower entered: lines alone, as shiftCapacityMin does.
   assert.equal(capacityFormula("AT-FADL", shift({ mcLines: 4 }), "day"), "4 lines × 465 min = 1,860 min");
@@ -43,6 +42,30 @@ test("the formula text matches the capacity the board uses", () => {
   assert.equal(capacityFormula("AT-FVAC", shift({ mcLines: 13, manpower: 4, otEnabled: true }), "day"), "13 MC × 615 min = 7,995 min");
   assert.equal(capacityFormula("FIN", shift({ mcLines: 9, manpower: 3 }), "day"), "3 PPL × 465 min = 1,395 min");
   assert.equal(capacityFormula("AT-FADL", shift({ enabled: false }), "day"), "Off");
+});
+
+test("AT-FIN shows its people once every open shift has them entered, as the cell's % counts them", () => {
+  const people = (day: Partial<ShiftConfig>, night: Partial<ShiftConfig>, gate = "AT-FIN") => gatePeople(gate, [shift(day), shift(night)]);
+  assert.equal(people({ mcLines: 4, manpower: 24 }, { mcLines: 4, manpower: 23 }), 47);
+  assert.equal(people({ manpower: 24 }, { enabled: false }), 24);
+  // One open shift without people: the lines are the limit of the whole day.
+  assert.equal(people({ manpower: 24 }, { manpower: null }), null);
+  assert.equal(people({ enabled: false, manpower: 24 }, { enabled: false, manpower: 23 }), null);
+  // 0 lines runs nothing, so its people do not count; a blank max lines is no limit.
+  assert.equal(people({ mcLines: 0, manpower: 24 }, { mcLines: null, manpower: 23 }), 23);
+  // FIN's minutes are its people × minutes, so they stay; other gates do not count people.
+  for (const gate of ["FIN", "AT-FADL", "AT-FVAC"]) assert.equal(people({ manpower: 4 }, { manpower: 4 }, gate), null, gate);
+});
+
+test("Special Days names the limits a date can change on AT-FIN: max lines and minutes per line", () => {
+  const four = shift({ mcLines: 4, manpower: 24 });
+  assert.equal(lineLimitText("AT-FIN", [four, four], false), "max 4 lines · 445 min/line");
+  assert.equal(lineLimitText("AT-FIN", [four, four], true), "max 4 lines · 610 min/line");
+  // A Daily MC replaces the max lines of every chosen shift, 0 included.
+  assert.equal(lineLimitText("AT-FIN", [four], false, 1), "max 1 line · 445 min/line");
+  assert.equal(lineLimitText("AT-FIN", [four], false, 0), "max 0 lines · 445 min/line");
+  assert.equal(lineLimitText("AT-FIN", [four, shift({ mcLines: 5, manpower: 23 })], false), "max 4 / 5 lines · 445 min/line");
+  assert.equal(lineLimitText("AT-FIN", [shift({ mcLines: null, manpower: 24 })], false), "No max lines · 445 min/line");
 });
 
 test("capacity minutes are also shown as hours", () => {

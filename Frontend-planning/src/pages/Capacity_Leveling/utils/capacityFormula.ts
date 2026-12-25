@@ -8,7 +8,8 @@ import { LINE_MP_GATES, MANPOWER_GATES, MANPOWER_ONLY_GATES, shiftCapacityMin, s
  * - lineMp   (LINE_MP_GATES: AT-FIN): manpower is everyone at the gate in the shift; the board opens lines as
  *            long as it has the people for one more, up to the max lines (MC; blank = no max), each product with
  *            its own people per line (MP).
- *            capacity = people × minutes; lines × minutes only while no manpower is entered.
+ *            capacity = the people themselves (gatePeople), never people × minutes, which no % uses;
+ *            lines × minutes while an open shift has no manpower entered.
  * - people   (MANPOWER_ONLY_GATES: FIN, NON-FIN, MFIN): manpower is everyone in the shift; MC is for
  *            information only; capacity = people × minutes.
  * - machines (every other gate): capacity = MC × minutes; manpower is for information only.
@@ -48,6 +49,24 @@ export const capacityFieldLabels = (gate: string): CapacityFieldLabels =>
 export const mcText = (gate: string, { mcLines, manpower }: Pick<ShiftConfig, "mcLines" | "manpower">): string =>
   `${mcLines ?? (capacityBasis(gate) === "lineMp" && typeof manpower === "number" ? "No max" : 1)}`;
 
+/**
+ * The people of a gate's open shifts where its % counts them (AT-FIN, the same rule as countsPeople): what Capacity
+ * Configuration shows instead of minutes. null where minutes are the capacity: every other gate, and AT-FIN while an
+ * open shift has no manpower entered. A shift with 0 lines runs nothing.
+ */
+export const gatePeople = (gate: string, shifts: readonly ShiftConfig[]): number | null => {
+  const open = shifts.filter((shift) => shift.enabled);
+  if (capacityBasis(gate) !== "lineMp" || !open.length || open.some((shift) => typeof shift.manpower !== "number")) return null;
+  return open.reduce((sum, shift) => sum + (shift.mcLines === 0 ? 0 : shift.manpower ?? 0), 0);
+};
+
+/** AT-FIN's limits a date can change, for Special Days: "max 4 lines · 445 min/line". A Daily MC replaces the max lines. */
+export const lineLimitText = (gate: string, shifts: readonly ShiftConfig[], otOn: boolean, dailyMc?: number): string => {
+  const counts = [...new Set(shifts.map((shift) => mcText(gate, { ...shift, mcLines: dailyMc ?? shift.mcLines })))].join(" / ");
+  const lines = `${counts.startsWith("No max") ? "" : "max "}${counts} line${counts === "1" ? "" : "s"}`;
+  return `${lines} · ${shiftMinutesPerMachine(shifts[0], "day", otOn, gate)} min/line`;
+};
+
 const num = (value: number) => (Math.round(value * 100) / 100).toLocaleString("en-US");
 
 /** Minutes as hours for the small "7.75 hr" next to a capacity, e.g. 465 → "7.75 hr". */
@@ -74,8 +93,7 @@ export const capacityFormula = (gate: string, shift: ShiftConfig, code: Shift): 
     terms.push(`${num(mc)} line${mc === 1 ? "" : "s"}`);
     if (shift.manpower !== null && shift.manpower !== undefined) terms.push(`${num(shift.manpower)} PPL`);
   } else if (basis === "lineMp") {
-    const people = mc > 0 ? shift.manpower ?? null : null;
-    terms.push(people !== null ? `${num(people)} PPL` : `${num(mc)} line${mc === 1 ? "" : "s"}`);
+    terms.push(`${num(mc)} line${mc === 1 ? "" : "s"}`);
   } else if (basis === "people") {
     terms.push(`${num(shift.manpower ?? 1)} PPL`);
   } else {

@@ -934,7 +934,7 @@ export const manpowerFactor = (gate: string, cfg: ShiftConfig) =>
   MANPOWER_GATES.has(gate) && cfg.manpower !== null && cfg.manpower !== undefined ? cfg.manpower : 1;
 
 /** Shift capacity in minutes for Capacity Configuration; defaults to 1 MC while MC is not entered, 0 when the shift is off.
- *  AT-FIN counts its people once entered (0 lines still runs nothing). */
+ *  On AT-FIN these are its line minutes, the limit only while its people are not entered (gatePeople). */
 export const shiftCapacityMin = (
   cfg: ShiftConfig,
   code: Shift,
@@ -944,9 +944,7 @@ export const shiftCapacityMin = (
 ): number | null => {
   if (!cfg.enabled) return 0;
   const mc = mcOverride !== undefined && mcOverride !== null ? mcOverride : (cfg.mcLines ?? 1);
-  const byPeople = Object.prototype.hasOwnProperty.call(LINE_MP_GATES, gate) && mc > 0;
-  const units = MANPOWER_ONLY_GATES.has(gate) ? (cfg.manpower ?? 1)
-    : byPeople ? (cfg.manpower ?? mc) : mc * manpowerFactor(gate, cfg);
+  const units = MANPOWER_ONLY_GATES.has(gate) ? (cfg.manpower ?? 1) : mc * manpowerFactor(gate, cfg);
   return round2(units * cfg.efficiency * shiftMinutesPerMachine(cfg, code, otOn, gate));
 };
 
