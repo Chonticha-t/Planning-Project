@@ -144,7 +144,7 @@ const BTN_PRIMARY =
 
 /** One of a row of choices; the chosen one is solid. */
 const segBtn = (active: boolean) =>
-  `inline-flex h-8 items-center justify-center gap-1.5 rounded-lg border px-3 text-[13px] transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-indigo-500 ${
+  `inline-flex h-8 items-center justify-center gap-1.5 rounded-lg border px-2.5 text-[13px] transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-indigo-500 ${
     active
       ? "border-indigo-600 bg-indigo-600 font-semibold text-white"
       : "border-slate-200 bg-white font-medium text-slate-700 hover:border-slate-300 hover:text-slate-900"
@@ -1314,7 +1314,7 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
   const actionItems: { id: SpecialAction; label: string; sub: string }[] = [
     { id: "mc", label: "Custom MC", sub: isMultiGate ? `${targetEntries.length} gates` : formatMinutes(overrideCapMin(customMcWithOt, customMcCount)) },
     { id: "ot", label: "Open OT", sub: isMultiGate ? `${targetEntries.length} gates` : formatMinutes(overrideCapMin(true)) },
-    { id: "work", label: "Normal working day", sub: isMultiGate ? `${targetEntries.length} gates` : formatMinutes(overrideCapMin(false)) },
+    { id: "work", label: "Normal day", sub: isMultiGate ? `${targetEntries.length} gates` : formatMinutes(overrideCapMin(false)) },
     { id: "off", label: "Day off", sub: "0 min" },
     { id: "clear", label: "Clear", sub: "Back to standard" },
   ];
@@ -1390,8 +1390,8 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
               const active = overrideTarget === t.id;
               return (
                 <button key={t.id} type="button" aria-pressed={active} onClick={() => setOverrideTarget(t.id)} className={segBtn(active)}>
-                  {t.id !== "night" && <Sun size={14} className={active ? "" : "text-amber-500"} />}
-                  {t.id !== "day" && <Moon size={14} className={active ? "" : "text-indigo-500"} />}
+                  {t.id !== "night" && <Sun size={14} className={`shrink-0 ${active ? "" : "text-amber-500"}`} />}
+                  {t.id !== "day" && <Moon size={14} className={`shrink-0 ${active ? "" : "text-indigo-500"}`} />}
                   {t.label}
                 </button>
               );
@@ -1409,7 +1409,7 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
 
         <fieldset>
           <legend className="mb-2 text-[13px] font-semibold text-slate-900">Set dates to</legend>
-          <div className="space-y-1.5">
+          <div className="space-y-1">
             {actionItems.map((item) => {
               const active = specialAction === item.id;
               const style = ACTION_STYLE[item.id];
@@ -1417,7 +1417,7 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
                 <div
                   key={item.id}
                   className={`rounded-lg border transition-colors has-[input[type=radio]:focus-visible]:ring-2 has-[input[type=radio]:focus-visible]:ring-indigo-500 ${
-                    active ? style.card : "border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50"
+                    active ? style.card : "border-transparent hover:bg-slate-50"
                   }`}
                 >
                   <label className="relative flex cursor-pointer items-center gap-2.5 px-2.5 py-2">
@@ -1475,8 +1475,8 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
       </aside>
 
       {/* Calendar */}
-      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto bg-white px-5 py-4">
-        <div className="mb-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto bg-white px-6 py-4">
+        <div className="mb-2 flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
           <div className="flex items-center gap-2.5">
             <div className="flex items-center overflow-hidden rounded-lg border border-slate-300 bg-white shadow-xs">
               <button
@@ -1509,31 +1509,9 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
               </span>
             )}
           </div>
-          <div className="flex flex-wrap items-center gap-x-3.5 gap-y-1 text-[12px] text-slate-600">
-            {(
-              [
-                { key: "mc", label: "Custom MC" },
-                { key: "ot", label: "OT" },
-                { key: "work", label: "Normal" },
-                { key: "off", label: "Off" },
-              ] as const
-            ).map(({ key, label }) => (
-              <span key={key} className="inline-flex items-center gap-1.5">
-                <span className={`h-2.5 w-2.5 rounded-full ${STATUS_STYLE[key].swatch}`} />
-                {label}
-              </span>
-            ))}
-            <span className="inline-flex items-center gap-1.5" title="Holiday in the factory calendar (tbl_date)">
-              <span className="h-2.5 w-2.5 rounded-full bg-rose-300" />
-              Holiday
-            </span>
-            {(overrideTarget === "both" || isMultiGate) && (
-              <span className="inline-flex items-center gap-1.5">
-                <span className={`h-2.5 w-2.5 rounded-full ${STATUS_STYLE.mix.swatch}`} />
-                Mixed
-              </span>
-            )}
-          </div>
+          <span className="text-[12.5px] text-slate-600">
+            {monthOverrideCount} special date{monthOverrideCount === 1 ? "" : "s"}
+          </span>
         </div>
 
         {calendarFailed && (
@@ -1546,34 +1524,27 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
           </div>
         )}
 
-        {/* What a click on a date does now, in the colour of the chosen action. */}
-        <div className={`mb-3 flex flex-wrap items-center gap-x-2.5 gap-y-1 rounded-lg border px-3 py-2 text-[13px] ${brush.card}`}>
-          <brush.Icon size={16} className={`shrink-0 ${brush.text}`} />
+        {/* What a click on a date does now. */}
+        <div className="mb-5 flex items-center gap-2 text-[13px]">
+          <brush.Icon size={15} className={`shrink-0 ${brush.text}`} />
           {brushBlocked ? (
-            <span className={`flex-1 font-medium ${ERROR_TEXT}`}>Enter a valid MC count before choosing dates.</span>
+            <span className={`font-medium ${ERROR_TEXT}`}>Enter a valid MC count before choosing dates.</span>
           ) : (
-            <span className="min-w-0 flex-1 text-slate-700">
-              Click or drag dates to {brushText[specialAction]} for{" "}
-              <b className="font-semibold text-slate-900">
-                {scopeLabel}, {overrideTarget === "both" ? "both shifts" : `${SHIFT_NAME[overrideTarget]} shift`}
-              </b>
-              .{specialAction !== "clear" && " Click a date that already has it to remove it."}
+            <span className="min-w-0 text-slate-600" title={specialAction === "clear" ? undefined : "Click a date that already has it to remove it."}>
+              Click or drag dates to {brushText[specialAction]} for {scopeLabel}, {overrideTarget === "both" ? "both shifts" : `${SHIFT_NAME[overrideTarget]} shift`}
             </span>
           )}
-          <span className="shrink-0 text-[12px] font-medium text-slate-600">
-            {monthOverrideCount} special date{monthOverrideCount === 1 ? "" : "s"}
-          </span>
         </div>
 
-        <div className="mb-1.5 grid grid-cols-7 gap-1.5">
+        <div className="mb-2 grid grid-cols-7 gap-2">
           {["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map((d) => (
-            <span key={d} className={`px-2.5 text-[12px] font-semibold ${d === "Sun" ? "text-rose-600" : "text-slate-600"}`}>
+            <span key={d} className={`px-2.5 text-[12px] font-medium ${d === "Sun" ? "text-rose-600" : "text-slate-600"}`}>
               {d}
             </span>
           ))}
         </div>
-        {/* The weeks share the height left, so the month fills the dialog. */}
-        <div className="grid flex-1 select-none auto-rows-[1fr] grid-cols-7 gap-1.5" onMouseLeave={() => (paintModeRef.current = null)}>
+        {/* The weeks share the height left, up to a comfortable size. */}
+        <div className="grid max-h-[520px] flex-1 select-none auto-rows-[1fr] grid-cols-7 gap-2" onMouseLeave={() => (paintModeRef.current = null)}>
           {Array.from({ length: leadingEmptySlots }).map((_, i) => (
             <div key={`lead-${i}`} aria-hidden />
           ))}
@@ -1666,22 +1637,22 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
                   if (e.detail === 0) startPaint(date);
                 }}
                 className={`flex min-w-0 flex-col justify-between gap-1 rounded-lg border px-2 py-1.5 text-left transition-colors focus-visible:outline-2 focus-visible:outline-indigo-500 ${
-                  status ? STATUS_STYLE[status].tile : isHoliday ? "border-rose-100 bg-rose-50" : "border-slate-200 bg-white"
+                  status ? STATUS_STYLE[status].tile : isHoliday ? "border-transparent bg-rose-50" : "border-slate-200 bg-white"
                 } ${brushBlocked ? "cursor-not-allowed" : `cursor-pointer hover:ring-2 ${brush.hover}`}`}
               >
                 <span className="flex w-full items-center justify-between gap-1">
                   <span
-                    className={`inline-flex h-6 min-w-6 items-center justify-center rounded-full px-1 text-[14px] font-semibold ${
+                    className={`inline-flex h-6 min-w-6 items-center justify-center rounded-full px-1 text-[13.5px] font-medium ${
                       isToday ? "bg-indigo-600 text-white" : isHoliday ? "text-rose-600" : "text-slate-900"
                     }`}
                   >
                     {d}
                   </span>
-                  {isHoliday && (
+                  {isHoliday && badgeText && (
                     // On a holiday with a special day, the date is opened by it (except Off).
                     <span className="text-right text-[10.5px] font-medium leading-[12px] text-rose-600">
                       Holiday
-                      {badgeText && status !== "off" && <span className="block">opened</span>}
+                      {status !== "off" && <span className="block">opened</span>}
                     </span>
                   )}
                 </span>
@@ -1703,7 +1674,7 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
                   </span>
                 ) : (
                   baseSubText && (
-                    <span className={`w-full truncate px-1 text-[13px] font-medium ${isHoliday ? "text-rose-600" : "text-slate-600"}`}>{baseSubText}</span>
+                    <span className={`w-full truncate px-1 text-[12px] ${isHoliday ? "text-rose-600" : "text-slate-500"}`}>{isHoliday && baseSubText === "Off" ? "Holiday" : baseSubText}</span>
                   )
                 )}
               </button>
