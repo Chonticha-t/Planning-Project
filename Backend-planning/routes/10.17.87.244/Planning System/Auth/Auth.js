@@ -4,7 +4,6 @@ const router = express.Router();
 
 const { pool_smart } = require("../../config");
 const { resolveSessionKey } = require("./sessionKey");
-const { createLoginAttempts } = require("./loginAttempts");
 const query = (text, params) => pool_smart.query(text, params);
 
 // Sliding session: a token lives 2 hours; the frontend renews it through POST /refresh while the
@@ -13,7 +12,6 @@ const query = (text, params) => pool_smart.query(text, params);
 const TOKEN_TTL_SECONDS = 2 * 60 * 60;
 const SESSION_MAX_SECONDS = 12 * 60 * 60;
 const JWT_SECRET = resolveSessionKey(process.env, console.warn);
-const loginAttempts = createLoginAttempts();
 
 const setNoCache = (res) => {
   res.set({
@@ -307,17 +305,6 @@ router.post("/login", async (req, res) => {
     });
   }
 
-  const waitMs = loginAttempts.start(username, req.ip);
-  if (waitMs > 0) {
-    const minutes = Math.ceil(waitMs / 60000);
-    res.set("Retry-After", String(Math.ceil(waitMs / 1000)));
-    return res.status(429).json({
-      status: "ERROR",
-      code: "TOO_MANY_ATTEMPTS",
-      message: `Too many wrong passwords. Try again in ${minutes} ${minutes === 1 ? "minute" : "minutes"}.`,
-    });
-  }
-
   try {
     const { rows } = await query(
       `
@@ -336,7 +323,6 @@ router.post("/login", async (req, res) => {
         message: "Invalid username or password.",
       });
     }
-    loginAttempts.succeed(username, req.ip);
 
     // หากบัญชีเดิมยังติด hash scrypt ให้อัปเดตเป็น plain text อัตโนมัติ
     if (
@@ -385,7 +371,6 @@ router.post("/login", async (req, res) => {
       message: "Login successful.",
     });
   } catch (err) {
-    loginAttempts.cancel(username, req.ip);
     console.error("Error in POST /auth/login:", err);
     return res.status(500).json({
       status: "ERROR",

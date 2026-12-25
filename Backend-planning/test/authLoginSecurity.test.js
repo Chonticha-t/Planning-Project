@@ -1,4 +1,4 @@
-// The login key, the first admin account and the limit on wrong passwords.
+// The login key and the first admin account.
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
@@ -9,12 +9,10 @@ const crypto = require("node:crypto");
 
 const authPath = path.join(__dirname, "../routes/10.17.87.244/Planning System/Auth/Auth.js");
 const requireFromAuth = require("node:module").createRequire(authPath);
-const { createLoginAttempts } = requireFromAuth("./loginAttempts");
 const { resolveSessionKey } = requireFromAuth("./sessionKey");
 
 // The key that used to be written in Auth.js. It is public (git history), so it must never work.
 const RETIRED_SECRET = "fujikura_smart_planning_jwt_secret_2026";
-const MINUTE = 60 * 1000;
 
 const b64 = (value) => Buffer.from(JSON.stringify(value)).toString("base64url");
 const forge = (secret) => {
@@ -25,12 +23,10 @@ const forge = (secret) => {
 async function withAuth({ env = {}, users = [] }, run) {
   const warnings = [];
   const statements = [];
-  const state = { failLogin: false };
   const pool = {
     async query(sql, params = []) {
       statements.push(sql);
       if (sql.includes("WHERE LOWER(username)")) {
-        if (state.failLogin) throw new Error("Simulated database error");
         return { rows: users.filter((u) => u.username.toLowerCase() === params[0].toLowerCase()) };
       }
       if (sql.includes("WHERE role = 'admin' AND is_active")) return { rows: users.filter((u) => u.role === "admin" && u.is_active) };
@@ -61,10 +57,10 @@ async function withAuth({ env = {}, users = [] }, run) {
       headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
       body: JSON.stringify(body),
     });
-    return { status: response.status, retryAfter: response.headers.get("retry-after"), body: await response.json() };
+    return { status: response.status, body: await response.json() };
   };
   const login = (username, password) => post("/auth/login", { username, password });
-  try { await run({ post, login, warnings, statements, users, state }); }
+  try { await run({ post, login, warnings, statements, users }); }
   finally { server.closeAllConnections(); await new Promise((resolve) => server.close(resolve)); }
 }
 
@@ -133,55 +129,4 @@ test("a start never changes a stored password and warns about the default one", 
   await withAuth({ users: [person({ username: "admin", role: "admin", password_hash: "admin" })] }, async ({ warnings }) => {
     assert.match(warnings.join("\n"), /"admin" still has the default password/);
   });
-});
-
-test("ten wrong passwords make that username wait; other people sign in as usual", async () =>
-  withAuth({ users: [person(), person({ user_id: 2, username: "other" })] }, async ({ login }) => {
-    for (let i = 0; i < 10; i += 1) assert.equal((await login("planner", `wrong ${i}`)).status, 401);
-    const blocked = await login(" PLANNER ", "right");
-    assert.equal(blocked.status, 429, "the right password waits too, or guessing could go on");
-    assert.equal(blocked.body.code, "TOO_MANY_ATTEMPTS");
-    assert.equal(blocked.body.message, "Too many wrong passwords. Try again in 5 minutes.");
-    assert.ok(Number(blocked.retryAfter) > 290 && Number(blocked.retryAfter) <= 300);
-    assert.equal((await login("other", "right")).status, 200);
-  }));
-
-test("wrong passwords sent at the same moment are counted too", async () =>
-  withAuth({ users: [person()] }, async ({ login }) => {
-    const statuses = (await Promise.all(Array.from({ length: 30 }, (_, i) => login("planner", `wrong ${i}`)))).map((r) => r.status);
-    assert.equal(statuses.filter((s) => s === 401).length, 10);
-    assert.equal(statuses.filter((s) => s === 429).length, 20);
-  }));
-
-test("a correct password starts the count again, and a database error does not count", async () =>
-  withAuth({ users: [person()] }, async ({ login, state }) => {
-    for (let round = 0; round < 3; round += 1) {
-      for (let i = 0; i < 9; i += 1) assert.equal((await login("planner", "wrong")).status, 401);
-      assert.equal((await login("planner", "right")).status, 200);
-    }
-    state.failLogin = true;
-    for (let i = 0; i < 12; i += 1) assert.equal((await login("planner", "right")).status, 500);
-    state.failLogin = false;
-    assert.equal((await login("planner", "right")).status, 200);
-  }));
-
-test("the wait ends by itself, old tries are forgotten and the list stays small", () => {
-  let time = 0;
-  const attempts = createLoginAttempts({ maxFailures: 3, blockMs: 5 * MINUTE, forgetMs: 15 * MINUTE, maxEntries: 4, now: () => time });
-  for (let i = 0; i < 3; i += 1) assert.equal(attempts.start("a", "pc1"), 0);
-  assert.equal(attempts.start("A", "pc1"), 5 * MINUTE);
-  assert.equal(attempts.start("a", "pc2"), 0, "another computer is not blocked");
-  time += 4 * MINUTE;
-  assert.equal(attempts.start("a", "pc1"), MINUTE, "trying while blocked does not make it longer");
-  time += MINUTE;
-  for (let i = 0; i < 3; i += 1) assert.equal(attempts.start("a", "pc1"), 0);
-  assert.ok(attempts.start("a", "pc1") > 0);
-
-  attempts.start("b", "pc1");
-  attempts.start("b", "pc1");
-  time += 15 * MINUTE;
-  for (let i = 0; i < 3; i += 1) assert.equal(attempts.start("b", "pc1"), 0);
-
-  for (let i = 0; i < 10; i += 1) attempts.start(`name ${i}`, "pc1");
-  assert.equal(attempts.start("b", "pc1"), 0, "the oldest names are dropped when the list is full");
 });

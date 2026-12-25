@@ -8,7 +8,7 @@ const express = require("express");
 const crypto = require("node:crypto");
 
 const authPath = path.join(__dirname, "../routes/10.17.87.244/Planning System/Auth/Auth.js");
-// Auth.js runs in a vm: its own neighbours (./sessionKey, ./loginAttempts) are loaded from its folder.
+// Auth.js runs in a vm: its own neighbour ./sessionKey is loaded from its folder.
 const requireFromAuth = require("node:module").createRequire(authPath);
 const SECRET = "test-secret";
 // The key that used to be written in Auth.js. It is public (git history), so it must never work.
