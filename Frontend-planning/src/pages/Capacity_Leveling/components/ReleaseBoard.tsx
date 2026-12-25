@@ -107,6 +107,8 @@ interface ReleaseBoardProps {
   editingPresence?: React.ReactNode;
   /** "n unsaved changes" button with its list; empty while nothing is unsaved. */
   draftChanges?: React.ReactNode;
+  /** Notice for changes the server does not have yet; empty while everything is stored. */
+  unstoredChanges?: React.ReactNode;
   peerActivities?: readonly LivePeerActivity[];
   currentUsername?: string;
   onFocusedLotItemChange?: (lot: LotItem | null) => void;
@@ -168,6 +170,7 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
   onRedo,
   editingPresence,
   draftChanges,
+  unstoredChanges,
   peerActivities,
   currentUsername,
   onFocusedLotItemChange,
@@ -1654,6 +1657,7 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
             </>
           )}
 
+          {!readOnly && unstoredChanges}
           {!readOnly && draftChanges}
 
           {/* The only Undo / Redo of the board: always here, greyed out when there is nothing to do. */}
