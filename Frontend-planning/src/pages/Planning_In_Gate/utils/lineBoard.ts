@@ -205,17 +205,17 @@ export interface ShiftPlan {
 export interface LineShiftPlan {
   day: ShiftPlan;
   night: ShiftPlan;
-  /** Lots the List puts over capacity. */
+  /** Lots over capacity. */
   over: ShiftSlice[];
-  /** Lots the List counts in no shift: no load, or shift capacity unknown. */
+  /** Lots in no shift: no load, or shift capacity unknown. */
   other: ShiftSlice[];
 }
 
-/** Which part of the day a lot is in, as the List view decides it (`allocateBoardShifts`). */
+/** Which part of the day a lot is in, as `allocateBoardShifts` decides it. */
 export type BoardShift = "day" | "night" | "over" | "other";
 const SHIFT_ORDER: Record<BoardShift, number> = { day: 0, night: 1, over: 2, other: 3 };
 
-/** The List view's shift of a lot: its allocation status, with no-load and pending folded into "other". */
+/** The shift of a lot: its allocation status, with no-load and pending folded into "other". */
 export function boardShiftOf(allocation: { status: string } | undefined): BoardShift {
   const status = allocation?.status;
   return status === "day" || status === "night" || status === "over" ? status : "other";
@@ -265,7 +265,7 @@ export function pickLine(
   };
 }
 
-/** Each lot placed on a line, in the shift the List gives it (D/S, N/S, over capacity). */
+/** Each lot placed on a line, in the shift `shiftOf` gives it (D/S, N/S, over capacity). */
 export function placeLots(
   lots: readonly LotItem[], lines: readonly LineOption[], shiftOf: (lot: LotItem) => BoardShift,
 ): LotPlacement[] {
@@ -325,8 +325,8 @@ export function boardColumns<L extends LineOption>(
 }
 
 /**
- * The List view spread over the lines. Each lot stays in the shift the List gives it (D/S, N/S, over
- * capacity) and keeps the List's queue order, so both views agree; SO priority only tags the lot.
+ * The queue spread over the lines. Each lot stays in the shift `shiftOf` gives it (D/S, N/S, over
+ * capacity) and keeps the queue order; SO priority only tags the lot.
  */
 export function buildLineBoard<L extends LineOption>(
   lots: readonly LotItem[],

@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import type { ApiCard, CurrentPlanDetail, GateRevisionInfo, LevelingData } from "../../Capacity_Leveling/types";
 import { allocateBoardShifts } from "../../Capacity_Leveling/utils/boardShiftAllocation.ts";
 import { gateInCategory } from "../../Planning_Summary_Gate/utils/gateUnits.ts";
-import { gateRevisionLabel, gateRevisionOf, planQuantity, planShiftBadge, planShiftTotals, planStatus, readLatestSavedPlan, savedMonth, savedPlanGates, savedPlanRows, savedViewRows, summarizeActivePlan, validateSnapshot } from "./savedPlan.ts";
+import { gateRevisionLabel, gateRevisionOf, planQuantity, planShiftBadge, planShiftTotals, planStatus, readLatestSavedPlan, savedMonth, savedPlanGates, savedPlanRows, savedViewRows, validateSnapshot } from "./savedPlan.ts";
 
 const day = "2026-11-16";
 function snapshot(): LevelingData {
@@ -213,7 +213,7 @@ test("live-enriched saved plan preserves unchanged order and places newly in_gat
   assert.equal(planStatus(rows.find(row => row.label === "LOT-C")!), "Coming");
 });
 
-test("day work list and active summary exclude passedGate lots while monthly baseline keeps them", () => {
+test("the day queue excludes passedGate lots while monthly baseline keeps them", () => {
   const data = snapshot();
   data.cards[0] = { ...data.cards[0], passedGate: true, gateState: "in_gate", loadMin: 400, qty: 200, sheets: 20 };
   data.cards[1] = { ...data.cards[1], plannedDate: day, passedGate: false, loadMin: 500, qty: 150, sheets: 15 };
@@ -242,14 +242,6 @@ test("day work list and active summary exclude passedGate lots while monthly bas
   const monthRows = savedViewRows(rows, "month", day.slice(0, 7));
   assert.equal(monthRows.length, 3);
   assert.equal(monthRows.some(row => row.passedGate), true);
-
-  const summary = summarizeActivePlan(rows.filter(row => row.plannedDate === day), 1000);
-  assert.equal(summary.lotCount, 1);
-  assert.equal(summary.needs, 1);
-  assert.equal(summary.pcs, 230);
-  assert.equal(summary.sheets, 23);
-  assert.equal(summary.totalLoad, 500);
-  assert.equal(summary.pct, 50);
 
   const allocations = allocateBoardShifts(data, rows, { excludePassed: true });
   const lotA = rows.find(row => row.label === "LOT-A")!;

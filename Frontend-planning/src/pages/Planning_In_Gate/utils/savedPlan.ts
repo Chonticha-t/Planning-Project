@@ -116,24 +116,6 @@ export function savedViewRows(rows: readonly LotItem[], view: "day" | "month", t
   return rows.filter(row => row.plannedDate === target && !row.passedGate);
 }
 
-/** Summarize active (not-yet-passed) lots for the day's saved plan metrics and capacity bar. */
-export function summarizeActivePlan(lots: readonly LotItem[], capacityMin?: number | null) {
-  const active = lots.filter(lot => !lot.passedGate);
-  const totalLoad = active.reduce<number | null>((sum, lot) => lot.kind !== "lot" ? sum
-    : sum === null || lot.loadMin === null ? null : sum + lot.loadMin, 0);
-  const pct = totalLoad !== null && typeof capacityMin === "number" && capacityMin > 0
-    ? Math.round(totalLoad / capacityMin * 100) : null;
-  return {
-    active,
-    lotCount: planQuantity(active, "lots"),
-    sheets: planQuantity(active, "sheets"),
-    pcs: planQuantity(active, "pcs"),
-    needs: active.filter(lot => lot.kind !== "lot").length,
-    totalLoad,
-    pct,
-  };
-}
-
 /** Unknown quantities stay unknown; requirements never become physical lots. */
 export function planQuantity(rows: LotItem[], unit: CountUnit): number | null {
   if (unit === "lots") return rows.filter(row => row.kind === "lot").length;

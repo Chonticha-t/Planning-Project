@@ -24,7 +24,7 @@ test("one column per line of an MP group; lots on no line are listed apart with 
   assert.deepEqual([ids(two.plan.day.slices), two.shifts.night], [["B"], false]);
   assert.deepEqual([ids(four.plan.day.slices), ids(four.plan.night.slices)], [["A"], ["C"]]);
   assert.deepEqual([ids(board.over), ids(board.other)], [["D", "E"], ["N"]]);
-  // A line shows its own 445 minutes, and the List gets the same shift, line and reason.
+  // A line shows its own 445 minutes, and each lot keeps its shift, line and reason.
   assert.deepEqual([four.plan.day.capacityMin, four.plan.day.usedMin], [445, 400]);
   assert.deepEqual(board.allocations.get("C")?.mpLine, { mp: 4, no: 1 });
   assert.equal(board.allocations.get("C")?.status, "night");

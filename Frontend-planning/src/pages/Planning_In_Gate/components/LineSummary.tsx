@@ -9,7 +9,7 @@ const shiftText = (shift: ShiftCapacity | undefined, changes: string) =>
   shift?.open ? `MC ${shift.mc ?? "—"}${changes}${shift.manpower ? ` · ${shift.manpower} man` : ""}${shift.otOn ? " · OT" : ""}` : "OFF";
 
 /**
- * The gate's day at a glance, above the Queue: lines open, each shift, and total lots.
+ * The gate's day at a glance, above the Lines table: lines open, each shift, and total lots.
  * `title` (on hover over the gate) tells which plan revision and In Gate order the queue follows.
  */
 export function LineSummary({ board, gate, title, onOpenMachine, openBlocked }: {
@@ -75,7 +75,7 @@ export function LineSummary({ board, gate, title, onOpenMachine, openBlocked }: 
 
 const Divider = () => <span className="h-4 w-px bg-slate-300" aria-hidden />;
 
-/** One shift: the same colour key as the Queue table (D/S amber square, N/S purple dot). */
+/** One shift: the same colours as the Lines table (D/S amber square, N/S purple dot). */
 function ShiftInfo({ code, hours, text, open }: { code: "D/S" | "N/S"; hours: string; text: string; open: boolean }) {
   const day = code === "D/S";
   return <span className={`inline-flex items-center gap-1.5 ${open ? "" : "text-base-content/40"}`} title={`${code} ${hours}`}>

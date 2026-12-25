@@ -1,9 +1,9 @@
 /// <reference types="node" />
 import test from "node:test";
 import assert from "node:assert/strict";
-import type { BoardShiftAllocation, CapacityDay, LotItem, ShiftCapacity } from "../../Capacity_Leveling/types";
+import type { CapacityDay, LotItem, ShiftCapacity } from "../../Capacity_Leveling/types";
 import {
-  allocateOnLines, allocationsOnBoard, capacityLeft, clockText, closeLines, extraLine, factoryMinute, lineMinutes, movedLots, nextLineName,
+  allocateOnLines, capacityLeft, clockText, closeLines, extraLine, factoryMinute, lineMinutes, movedLots, nextLineName,
   openExtraLines, shareLeft, startChoices, stopLine, workMinute, type ExtraDraft,
 } from "./extraLines.ts";
 import { boardColumns, boardShiftOf, lineOptions, placeLots, type BoardShift, type LotPlacement } from "./lineBoard.ts";
@@ -101,17 +101,6 @@ test("fixed, typed and hand-placed N/S lots follow their rule", () => {
 test("no fixed-machine warning while the running lines have no names", () => {
   const { before } = run([[lot("m9", 100, { fixedMcNos: ["M9"] }), "day"]], [], { capacity: day() });
   assert.equal(before[0].fixedNotOpen, false);
-});
-
-test("the List gets the moved lots' new shift and nothing else", () => {
-  const { after } = run([[lot("a", 250), "day"], [lot("c", 200), "night"]], [machine]);
-  const base = new Map<string, BoardShiftAllocation>([
-    ["a", { status: "day", dayMin: 250, nightMin: 0, overflowMin: 0 }], ["c", { status: "night", dayMin: 0, nightMin: 200, overflowMin: 0 }],
-  ]);
-  const next = allocationsOnBoard(base, after);
-  assert.deepEqual(next.get("c"), { status: "day", dayMin: 200, nightMin: 0, overflowMin: 0 });
-  assert.equal(next.get("a"), base.get("a"));
-  assert.equal(allocationsOnBoard(next, after).get("c"), next.get("c"));
 });
 
 test("unnamed lines are numbered after every line, and start times stay inside the open shifts", () => {

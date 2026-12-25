@@ -9,12 +9,9 @@ export interface FinishedEvidence {
   workDate?: string; shift?: string;
   processGroup: string | null; sourceUpdatedAt: string | null;
 }
-export interface FinishedState {
-  rows: FinishedEvidence[]; loading: boolean; error?: string;
-  reload: () => void; revalidate: () => void; checkedAt?: string; unresolved: number;
-}
+interface FinishedState { rows: FinishedEvidence[]; loading: boolean; error?: string; reload: () => void }
 
-const errorMessage = () => "Unable to load Finished today. Please retry.";
+const errorMessage = () => "Unable to load finished lots, so some may still show in the queue.";
 
 /** Factory-day (08:00–07:59 work_date) evidence from gate_output_log, matching Monthly Summary. */
 export function useFinishedToday(date: string, enabled: boolean): FinishedState {
@@ -37,6 +34,6 @@ export function useFinishedToday(date: string, enabled: boolean): FinishedState 
       })) throw new Error("Invalid finished response");
     return value;
   }, [date]);
-  const { data, ...state } = useInGateRead(date, enabled, read, errorMessage);
-  return { ...state, rows: data?.rows ?? [], checkedAt: data?.checkedAt, unresolved: data?.unresolved ?? 0 };
+  const { data, loading, error, reload } = useInGateRead(date, enabled, read, errorMessage);
+  return { rows: data?.rows ?? [], loading, error, reload };
 }

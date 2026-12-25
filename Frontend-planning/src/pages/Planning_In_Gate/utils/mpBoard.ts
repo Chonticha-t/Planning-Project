@@ -10,7 +10,7 @@ import { boardColumns, boardShiftOf, type BoardColumn, type LineOption, type Lot
 
 export interface MpBoard {
   day: MpDay;
-  /** The List's allocations with this board's shifts, lines and reasons, so both views agree. */
+  /** Each lot's shift and line, and the reason when it fits on none. */
   allocations: ReadonlyMap<string, BoardShiftAllocation>;
   columns: BoardColumn<LineOption>[];
   /** Lots on no line, in queue order: over capacity, then without load. */

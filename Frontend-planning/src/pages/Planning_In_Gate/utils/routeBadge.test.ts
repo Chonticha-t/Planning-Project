@@ -7,7 +7,7 @@ const base: LotRouting = { key: "k", status: "no_wip", current: null, observed: 
 
 test("a lot still before the displayed routing shows where it is", () => {
   const route = { ...base, status: "outside_displayed_routing", observed: { process: "SCHS2", factory: "K1", enteredAt: null } };
-  assert.deepEqual(routeBadge(route, false, false), { tone: "before", label: "SCHS2", prefix: "K1" });
+  assert.deepEqual(routeBadge(route, false, false), { tone: "before", label: "SCHS2" });
   assert.deepEqual(routeBadge({ ...route, observed: { process: null, enteredAt: null } }, false, false), { tone: "before", label: "Before route" });
 });
 

@@ -4,12 +4,10 @@ import { History, RotateCcw } from "lucide-react";
 import "../../Planning_Summary_Gate/gateTheme.css";
 import { useAuth } from "@/context/AuthContext";
 import { ConfirmReorderModal } from "../../Capacity_Leveling/components/ConfirmReorderModal";
-import type { LotItem } from "../../Capacity_Leveling/types";
 import { MANPOWER_ONLY_GATES } from "../../Capacity_Leveling/utils/levelingCalculations";
 import usePlanningInGate, { type StagedReorder } from "../hooks/usePlanningInGate";
 import { useInGateOrderHistory } from "../hooks/useInGateOrderHistory";
 import { InGateHeader } from "../components/InGateHeader";
-import { ApiWorkListTable } from "../components/ApiWorkListTable";
 import { ApiMonthlySummary } from "../components/ApiMonthlySummary";
 import { HistoryPanel } from "../components/HistoryPanel";
 import { PlannedDateDropdown } from "../components/PlannedDateDropdown";
@@ -31,17 +29,16 @@ const Planning_In_Gate = () => {
     today, category, view, date, setDate, month, setMonth, unit, setUnit, search, setSearch,
     workMode, setWorkMode, outputScope, setOutputScope, exporting,
     saved, loading, error, reload, finished, monthly,
-    gates, gate, setSelectedGate, gateRows, dayPlanLots, savedPlanLots, scheduledDates, stepDate, visible,
-    allocations, monthAllocations, planNightCardIds, finishedRows, activeQueueLots, dayCapacity, factoryNow,
+    gates, gate, setSelectedGate, gateRows, dayPlanLots, scheduledDates, stepDate, visible,
+    allocations, monthAllocations, planNightCardIds, activeQueueLots, dayCapacity, factoryNow,
     changeCategory, changeView, countText, refresh, exportPlan,
     hasUnsavedChanges, saving, currentOrder, hasSavedCurrentOrder, isCurrentScopeReset, canResetOrder,
     pendingDiff, historyRefreshToken,
-    stageMoveLot, stageReorderById, confirmReorder, undoOrder, resetCurrentOrder, saveOrder,
+    stageReorderById, confirmReorder, undoOrder, resetCurrentOrder, saveOrder,
   } = usePlanningInGate();
   const [historyOpen, setHistoryOpen] = useState(false);
   const [resetModalOpen, setResetModalOpen] = useState(false);
   const [pendingReorder, setPendingReorder] = useState<StagedReorder | null>(null);
-  const [queueLayout, setQueueLayout] = useState<"list" | "lines">("lines");
   // The machine dialog: { closing: "F-49-35" } closes that line, {} opens one more.
   const [machineChange, setMachineChange] = useState<{ closing?: string } | null>(null);
   const [justOpened, setJustOpened] = useState<{ mcNo: string } | null>(null);
@@ -68,18 +65,9 @@ const Planning_In_Gate = () => {
   const gateRevision = gateRevisionOf(saved, gate);
   const planLabel = gateRevisionLabel(saved, gate);
 
-  const handleStageMove = (lot: LotItem, direction: "up" | "down" | "top", filter: "queue" | "all") => {
+  const handleDragReorder = (movingLotId: string, targetLotId: string, position: "before" | "after") => {
     void requirePlanner(() => {
-      const staged = stageMoveLot(lot, direction, filter);
-      if (staged) {
-        setPendingReorder(staged);
-      }
-    });
-  };
-
-  const handleDragReorder = (movingLotId: string, targetLotId: string, position: "before" | "after", filter: "queue" | "all") => {
-    void requirePlanner(() => {
-      const staged = stageReorderById(movingLotId, targetLotId, position, filter);
+      const staged = stageReorderById(movingLotId, targetLotId, position);
       if (staged) {
         setPendingReorder(staged);
       }
@@ -163,13 +151,6 @@ const Planning_In_Gate = () => {
               </Fragment>)}
             </div>}
             {view === "day" && saved && gate && <div className="flex flex-wrap items-center gap-2">
-              <div role="group" aria-label="Queue layout" className="inline-flex h-8 items-center gap-0.5 rounded-lg border border-base-300 bg-base-200/80 p-0.5">
-                {(["list", "lines"] as const).map(layout => <button key={layout} type="button" aria-pressed={queueLayout === layout}
-                  onClick={() => setQueueLayout(layout)}
-                  className={`h-full cursor-pointer rounded-md px-3 text-xs font-bold transition-all ${queueLayout === layout ? "bg-[#316be8] text-white shadow-xs" : "text-base-content/60 hover:text-base-content"}`}>
-                  {layout === "list" ? "List" : "Lines"}
-                </button>)}
-              </div>
               {scheduledDates.length > 0 && (
                 <PlannedDateDropdown
                   date={date}
@@ -243,42 +224,22 @@ const Planning_In_Gate = () => {
                 </div>
               )}
               {(saved.snapshot.undatedArrivalCount > 0 || saved.snapshot.orphanMoves.length > 0) && <p className="text-xs text-warning">Some arrivals have missing dates or unmatched overrides. Review this plan in Planning Leveling.</p>}
-              {queueLayout === "lines" ? <LineBoard
+              {finished.error && <div role="alert" className="text-xs text-amber-700">
+                {finished.error}{" "}
+                <button type="button" className="link font-semibold" onClick={finished.reload}>Retry</button>
+              </div>}
+              <LineBoard
                 key={JSON.stringify([gate, date])}
                 board={lineBoard}
                 search={tableSearch}
                 activeQueueLots={activeQueueLots}
                 canEdit={workMode === "edit"}
-                onDragReorder={(movingLotId, targetLotId, position) => handleDragReorder(movingLotId, targetLotId, position, "queue")}
+                onDragReorder={handleDragReorder}
                 onCloseMachine={canClose ? (mcNo) => void requirePlanner(() => setMachineChange({ closing: mcNo })) : undefined}
                 onUndoChange={factoryNow === null ? undefined : (change) => void requirePlanner(() => void extraMachines.undo(change))}
                 saving={extraMachines.busy}
                 justOpened={justOpened}
-              /> : <ApiWorkListTable
-                key={JSON.stringify([gateRevision?.revision ?? 0, category, gate, date])}
-                planOrder={dayPlanLots}
-                savedPlanLots={savedPlanLots}
-                search={tableSearch}
-                allocations={lineBoard.allocations}
-                capacity={saved.snapshot.capacity?.[gate]?.[date]}
-                nightCardIds={planNightCardIds}
-                date={date}
-                isToday={date === today}
-                finished={{
-                  ...finished,
-                  rows: finishedRows,
-                  unresolved: finished.unresolved + (
-                    category === "EFPC_GEN" || category === "EFPC_AUTO" || category === "EFPC_NON"
-                      ? finished.rows.filter(row => row.gate === gate && row.processGroup === null).length
-                      : 0
-                  ),
-                }}
-                canEdit={workMode === "edit"}
-                onMoveUp={(lot, filter) => handleStageMove(lot, "up", filter)}
-                onMoveDown={(lot, filter) => handleStageMove(lot, "down", filter)}
-                onMoveToTop={(lot, filter) => handleStageMove(lot, "top", filter)}
-                onDragReorder={handleDragReorder}
-              />}
+              />
             </div> : null}
         </div>
         {saved && (

@@ -40,23 +40,6 @@ export interface SmartHint {
   moveToIndex?: number;
 }
 
-export interface FinishedTodayLot {
-  id: string;
-  product: string;
-  qty: number;
-  shift: "D/S" | "N/S";
-  outAt: string;
-}
-
-export interface FinishedTodaySummary {
-  totalLots: number;
-  totalPcs: number;
-  dsLots: number;
-  nsLots: number;
-  plannedToNow: number;
-  lots: FinishedTodayLot[];
-}
-
 export interface InGateLot {
   id: string; // e.g. "XXXXX-022"
   product: string;

@@ -18,13 +18,12 @@ export const SavedPlanSkeleton = () => (
     </div>
 
     <div className="rounded-2xl bg-base-100 border border-base-300 shadow-xs overflow-hidden">
-      {/* Gate bar on the left, layout, date and history on the right */}
+      {/* Gate bar on the left, date and history on the right */}
       <div className="flex flex-wrap items-center justify-between gap-3 px-4 pt-4 sm:px-5 sm:pt-5">
         <div className="inline-flex h-8 items-center gap-1 rounded-lg border border-base-300 p-1">
           {Array.from({ length: 8 }, (_, i) => <Skeleton key={i} className={`h-full rounded-md ${i === 0 ? "w-14 bg-[#316be8]/25" : "w-12"}`} />)}
         </div>
         <div className="flex items-center gap-2">
-          <Skeleton className="h-8 w-28 rounded-lg" />
           <Skeleton className="h-8 w-32 rounded-lg" />
           <Skeleton className="h-8 w-20 rounded-lg" />
         </div>

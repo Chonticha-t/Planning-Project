@@ -88,7 +88,7 @@ test("lots keep the queue order whatever their priority, which only tags them; e
   assert.equal(columns[1].lots[1].priority, "Urgent");
 });
 
-test("shifts follow the List: a lot stays in its D/S, N/S or over-capacity shift, in queue order", () => {
+test("shifts follow the allocation: a lot stays in its D/S, N/S or over-capacity shift, in queue order", () => {
   const lines = linesOf(day({ mc: 2 }, { mc: 1 }));
   const shift: Record<string, BoardShift> = { a: "day", b: "night", urgent: "night", c: "day", over: "over", zero: "other" };
   const columns = buildLineBoard(

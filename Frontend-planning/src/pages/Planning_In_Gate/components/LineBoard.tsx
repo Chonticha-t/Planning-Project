@@ -12,7 +12,7 @@ import { ROUTING_MESSAGES, useLotRouting, type LotRouting } from "../hooks/useLo
 import { routeBadge } from "../utils/routeBadge";
 
 const num = (value: number) => Math.round(value).toLocaleString();
-/** Sheets round up, as the List shows them (`formatGateQuantity`): a part sheet is still a sheet. */
+/** Sheets round up (as `formatGateQuantity` does): a part sheet is still a sheet. */
 const sheetNum = (value: number) => Math.ceil(value).toLocaleString();
 const shortDate = (value: string) => (/^\d{4}-\d{2}-\d{2}/.test(value) ? `${value.slice(8, 10)}/${value.slice(5, 7)}` : value || "—");
 const sum = (slices: readonly ShiftSlice[], pick: (slice: ShiftSlice) => number | null) =>
@@ -56,7 +56,7 @@ interface Props {
 /**
  * The day per line, the way the production plan sheet reads: a column per line open in the capacity
  * setting, and for each shift its lots in run order with sheets, minutes and the shift's % MC run.
- * Lots keep the List's shift and queue order; SO priority (Planning Summary's) is a tag only.
+ * Lots keep the plan's shift and the queue order.
  * A gate with machine types (AT-FVAC Q-CURE, P-TYPE) gets one table per type.
  * In Planning (edit) mode, lots can be reordered by drag-and-drop.
  * A machine opened during the shift is a blue column at the end and a closed one a grey column; the lots
@@ -95,7 +95,7 @@ export function LineBoard({
     if (!justOpened || shownOpened.current === justOpened) return;
     const column = [...(boardRef.current?.querySelectorAll<HTMLElement>("[data-opened]") ?? [])]
       .find((item) => item.dataset.opened === justOpened.mcNo);
-    if (!column) return; // The list has not come back yet.
+    if (!column) return; // The opened machines have not come back yet.
     shownOpened.current = justOpened;
     column.scrollIntoView({ block: "nearest", inline: "nearest" });
   }, [justOpened, opened]);
@@ -140,7 +140,7 @@ export function LineBoard({
 
   const waitingTable = (title: string, tone: "over" | "other", parts: readonly ShiftSlice[]) => parts.length > 0 && (
     <WaitingTable title={title} tone={tone} parts={parts}
-      reasonOf={(lot) => board.allocations.get(lot.id)?.reason ?? null}
+      reasonOf={(lot) => mp?.allocations.get(lot.id)?.reason ?? null}
       advice={tone === "over" && mp ? mpAdviceText(adviseMpDay(mp.day.gate, mp.day.lots, mp.day.shifts)) : []}
       cell={(part) => <LotCell part={part} dimmed={!matches(part.item.lot)} route={routing.routes.get(part.item.lot.id)} routeLoading={routing.loading}
         routeUnavailable={Boolean(routing.error)} onOpenRouting={setRoutingLot}
@@ -150,7 +150,12 @@ export function LineBoard({
   );
 
   if (lines.length === 0 && !mp) {
-    return <div role="status" className="rounded-[10px] border border-slate-300 py-10 text-center text-sm text-base-content/50">Gate closed on this date. No line runs.</div>;
+    return <div role="status" className="rounded-[10px] border border-slate-300 px-4 py-10 text-center text-sm text-base-content/50">
+      Gate closed on this date. No line runs.
+      {activeQueueLots.length > 0 && <p className="mt-2 font-medium text-amber-700">
+        {activeQueueLots.length} lot{activeQueueLots.length === 1 ? " is" : "s are"} still planned here: {activeQueueLots.map((lot) => (lot.kind === "lot" ? lot.label : lot.product)).join(", ")}. Move {activeQueueLots.length === 1 ? "it" : "them"} in Planning Leveling.
+      </p>}
+    </div>;
   }
 
   const renderTable = (tableColumns: readonly Column[], tablePlans: readonly LineShiftPlan[], numbers: readonly number[]) => (

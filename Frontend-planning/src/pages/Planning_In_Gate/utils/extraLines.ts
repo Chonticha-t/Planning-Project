@@ -1,6 +1,6 @@
 import type { BoardShiftAllocation, CapacityDay, LotItem } from "../../Capacity_Leveling/types";
 import { allocateBoardShifts } from "../../Capacity_Leveling/utils/boardShiftAllocation.ts";
-import { boardShiftOf, lotLoad, pickLine, type BoardShift, type LineOption, type LotPlacement } from "./lineBoard.ts";
+import { lotLoad, pickLine, type BoardShift, type LineOption, type LotPlacement } from "./lineBoard.ts";
 
 /*
  * Today's Lines board counts only the time left in each shift, and a planner can open one more line,
@@ -128,7 +128,7 @@ const linesFor = (lot: LotItem, lines: readonly LineOption[]): number[] => {
 };
 
 /**
- * The List's shift of each lot with the time the lines have left. On a gate with machine types
+ * The shift of each lot with the time the lines have left. On a gate with machine types
  * (AT-FVAC Q, P) each type shares only its own machines' time: a Q lot cannot use a free P machine.
  * A lot longer than all the D/S time left goes to N/S without holding back the shorter lots behind it.
  */
@@ -187,7 +187,7 @@ const accepting = (lines: readonly StoppableLine[]): LineOption[] => lines.map((
   : line));
 
 /**
- * The lots after lines were closed. `shiftOf` is the List's shift with the time that is left
+ * The lots after lines were closed. `shiftOf` is the lot's shift with the time that is left
  * (`allocateOnLines`), so the queue decides which lots no longer fit. A lot keeps its line when its
  * shift did not change and the line still has the time; the others go to the line of their type with
  * the least work.
@@ -232,7 +232,7 @@ export function closeLines(
 /**
  * The lots after the opened lines join. D/S lots of the other lines stay where they are; each opened
  * line then takes, in queue order, the N/S and over-capacity lots the gate now has D/S time for, and
- * over-capacity lots fill the time left in N/S. As in the List, time is counted for the gate (or the
+ * over-capacity lots fill the time left in N/S. Time is counted for the gate (or the
  * lot's machine type) as a whole and a lot that does not fit is never passed by a later one. Lots fixed to the opened machine
  * go to it first. `keepNight` marks lots a planner put in N/S by hand.
  */
@@ -311,19 +311,6 @@ export function movedLots(before: readonly LotPlacement[], after: readonly LotPl
       return moved && (moved.shift !== item.shift || (moved.line !== item.line && (item.shift === "day" || item.shift === "night")));
     })
     .map((item) => [item.lot.id, item]));
-}
-
-/** The List's shift allocations with each lot in the shift the board gives it, so List and Lines agree. */
-export function allocationsOnBoard(
-  allocations: ReadonlyMap<string, BoardShiftAllocation>, placements: readonly LotPlacement[],
-): ReadonlyMap<string, BoardShiftAllocation> {
-  const next = new Map(allocations);
-  for (const { lot, shift } of placements) {
-    if ((shift !== "day" && shift !== "night") || boardShiftOf(allocations.get(lot.id)) === shift) continue;
-    const minutes = lotLoad(lot) ?? 0;
-    next.set(lot.id, { status: shift, dayMin: shift === "day" ? minutes : 0, nightMin: shift === "night" ? minutes : 0, overflowMin: 0 });
-  }
-  return next;
 }
 
 export interface StartChoice { value: string; label: string }

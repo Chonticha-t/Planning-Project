@@ -2,7 +2,7 @@ import { useCallback, useMemo } from "react";
 import type { BoardShiftAllocation, CapacityDay, LotItem } from "../../Capacity_Leveling/types";
 import type { CapacityMachine } from "../../Capacity_Leveling/utils/mcNos";
 import {
-  allocateOnLines, allocationsOnBoard, closeLines, extraLine, lineMinutes, movedLots, nextLineName, openExtraLines, SHIFT_END, stopLine, workMinute,
+  allocateOnLines, closeLines, extraLine, lineMinutes, movedLots, nextLineName, openExtraLines, SHIFT_END, stopLine, workMinute,
   type ExtraDraft, type ExtraLine, type ExtraMachine, type StoppableLine,
 } from "../utils/extraLines";
 import { buildMpBoard } from "../utils/mpBoard";
@@ -18,7 +18,7 @@ interface Options {
   /** The same day with full shifts, for the minutes one line works. */
   fullCapacity?: CapacityDay;
   machines: readonly CapacityMachine[];
-  /** The List view's shift of each lot (allocateBoardShifts), so both views agree. */
+  /** The plan's shift of each lot (allocateBoardShifts). */
   allocations: ReadonlyMap<string, BoardShiftAllocation>;
   /** Machines opened or closed during the shift on this day, every gate. */
   extras: readonly ExtraMachine[];
@@ -32,8 +32,8 @@ interface Options {
 export type BoardLineOption = LineOption & Partial<Pick<ExtraLine, "extra">> & Pick<StoppableLine, "stop">;
 
 /**
- * The gate's lines for the day and the lots placed on them, in the List's shifts and order, plus the
- * machines opened or closed during the shift. Shared by the summary card above the Queue and the Lines table,
+ * The gate's lines for the day and the lots placed on them, in the queue's shifts and order, plus the
+ * machines opened or closed during the shift. Shared by the summary card and the Lines table below it,
  * so both show the same numbers.
  */
 export function useLineBoard({ gate, date, lots, capacity, fullCapacity, machines, allocations, extras, now, nightCardIds }: Options) {
@@ -52,7 +52,7 @@ export function useLineBoard({ gate, date, lots, capacity, fullCapacity, machine
   );
 
   const withChanges = useCallback((changes: readonly (ExtraDraft & Partial<ExtraMachine>)[]) => {
-    // Closed first: the List shares the time that is left again, then the opened lines take what waits.
+    // Closed first: the queue shares the time that is left again, then the opened lines take what waits.
     const stops = now === null ? [] : changes.filter((change) => change.action === "close" && now < SHIFT_END[change.runUntil]);
     const running: StoppableLine[] = baseLines.map((line) => {
       const stop = stops.find((item) => item.mcNo === line.label);
@@ -70,18 +70,16 @@ export function useLineBoard({ gate, date, lots, capacity, fullCapacity, machine
     const keepNight = (lot: LotItem) => nightCardIds.has(lot.id) || (lot.sourceIds ?? []).some((id) => nightCardIds.has(id));
     const placed = opened.length ? openExtraLines(settled, running, opened, keepNight) : settled;
     const lines: BoardLineOption[] = [...running, ...opened];
-    return { opened, lines, shifts, placed, over: placed.filter((item) => item.shift === "over").length };
+    return { opened, lines, placed, over: placed.filter((item) => item.shift === "over").length };
   }, [baseLines, full, now, share, baseShifts, gateMachines, nightCardIds, placements]);
 
   const gateExtras = useMemo(() => extras.filter((extra) => extra.gate === gate), [extras, gate]);
   const board = useMemo(() => withChanges(gateExtras), [withChanges, gateExtras]);
   const columns = useMemo(() => boardColumns(board.lines, board.placed), [board]);
   const moved = useMemo(() => movedLots(placements, board.placed), [placements, board.placed]);
-  const listAllocations = useMemo(() => allocationsOnBoard(board.shifts, board.placed), [board]);
   const placed = useMemo(() => columns.flatMap((column) => column.lots), [columns]);
   // AT-FIN: lines belong to MP groups and are never opened or closed here (utils/mpBoard.ts).
   const mp = useMemo(() => buildMpBoard(gate, date, lots, capacity, nightCardIds), [gate, date, lots, capacity, nightCardIds]);
-  const mpAllocations = useMemo(() => (mp ? new Map([...allocations, ...mp.allocations]) : null), [mp, allocations]);
   const mpPlaced = useMemo(() => (mp ? [...mp.columns.flatMap((column) => column.lots), ...mp.over.map((part) => part.item), ...mp.other.map((part) => part.item)] : null), [mp]);
 
   // An unnamed line may be any of the gate's machines, so which ones are off is known only when all have names.
@@ -124,13 +122,12 @@ export function useLineBoard({ gate, date, lots, capacity, fullCapacity, machine
   const stopped = useMemo(() => lines.filter((line) => line.stop), [lines]);
   const stoppedNow = stopped.filter((line) => now !== null && workMinute(line.stop!.startTime) <= now).length;
 
-  if (mp && mpAllocations && mpPlaced) {
+  if (mp && mpPlaced) {
     return {
       mp, setup, lines: mp.columns as BoardLineOption[], columns: mp.columns as typeof columns, placed: mpPlaced, capacity,
       moved: new Map() as typeof moved, named, choices: [] as typeof choices, preview, now, closed: [] as typeof closed,
       lineTotal: baseLines.length, opened: [] as typeof board.opened, stopped: [] as typeof stopped, running: mp.columns.length,
       baseLines, over: mp.over.length, overBefore: mp.over.length, runs: { day: full.day > 0, night: full.night > 0 },
-      allocations: mpAllocations as typeof listAllocations,
     };
   }
   return {
@@ -144,7 +141,6 @@ export function useLineBoard({ gate, date, lots, capacity, fullCapacity, machine
     over: board.over,
     overBefore: placements.filter((item) => item.shift === "over").length,
     runs: { day: full.day > 0, night: full.night > 0 },
-    allocations: listAllocations,
   };
 }
 

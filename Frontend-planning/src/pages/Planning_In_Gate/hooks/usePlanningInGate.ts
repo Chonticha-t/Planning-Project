@@ -16,7 +16,7 @@ import { buildBoardLots, toLotItem } from "../../Capacity_Leveling/utils/levelin
 import type { LotItem } from "../../Capacity_Leveling/types";
 import type { CountUnit, InGateCategory, InGateView, MonthOutputScope, WorkMode } from "../types";
 import { gateRevisionLabel, gateRevisionOf, planStatus, savedPlanGates, savedViewRows } from "../utils/savedPlan";
-import { buildWorkRows } from "../utils/finishedPlan";
+import { waitingLots } from "../utils/finishedPlan";
 import { factoryWorkDate, followToday } from "../utils/todayRollover";
 import { capacityLeft, factoryMinute } from "../utils/extraLines";
 import { dayStepper } from "../utils/dayStep";
@@ -190,14 +190,7 @@ export default function usePlanningInGate() {
     return queue.filter(({ lot }) => !query || [lot.label, lot.product, lot.item].some(value => value?.toLowerCase().includes(query)));
   }, [queue, search]);
 
-  const dayWork = useMemo(
-    () => buildWorkRows(dayPlanLots, savedPlanLots, finishedRows),
-    [dayPlanLots, savedPlanLots, finishedRows],
-  );
-  const activeQueueLots = useMemo(
-    () => dayWork.queue.map((row) => row.lot).filter((lot): lot is LotItem => Boolean(lot)),
-    [dayWork.queue],
-  );
+  const activeQueueLots = useMemo(() => waitingLots(dayPlanLots, finishedRows), [dayPlanLots, finishedRows]);
   // Today's queue shares the time left without the lots already finished; every other row keeps its planned shift.
   const allocations = useMemo(
     () => (date === today
@@ -215,16 +208,9 @@ export default function usePlanningInGate() {
     [dayPlanLots, activeQueueIdSet],
   );
 
-  const buildDisplayPositions = (
-    lots: readonly LotItem[],
-    displayFilter: "queue" | "all",
-  ): Map<string, number> => {
-    if (displayFilter === "all") {
-      return new Map(lots.map((lot, idx) => [lot.id, idx + 1]));
-    }
-    const queued = lots.filter((lot) => activeQueueIdSet.has(lot.id));
-    return new Map(queued.map((lot, idx) => [lot.id, idx + 1]));
-  };
+  /** Queue numbers of the lots still waiting. */
+  const queuePositions = (lots: readonly LotItem[]): Map<string, number> =>
+    new Map(lots.filter((lot) => activeQueueIdSet.has(lot.id)).map((lot, idx) => [lot.id, idx + 1]));
 
   const dirtyScopes = useMemo(() => {
     if (!saved || (draftCardOrder.size === 0 && resetScopes.size === 0)) return [];
@@ -252,51 +238,10 @@ export default function usePlanningInGate() {
     && (hasSavedCurrentOrder || dirtyScopes.some((scope) => scope.key === currentScopeKey)),
   );
 
-  const stageMoveLot = (
-    lot: LotItem,
-    direction: "up" | "down" | "top",
-    displayFilter: "queue" | "all" = "queue",
-  ): StagedReorder | null => {
-    if (!saved) return null;
-    const index = activeQueueLots.findIndex(l => l.id === lot.id);
-    if (index === -1) return null;
-
-    let targetId: string;
-    let position: "before" | "after";
-
-    if (direction === "up") {
-      if (index === 0) return null;
-      targetId = activeQueueLots[index - 1].id;
-      position = "before";
-    } else if (direction === "down") {
-      if (index >= activeQueueLots.length - 1) return null;
-      targetId = activeQueueLots[index + 1].id;
-      position = "after";
-    } else {
-      if (index === 0) return null;
-      targetId = activeQueueLots[0].id;
-      position = "before";
-    }
-
-    const nextOrder = reorderBoardCards(allBoardLots, effectiveCardOrder, [lot.id], targetId, position);
-    if (nextOrder === effectiveCardOrder) return null;
-    const after = applyBoardCardOrder(dayPlanLots, nextOrder);
-    return {
-      scopeKey: orderScopeKey(lot.gate, lot.plannedDate),
-      before: dayPlanLots,
-      after,
-      beforePositions: buildDisplayPositions(dayPlanLots, displayFilter),
-      afterPositions: buildDisplayPositions(after, displayFilter),
-      movingIds: [lot.id],
-      nextOrder,
-    };
-  };
-
   const stageReorderById = (
     movingLotId: string,
     targetLotId: string,
     position: "before" | "after" = "before",
-    displayFilter: "queue" | "all" = "queue",
   ): StagedReorder | null => {
     if (!saved || !movingLotId || !targetLotId || movingLotId === targetLotId) return null;
     const target = allBoardLots.find((lot) => lot.id === targetLotId);
@@ -308,8 +253,8 @@ export default function usePlanningInGate() {
       scopeKey: orderScopeKey(target.gate, target.plannedDate),
       before: dayPlanLots,
       after,
-      beforePositions: buildDisplayPositions(dayPlanLots, displayFilter),
-      afterPositions: buildDisplayPositions(after, displayFilter),
+      beforePositions: queuePositions(dayPlanLots),
+      afterPositions: queuePositions(after),
       movingIds: [movingLotId],
       nextOrder,
     };
@@ -333,13 +278,6 @@ export default function usePlanningInGate() {
       return;
     }
     setDraftCardOrder(nextOrder);
-  };
-
-  const moveLot = (lot: LotItem, direction: "up" | "down" | "top") => {
-    const staged = stageMoveLot(lot, direction);
-    if (staged) {
-      confirmReorder(staged.nextOrder, staged.scopeKey);
-    }
   };
 
   const undoOrder = () => {
@@ -552,12 +490,12 @@ export default function usePlanningInGate() {
     today, category, view, date, setDate, month, setMonth, unit, setUnit, search, setSearch,
     workMode, setWorkMode, outputScope: effectiveOutputScope, setOutputScope, exporting,
     saved, loading, error, reload, finished, monthly,
-    gates, gate, setSelectedGate, gateRows, dayPlanLots, savedPlanLots, scheduledDates, stepDate, queue, visible,
-    allocations, monthAllocations, planNightCardIds, finishedRows, activeQueueLots,
+    gates, gate, setSelectedGate, gateRows, dayPlanLots, scheduledDates, stepDate, visible,
+    allocations, monthAllocations, planNightCardIds, activeQueueLots,
     dayCapacity: boardCapacity[gate]?.[date], factoryNow: date === today ? factoryNow : null,
     changeCategory, changeView, countText, refresh, exportPlan,
     hasUnsavedChanges, saving, currentOrder, hasSavedCurrentOrder, isCurrentScopeReset, canResetOrder,
     pendingDiff, historyRefreshToken,
-    moveLot, stageMoveLot, stageReorderById, confirmReorder, undoOrder, resetCurrentOrder, saveOrder,
+    stageReorderById, confirmReorder, undoOrder, resetCurrentOrder, saveOrder,
   };
 }
