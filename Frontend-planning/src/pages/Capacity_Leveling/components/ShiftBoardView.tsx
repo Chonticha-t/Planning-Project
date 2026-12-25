@@ -20,7 +20,7 @@ import {
   loadStatus,
   lotKind,
 } from "../utils/levelingCalculations";
-import { countsPeople, mpShiftPeople } from "../utils/mpLines";
+import { countsPeople, isMpGate, mpShiftPeople } from "../utils/mpLines";
 import { shiftOff, type ShiftOff } from "../utils/shiftCalendar";
 import { mcTypesOf } from "../utils/mcTypes";
 import { checkFixedMachineStatus } from "../utils/fixedMachines";
@@ -1139,9 +1139,9 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
                 />
               </div>}
 
-              {/* Lot Count & Minutes Summary */}
+              {/* Lot count and minutes; AT-FIN is planned by people, so it shows only the lots */}
               <div className="text-[11px] text-base-content/55 tabular-nums mt-1.5 truncate">
-                {actualLotCount} Lot · {loadMinText}{byPeople ? "" : ` / ${capMinText}`} min
+                {actualLotCount} Lot{isMpGate(boardGate) ? "" : ` · ${loadMinText} / ${capMinText} min`}
               </div>
 
               {/* Per-machine-type breakdown (e.g. AT-FVAC: Q-Cure / P Type) */}
