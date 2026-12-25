@@ -2534,7 +2534,7 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
         text: `Moved ${subject} to ${dayjs(targetDate).format("ddd DD/MM")}`,
         details: [
           targetLoad && targetLoad.afterPct !== null
-            ? { text: `${gate} load ${targetLoad.afterPct}%${targetLoad.beforePct === null ? "" : ` (was ${targetLoad.beforePct}%)`}`, alert: targetLoad.afterPct > 100 }
+            ? { text: `${gate} ${toStr}: ${targetLoad.beforePct === null || targetLoad.beforePct === targetLoad.afterPct ? "" : `${targetLoad.beforePct}% → `}${targetLoad.afterPct}%`, alert: targetLoad.afterPct > 100 }
             : { text: gate },
           ...(late.length === 0 ? []
             : [{ text: lotsToMove.length === 1 ? "Finishes late" : `${late.length} of ${lotsToMove.length} finish late`, alert: true }]),
