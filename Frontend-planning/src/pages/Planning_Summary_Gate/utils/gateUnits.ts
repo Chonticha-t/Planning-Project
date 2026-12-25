@@ -39,6 +39,11 @@ export const gateInCategory = (
   return fpcLineOf(gate) === category;
 };
 
+const PROCESS_GROUPS: readonly ProcessGroupFilter[] = ["ALL", "EFPC_GEN", "EFPC_AUTO", "EFPC_NON", "SMT"];
+/** The Process Group a page's ?cat= asks for; FPC-GEN when it is missing or unknown. */
+export const processGroupFromUrl = (params: URLSearchParams): ProcessGroupFilter =>
+  PROCESS_GROUPS.find((group) => group === params.get("cat")) ?? "EFPC_GEN";
+
 export const buildGateGroupMap = (
   gates?: readonly { gate: string; group: GateGroupSide }[],
 ): Map<string, GateGroupSide> | undefined =>

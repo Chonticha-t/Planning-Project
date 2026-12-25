@@ -14,6 +14,7 @@ import {
 import {
   sortPriorities,
   type ApiResponse,
+  type ItemUnitFilter,
   type PlanningSummaryFilter,
   type PlanningSummaryRow,
   type PlanningSummaryKPI,
@@ -52,7 +53,7 @@ export const INITIAL_KPI: PlanningSummaryKPI = {
 const AJAX_TIMEOUT_MS = 10_000;
 
 // ดึงข้อมูลตาราง + KPI ของหน้า Planning Summary ด้วย SSE (Server-Sent Events) แบบ Real-time เหมือนหน้า PO Balance
-export const usePlanningSummary = () => {
+export const usePlanningSummary = (itemPrefix: ItemUnitFilter) => {
   const [rows, setRows] = useState<PlanningSummaryRow[]>([]);
   const [kpi, setKpi] = useState<PlanningSummaryKPI>(INITIAL_KPI);
   const [filtersOptions, setFiltersOptions] = useState<DistinctFilters>({
@@ -65,7 +66,7 @@ export const usePlanningSummary = () => {
   });
   const [loading, setLoading] = useState(false);
 
-  const activeFilterRef = useRef<PlanningSummaryFilter>(EMPTY_FILTER);
+  const activeFilterRef = useRef<PlanningSummaryFilter>({ ...EMPTY_FILTER, item_prefix: itemPrefix });
   const lastRowsJsonRef = useRef<string>("");
   const lastFiltersJsonRef = useRef<string>("");
   const lastItemPrefixRef = useRef<string | null>(null);
@@ -381,13 +382,20 @@ export const usePlanningSummary = () => {
 
   // โหลดข้อมูลครั้งแรก
   useEffect(() => {
-    fetchData(EMPTY_FILTER);
+    fetchData(activeFilterRef.current);
 
     return () => {
       abortControllerRef.current?.abort();
       filtersAbortRef.current?.abort();
     };
   }, [fetchData]);
+
+  // ?cat= เปลี่ยนโดยไม่ผ่านแถบกรอง (เช่น กดเมนูหน้านี้ซ้ำ) ต้องโหลดตารางให้ตรงกับ Type ที่แสดง
+  useEffect(() => {
+    if (activeFilterRef.current.item_prefix !== itemPrefix) {
+      fetchData({ ...activeFilterRef.current, item_prefix: itemPrefix });
+    }
+  }, [itemPrefix, fetchData]);
 
   // เชื่อมต่อ SSE Stream: รับการแจ้งเตือนจาก Backend เมื่อ Database เปลี่ยนจริง (เหมือนหน้า PO Balance)
   useEffect(() => {

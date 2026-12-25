@@ -1,11 +1,12 @@
-import React, { useState, useMemo, useCallback, useDeferredValue, useEffect, useRef } from "react";
+import React, { startTransition, useState, useMemo, useCallback, useDeferredValue, useEffect, useRef } from "react";
+import { useSearchParams } from "react-router-dom";
 import dayjs from "dayjs";
 import toast from "react-hot-toast";
 import { AlertTriangle, RefreshCw } from "lucide-react";
 
 import "../../Planning_Summary_Gate/gateTheme.css";
 import "../darkTheme.css";
-import { fpcLineOf, gateInCategory } from "../../Planning_Summary_Gate/utils/gateUnits";
+import { fpcLineOf, gateInCategory, processGroupFromUrl } from "../../Planning_Summary_Gate/utils/gateUnits";
 import type {
   ProcessCategory,
   PlanMode,
@@ -168,11 +169,25 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
   const readOnly = Boolean(snapshot);
   const [preview, setPreview] = useState<LevelingData | null>(null);
   const { user, canEditPlanning, requirePlanner } = useAuth();
-  // A gate's history view holds that gate only: open it on the gate's own process group.
-  const [category, setCategory] = useState<ProcessCategory>(
+  // The process group lives in the URL (?cat=SMT), like Planning In Gate, so a refresh or a shared link keeps it.
+  const [params, setParams] = useSearchParams();
+  // A gate's history view holds that gate only: open it on the gate's own process group, and leave the live page's URL alone.
+  const [snapshotCategory, setSnapshotCategory] = useState<ProcessCategory>(
     () => (snapshot?.gates.length !== 1 ? "EFPC_GEN"
       : snapshot.gates[0].group === "SMT" ? "SMT"
         : fpcLineOf(snapshot.gates[0].gate)));
+  const category = readOnly ? snapshotCategory : processGroupFromUrl(params);
+  const setCategory = useCallback((next: ProcessCategory) => {
+    if (readOnly) {
+      setSnapshotCategory(next);
+      return;
+    }
+    setParams((current) => {
+      const updated = new URLSearchParams(current);
+      updated.set("cat", next);
+      return updated;
+    }, { replace: true });
+  }, [readOnly, setParams]);
   const [planMode, setPlanMode] = useState<PlanMode>("planned");
 
   const [data, setData] = useState<LevelingData | null>(snapshot ?? null);
@@ -1335,11 +1350,12 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
       setSelectedLotIds(new Set());
       setSelectedGridGate(gate);
       setSelectedGridDate(date ?? null);
-      setFocusedBoardDate(date ?? null);
+      // The router applies the new ?cat= in a transition; scroll the board in the same one, once its gate's days are shown.
+      startTransition(() => setFocusedBoardDate(date ?? null));
       setSelectedLotId(lotId ?? null);
       setDraftChangesOpen(false);
     },
-    [data, visibleGridGates]
+    [data, visibleGridGates, setCategory]
   );
 
   const handleJumpToRemovedLot = useCallback(
@@ -1377,23 +1393,26 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
       setSelectedLotIds(new Set());
       setSelectedGridGate(item.gate);
       setSelectedGridDate(targetDate);
-      setFocusedBoardDate(targetDate);
       setSelectedLotId(null);
       setUpdateLotsModalOpen(false);
-      if (targetLot) {
-        setBoardJumpTarget({
-          gate: item.gate,
-          lotId: targetLot.id,
-          searchText: isNeed ? normPrd : normalizedLot,
-          gateStateFilter: isNeed ? "need_wip" : "ALL",
-          product: targetLot.product,
-          date: targetDate,
-          isPast: Boolean(targetDate && targetDate < today),
-          nonce: Date.now(),
-        });
-      }
+      // Same transition as the new ?cat=, so the board looks for the card once its process group is shown.
+      startTransition(() => {
+        setFocusedBoardDate(targetDate);
+        if (targetLot) {
+          setBoardJumpTarget({
+            gate: item.gate,
+            lotId: targetLot.id,
+            searchText: isNeed ? normPrd : normalizedLot,
+            gateStateFilter: isNeed ? "need_wip" : "ALL",
+            product: targetLot.product,
+            date: targetDate,
+            isPast: Boolean(targetDate && targetDate < today),
+            nonce: Date.now(),
+          });
+        }
+      });
     },
-    [data, visibleGridGates, lots, today]
+    [data, visibleGridGates, setCategory, lots, today]
   );
 
   const applyPersonalStep = useCallback(

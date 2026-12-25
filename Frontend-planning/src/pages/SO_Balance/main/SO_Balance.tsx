@@ -1,9 +1,10 @@
 import React, { useState, useCallback, useEffect, useMemo, Suspense } from "react";
+import { useSearchParams } from "react-router-dom";
 import { CalendarRange, ClipboardList } from "lucide-react";
 import toast from "react-hot-toast";
 import type { GridSortModel } from "@mui/x-data-grid";
 
-import type { PlanningFilter, PlanningRow } from "../types";
+import { ITEM_UNIT_OPTIONS, type PlanningFilter, type PlanningRow } from "../types";
 import useSOBalance, { EMPTY_FILTER } from "../hooks/useSOBalance";
 import SummaryCards from "../components/SummaryCards";
 import FilterBar from "../components/FilterBar";
@@ -32,7 +33,11 @@ const SO_Balance = ({ defaultTab = "balance" }: SOBalanceProps) => {
   useEffect(() => {
     setActiveTab(defaultTab);
   }, [defaultTab]);
-  const [filter, setFilter] = useState<PlanningFilter>(EMPTY_FILTER);
+  // The type lives in the URL (?cat=SMT), like Planning In Gate, so a refresh or a shared link keeps it. Overview reads it too.
+  const [params, setParams] = useSearchParams();
+  const itemPrefix = ITEM_UNIT_OPTIONS.find((option) => option.label === params.get("cat"))?.value ?? "";
+  const [localFilter, setFilter] = useState<PlanningFilter>(EMPTY_FILTER);
+  const filter = useMemo(() => ({ ...localFilter, item_prefix: itemPrefix }), [localFilter, itemPrefix]);
   const [sortModel, setSortModel] = useState<GridSortModel>([]);
   const [isExchangeRateModalOpen, setIsExchangeRateModalOpen] = useState(false);
   const [selectedHistoryRow, setSelectedHistoryRow] = useState<PlanningRow | null>(null);
@@ -43,7 +48,7 @@ const SO_Balance = ({ defaultTab = "balance" }: SOBalanceProps) => {
     mode: StockSkipMode;
   } | null>(null);
   const { rows, summary, products, lastUpdatedAt, recalcMeta, loading, hasLoaded, loadFailed, fetchData, dbVersion } =
-    useSOBalance(activeTab === "balance");
+    useSOBalance(activeTab === "balance", itemPrefix);
   const { requirePlanner } = useAuth();
 
   // PO Return for OPR (Skip Stock) is a planner action: ask for login first when needed (viewing/editing still checked on save)
@@ -62,12 +67,21 @@ const SO_Balance = ({ defaultTab = "balance" }: SOBalanceProps) => {
   const handleCloseStockSkip = useCallback(() => setStockSkip(null), []);
   const handleStockSkipDone = useCallback(() => fetchData(filter), [fetchData, filter]);
 
+  const handleSearch = useCallback((f: PlanningFilter = filter) => {
+    fetchData(f);
+    setParams((current) => {
+      const updated = new URLSearchParams(current);
+      updated.set("cat", ITEM_UNIT_OPTIONS.find((option) => option.value === f.item_prefix)?.label ?? "ALL");
+      return updated;
+    }, { replace: true });
+  }, [filter, fetchData, setParams]);
+
   const handleReset = useCallback(() => {
     setFilter(EMPTY_FILTER);
     setScopeFilter("all");
     setSortModel([]);
-    fetchData(EMPTY_FILTER);
-  }, [fetchData]);
+    handleSearch(EMPTY_FILTER);
+  }, [handleSearch]);
 
   const handleOpenExchangeRate = useCallback(() => {
     setIsExchangeRateModalOpen(true);
@@ -76,10 +90,6 @@ const SO_Balance = ({ defaultTab = "balance" }: SOBalanceProps) => {
   const handleCloseExchangeRate = useCallback(() => {
     setIsExchangeRateModalOpen(false);
   }, []);
-
-  const handleSearch = useCallback((f = filter) => {
-    fetchData(f);
-  }, [filter, fetchData]);
 
   const { oprCount, pendingCount, pendingSkipCount, pendingUndoCount, visibleRows } = useMemo(() => {
     let opr = 0;

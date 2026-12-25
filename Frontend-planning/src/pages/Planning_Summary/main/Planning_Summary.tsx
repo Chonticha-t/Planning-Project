@@ -1,8 +1,9 @@
-import React, { useState, useCallback } from "react";
+import React, { useState, useCallback, useMemo } from "react";
+import { useSearchParams } from "react-router-dom";
 import type { GridSortModel } from "@mui/x-data-grid";
 import toast from "react-hot-toast";
 
-import type { PlanningSummaryFilter } from "../types";
+import { ITEM_UNIT_OPTIONS, type PlanningSummaryFilter } from "../types";
 import usePlanningSummary, { EMPTY_FILTER } from "../hooks/usePlanningSummary";
 import SummaryCards from "../components/SummaryCards";
 import FilterBar from "../components/FilterBar";
@@ -14,7 +15,11 @@ import { toDMY } from "../../SO_Balance/utils/soBalanceUtils";
 import "../../Planning_Summary_Gate/gateTheme.css";
 
 const Planning_Summary: React.FC = () => {
-  const [filter, setFilter] = useState<PlanningSummaryFilter>(EMPTY_FILTER);
+  // The type lives in the URL (?cat=SMT), like Planning In Gate, so a refresh or a shared link keeps it.
+  const [params, setParams] = useSearchParams();
+  const itemPrefix = ITEM_UNIT_OPTIONS.find((option) => option.label === params.get("cat"))?.value ?? "";
+  const [localFilter, setFilter] = useState<PlanningSummaryFilter>(EMPTY_FILTER);
+  const filter = useMemo(() => ({ ...localFilter, item_prefix: itemPrefix }), [localFilter, itemPrefix]);
   const [sortModel, setSortModel] = useState<GridSortModel>([]);
   const {
     rows,
@@ -26,20 +31,25 @@ const Planning_Summary: React.FC = () => {
     unskipLotDueDate,
     assignWipDueDate,
     unassignWipDueDate,
-  } = usePlanningSummary();
+  } = usePlanningSummary(itemPrefix);
+
+  const handleSearch = useCallback(
+    (f: PlanningSummaryFilter = filter) => {
+      fetchData(f);
+      setParams((current) => {
+        const updated = new URLSearchParams(current);
+        updated.set("cat", ITEM_UNIT_OPTIONS.find((option) => option.value === f.item_prefix)?.label ?? "ALL");
+        return updated;
+      }, { replace: true });
+    },
+    [filter, fetchData, setParams]
+  );
 
   const handleReset = useCallback(() => {
     setFilter(EMPTY_FILTER);
     setSortModel([]);
-    fetchData(EMPTY_FILTER);
-  }, [fetchData]);
-
-  const handleSearch = useCallback(
-    (f = filter) => {
-      fetchData(f);
-    },
-    [filter, fetchData]
-  );
+    handleSearch(EMPTY_FILTER);
+  }, [handleSearch]);
 
   const handleExport = useCallback(() => {
     if (rows.length === 0) {

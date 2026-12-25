@@ -1,7 +1,16 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { formatGateName } from "./gatePresentation.ts";
-import { FPC_AUTO_GATES, FPC_NON_GATES, fpcLineOf, gateInCategory, matchesGateCategory } from "./gateUnits.ts";
+import { FPC_AUTO_GATES, FPC_NON_GATES, fpcLineOf, gateInCategory, matchesGateCategory, processGroupFromUrl } from "./gateUnits.ts";
+
+test("?cat= picks the Process Group and anything else opens FPC-GEN", () => {
+  for (const group of ["ALL", "EFPC_GEN", "EFPC_AUTO", "EFPC_NON", "SMT"]) {
+    assert.equal(processGroupFromUrl(new URLSearchParams({ cat: group })), group);
+  }
+  for (const query of ["", "cat=", "cat=smt", "cat=FPC-GEN"]) {
+    assert.equal(processGroupFromUrl(new URLSearchParams(query)), "EFPC_GEN", query);
+  }
+});
 
 test("gate labels ignore case, surrounding spaces and non-breaking spaces", () => {
   assert.equal(formatGateName("FVAC"), "VAC");
