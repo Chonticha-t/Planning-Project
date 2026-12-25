@@ -1462,6 +1462,37 @@ test("classifyPlanUpdates offers late Input WIP and flags every Input WIP update
   );
 });
 
+test("classifyPlanUpdates flags a planned lot whose new date has passed, unless the planner moved it", () => {
+  const saved = (lotNo: string, baseDate: string, plannedDate = baseDate) =>
+    ({ ...card({ id: lotNo, workKey: `LOT|${lotNo}`, gate: "FVAC", lotNo, dueDate: "2027-01-05", baseDate, plannedDate }), prdCategory: null });
+  const live = (lotNo: string, arriveBy: string, dueDate = "2027-01-05") => ({
+    key: "", gate: "FVAC", lotNo, prdName: "P", dueDate, mustOut: "",
+    processGroup: "EFPC_GEN", prdCategory: "FPC", arriveBy, gateState: "coming",
+  });
+  const updates = classifyPlanUpdates(
+    [
+      saved("L-PAST", "2026-12-28"), saved("L-STILL-PAST", "2026-12-20"), saved("L-TODAY", "2026-12-28"),
+      saved("L-MOVED", "2026-12-28", "2026-12-29"), saved("L-DUE", "2026-12-20"),
+    ],
+    { lots: [
+      live("L-PAST", "2026-12-21"), live("L-STILL-PAST", "2026-12-22"), live("L-TODAY", "2026-12-25"),
+      live("L-MOVED", "2026-12-21"), live("L-DUE", "2026-12-20", "2027-01-04"),
+    ] },
+    "2026-12-25", "2027-01-21", new Set(["FVAC"])
+  );
+  assert.deepEqual(
+    Object.fromEntries(updates.map((u) => [u.lotNo, [u.category, u.arriveBy, Boolean(u.pastDate)]])),
+    {
+      "L-PAST": ["date_changed", "2026-12-21", true],
+      "L-STILL-PAST": ["date_changed", "2026-12-22", true],
+      "L-TODAY": ["date_changed", "2026-12-25", false],
+      // The planner's own date is kept, and a new due date alone does not move the card.
+      "L-MOVED": ["date_changed", "2026-12-21", false],
+      "L-DUE": ["due_changed", "2026-12-20", false],
+    }
+  );
+});
+
 test("Capacity Leveling displays Need WIP variants as Input WIP without breaking lot kind detection", () => {
   const fromEmpty = toCapacityLotItem(card({ id: "n1", lotNo: "", kind: "need", gateState: "need_wip" }));
   const fromRaw = toCapacityLotItem(card({ id: "n2", lotNo: "NEED WIP", kind: "need", gateState: "need_wip" }));

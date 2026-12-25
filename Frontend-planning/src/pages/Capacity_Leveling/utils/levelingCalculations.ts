@@ -1353,6 +1353,8 @@ export const classifyPlanUpdates = (
         badge,
         badgeTone: diff > 0 ? "amber" : "indigo",
         actionLabel: "Update",
+        // A card the planner moved keeps the planner's date.
+        pastDate: live.arriveBy < firstDay && card.plannedDate === card.baseDate,
         arriveBy: live.arriveBy,
         dueDate: live.dueDate || card.dueDate || "",
         processGroup: live.processGroup ?? card.processGroup ?? null,

@@ -1552,7 +1552,7 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
                           </p>
                           {pastDateCount > 0 && (
                             <p className="mt-0.5 text-[12px] font-semibold text-rose-600">
-                              {pastDateCount} {meta.id === "new_lots" ? "lot" : "item"}{pastDateCount === 1 ? "" : "s"} will be added on a past date
+                              {pastDateCount} {meta.id === "input_wip" ? "item" : "lot"}{pastDateCount === 1 ? "" : "s"} will {meta.id === "plan_date" ? "move to" : "be added on"} a past date
                             </p>
                           )}
                           <div className="mt-2.5 flex items-center gap-2">
@@ -2094,9 +2094,12 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
                                             <span className="font-mono text-[11.5px] text-slate-500">
                                               {fmtPlanDate(item.currentPlanDate)}
                                             </span>
-                                            <span className={`font-mono text-[11.5px] font-bold ${band.newDateCls}`}>
-                                              {fmtPlanDate(item.newPlanDate ?? item.arriveBy)}
-                                            </span>
+                                            <div className="leading-tight">
+                                              <div className={`font-mono text-[11.5px] font-bold ${item.pastDate ? "text-rose-600" : band.newDateCls}`}>
+                                                {fmtPlanDate(item.newPlanDate ?? item.arriveBy)}
+                                              </div>
+                                              {item.pastDate && <div className="text-[10.5px] font-semibold text-rose-600">past date</div>}
+                                            </div>
                                           </div>
                                         );
                                       })}
@@ -2202,9 +2205,12 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
                                   <span className="font-mono text-[12px] text-slate-500">
                                     {fmtPlanDate(item.currentPlanDate)}
                                   </span>
-                                  <span className={`font-mono text-[12px] font-bold ${band.newDateCls}`}>
-                                    {fmtPlanDate(item.newPlanDate ?? item.arriveBy)}
-                                  </span>
+                                  <div className="leading-tight">
+                                    <div className={`font-mono text-[12px] font-bold ${item.pastDate ? "text-rose-600" : band.newDateCls}`}>
+                                      {fmtPlanDate(item.newPlanDate ?? item.arriveBy)}
+                                    </div>
+                                    {item.pastDate && <div className="text-[10.5px] font-semibold text-rose-600">past date</div>}
+                                  </div>
                                 </div>
                               );
                             })}
