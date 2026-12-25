@@ -121,8 +121,3 @@ export const computeLatestLinesTotal = (
   if (counted.length === 0) return 0;
   return sumLatest(counted);
 };
-
-/** Sum of the active SO Return (2Z) lines, or null when there are none. */
-export const computeSoReturnTotal = (
-  groups: SOBalanceHistoryLineGroup[],
-): number | null => sumLatest(groups.filter((g) => g.isActive && g.isSoReturn));

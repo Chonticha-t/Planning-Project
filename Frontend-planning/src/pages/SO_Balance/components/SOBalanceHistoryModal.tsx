@@ -1,24 +1,12 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import axios from "axios";
-import {
-  History,
-  X,
-  Calendar,
-  Layers,
-  ArrowDownRight,
-  ArrowUpRight,
-  ArrowRight,
-  Info,
-  Package,
-  FileText,
-} from "lucide-react";
+import { ArrowLeftRight, Info, Layers, X } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
-import { Skeleton, SkeletonRegion, SkeletonTable } from "@/components/Skeleton";
+import { SkeletonTable } from "@/components/Skeleton";
 import { SO_BALANCE_HISTORY_API } from "../hooks/api";
 import {
   computeLatestLinesTotal,
-  computeSoReturnTotal,
   groupHistoryByLine,
   type SOBalanceHistoryLineGroup,
 } from "../utils/historyGrouping";
@@ -39,216 +27,79 @@ const num = (value: number | null | undefined, decimals = 0) =>
         maximumFractionDigits: decimals,
       });
 
-/** "YYYY-MM-DD HH:mm:ss" → { date: "DD/MM/YYYY", time: "HH:mm" } */
-const splitDateTime = (value?: string | null) => {
-  if (!value) return { date: "-", time: "" };
-  return { date: toDMY(value.slice(0, 10)), time: value.slice(11, 16) };
-};
-
 const formatDateList = (dates: string[]) => dates.map((d) => toDMY(d)).join(", ");
 
-const TH = "px-3 py-2 text-[11px] font-bold uppercase tracking-wider text-base-content/60 whitespace-nowrap";
+// Text sizes here are in px: the root font size is 14px on most screens, so text-xs and text-sm come out too small to read.
+const MUTED = "text-base-content/70";
+const RULE = "border-t border-base-content/15";
+/** On a narrow screen the five columns do not fit, so the SO/PO line goes above its four revision columns */
+const TR = "max-md:grid max-md:gap-x-2 max-md:grid-cols-[26px_minmax(0,1fr)_auto_minmax(80px,auto)]";
+/** PO Bal column: the tint ties the counted lines to their total */
+const BAL = "text-right md:px-4";
+const TINT = "md:bg-primary/[0.07]";
+const TAG = "mt-1 flex w-fit gap-1.5 rounded-md px-2 py-0.5 text-[13px] leading-[18px]";
 
-const LineHistoryCard: React.FC<{ group: SOBalanceHistoryLineGroup }> = ({ group }) => {
-  const isMoved = !group.isActive && group.movedToDates.length > 0;
-  const isRemoved = !group.isActive && group.movedToDates.length === 0;
+// Mixed with the text colour, so both stay readable on every theme
+const changeColor = (change: number | null) =>
+  !change
+    ? ""
+    : change < 0
+      ? "text-[color-mix(in_oklab,var(--color-emerald-600)_75%,var(--color-base-content))]"
+      : "text-[color-mix(in_oklab,var(--color-rose-600)_75%,var(--color-base-content))]";
 
-  return (
-    <div
-      className={`shrink-0 overflow-hidden rounded-xl border bg-base-100 ${
-        group.isActive
-          ? "border-base-300"
-          : isMoved
-            ? "border-amber-200 bg-amber-50/30"
-            : "border-base-300/80 opacity-85"
-      }`}
-    >
-      {/* SO/PO line header */}
-      <div
-        className={`flex flex-wrap items-center justify-between gap-2 border-b px-3.5 py-2 ${
-          group.isActive
-            ? "border-base-300 bg-base-200/70"
-            : isMoved
-              ? "border-amber-200 bg-amber-50"
-              : "border-base-300/80 bg-base-200/50"
-        }`}
-      >
-        <div className="flex flex-wrap items-center gap-2 text-xs">
-          <FileText
-            size={13}
-            className={`shrink-0 ${group.isActive ? "text-primary" : "text-base-content/45"}`}
-          />
-          <span className="font-semibold text-base-content/60">SO</span>
-          <span className="font-mono font-bold text-base-content">{group.so_no || "-"}</span>
-          <span className="text-base-content/30">/</span>
-          <span className="font-semibold text-base-content/60">PO</span>
-          <span className="font-mono font-bold text-base-content">{group.po_no || "-"}</span>
-          {group.isSoReturn && (
-            <span
-              className="inline-flex h-5 items-center rounded-md bg-violet-600 px-1.5 text-[10.5px] font-bold text-white"
-              title="SO No. ขึ้นต้นด้วย 2Z"
-            >
-              PO Return
+/** One SO/PO line: a row for each revision, the latest (the quantity that counts now) at the bottom */
+const LineRows: React.FC<{ group: SOBalanceHistoryLineGroup; counted?: boolean }> = ({ group, counted }) => {
+  const moveDates = group.isActive ? group.movedFromDates : group.movedToDates;
+
+  return group.revisions.map((entry, i) => {
+    const first = i === 0;
+    const latest = i === group.revisions.length - 1;
+    const change = entry.changeFromPrev;
+    const cell = `pb-2 md:whitespace-nowrap ${first ? "md:pt-2" : ""}`;
+
+    return (
+      <tr key={entry.source_rev} className={`align-top ${TR} ${first ? RULE : ""} ${latest ? "" : MUTED}`}>
+        {first && (
+          <td rowSpan={group.revisions.length} className="w-full text-base-content py-2 pr-4 max-md:col-span-full max-md:pb-1">
+            <span className="flex flex-wrap gap-x-3">
+              <span className="w-[80px] font-semibold">{group.so_no || "-"}</span>
+              <span className="whitespace-nowrap">{group.po_no || "-"}</span>
             </span>
-          )}
-          <span className="inline-flex h-5 items-center rounded-md bg-base-100 border border-base-300 px-1.5 text-[10.5px] font-semibold text-base-content/65 tabular-nums">
-            {group.revisions.length} {group.revisions.length === 1 ? "rev" : "revs"}
-          </span>
-
-          {/* Active line that moved in from another due date */}
-          {group.isActive && group.movedFromDates.length > 0 && (
-            <span
-              className="inline-flex h-5 items-center gap-1 rounded-md border border-sky-200 bg-sky-50 px-1.5 text-[10.5px] font-semibold text-sky-700"
-              title={`Previously scheduled on ${formatDateList(group.movedFromDates)}`}
-            >
-              Moved from {formatDateList(group.movedFromDates)}
-            </span>
-          )}
-
-          {/* Inactive line that moved to another due date */}
-          {isMoved && (
-            <span
-              className="inline-flex h-5 items-center gap-1 rounded-md border border-amber-300 bg-amber-100 px-1.5 text-[10.5px] font-bold text-amber-800"
-              title={`Moved to ${formatDateList(group.movedToDates)}`}
-            >
-              <span>Moved</span>
-              <ArrowRight size={11} className="shrink-0" />
-              <span>{formatDateList(group.movedToDates)}</span>
-            </span>
-          )}
-
-          {/* Inactive line removed completely */}
-          {isRemoved && (
-            <span className="inline-flex h-5 items-center rounded-md border border-base-300 bg-base-200 px-1.5 text-[10.5px] font-semibold text-base-content/60">
-              Removed
-            </span>
-          )}
-        </div>
-
-        <div className="text-xs text-base-content/65 tabular-nums">
-          {group.isActive ? "Current:" : "Last saved:"}{" "}
-          <strong
-            className={`font-bold ${
-              group.isSoReturn
-                ? "text-violet-700"
-                : group.isActive
-                  ? "text-primary"
-                  : "text-base-content/70"
-            }`}
-          >
-            {num(group.latestPoBal)}
-          </strong>{" "}
-          pcs
-        </div>
-      </div>
-
-      {/* Line revisions table */}
-      <div className="overflow-x-auto">
-        <table className="w-full min-w-[460px] border-collapse text-[13px]">
-          <thead className="bg-base-200/35">
-            <tr className="border-b border-base-300/80">
-              <th className={`${TH} text-left`}>Revision</th>
-              <th className={`${TH} text-left`}>Updated At</th>
-              <th className={`${TH} text-right`}>SO Bal</th>
-              <th className={`${TH} text-right`}>Change</th>
-            </tr>
-          </thead>
-          <tbody>
-            {group.revisions.map((item) => {
-              const updated = splitDateTime(item.source_update_at);
-
-              return (
-                <tr
-                  key={JSON.stringify([
-                    item.prd_name,
-                    item.due_date,
-                    item.so_no,
-                    item.po_no,
-                    item.source_rev,
-                  ])}
-                  className={`border-b border-base-300/70 last:border-b-0 transition-colors ${
-                    item.isCurrent && group.isActive
-                      ? "bg-primary/5 hover:bg-primary/10"
-                      : "hover:bg-base-200/50"
-                  }`}
-                >
-                  {/* Revision */}
-                  <td
-                    className={`px-3 py-2.5 whitespace-nowrap border-l-[3px] ${
-                      item.isCurrent && group.isActive ? "border-l-primary" : "border-l-transparent"
-                    }`}
-                  >
-                    <span className="inline-flex items-center gap-1.5">
-                      <span className="inline-flex h-6 min-w-12 items-center justify-center rounded-md border border-base-300 bg-base-100 px-2 font-mono text-[11.5px] font-bold text-base-content">
-                        Rev {item.source_rev}
-                      </span>
-                      {item.isCurrent && group.isActive && (
-                        <span className="inline-flex h-5 items-center rounded-md bg-primary px-1.5 text-[10px] font-bold text-primary-content">
-                          Current
-                        </span>
-                      )}
-                      {item.isCurrent && !group.isActive && (
-                        <span className="inline-flex h-5 items-center rounded-md bg-base-200 border border-base-300 px-1.5 text-[10px] font-semibold text-base-content/60">
-                          Last Saved
-                        </span>
-                      )}
-                    </span>
-                  </td>
-
-                  {/* Updated At */}
-                  <td className="px-3 py-2.5 whitespace-nowrap tabular-nums">
-                    <span className="font-medium text-base-content">{updated.date}</span>
-                    {updated.time && (
-                      <span className="ml-1.5 text-base-content/50">{updated.time}</span>
-                    )}
-                  </td>
-
-                  {/* SO Bal */}
-                  <td className="px-3 py-2.5 text-right whitespace-nowrap">
-                    <span
-                      className={`text-[14px] font-bold tabular-nums ${
-                        group.isSoReturn
-                          ? "text-violet-700"
-                          : item.isCurrent && group.isActive
-                            ? "text-primary"
-                            : group.isActive
-                              ? "text-base-content"
-                              : "text-base-content/65"
-                      }`}
-                    >
-                      {num(item.po_bal)}
-                    </span>
-                  </td>
-
-                  {/* Change */}
-                  <td className="px-3 py-2.5 text-right whitespace-nowrap text-[12.5px]">
-                    {item.isInitial ? (
-                      <span className="text-base-content/40">Initial</span>
-                    ) : item.changeFromPrev == null ? (
-                      <span className="text-base-content/40" title="A balance is missing">
-                        -
-                      </span>
-                    ) : item.changeFromPrev < 0 ? (
-                      <span className="inline-flex items-center gap-0.5 font-semibold tabular-nums text-emerald-600">
-                        <ArrowDownRight size={13} />
-                        {num(item.changeFromPrev)}
-                      </span>
-                    ) : item.changeFromPrev > 0 ? (
-                      <span className="inline-flex items-center gap-0.5 font-semibold tabular-nums text-rose-500">
-                        <ArrowUpRight size={13} />+{num(item.changeFromPrev)}
-                      </span>
-                    ) : (
-                      <span className="text-base-content/40">—</span>
-                    )}
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-      </div>
-    </div>
-  );
+            {group.isSoReturn && <span className={`${TAG} bg-base-content/10`}>PO Return (2Z)</span>}
+            {moveDates.length > 0 && (
+              <span className={`${TAG} ${group.isActive ? "bg-info/20" : "bg-warning/25"}`}>
+                <ArrowLeftRight size={14} className="mt-0.5 shrink-0" />
+                <span>
+                  {group.isActive ? "Moved from due" : "Moved to due"}{" "}
+                  <strong className="font-semibold">{formatDateList(moveDates)}</strong>
+                </span>
+              </span>
+            )}
+            {!group.isActive && moveDates.length === 0 && <span className={`${TAG} bg-base-content/10`}>Removed</span>}
+          </td>
+        )}
+        <td className={`${cell} md:pr-5`}>{entry.source_rev}</td>
+        <td className={`${cell} md:pr-5`}>
+          {toDMY(entry.source_update_at) || "-"}{" "}
+          <span className={MUTED}>{entry.source_update_at?.slice(11, 16)}</span>
+        </td>
+        <td
+          className={`${cell} text-right font-semibold md:pr-5 ${changeColor(change)}`}
+          title={change == null && !entry.isInitial ? "A balance is missing" : undefined}
+        >
+          {change != null && change > 0 && "+"}
+          {!entry.isInitial && num(change)}
+        </td>
+        <td
+          className={`${cell} ${BAL} ${counted ? TINT : ""} ${
+            latest ? `text-[16px] ${counted ? "font-bold" : "font-semibold"}` : ""
+          }`}
+        >
+          {num(entry.po_bal)}
+        </td>
+      </tr>
+    );
+  });
 };
 
 const SOBalanceHistoryModal: React.FC<SOBalanceHistoryModalProps> = ({
@@ -259,6 +110,7 @@ const SOBalanceHistoryModal: React.FC<SOBalanceHistoryModalProps> = ({
   const [history, setHistory] = useState<SOBalanceHistoryRow[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     if (!isOpen || !row) {
@@ -302,7 +154,7 @@ const SOBalanceHistoryModal: React.FC<SOBalanceHistoryModalProps> = ({
 
     fetchHistory();
     return () => controller.abort();
-  }, [isOpen, row]);
+  }, [isOpen, row, attempt]);
 
   // Close with Escape
   useEffect(() => {
@@ -315,13 +167,11 @@ const SOBalanceHistoryModal: React.FC<SOBalanceHistoryModalProps> = ({
   }, [isOpen, onClose]);
 
   const lineGroups = useMemo(() => groupHistoryByLine(history), [history]);
-  const activeGroups = useMemo(() => lineGroups.filter((g) => g.isActive), [lineGroups]);
-  // SO Return (2Z) lines are not part of the main table SO Bal, so they get their own section.
-  const calculatedGroups = useMemo(() => activeGroups.filter((g) => !g.isSoReturn), [activeGroups]);
-  const soReturnGroups = useMemo(() => activeGroups.filter((g) => g.isSoReturn), [activeGroups]);
-  const inactiveGroups = useMemo(() => lineGroups.filter((g) => !g.isActive), [lineGroups]);
-  const activeTotal = useMemo(() => computeLatestLinesTotal(lineGroups), [lineGroups]);
-  const soReturnTotal = useMemo(() => computeSoReturnTotal(lineGroups), [lineGroups]);
+  // The main table PO Bal leaves out SO Return (2Z), moved and removed lines
+  const countedGroups = lineGroups.filter((g) => g.isActive && !g.isSoReturn);
+  const otherGroups = lineGroups.filter((g) => !g.isActive || g.isSoReturn);
+  const total = num(computeLatestLinesTotal(lineGroups) ?? 0);
+  const tableTotal = num(row?.po_bal ?? 0);
 
   if (typeof document === "undefined") return null;
 
@@ -348,56 +198,26 @@ const SOBalanceHistoryModal: React.FC<SOBalanceHistoryModalProps> = ({
             animate={{ scale: 1, opacity: 1, y: 0 }}
             exit={{ scale: 0.96, opacity: 0, y: 6 }}
             transition={{ type: "spring", duration: 0.25, bounce: 0.1 }}
-            className="relative z-10 flex w-full max-w-3xl max-h-[90vh] flex-col overflow-hidden rounded-2xl border border-base-300 bg-base-100 shadow-2xl"
+            className="relative z-10 flex w-full max-w-[740px] max-h-[90vh] flex-col overflow-hidden rounded-2xl border border-base-300 bg-base-100 text-[14px] leading-[20px] text-base-content shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
             {/* Header */}
-            <div className="flex shrink-0 items-center justify-between gap-3 px-5 py-4 border-b border-base-300">
-              <div className="flex min-w-0 items-center gap-3">
-                <span className="inline-flex size-9 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary ring-1 ring-primary/20">
-                  <History size={18} />
-                </span>
-                <div className="min-w-0">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <h2 className="text-base font-bold text-base-content">SO Balance History</h2>
-                    {activeGroups.length > 0 && (
-                      <span className="inline-flex h-5 items-center rounded-md bg-primary/10 border border-primary/20 px-2 text-[11px] font-bold text-primary tabular-nums">
-                        {activeGroups.length} {activeGroups.length === 1 ? "active line" : "active lines"}
-                      </span>
-                    )}
-                    {inactiveGroups.length > 0 && (
-                      <span className="inline-flex h-5 items-center rounded-md bg-amber-100 border border-amber-300 px-2 text-[11px] font-bold text-amber-800 tabular-nums">
-                        {inactiveGroups.length} moved / removed
-                      </span>
-                    )}
-                    <span className="inline-flex h-5 items-center rounded-md bg-base-200 border border-base-300 px-2 text-[11px] font-bold text-base-content/70 tabular-nums">
-                      {history.length} {history.length === 1 ? "revision" : "revisions"}
-                    </span>
-                  </div>
-                  <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-base-content/60">
-                    <span className="inline-flex items-center gap-1 font-semibold text-base-content">
-                      <Package size={12} className="text-primary" />
-                      {row.prd_name}
-                    </span>
-                    {row.item && (
-                      <>
-                        <span className="text-base-content/30">•</span>
-                        <span className="font-mono text-[11px]">{row.item}</span>
-                      </>
-                    )}
-                    <span className="text-base-content/30">•</span>
-                    <span className="inline-flex items-center gap-1">
-                      <Calendar size={12} />
-                      Due <strong className="font-semibold text-base-content">{toDMY(row.due_date)}</strong>
-                    </span>
-                  </div>
+            <div className="flex shrink-0 items-start justify-between gap-3 px-5 pt-4 pb-1">
+              <div className="min-w-0">
+                <h2 className="text-[16px] font-bold">SO Balance History</h2>
+                <div className={`mt-0.5 flex flex-wrap gap-x-4 ${MUTED}`}>
+                  <span className="font-semibold text-base-content">{row.prd_name}</span>
+                  {row.item && <span>{row.item}</span>}
+                  <span>
+                    Due <strong className="font-semibold text-base-content">{toDMY(row.due_date)}</strong>
+                  </span>
                 </div>
               </div>
 
               <button
                 type="button"
                 onClick={onClose}
-                className="btn btn-circle btn-sm btn-ghost shrink-0 text-base-content/60 hover:text-base-content"
+                className="btn btn-circle btn-sm btn-ghost shrink-0 text-base-content/70 hover:text-base-content"
                 aria-label="Close"
               >
                 <X size={18} />
@@ -405,126 +225,81 @@ const SOBalanceHistoryModal: React.FC<SOBalanceHistoryModalProps> = ({
             </div>
 
             {/* Body */}
-            <div className="flex flex-1 min-h-0 flex-col gap-3.5 overflow-y-auto p-5">
+            <div className="flex-1 min-h-0 overflow-y-auto px-5 pt-1 pb-5">
               {loading ? (
                 // History is cleared before each fetch, so this is always a first load
-                <SkeletonRegion label="Loading SO Balance history…" className="flex flex-col gap-3.5">
-                  {/* Summary strip */}
-                  <div className="flex items-center gap-4 rounded-xl border border-base-300 bg-base-200/50 px-4 py-3">
-                    <Skeleton className="h-3 w-40" />
-                    <Skeleton className="h-3 w-44" />
-                  </div>
-                  {/* Line cards: header + a few revision rows */}
-                  {[0, 1].map((card) => (
-                    <div key={card} className="overflow-hidden rounded-xl border border-base-300 bg-base-100">
-                      <div className="flex items-center justify-between gap-2 border-b border-base-300 bg-base-200/40 px-3.5 py-2.5">
-                        <div className="flex items-center gap-2">
-                          <Skeleton className="h-4 w-4" />
-                          <Skeleton className="h-3 w-28" />
-                          <Skeleton className="h-3 w-24" />
-                        </div>
-                        <Skeleton className="h-3 w-24" />
-                      </div>
-                      <SkeletonTable rows={3} cols={5} bordered={false} rowHeight="h-9" label="" />
-                    </div>
-                  ))}
-                </SkeletonRegion>
+                <SkeletonTable rows={1} cols={5} bordered={false} rowHeight="h-10" label="Loading SO Balance history…" />
               ) : error ? (
-                <div className="flex items-center gap-3 rounded-xl border border-error/20 bg-error/10 p-4 text-sm text-error">
-                  <Info size={18} />
+                <div role="alert" className="flex items-center gap-3 rounded-xl border border-error/30 bg-error/10 p-3">
+                  <Info size={18} className="shrink-0 text-error" />
                   <span>{error}</span>
+                  <button type="button" className="btn btn-sm ml-auto shrink-0 text-[13px]" onClick={() => setAttempt((n) => n + 1)}>
+                    Try again
+                  </button>
                 </div>
               ) : lineGroups.length === 0 ? (
-                <div className="flex flex-col items-center justify-center px-4 py-14 text-center">
+                <div className="flex flex-col items-center justify-center px-4 py-8 text-center">
                   <div className="mb-3 rounded-full bg-base-200 p-3 text-base-content/40">
-                    <Layers size={28} />
+                    <Layers size={24} />
                   </div>
-                  <h3 className="mb-1 text-base font-bold text-base-content">No history available</h3>
-                  <p className="mb-4 max-w-sm text-xs text-base-content/60">
+                  <h3 className="mb-1 text-[15px] font-bold">No history available</h3>
+                  <p className={`mb-4 max-w-md ${MUTED}`}>
                     No SO/PO revision history has been recorded for this product and due date.
                   </p>
-                  <div className="inline-flex items-center gap-2 rounded-xl border border-base-300 bg-base-200/70 p-3 text-xs">
-                    <span className="text-base-content/60">Current SO balance in the main table:</span>
-                    <strong className="text-sm font-bold tabular-nums text-primary">{num(row.po_bal)} pcs</strong>
+                  <div className="rounded-xl border border-base-300 bg-base-200/70 p-3">
+                    <span className={MUTED}>Current PO Bal in the main table:</span>{" "}
+                    <strong className="font-bold tabular-nums">{num(row.po_bal)} pcs</strong>
                   </div>
                 </div>
               ) : (
-                <>
-                  {/* Summary strip */}
-                  <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-xl border border-base-300 bg-base-200/50 px-4 py-2.5 text-xs">
-                    <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
-                      <span className="text-base-content/65">
-                        Main Table SO Bal:{" "}
-                        <strong className="font-bold text-base-content tabular-nums">{num(row.po_bal)} pcs</strong>
-                      </span>
-                      <span className="text-base-content/30">|</span>
-                      <span className="text-base-content/65">
-                        Sum of Active Lines:{" "}
-                        <strong className="font-bold text-primary tabular-nums">{num(activeTotal)} pcs</strong>
-                      </span>
-                      {soReturnTotal != null && (
-                        <>
-                          <span className="text-base-content/30">|</span>
-                          <span className="text-base-content/65">
-                            PO Return (not calculated):{" "}
-                            <strong className="font-bold text-violet-700 tabular-nums">{num(soReturnTotal)} pcs</strong>
-                          </span>
-                        </>
-                      )}
-                    </div>
-                  </div>
-
-                  {/* Active SO/PO line cards */}
-                  {calculatedGroups.map((group) => (
-                    <LineHistoryCard key={group.key} group={group} />
-                  ))}
-
-                  {/* Active PO Return (2Z) line cards */}
-                  {soReturnGroups.length > 0 && (
-                    <div className="mt-1 flex shrink-0 flex-col gap-3">
-                      <div className="flex items-center gap-2 text-[11px] font-bold uppercase tracking-wider text-violet-700">
-                        <span>PO Return (2Z)</span>
-                        <span className="font-normal normal-case tracking-normal text-base-content/45">
-                          (not included in SO Bal; no stock cut or net required)
+                <table className="w-full border-collapse tabular-nums">
+                  <thead>
+                    <tr className={`text-left text-[13px] whitespace-nowrap *:py-2 *:font-medium ${MUTED} ${TR}`}>
+                      <th className="max-md:col-span-full max-md:pb-0">
+                        <span className="flex gap-x-3">
+                          <span className="w-[80px]">SO</span>
+                          <span>PO</span>
                         </span>
-                      </div>
-                      {soReturnGroups.map((group) => (
-                        <LineHistoryCard key={group.key} group={group} />
+                      </th>
+                      <th className="md:pr-5">Rev</th>
+                      <th className="md:pr-5">Updated</th>
+                      <th className="text-right md:pr-5">Change</th>
+                      <th className={`rounded-t-xl ${BAL} ${TINT}`}>PO Bal (pcs)</th>
+                    </tr>
+                  </thead>
+                  <tbody className="[&>tr:last-child>td:last-child]:rounded-b-xl">
+                    {countedGroups.map((group) => (
+                      <LineRows key={group.key} group={group} counted />
+                    ))}
+                    {(countedGroups.length !== 1 || total !== tableTotal) && (
+                      <tr className="border-t-2 border-base-content max-md:flex max-md:justify-between">
+                        <td colSpan={4} className="py-2 font-bold">Total</td>
+                        <td className={`rounded-b-xl py-2 text-[18px] font-bold ${BAL} ${TINT}`}>{total}</td>
+                      </tr>
+                    )}
+                    {total !== tableTotal && (
+                      <tr className="max-md:block">
+                        <td colSpan={5} className={`pt-2 text-right text-[13px] max-md:block ${MUTED}`}>
+                          The SO Balance table shows <strong className="text-base-content">{tableTotal}</strong> pcs. The two can
+                          differ until the next recalculation.
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                  {otherGroups.length > 0 && (
+                    <tbody>
+                      <tr className="max-md:block">
+                        <th colSpan={5} scope="rowgroup" className="pt-5 pb-2 text-left font-semibold max-md:block">
+                          Not counted in PO Bal
+                        </th>
+                      </tr>
+                      {otherGroups.map((group) => (
+                        <LineRows key={group.key} group={group} />
                       ))}
-                    </div>
+                    </tbody>
                   )}
-
-                  {/* Moved / Removed SO/PO line cards */}
-                  {inactiveGroups.length > 0 && (
-                    <div className="mt-1 flex shrink-0 flex-col gap-3">
-                      <div className="flex items-center gap-2 text-[11px] font-bold uppercase tracking-wider text-base-content/55">
-                        <span>Moved / Removed from this Due Date</span>
-                        <span className="font-normal normal-case tracking-normal text-base-content/45">
-                          (not included in current total)
-                        </span>
-                      </div>
-                      {inactiveGroups.map((group) => (
-                        <LineHistoryCard key={group.key} group={group} />
-                      ))}
-                    </div>
-                  )}
-                </>
+                </table>
               )}
-            </div>
-
-            {/* Footer */}
-            <div className="flex shrink-0 items-center justify-between gap-3 border-t border-base-300 bg-base-200/40 px-5 py-3 text-xs text-base-content/60">
-              <span className="flex items-center gap-1.5">
-                <Info size={13} className="shrink-0 text-primary" />
-                Grouped by SO / PO line. Active lines except PO Return (2Z) match the main table total; moved or removed lines are kept for reference.
-              </span>
-              <button
-                type="button"
-                onClick={onClose}
-                className="btn btn-sm btn-primary rounded-lg px-5 font-semibold"
-              >
-                Close
-              </button>
             </div>
           </motion.div>
         </div>
