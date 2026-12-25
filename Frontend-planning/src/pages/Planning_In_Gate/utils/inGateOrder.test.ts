@@ -121,6 +121,44 @@ test("Option A mergeInGateOrders overlays In Gate order on top of Capacity Level
   assert.equal(hasActiveInGateOrder({ ...inGateOrders[0], cardIds: [] }), false);
 });
 
+test("a saved In Gate queue shows as saved when its lots reached the gate after the plan was saved", () => {
+  const arrived = { savedGateState: "coming", gateState: "in_gate", promotedToInGate: true } as const;
+  const lotA = makeLot("A", arrived);
+  const lotB = makeLot("B", arrived);
+  const lotC = makeLot("C", arrived);
+  const lotD = makeLot("D", { gateState: "coming" });
+  const lotE = makeLot("E", { gateState: "coming" });
+  const allLots = [lotA, lotB, lotC, lotD, lotE];
+  const labels = (lots: readonly LotItem[]) => lots.map((lot) => lot.label);
+  const planOrder = readBoardCardOrder([{ gate: "FVAC", date: DAY, cardIds: allLots.map((lot) => lot.id) }]);
+
+  // Drag C to the front and A below the coming lot D, then save.
+  let draft = reorderBoardCards(allLots, planOrder, [lotC.id], lotA.id, "before");
+  draft = reorderBoardCards(allLots, draft, [lotA.id], lotD.id, "after");
+  const shown = applyBoardCardOrder(allLots, draft);
+  assert.deepEqual(labels(shown), ["LOT-C", "LOT-B", "LOT-D", "LOT-A", "LOT-E"]);
+
+  // The API returns the saved queue as a new array.
+  const reload = (cardIds: string[]): InGateQueueOrder[] => [{
+    orderId: "ord-1", gate: "FVAC", date: DAY, planRevision: 10, revision: 1,
+    cardIds: JSON.parse(JSON.stringify(cardIds)), note: null, updatedBy: "planner", updatedAt: "2026-11-23T09:00:00.000Z",
+  }];
+  const orders = reload(shown.map((lot) => lot.id));
+  const saved = mergeInGateOrders(planOrder, orders);
+  assert.deepEqual(labels(applyBoardCardOrder(allLots, saved)), labels(shown));
+  assert.deepEqual(findDirtyOrderScopes(allLots, saved, new Map(saved)), []);
+
+  // A lot pulled into the day after the queue was saved still goes behind the leading in-gate lots.
+  const lotF = makeLot("F", arrived);
+  assert.deepEqual(labels(applyBoardCardOrder([...allLots, lotF], saved)), ["LOT-C", "LOT-B", "LOT-F", "LOT-D", "LOT-A", "LOT-E"]);
+
+  // Reset, staged or saved, returns to the plan, where lots that reached the gate still move up.
+  const plan = readBoardCardOrder([{ gate: "FVAC", date: DAY, cardIds: [lotD.id, lotA.id, lotB.id, lotC.id, lotE.id] }]);
+  const planShown = ["LOT-A", "LOT-B", "LOT-C", "LOT-D", "LOT-E"];
+  assert.deepEqual(labels(applyBoardCardOrder(allLots, mergeInGateOrders(plan, orders, new Set([orderScopeKey("FVAC", DAY)])))), planShown);
+  assert.deepEqual(labels(applyBoardCardOrder(allLots, mergeInGateOrders(plan, reload([])))), planShown);
+});
+
 test("findDirtyOrderScopes detects real changes and clears when moved back to original position", () => {
   const lotA = makeLot("A");
   const lotB = makeLot("B");

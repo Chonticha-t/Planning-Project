@@ -410,7 +410,7 @@ export const fetchSharedDrafts = async (signal?: AbortSignal) => {
 export const applySharedDraftOp = async (gate: string, payload: SharedDraftOpPayload) => {
   const { data } = await axios.post<{
     data: { gate: string; draft: SharedGateDraft | null; draftSeq: number };
-  }>(`${BASE}/drafts/${encodeURIComponent(gate)}/op`, payload);
+  }>(`${BASE}/drafts/${encodeURIComponent(gate)}/op`, payload, { timeout: 15_000 });
   return data.data;
 };
 

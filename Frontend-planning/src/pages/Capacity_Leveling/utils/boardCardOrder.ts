@@ -5,6 +5,12 @@ export type BoardNightCardMap = ReadonlyMap<string, ReadonlySet<string>>;
 
 const manualOrders = new WeakSet<readonly string[]>();
 
+/** Mark a day's order as one a planner arranged, so `applyBoardCardOrder` keeps it as it is. */
+export const markManualOrder = (ids: readonly string[]): readonly string[] => {
+  manualOrders.add(ids);
+  return ids;
+};
+
 const groupKey = (lot: LotItem): string => JSON.stringify([lot.gate, lot.plannedDate]);
 
 const isShiftAssignableLot = (lot: LotItem): boolean =>
@@ -89,7 +95,8 @@ export const serializeBoardCardOrder = (
  * On a saved day order:
  * - Active `in_gate` lots that changed from coming -> in_gate (`promotedToInGate`) move to the end
  *   of the leading active `in_gate` block (ahead of `coming` / `need_wip`), unless the planner
- *   manually reordered that day in the active draft (`manualOrders` / `manualOrderKeys`).
+ *   manually reordered that day in the active draft (`manualOrders` / `manualOrderKeys`) or saved
+ *   that day's queue in Planning In Gate (`mergeInGateOrders`).
  * - Active `in_gate` lots not listed in the day's order (e.g. newly pulled via Update Lots or moved
  *   from another day) also insert at the end of the leading active `in_gate` block.
  * - Already-passed (`passedGate`) cards never push the insertion point past active `coming` cards,
