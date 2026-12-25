@@ -17,6 +17,13 @@ import {
   Copy,
   Info,
   Pencil,
+  Factory,
+  ClockPlus,
+  CalendarCheck,
+  CalendarOff,
+  Eraser,
+  Minus,
+  Plus,
   AlertTriangle,
   Loader2,
 } from "lucide-react";
@@ -105,12 +112,24 @@ const SHIFTS: readonly Shift[] = ["day", "night"];
 
 /** One status colour set, shared by the calendar, the legend, the action list and the tables. */
 const STATUS_STYLE = {
-  mc: { swatch: "bg-indigo-500", pill: "bg-indigo-50 text-indigo-700 ring-1 ring-inset ring-indigo-200", bar: "bg-indigo-500" },
-  ot: { swatch: "bg-amber-500", pill: "bg-amber-50 text-amber-800 ring-1 ring-inset ring-amber-200", bar: "bg-amber-500" },
-  work: { swatch: "bg-emerald-500", pill: "bg-emerald-50 text-emerald-700 ring-1 ring-inset ring-emerald-200", bar: "bg-emerald-500" },
-  off: { swatch: "bg-slate-400", pill: "bg-slate-100 text-slate-600 ring-1 ring-inset ring-slate-200", bar: "bg-slate-400" },
-  mix: { swatch: "border border-dashed border-slate-400 bg-white", pill: "bg-white text-slate-600 border border-dashed border-slate-300", bar: "bg-slate-300" },
+  mc: { swatch: "bg-indigo-500", pill: "bg-indigo-50 text-indigo-700 ring-1 ring-inset ring-indigo-200", tile: "border-indigo-300 bg-indigo-100", text: "text-indigo-700" },
+  ot: { swatch: "bg-amber-500", pill: "bg-amber-50 text-amber-800 ring-1 ring-inset ring-amber-200", tile: "border-amber-300 bg-amber-100", text: "text-amber-800" },
+  work: { swatch: "bg-emerald-500", pill: "bg-emerald-50 text-emerald-700 ring-1 ring-inset ring-emerald-200", tile: "border-emerald-300 bg-emerald-100", text: "text-emerald-800" },
+  off: { swatch: "bg-slate-500", pill: "bg-slate-100 text-slate-600 ring-1 ring-inset ring-slate-200", tile: "border-slate-300 bg-slate-200", text: "text-slate-700" },
+  mix: { swatch: "border border-dashed border-slate-400 bg-white", pill: "bg-white text-slate-600 border border-dashed border-slate-300", tile: "border-dashed border-slate-400 bg-white", text: "text-slate-700" },
 } as const;
+
+/**
+ * Each action of the Special Days tab: its icon, its card when chosen (also the line above the
+ * calendar), the icon's square when chosen and not, and the ring on the date under the pointer.
+ */
+const ACTION_STYLE: Record<SpecialAction, { Icon: typeof Gauge; card: string; solid: string; soft: string; text: string; hover: string }> = {
+  mc: { Icon: Factory, card: "border-indigo-300 bg-indigo-50", solid: "bg-indigo-600 text-white", soft: "bg-indigo-50 text-indigo-600", text: "text-indigo-600", hover: "hover:ring-indigo-300" },
+  ot: { Icon: ClockPlus, card: "border-amber-300 bg-amber-50", solid: "bg-amber-600 text-white", soft: "bg-amber-50 text-amber-600", text: "text-amber-600", hover: "hover:ring-amber-300" },
+  work: { Icon: CalendarCheck, card: "border-emerald-300 bg-emerald-50", solid: "bg-emerald-600 text-white", soft: "bg-emerald-50 text-emerald-600", text: "text-emerald-600", hover: "hover:ring-emerald-300" },
+  off: { Icon: CalendarOff, card: "border-slate-400 bg-slate-100", solid: "bg-slate-700 text-white", soft: "bg-slate-100 text-slate-600", text: "text-slate-600", hover: "hover:ring-slate-400" },
+  clear: { Icon: Eraser, card: "border-rose-300 bg-rose-50", solid: "bg-rose-600 text-white", soft: "bg-rose-50 text-rose-600", text: "text-rose-600", hover: "hover:ring-rose-300" },
+};
 
 /** DaisyUI toggles inside the dialog follow the app's indigo instead of the page theme. */
 const DIALOG_VARS = {
@@ -123,9 +142,12 @@ const BTN_SECONDARY =
 const BTN_PRIMARY =
   "inline-flex h-8 items-center justify-center gap-1.5 rounded-md bg-indigo-600 px-3.5 text-[13px] font-medium text-white shadow-xs transition-colors hover:bg-indigo-500 disabled:cursor-not-allowed disabled:bg-indigo-300 cursor-pointer";
 
+/** One of a row of choices; the chosen one is solid. */
 const segBtn = (active: boolean) =>
-  `inline-flex items-center justify-center gap-1.5 rounded-[5px] px-3 py-1 text-[12.5px] font-medium transition-colors cursor-pointer ${
-    active ? "bg-white text-slate-900 shadow-sm ring-1 ring-slate-200" : "text-slate-500 hover:text-slate-800"
+  `inline-flex h-8 items-center justify-center gap-1.5 rounded-lg border px-3 text-[13px] transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-indigo-500 ${
+    active
+      ? "border-indigo-600 bg-indigo-600 font-semibold text-white"
+      : "border-slate-200 bg-white font-medium text-slate-700 hover:border-slate-300 hover:text-slate-900"
   }`;
 
 const splitByLine = (gates: GateShiftConfig[]): Record<CapacityResourceGroup, GateShiftConfig[]> => ({
@@ -252,8 +274,8 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
   const [gateScope, setGateScope] = useState<GateScope>("gate");
   const [overrideTarget, setOverrideTarget] = useState<OverrideTarget>("day");
   const [specialAction, setSpecialAction] = useState<SpecialAction>("mc");
-  const [customMcValue, setCustomMcValue] = useState<number>(1);
-  // Custom MC per machine type (AT-FVAC: Q, P); null until edited: the shift's own counts are then used.
+  // Custom MC, as one count and per machine type (AT-FVAC: Q, P); null until edited: the shift's own MC is then used.
+  const [customMcInput, setCustomMcInput] = useState<number | null>(null);
   const [customMcTypes, setCustomMcTypes] = useState<McTypes | null>(null);
   const [customMcWithOt, setCustomMcWithOt] = useState<boolean>(false);
   const [monthOffset, setMonthOffset] = useState(0);
@@ -360,6 +382,12 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
     setIsDirty(false);
     setConflict(false);
     setResetOpen(false);
+    // The dialog stays mounted while closed: start again from one gate at its own MC, so an "All gates"
+    // scope, a typed MC or With OT left from the last time is not applied by mistake.
+    setGateScope("gate");
+    setCustomMcInput(null);
+    setCustomMcTypes(null);
+    setCustomMcWithOt(false);
     if (initialGate) setSelectedGate(initialGate);
     if (initialTab) setActiveTab(initialTab);
     if (initialDate) {
@@ -563,6 +591,7 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
   const selectGate = (rg: CapacityResourceGroup, gate: string) => {
     setResourceGroup(rg);
     setSelectedGate(gate);
+    setCustomMcInput(null);
     setCustomMcTypes(null);
   };
 
@@ -643,7 +672,6 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
   const daysInMonth = currentMonth.daysInMonth();
   const firstDayDow = currentMonth.day();
   const leadingEmptySlots = firstDayDow === 0 ? 6 : firstDayDow - 1;
-  const trailingEmptySlots = (7 - ((leadingEmptySlots + daysInMonth) % 7)) % 7;
 
   const targetShifts: Shift[] = overrideTarget === "both" ? ["day", "night"] : [overrideTarget];
   const scopeEntries: GateEntry[] =
@@ -685,7 +713,8 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
   };
 
   // What Custom MC sets: a count, or on a gate with machine types a count per type.
-  const standardMcTypes = gateCfg.shifts[overrideTarget === "night" ? "night" : "day"].mcTypes;
+  const { mcTypes: standardMcTypes, mcLines: standardMc } = gateCfg.shifts[overrideTarget === "night" ? "night" : "day"];
+  const customMcValue = customMcInput ?? standardMc ?? 1;
   const customTypes: McTypes | null =
     gateScope === "gate" && activeMcTypes
       ? customMcTypes ?? Object.fromEntries(typeKeys.map((key) => [key, standardMcTypes?.[key] ?? 0]))
@@ -1282,20 +1311,30 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
   /* ---------------------------------------------------------------------------------------------
      Special Days & Daily MC tab: choose what to apply on the left, click or drag dates on the right.
      --------------------------------------------------------------------------------------------- */
-  const actionItems: { id: SpecialAction; label: string; swatch: string | null; sub: string }[] = [
-    { id: "mc", label: "Custom MC", swatch: STATUS_STYLE.mc.swatch, sub: isMultiGate ? `${targetEntries.length} gates` : formatMinutes(overrideCapMin(customMcWithOt, customMcCount)) },
-    { id: "ot", label: "Open OT", swatch: STATUS_STYLE.ot.swatch, sub: isMultiGate ? `${targetEntries.length} gates` : formatMinutes(overrideCapMin(true)) },
-    { id: "work", label: "Normal working day", swatch: STATUS_STYLE.work.swatch, sub: isMultiGate ? `${targetEntries.length} gates` : formatMinutes(overrideCapMin(false)) },
-    { id: "off", label: "Day off", swatch: STATUS_STYLE.off.swatch, sub: "0 min" },
-    { id: "clear", label: "Clear", swatch: null, sub: "Back to standard" },
+  const actionItems: { id: SpecialAction; label: string; sub: string }[] = [
+    { id: "mc", label: "Custom MC", sub: isMultiGate ? `${targetEntries.length} gates` : formatMinutes(overrideCapMin(customMcWithOt, customMcCount)) },
+    { id: "ot", label: "Open OT", sub: isMultiGate ? `${targetEntries.length} gates` : formatMinutes(overrideCapMin(true)) },
+    { id: "work", label: "Normal working day", sub: isMultiGate ? `${targetEntries.length} gates` : formatMinutes(overrideCapMin(false)) },
+    { id: "off", label: "Day off", sub: "0 min" },
+    { id: "clear", label: "Clear", sub: "Back to standard" },
   ];
+  const brush = ACTION_STYLE[specialAction];
+  /** What a click on a date does now, for the line above the calendar: "Click or drag dates to …". */
+  const brushText: Record<SpecialAction, React.ReactNode> = {
+    mc: <>set <b className="font-semibold text-slate-900">{customMcText}{customMcWithOt ? " with OT" : ""}</b></>,
+    ot: <>open <b className="font-semibold text-slate-900">OT</b></>,
+    work: <>set a <b className="font-semibold text-slate-900">normal working day</b></>,
+    off: <>set a <b className="font-semibold text-slate-900">day off</b></>,
+    clear: <>go <b className="font-semibold text-slate-900">back to standard</b></>,
+  };
+  const brushBlocked = specialAction === "mc" && customMcInvalid;
 
   const renderSpecial = () => (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden tabular-nums md:flex-row">
       {/* Controls */}
-      <aside className="w-full shrink-0 space-y-5 overflow-y-auto border-b border-slate-200 bg-slate-50/60 p-5 md:w-[300px] md:border-b-0 md:border-r">
-        <div className="space-y-1.5">
-          <div className="text-[12px] font-medium text-slate-700">Apply to</div>
+      <aside className="w-full shrink-0 space-y-4 overflow-y-auto border-b border-slate-200 bg-white px-5 py-4 md:w-[300px] md:border-b-0 md:border-r">
+        <div className="space-y-2">
+          <div className="text-[13px] font-semibold text-slate-900">Apply to</div>
           <Dropdown
             ariaLabel="Apply to"
             value={gateScope}
@@ -1317,7 +1356,6 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
               onChange={(v) => {
                 const [rg, g] = v.split("|") as [CapacityResourceGroup, string];
                 selectGate(rg, g);
-                setCustomMcValue(configsByGroup[rg][g]?.shifts[overrideTarget === "night" ? "night" : "day"]?.mcLines ?? 1);
               }}
               options={RESOURCE_GROUP_OPTIONS.flatMap((opt) =>
                 gatesOfGroup(opt.id).map((g) => ({
@@ -1329,7 +1367,7 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
               )}
             />
           ) : (
-            <p className="text-[12px] leading-relaxed text-slate-500">{targetEntries.map((e) => e.gate).join(", ")}</p>
+            <p className="text-[12px] leading-relaxed text-slate-600">{targetEntries.map((e) => e.gate).join(", ")}</p>
           )}
           {unsplitGates.length > 0 && (
             <p className="flex gap-1.5 text-[12px] leading-snug text-amber-700">
@@ -1339,21 +1377,25 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
           )}
         </div>
 
-        <div className="space-y-1.5">
-          <div className="text-[12px] font-medium text-slate-700">Shift</div>
-          <div role="group" aria-label="Override target shift" className="grid grid-cols-3 gap-0.5 rounded-md bg-slate-200/60 p-0.5">
+        <div className="space-y-2">
+          <div className="text-[13px] font-semibold text-slate-900">Shift</div>
+          <div role="group" aria-label="Override target shift" className="grid grid-cols-3 gap-1.5">
             {(
               [
-                { id: "day" as OverrideTarget, label: "Day", Icon: Sun, iconCls: "text-amber-500" },
-                { id: "night" as OverrideTarget, label: "Night", Icon: Moon, iconCls: "text-indigo-500" },
-                { id: "both" as OverrideTarget, label: "Both", Icon: null, iconCls: "" },
+                { id: "day", label: "Day" },
+                { id: "night", label: "Night" },
+                { id: "both", label: "Both" },
               ] as const
-            ).map((t) => (
-              <button key={t.id} type="button" aria-pressed={overrideTarget === t.id} onClick={() => setOverrideTarget(t.id)} className={segBtn(overrideTarget === t.id)}>
-                {t.Icon && <t.Icon size={13} className={t.iconCls} />}
-                {t.label}
-              </button>
-            ))}
+            ).map((t) => {
+              const active = overrideTarget === t.id;
+              return (
+                <button key={t.id} type="button" aria-pressed={active} onClick={() => setOverrideTarget(t.id)} className={segBtn(active)}>
+                  {t.id !== "night" && <Sun size={14} className={active ? "" : "text-amber-500"} />}
+                  {t.id !== "day" && <Moon size={14} className={active ? "" : "text-indigo-500"} />}
+                  {t.label}
+                </button>
+              );
+            })}
           </div>
           {offTargets.length > 0 && specialAction !== "off" && specialAction !== "clear" && (
             <p className="flex gap-1.5 text-[12px] leading-snug text-amber-700">
@@ -1365,74 +1407,63 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
           )}
         </div>
 
-        <fieldset className="space-y-1.5">
-          <legend className="mb-1.5 text-[12px] font-medium text-slate-700">Set dates to</legend>
-          <div className="overflow-hidden rounded-md border border-slate-200 bg-white">
+        <fieldset>
+          <legend className="mb-2 text-[13px] font-semibold text-slate-900">Set dates to</legend>
+          <div className="space-y-1.5">
             {actionItems.map((item) => {
               const active = specialAction === item.id;
+              const style = ACTION_STYLE[item.id];
               return (
-                <div key={item.id} className={`border-b border-slate-100 last:border-b-0 ${active ? "bg-indigo-50/60" : ""}`}>
-                  <label className="flex cursor-pointer items-center gap-2.5 px-3 py-2.5 hover:bg-slate-50">
+                <div
+                  key={item.id}
+                  className={`rounded-lg border transition-colors has-[input[type=radio]:focus-visible]:ring-2 has-[input[type=radio]:focus-visible]:ring-indigo-500 ${
+                    active ? style.card : "border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50"
+                  }`}
+                >
+                  <label className="relative flex cursor-pointer items-center gap-2.5 px-2.5 py-2">
                     <input
                       type="radio"
                       name="cap-special-action"
                       checked={active}
                       onChange={() => {
-                        if (item.id === "mc" && specialAction !== "mc") {
-                          setCustomMcValue(gateCfg.shifts[overrideTarget === "night" ? "night" : "day"].mcLines ?? 1);
+                        if (item.id === "mc") {
+                          setCustomMcInput(null);
                           setCustomMcTypes(null);
                         }
                         setSpecialAction(item.id);
                       }}
-                      className="radio radio-xs radio-primary"
+                      className="sr-only"
                     />
-                    {item.swatch ? (
-                      <span className={`h-2.5 w-2.5 shrink-0 rounded-sm ${item.swatch}`} />
-                    ) : (
-                      <RotateCcw size={11} className="shrink-0 text-slate-400" />
-                    )}
-                    <span className={`flex-1 text-[13px] ${active ? "font-semibold text-slate-900" : "text-slate-700"}`}>{item.label}</span>
-                    <span className="text-[11.5px] text-slate-400">{item.sub}</span>
+                    <span className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-md ${active ? style.solid : style.soft}`}>
+                      <style.Icon size={15} />
+                    </span>
+                    <span className={`flex-1 text-[13px] leading-tight ${active ? "font-semibold text-slate-900" : "font-medium text-slate-700"}`}>{item.label}</span>
+                    <span className={`shrink-0 text-[12px] ${active ? "font-semibold text-slate-800" : "text-slate-500"}`}>{item.sub}</span>
                   </label>
                   {item.id === "mc" && active && (
-                    <div className="flex flex-wrap items-start justify-between gap-2 px-3 pb-2.5 pl-[34px]">
+                    <div className="space-y-1.5 px-2.5 pb-2">
                       {customTypes ? (
                         // A lot runs only on machines of its own type, so the date's MC is entered per type.
                         activeMcTypes?.map((type) => (
-                          <div key={type.key} className="flex w-full items-start justify-between gap-2">
-                            <span className="pt-1.5 text-[12px] text-slate-700">{type.label}</span>
-                            <NumberInput
-                              ariaLabel={`Custom MC ${type.label}`}
-                              value={customTypes[type.key]}
-                              suffix="MC"
-                              error={customMcError(customTypes[type.key] ?? 0)}
-                              onChange={(raw) => {
-                                const n = Number(raw);
-                                if (Number.isFinite(n)) setCustomMcTypes({ ...customTypes, [type.key]: n });
-                              }}
-                            />
-                          </div>
+                          <McStepper
+                            key={type.key}
+                            label={type.label}
+                            ariaLabel={`Custom MC ${type.label}`}
+                            value={customTypes[type.key] ?? 0}
+                            onChange={(n) => setCustomMcTypes({ ...customTypes, [type.key]: n })}
+                          />
                         ))
                       ) : (
-                        <NumberInput
-                          ariaLabel="Custom MC count"
-                          value={customMcValue}
-                          suffix="MC"
-                          error={customMcError(customMcValue)}
-                          onChange={(raw) => {
-                            const n = Number(raw);
-                            if (Number.isFinite(n)) setCustomMcValue(n);
-                          }}
-                        />
+                        <McStepper label="Machines" ariaLabel="Custom MC count" value={customMcValue} onChange={setCustomMcInput} />
                       )}
-                      <label className="inline-flex h-8 cursor-pointer items-center gap-1.5 text-[12px] text-slate-600">
+                      <label className="flex h-7 cursor-pointer items-center justify-between text-[12.5px] font-medium text-slate-700">
+                        With OT
                         <input
                           type="checkbox"
                           checked={customMcWithOt}
                           onChange={(e) => setCustomMcWithOt(e.target.checked)}
-                          className="checkbox checkbox-xs checkbox-primary"
+                          className="toggle toggle-sm toggle-primary"
                         />
-                        With OT
                       </label>
                     </div>
                   )}
@@ -1441,28 +1472,18 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
             })}
           </div>
         </fieldset>
-
-        <p className="flex gap-1.5 rounded-md border border-slate-200 bg-white px-3 py-2.5 text-[12px] leading-relaxed text-slate-500">
-          <Info size={13} className="mt-0.5 shrink-0 text-slate-400" />
-          <span>
-            Click a date to apply. Drag across dates to apply to a range. Click a date that already has it to remove it.
-          </span>
-        </p>
       </aside>
 
       {/* Calendar */}
-      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto bg-white p-5">
-        <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2">
-            <button type="button" onClick={() => setMonthOffset(0)} disabled={monthOffset === 0} className={BTN_SECONDARY}>
-              Today
-            </button>
-            <div className="flex items-center">
+      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto bg-white px-5 py-4">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+          <div className="flex items-center gap-2.5">
+            <div className="flex items-center overflow-hidden rounded-lg border border-slate-300 bg-white shadow-xs">
               <button
                 type="button"
                 onClick={() => setMonthOffset((m) => m - 1)}
                 aria-label="Previous month"
-                className="inline-flex h-8 w-8 items-center justify-center rounded-md text-slate-500 hover:bg-slate-100 hover:text-slate-900 cursor-pointer"
+                className="inline-flex h-8 w-8 items-center justify-center border-r border-slate-200 text-slate-600 hover:bg-indigo-50 hover:text-indigo-700 cursor-pointer"
               >
                 <ChevronLeft size={17} />
               </button>
@@ -1470,203 +1491,224 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
                 type="button"
                 onClick={() => setMonthOffset((m) => m + 1)}
                 aria-label="Next month"
-                className="inline-flex h-8 w-8 items-center justify-center rounded-md text-slate-500 hover:bg-slate-100 hover:text-slate-900 cursor-pointer"
+                className="inline-flex h-8 w-8 items-center justify-center text-slate-600 hover:bg-indigo-50 hover:text-indigo-700 cursor-pointer"
               >
                 <ChevronRight size={17} />
               </button>
             </div>
-            <h3 className="text-[17px] font-semibold text-slate-900">{currentMonth.format("MMMM YYYY")}</h3>
+            <h3 className="text-[18px] font-semibold text-slate-900">{currentMonth.format("MMMM YYYY")}</h3>
+            {monthOffset !== 0 && (
+              <button type="button" onClick={() => setMonthOffset(0)} className={BTN_SECONDARY}>
+                Today
+              </button>
+            )}
+            {!calendarFailed && factoryCalendar === null && (
+              <span role="status" className="inline-flex items-center gap-1.5 text-[12px] text-slate-500">
+                <Loader2 size={13} className="animate-spin" />
+                Loading holidays…
+              </span>
+            )}
           </div>
-          <div className="flex items-center gap-2 text-[12.5px] text-slate-500">
-            <span className="font-semibold text-slate-800">{scopeLabel}</span>
-            <span className="text-slate-300">·</span>
-            <span>{overrideTarget === "both" ? "Both shifts" : `${SHIFT_NAME[overrideTarget]} shift`}</span>
-            <span className="text-slate-300">·</span>
-            <span>
-              {monthOverrideCount} special date{monthOverrideCount === 1 ? "" : "s"}
+          <div className="flex flex-wrap items-center gap-x-3.5 gap-y-1 text-[12px] text-slate-600">
+            {(
+              [
+                { key: "mc", label: "Custom MC" },
+                { key: "ot", label: "OT" },
+                { key: "work", label: "Normal" },
+                { key: "off", label: "Off" },
+              ] as const
+            ).map(({ key, label }) => (
+              <span key={key} className="inline-flex items-center gap-1.5">
+                <span className={`h-2.5 w-2.5 rounded-full ${STATUS_STYLE[key].swatch}`} />
+                {label}
+              </span>
+            ))}
+            <span className="inline-flex items-center gap-1.5" title="Holiday in the factory calendar (tbl_date)">
+              <span className="h-2.5 w-2.5 rounded-full bg-rose-300" />
+              Holiday
             </span>
+            {(overrideTarget === "both" || isMultiGate) && (
+              <span className="inline-flex items-center gap-1.5">
+                <span className={`h-2.5 w-2.5 rounded-full ${STATUS_STYLE.mix.swatch}`} />
+                Mixed
+              </span>
+            )}
           </div>
         </div>
 
-        {(calendarFailed || factoryCalendar === null) && (
+        {calendarFailed && (
           <div
-            className={`mb-3 flex items-center gap-2 rounded-md px-3 py-2 text-[12px] ${
-              calendarFailed ? "border border-amber-200 bg-amber-50 text-amber-800" : "text-slate-500"
-            }`}
-            title={calendarFailed ? "Could not load tbl_date for this month." : undefined}
+            className="mb-3 flex items-center gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[12px] text-amber-800"
+            title="Could not load tbl_date for this month."
           >
-            {calendarFailed ? <AlertTriangle size={13} /> : <Loader2 size={13} className="animate-spin" />}
-            {calendarFailed ? "Factory calendar unavailable — only Sundays are shown as holidays." : "Loading factory calendar…"}
+            <AlertTriangle size={13} />
+            Factory calendar unavailable — only Sundays are shown as holidays.
           </div>
         )}
 
-        <div className="select-none overflow-hidden rounded-lg border border-slate-200">
-          <div className="grid grid-cols-7 border-b border-slate-200 bg-slate-50/70">
-            {["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map((d) => (
-              <span key={d} className={`px-2.5 py-2 text-[11.5px] font-medium ${d === "Sun" ? "text-rose-500" : "text-slate-500"}`}>
-                {d}
-              </span>
-            ))}
-          </div>
-          <div className="grid grid-cols-7" onMouseLeave={() => (paintModeRef.current = null)}>
-            {Array.from({ length: leadingEmptySlots }).map((_, i) => (
-              <div key={`lead-${i}`} className="border-b border-r border-slate-100 bg-slate-50/50 [&:nth-child(7n)]:border-r-0" />
-            ))}
-            {Array.from({ length: daysInMonth }, (_, i) => i + 1).map((d) => {
-              const dateObj = currentMonth.date(d);
-              const date = dateObj.format("YYYY-MM-DD");
-              const calOpen = {
-                day: calendarShiftOpen(factoryCalendar, date, "day"),
-                night: calendarShiftOpen(factoryCalendar, date, "night"),
-              };
-              // Holiday for every shift being edited (tbl_date, or Sunday while it is not loaded).
-              const isHoliday = targetShifts.every((s) => !calOpen[s]);
-              const holidayLabel = SHIFTS.map((s) => `${SHIFT_NAME[s]} ${calOpen[s] ? "working" : "holiday"}`).join(", ");
-              const isToday = date === dayjs().format("YYYY-MM-DD");
-              const ov = overrideFor(date);
-              const mcOv = mcOverrideFor(date);
-              const hasCustomMc = mcOv !== undefined;
-              const dayOv = isMultiGate ? undefined : dayCfg.specialDays[date];
-              const nightOv = isMultiGate ? undefined : nightCfg.specialDays[date];
-              const dayMc = isMultiGate ? undefined : dailyMcText(activeGate, dayCfg, date);
-              const nightMc = isMultiGate ? undefined : dailyMcText(activeGate, nightCfg, date);
-
-              const status: keyof typeof STATUS_STYLE | null =
-                ov === "off"
-                  ? "off"
-                  : hasCustomMc && mcOv !== "mix"
-                  ? "mc"
-                  : ov === "ot"
-                  ? "ot"
-                  : ov === "work"
-                  ? "work"
-                  : ov === "mix" || mcOv === "mix"
-                  ? "mix"
-                  : null;
-
-              const badgeText = (() => {
-                if (ov === "off") return "Off";
-                if (hasCustomMc && mcOv !== "mix") return `${mcOv}${ov === "ot" ? " · OT" : ""}`;
-                if (ov === "mix" || mcOv === "mix") {
-                  // Single gate in Both mode: show exact Day / Night values instead of "Mixed"
-                  if (!isMultiGate && overrideTarget === "both") {
-                    const fmtSide = (sh: ShiftConfig, s: Shift, dType: SpecialDay | undefined, mcVal: string | undefined) => {
-                      if (!shiftRuns(sh.enabled, calOpen[s], dType)) return "Off";
-                      if (mcVal !== undefined) return `${mcVal.replace(" MC", "").replace(" · ", "/")}${dType === "ot" ? "+OT" : ""}`;
-                      if (dType === "ot") return `${mcText(activeGate, sh)}+OT`;
-                      return mcText(activeGate, sh);
-                    };
-                    return `D ${fmtSide(dayCfg, "day", dayOv, dayMc)} · N ${fmtSide(nightCfg, "night", nightOv, nightMc)}`;
-                  }
-                  return "Mixed";
-                }
-                return ov ? SPECIAL_LABEL[ov] : null;
-              })();
-
-              // Muted standard value on dates without a special day, when viewing a single gate
-              const baseSubText = (() => {
-                if (badgeText || isMultiGate) return null;
-                if (overrideTarget === "both") {
-                  const dRuns = shiftRuns(dayCfg.enabled, calOpen.day);
-                  const nRuns = shiftRuns(nightCfg.enabled, calOpen.night);
-                  if (!dRuns && !nRuns) return "Off";
-                  const dMc = mcText(activeGate, dayCfg);
-                  const nMc = mcText(activeGate, nightCfg);
-                  if (dRuns && nRuns && dMc === nMc && dayCfg.otEnabled === nightCfg.otEnabled) {
-                    return `${dMc} MC${dayCfg.otEnabled ? " · OT" : ""}`;
-                  }
-                  return `D ${dRuns ? dMc : "Off"} · N ${nRuns ? nMc : "Off"}`;
-                }
-                const sh = gateCfg.shifts[overrideTarget];
-                if (!shiftRuns(sh.enabled, calOpen[overrideTarget])) return "Off";
-                return `${mcText(activeGate, sh)} MC${sh.otEnabled ? " · OT" : ""}`;
-              })();
-
-              return (
-                <button
-                  key={d}
-                  type="button"
-                  aria-label={`${date}${badgeText ? ` · ${badgeText}` : baseSubText ? ` · standard ${baseSubText}` : ""}${isHoliday ? " · holiday" : ""}`}
-                  title={
-                    isMultiGate
-                      ? `${dateObj.format("ddd DD/MM")} · Calendar: ${holidayLabel}`
-                      : `${dateObj.format("ddd DD/MM")} · Calendar: ${holidayLabel} · Day: ${dayMc !== undefined ? `${dayMc} ` : ""}${dayOv ? SPECIAL_LABEL[dayOv] : "standard"} · Night: ${nightMc !== undefined ? `${nightMc} ` : ""}${nightOv ? SPECIAL_LABEL[nightOv] : "standard"}`
-                  }
-                  onMouseDown={(e) => {
-                    if (e.button !== 0) return;
-                    e.preventDefault();
-                    startPaint(date);
-                  }}
-                  onMouseEnter={() => continuePaint(date)}
-                  onClick={(e) => {
-                    if (e.detail === 0) startPaint(date);
-                  }}
-                  className={`relative flex h-[78px] flex-col justify-between border-b border-r border-slate-100 p-2 text-left transition-colors cursor-pointer focus-visible:z-10 focus-visible:outline-2 focus-visible:outline-indigo-500 [&:nth-child(7n)]:border-r-0 ${
-                    status === "off" ? "bg-slate-50" : isHoliday && !status ? "bg-rose-50/40 hover:bg-rose-50" : "bg-white hover:bg-slate-50"
-                  }`}
-                >
-                  {status && <span aria-hidden className={`absolute inset-y-0 left-0 w-[3px] ${STATUS_STYLE[status].bar}`} />}
-                  <span className="flex items-start justify-between gap-1">
-                    <span
-                      className={`inline-flex h-6 min-w-6 items-center justify-center rounded-full px-1 text-[12.5px] font-medium ${
-                        isToday
-                          ? "bg-indigo-600 text-white"
-                          : status === "off"
-                          ? "text-slate-400 line-through"
-                          : isHoliday
-                          ? "text-rose-600"
-                          : "text-slate-800"
-                      }`}
-                    >
-                      {d}
-                    </span>
-                    {isHoliday && (
-                      // On a holiday with a special day, the date is opened by it (except Off).
-                      <span className="mt-1 text-[10px] font-medium text-rose-500">{badgeText && status !== "off" ? "Holiday · opened" : "Holiday"}</span>
-                    )}
-                  </span>
-                  {badgeText && status ? (
-                    <span className={`self-start truncate rounded px-1.5 py-0.5 text-[11px] font-semibold leading-tight ${STATUS_STYLE[status].pill}`}>
-                      {badgeText}
-                    </span>
-                  ) : baseSubText ? (
-                    <span className={`truncate text-[11px] ${isHoliday ? "text-rose-400" : "text-slate-400"}`}>{baseSubText}</span>
-                  ) : (
-                    <span />
-                  )}
-                </button>
-              );
-            })}
-            {Array.from({ length: trailingEmptySlots }).map((_, i) => (
-              <div key={`trail-${i}`} className="border-b border-r border-slate-100 bg-slate-50/50 [&:nth-child(7n)]:border-r-0" />
-            ))}
-          </div>
-        </div>
-
-        <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-[12px] text-slate-500">
-          {(
-            [
-              { key: "mc", label: "Custom MC" },
-              { key: "ot", label: "OT" },
-              { key: "work", label: "Normal" },
-              { key: "off", label: "Off" },
-            ] as const
-          ).map(({ key, label }) => (
-            <span key={key} className="inline-flex items-center gap-1.5">
-              <span className={`h-2.5 w-2.5 rounded-sm ${STATUS_STYLE[key].swatch}`} />
-              {label}
-            </span>
-          ))}
-          <span className="inline-flex items-center gap-1.5" title="Holiday in the factory calendar (tbl_date)">
-            <span className="h-2.5 w-2.5 rounded-sm bg-rose-200" />
-            Holiday
-          </span>
-          {(overrideTarget === "both" || isMultiGate) && (
-            <span className="inline-flex items-center gap-1.5">
-              <span className={`h-2.5 w-2.5 rounded-sm ${STATUS_STYLE.mix.swatch}`} />
-              Mixed
+        {/* What a click on a date does now, in the colour of the chosen action. */}
+        <div className={`mb-3 flex flex-wrap items-center gap-x-2.5 gap-y-1 rounded-lg border px-3 py-2 text-[13px] ${brush.card}`}>
+          <brush.Icon size={16} className={`shrink-0 ${brush.text}`} />
+          {brushBlocked ? (
+            <span className={`flex-1 font-medium ${ERROR_TEXT}`}>Enter a valid MC count before choosing dates.</span>
+          ) : (
+            <span className="min-w-0 flex-1 text-slate-700">
+              Click or drag dates to {brushText[specialAction]} for{" "}
+              <b className="font-semibold text-slate-900">
+                {scopeLabel}, {overrideTarget === "both" ? "both shifts" : `${SHIFT_NAME[overrideTarget]} shift`}
+              </b>
+              .{specialAction !== "clear" && " Click a date that already has it to remove it."}
             </span>
           )}
+          <span className="shrink-0 text-[12px] font-medium text-slate-600">
+            {monthOverrideCount} special date{monthOverrideCount === 1 ? "" : "s"}
+          </span>
+        </div>
+
+        <div className="mb-1.5 grid grid-cols-7 gap-1.5">
+          {["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map((d) => (
+            <span key={d} className={`px-2.5 text-[12px] font-semibold ${d === "Sun" ? "text-rose-600" : "text-slate-600"}`}>
+              {d}
+            </span>
+          ))}
+        </div>
+        {/* The weeks share the height left, so the month fills the dialog. */}
+        <div className="grid flex-1 select-none auto-rows-[1fr] grid-cols-7 gap-1.5" onMouseLeave={() => (paintModeRef.current = null)}>
+          {Array.from({ length: leadingEmptySlots }).map((_, i) => (
+            <div key={`lead-${i}`} aria-hidden />
+          ))}
+          {Array.from({ length: daysInMonth }, (_, i) => i + 1).map((d) => {
+            const dateObj = currentMonth.date(d);
+            const date = dateObj.format("YYYY-MM-DD");
+            const calOpen = {
+              day: calendarShiftOpen(factoryCalendar, date, "day"),
+              night: calendarShiftOpen(factoryCalendar, date, "night"),
+            };
+            // Holiday for every shift being edited (tbl_date, or Sunday while it is not loaded).
+            const isHoliday = targetShifts.every((s) => !calOpen[s]);
+            const holidayLabel = SHIFTS.map((s) => `${SHIFT_NAME[s]} ${calOpen[s] ? "working" : "holiday"}`).join(", ");
+            const isToday = date === dayjs().format("YYYY-MM-DD");
+            const ov = overrideFor(date);
+            const mcOv = mcOverrideFor(date);
+            const hasCustomMc = mcOv !== undefined;
+            const dayOv = isMultiGate ? undefined : dayCfg.specialDays[date];
+            const nightOv = isMultiGate ? undefined : nightCfg.specialDays[date];
+            const dayMc = isMultiGate ? undefined : dailyMcText(activeGate, dayCfg, date);
+            const nightMc = isMultiGate ? undefined : dailyMcText(activeGate, nightCfg, date);
+
+            const status: keyof typeof STATUS_STYLE | null =
+              ov === "off"
+                ? "off"
+                : hasCustomMc && mcOv !== "mix"
+                ? "mc"
+                : ov === "ot"
+                ? "ot"
+                : ov === "work"
+                ? "work"
+                : ov === "mix" || mcOv === "mix"
+                ? "mix"
+                : null;
+
+            // One gate in Both mode whose shifts differ: the exact Day and Night values, a line each.
+            const sides = ((): Record<Shift, string> | null => {
+              if (isMultiGate || overrideTarget !== "both") return null;
+              if (status === "mix") {
+                const fmtSide = (sh: ShiftConfig, s: Shift, dType: SpecialDay | undefined, mcVal: string | undefined) => {
+                  if (!shiftRuns(sh.enabled, calOpen[s], dType)) return "Off";
+                  return `${mcVal ?? `${mcText(activeGate, sh)} MC`}${dType === "ot" ? " · OT" : ""}`;
+                };
+                return { day: fmtSide(dayCfg, "day", dayOv, dayMc), night: fmtSide(nightCfg, "night", nightOv, nightMc) };
+              }
+              if (status) return null;
+              const standard = (sh: ShiftConfig, s: Shift) =>
+                shiftRuns(sh.enabled, calOpen[s]) ? `${mcText(activeGate, sh)} MC${sh.otEnabled ? " · OT" : ""}` : "Off";
+              const both = { day: standard(dayCfg, "day"), night: standard(nightCfg, "night") };
+              return both.day === both.night ? null : both;
+            })();
+            const sidesText = sides && `D ${sides.day}, N ${sides.night}`;
+
+            const badgeText = (() => {
+              if (ov === "off") return "Off";
+              if (hasCustomMc && mcOv !== "mix") return `${mcOv}${ov === "ot" ? " · OT" : ""}`;
+              if (ov === "mix" || mcOv === "mix") return sidesText ?? "Mixed";
+              return ov ? SPECIAL_LABEL[ov] : null;
+            })();
+
+            // Standard value on dates without a special day, when viewing a single gate
+            const baseSubText = (() => {
+              if (badgeText || isMultiGate) return null;
+              if (sidesText) return sidesText;
+              const s = overrideTarget === "night" ? "night" : "day";
+              const sh = gateCfg.shifts[s];
+              if (!shiftRuns(sh.enabled, calOpen[s])) return "Off";
+              return `${mcText(activeGate, sh)} MC${sh.otEnabled ? " · OT" : ""}`;
+            })();
+
+            const StatusIcon = status && status !== "mix" ? ACTION_STYLE[status].Icon : null;
+
+            return (
+              <button
+                key={d}
+                type="button"
+                aria-label={`${date}${badgeText ? ` · ${badgeText}` : baseSubText ? ` · standard ${baseSubText}` : ""}${isHoliday ? " · holiday" : ""}`}
+                title={
+                  isMultiGate
+                    ? `${dateObj.format("ddd DD/MM")} · Calendar: ${holidayLabel}`
+                    : `${dateObj.format("ddd DD/MM")} · Calendar: ${holidayLabel} · Day: ${dayMc !== undefined ? `${dayMc} ` : ""}${dayOv ? SPECIAL_LABEL[dayOv] : "standard"} · Night: ${nightMc !== undefined ? `${nightMc} ` : ""}${nightOv ? SPECIAL_LABEL[nightOv] : "standard"}`
+                }
+                onMouseDown={(e) => {
+                  if (e.button !== 0) return;
+                  e.preventDefault();
+                  startPaint(date);
+                }}
+                onMouseEnter={() => continuePaint(date)}
+                onClick={(e) => {
+                  if (e.detail === 0) startPaint(date);
+                }}
+                className={`flex min-w-0 flex-col justify-between gap-1 rounded-lg border px-2 py-1.5 text-left transition-colors focus-visible:outline-2 focus-visible:outline-indigo-500 ${
+                  status ? STATUS_STYLE[status].tile : isHoliday ? "border-rose-100 bg-rose-50" : "border-slate-200 bg-white"
+                } ${brushBlocked ? "cursor-not-allowed" : `cursor-pointer hover:ring-2 ${brush.hover}`}`}
+              >
+                <span className="flex w-full items-center justify-between gap-1">
+                  <span
+                    className={`inline-flex h-6 min-w-6 items-center justify-center rounded-full px-1 text-[14px] font-semibold ${
+                      isToday ? "bg-indigo-600 text-white" : isHoliday ? "text-rose-600" : "text-slate-900"
+                    }`}
+                  >
+                    {d}
+                  </span>
+                  {isHoliday && (
+                    // On a holiday with a special day, the date is opened by it (except Off).
+                    <span className="text-right text-[10.5px] font-medium leading-[12px] text-rose-600">
+                      Holiday
+                      {badgeText && status !== "off" && <span className="block">opened</span>}
+                    </span>
+                  )}
+                </span>
+                {sides ? (
+                  <span className={`flex w-full flex-col gap-0.5 px-1 text-[12px] font-medium leading-tight ${status ? "text-slate-900" : "text-slate-600"}`}>
+                    <span className="flex items-center gap-1">
+                      <Sun size={12} className="shrink-0 text-amber-500" />
+                      <span className="truncate">{sides.day}</span>
+                    </span>
+                    <span className="flex items-center gap-1">
+                      <Moon size={12} className="shrink-0 text-indigo-500" />
+                      <span className="truncate">{sides.night}</span>
+                    </span>
+                  </span>
+                ) : badgeText && status ? (
+                  <span className={`flex w-full items-center gap-1.5 px-1 text-[13px] font-semibold ${STATUS_STYLE[status].text}`}>
+                    {StatusIcon && <StatusIcon size={14} className="shrink-0" />}
+                    <span className="truncate">{badgeText}</span>
+                  </span>
+                ) : (
+                  baseSubText && (
+                    <span className={`w-full truncate px-1 text-[13px] font-medium ${isHoliday ? "text-rose-600" : "text-slate-600"}`}>{baseSubText}</span>
+                  )
+                )}
+              </button>
+            );
+          })}
         </div>
       </div>
     </div>
@@ -1744,33 +1786,29 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
         return sum + (s.enabled ? (s.mcLines ?? 1) : 0);
       }, 0);
 
-    const th = "px-3 py-2 text-[11.5px] font-medium text-slate-500";
-    const otBadge = (shift: ShiftConfig) =>
-      shift.enabled && shift.otEnabled ? (
-        <span className={`inline-block rounded px-1.5 py-0.5 text-[10.5px] font-semibold leading-none ${STATUS_STYLE.ot.pill}`}>OT</span>
-      ) : (
-        <span className="text-slate-300">—</span>
-      );
+    const th = "px-3 py-1.5 text-[12px] font-semibold text-slate-700";
+    // The header names the unit, so a capacity is only its number ("Set MC" while it has none).
+    const capText = (min: number | null) => (min === null ? shortCap(null) : Math.round(min).toLocaleString());
 
     return (
-      <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-hidden p-5 tabular-nums">
+      <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-hidden px-5 py-4 tabular-nums">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="inline-flex items-center gap-0.5 rounded-md bg-slate-100 p-0.5">
+          <div className="inline-flex items-center gap-1.5">
             <button type="button" aria-pressed={summaryMode === "standard"} onClick={() => setSummaryMode("standard")} className={segBtn(summaryMode === "standard")}>
               Standard
-              <span className="text-slate-400">{allEntries.length}</span>
+              <span className="font-normal">{allEntries.length}</span>
             </button>
             <button type="button" aria-pressed={summaryMode === "overrides"} onClick={() => setSummaryMode("overrides")} className={segBtn(summaryMode === "overrides")}>
               Special dates
-              <span className={allOverrides.length > 0 ? "text-indigo-600" : "text-slate-400"}>{allOverrides.length}</span>
+              <span className="font-normal">{allOverrides.length}</span>
             </button>
           </div>
-          <div className="flex items-center gap-4 text-[12.5px] text-slate-500">
+          <div className="flex items-center gap-5 text-[13px] text-slate-700">
             <span className="inline-flex items-center gap-1.5">
-              <Sun size={13} className="text-amber-500" /> Day MC <strong className="font-semibold text-slate-900">{baseMc("day")}</strong>
+              <Sun size={14} className="text-amber-500" /> Day <strong className="font-semibold text-slate-900">{baseMc("day")} MC</strong>
             </span>
             <span className="inline-flex items-center gap-1.5">
-              <Moon size={13} className="text-indigo-500" /> Night MC <strong className="font-semibold text-slate-900">{baseMc("night")}</strong>
+              <Moon size={14} className="text-indigo-500" /> Night <strong className="font-semibold text-slate-900">{baseMc("night")} MC</strong>
             </span>
           </div>
         </div>
@@ -1778,37 +1816,34 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
         {summaryMode === "standard" && (
           <div className="min-h-0 flex-1 overflow-auto rounded-lg border border-slate-200">
             <table className="w-full border-collapse text-[13px]">
-              <thead className="sticky top-0 z-10 bg-slate-50">
-                <tr className="border-b border-slate-200">
-                  <th rowSpan={2} className={`${th} w-[130px] pl-4 text-left`}>
+              <thead className="sticky top-0 z-10 bg-white">
+                <tr>
+                  <th rowSpan={2} className={`${th} w-[130px] border-b border-slate-300 pl-4 text-left align-bottom`}>
                     Gate
                   </th>
-                  <th colSpan={4} className={`${th} border-l border-slate-200 text-center`}>
-                    <span className="inline-flex items-center gap-1 font-semibold text-slate-700">
-                      <Sun size={12} className="text-amber-500" /> Day shift
-                    </span>
+                  {SHIFTS.map((code) => (
+                    <th key={code} colSpan={4} className={`${th} border-l border-slate-200 pt-2 text-center`}>
+                      <span className="inline-flex items-center gap-1.5 text-[13px] text-slate-900">
+                        {code === "day" ? <Sun size={14} className="text-amber-500" /> : <Moon size={14} className="text-indigo-500" />} {SHIFT_NAME[code]} shift
+                      </span>
+                    </th>
+                  ))}
+                  <th rowSpan={2} className={`${th} w-[130px] border-b border-l border-b-slate-300 border-l-slate-200 text-right align-bottom`}>
+                    Per day (min)
                   </th>
-                  <th colSpan={4} className={`${th} border-l border-slate-200 text-center`}>
-                    <span className="inline-flex items-center gap-1 font-semibold text-slate-700">
-                      <Moon size={12} className="text-indigo-500" /> Night shift
-                    </span>
-                  </th>
-                  <th rowSpan={2} className={`${th} w-[120px] border-l border-slate-200 text-right`}>
-                    Capacity / day
-                  </th>
-                  <th rowSpan={2} className={`${th} min-w-[170px] border-l border-slate-200 pr-4 text-left`}>
+                  <th rowSpan={2} className={`${th} min-w-[170px] border-b border-l border-b-slate-300 border-l-slate-200 pr-4 text-left align-bottom`}>
                     Special dates
                   </th>
                 </tr>
-                <tr className="border-b border-slate-200">
+                <tr>
                   {SHIFTS.map((code) => (
                     <React.Fragment key={code}>
-                      <th className={`${th} w-[60px] border-l border-slate-200 text-right`}>MC</th>
-                      <th className={`${th} w-[48px] text-right`} title="Manpower">
+                      <th className={`${th} w-[60px] border-b border-l border-b-slate-300 border-l-slate-200 text-right`}>MC</th>
+                      <th className={`${th} w-[52px] border-b border-slate-300 text-right`} title="Manpower">
                         MP
                       </th>
-                      <th className={`${th} w-[52px] text-center`}>OT</th>
-                      <th className={`${th} w-[96px] text-right`}>Capacity</th>
+                      <th className={`${th} w-[52px] border-b border-slate-300 text-center`}>OT</th>
+                      <th className={`${th} w-[116px] whitespace-nowrap border-b border-slate-300 text-right`}>Capacity (min)</th>
                     </React.Fragment>
                   ))}
                 </tr>
@@ -1819,10 +1854,10 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
                   if (gatesInGroup.length === 0) return null;
                   return (
                     <React.Fragment key={opt.id}>
-                      <tr className="border-b border-slate-200 bg-slate-50/60">
-                        <td colSpan={11} className="px-4 py-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                      <tr className="border-b border-indigo-100 bg-indigo-50">
+                        <th scope="rowgroup" colSpan={11} className="px-4 py-1 text-left text-[12.5px] font-semibold text-indigo-800">
                           {opt.label}
-                        </td>
+                        </th>
                       </tr>
                       {gatesInGroup.map((gateName) => {
                         const g = configsByGroup[opt.id][gateName];
@@ -1836,9 +1871,9 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
                               setActiveTab("standard");
                             }}
                             title="Open in Standard Capacity"
-                            className="group cursor-pointer border-b border-slate-100 transition-colors last:border-b-0 hover:bg-slate-50"
+                            className="group cursor-pointer border-b border-slate-200 transition-colors hover:bg-indigo-50"
                           >
-                            <td className="whitespace-nowrap py-2.5 pl-4 pr-3 font-semibold text-slate-900 group-hover:text-indigo-600">
+                            <td className="whitespace-nowrap py-[7px] pl-4 pr-3 font-semibold text-slate-900 group-hover:text-indigo-700">
                               <span className="inline-flex items-center gap-1.5">
                                 {gateName}
                                 {changed && <span title="Unsaved changes" className="h-1.5 w-1.5 rounded-full bg-amber-500" />}
@@ -1846,28 +1881,33 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
                             </td>
                             {SHIFTS.map((code) => {
                               const s = g.shifts[code];
+                              if (!s.enabled) {
+                                return (
+                                  <td key={code} colSpan={4} className="whitespace-nowrap border-l border-slate-200 px-3 py-[7px] text-center text-slate-600">
+                                    Shift off
+                                  </td>
+                                );
+                              }
                               return (
                                 <React.Fragment key={code}>
-                                  <td className="whitespace-nowrap border-l border-slate-100 px-3 py-2.5 text-right font-semibold text-slate-800">
-                                    {s.enabled ? <McCount gate={gateName} shift={s} /> : <span className="font-normal text-slate-400">Off</span>}
+                                  <td className="whitespace-nowrap border-l border-slate-200 px-3 py-[7px] text-right font-semibold text-slate-900">
+                                    <McCount gate={gateName} shift={s} />
                                   </td>
-                                  <td className="whitespace-nowrap px-3 py-2.5 text-right text-slate-700">
+                                  <td className="whitespace-nowrap px-3 py-[7px] text-right">
                                     <Manpower gate={gateName} shift={s} />
                                   </td>
-                                  <td className="whitespace-nowrap px-3 py-2.5 text-center">{otBadge(s)}</td>
-                                  <td className="whitespace-nowrap px-3 py-2.5 text-right text-slate-600">
-                                    {s.enabled ? formatMinutes(shiftCapacityMin(s, code, gateName, s.otEnabled)) : <span className="text-slate-300">0 min</span>}
+                                  <td className="whitespace-nowrap px-3 py-[7px] text-center">
+                                    {s.otEnabled && <span className={`inline-block rounded px-1.5 py-0.5 text-[11px] font-semibold leading-none ${STATUS_STYLE.ot.pill}`}>OT</span>}
                                   </td>
+                                  <td className="whitespace-nowrap px-3 py-[7px] text-right text-slate-800">{capText(shiftCapacityMin(s, code, gateName, s.otEnabled))}</td>
                                 </React.Fragment>
                               );
                             })}
-                            <td className="whitespace-nowrap border-l border-slate-100 px-3 py-2.5 text-right font-semibold text-indigo-600">
-                              {formatMinutes(calcGateDayMin(g))}
+                            <td className="whitespace-nowrap border-l border-slate-200 px-3 py-[7px] text-right font-semibold text-indigo-700">
+                              {capText(calcGateDayMin(g))}
                             </td>
-                            <td className="border-l border-slate-100 py-2 pl-3 pr-4" onClick={(e) => e.stopPropagation()}>
-                              {gateItems.length === 0 ? (
-                                <span className="text-slate-300">—</span>
-                              ) : (
+                            <td className="border-l border-slate-200 py-1 pl-3 pr-4" onClick={(e) => e.stopPropagation()}>
+                              {gateItems.length > 0 && (
                                 <div className="flex flex-wrap items-center gap-1">
                                   {gateItems.slice(0, 2).map((it) => (
                                     <button
@@ -1885,7 +1925,7 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
                                     <button
                                       type="button"
                                       onClick={() => setSummaryMode("overrides")}
-                                      className="rounded px-1.5 py-0.5 text-[11px] font-medium text-slate-500 hover:bg-slate-100 hover:text-slate-900 cursor-pointer"
+                                      className="rounded px-1.5 py-0.5 text-[12px] font-medium text-indigo-700 hover:underline cursor-pointer"
                                     >
                                       +{gateItems.length - 2} more
                                     </button>
@@ -1918,8 +1958,8 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
           ) : (
             <div className="min-h-0 flex-1 overflow-auto rounded-lg border border-slate-200">
               <table className="w-full border-collapse text-[13px]">
-                <thead className="sticky top-0 z-10 bg-slate-50">
-                  <tr className="border-b border-slate-200">
+                <thead className="sticky top-0 z-10 bg-white">
+                  <tr className="border-b border-slate-300 [&>th]:py-2">
                     <th className={`${th} pl-4 text-left`}>Date</th>
                     <th className={`${th} text-left`}>Gate</th>
                     <th className={`${th} text-left`}>Shift</th>
@@ -1930,15 +1970,15 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
                     </th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-100">
+                <tbody className="divide-y divide-slate-200 border-b border-slate-200">
                   {allOverrides.map((it) => (
-                    <tr key={`${it.resourceGroup}-${it.gate}-${it.date}-${it.shift}`} className="group hover:bg-slate-50">
-                      <td className="whitespace-nowrap py-2.5 pl-4 pr-3 font-medium text-slate-800">
-                        {dayjs(it.date).format("DD MMM YYYY")} <span className="font-normal text-slate-400">{dayjs(it.date).format("ddd")}</span>
+                    <tr key={`${it.resourceGroup}-${it.gate}-${it.date}-${it.shift}`} className="group hover:bg-indigo-50">
+                      <td className="whitespace-nowrap py-2.5 pl-4 pr-3 font-medium text-slate-900">
+                        {dayjs(it.date).format("DD MMM YYYY")} <span className="font-normal text-slate-600">{dayjs(it.date).format("ddd")}</span>
                       </td>
                       <td className="whitespace-nowrap px-3 py-2.5">
                         <span className="font-semibold text-slate-900">{it.gate}</span>
-                        <span className="ml-1.5 text-[11.5px] text-slate-400">{RESOURCE_GROUP_LABEL[it.resourceGroup]}</span>
+                        <span className="ml-1.5 text-[12px] text-slate-600">{RESOURCE_GROUP_LABEL[it.resourceGroup]}</span>
                       </td>
                       <td className="whitespace-nowrap px-3 py-2.5 text-slate-700">
                         <span className="inline-flex items-center gap-1.5">
@@ -1957,7 +1997,7 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
                           <button
                             type="button"
                             onClick={() => openOnCalendar(it)}
-                            className="rounded px-2 py-1 text-[12px] font-medium text-slate-600 hover:bg-slate-100 hover:text-slate-900 cursor-pointer"
+                            className="rounded px-2 py-1 text-[12.5px] font-medium text-indigo-700 hover:bg-indigo-100 cursor-pointer"
                           >
                             Edit
                           </button>
@@ -1965,7 +2005,7 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
                             type="button"
                             onClick={() => clearSingleOverride(it)}
                             title="Remove this special date"
-                            className="rounded px-2 py-1 text-[12px] font-medium text-slate-500 hover:bg-rose-50 hover:text-rose-700 cursor-pointer"
+                            className="rounded px-2 py-1 text-[12.5px] font-medium text-slate-700 hover:bg-rose-50 hover:text-rose-700 cursor-pointer"
                           >
                             Remove
                           </button>
@@ -2192,7 +2232,7 @@ const McCount: React.FC<{ gate: string; shift: ShiftConfig }> = ({ gate, shift }
   return (
     <>
       {mcText(gate, shift)}
-      {types && <span className="ml-1 text-[11px] font-normal text-slate-400">({types})</span>}
+      {types && <span className="ml-1 text-[11.5px] font-normal text-slate-600">({types})</span>}
     </>
   );
 };
@@ -2200,12 +2240,12 @@ const McCount: React.FC<{ gate: string; shift: ShiftConfig }> = ({ gate, shift }
 /** Manpower of a shift in the All Gates table: bold where capacity counts it (MANPOWER_GATES, MANPOWER_ONLY_GATES), muted
  *  where it is for information only. */
 const Manpower: React.FC<{ gate: string; shift: ShiftConfig }> = ({ gate, shift }) => {
-  if (!shift.enabled || shift.manpower === null) return <span className="text-slate-300">—</span>;
+  if (shift.manpower === null) return null;
   // AT-FIN (LINE_MP_GATES) counts its people as the limit on the lines a shift opens.
   return MANPOWER_GATES.has(gate) || MANPOWER_ONLY_GATES.has(gate) || Object.prototype.hasOwnProperty.call(LINE_MP_GATES, gate) ? (
-    <span className="font-semibold text-slate-800">{shift.manpower}</span>
+    <span className="font-semibold text-slate-900">{shift.manpower}</span>
   ) : (
-    <span className="text-slate-500">{shift.manpower}</span>
+    <span className="text-slate-600">{shift.manpower}</span>
   );
 };
 
@@ -2260,6 +2300,51 @@ const NumberInput: React.FC<{
         </span>
       )}
     </span>
+  );
+};
+
+/** One Custom MC count: a label, and the number between − and + buttons. Its error shows under the row. */
+const McStepper: React.FC<{ label: string; ariaLabel: string; value: number; onChange: (value: number) => void }> = ({ label, ariaLabel, value, onChange }) => {
+  const errorId = useId();
+  const error = customMcError(value);
+  const stepBtn =
+    "inline-flex h-full w-8 shrink-0 items-center justify-center text-slate-600 transition-colors hover:bg-indigo-50 hover:text-indigo-700 disabled:cursor-not-allowed disabled:opacity-40 cursor-pointer";
+  return (
+    <div>
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-[12.5px] font-medium text-slate-700">{label}</span>
+        <span
+          className={`inline-flex h-8 w-[128px] items-center overflow-hidden rounded-lg border bg-white focus-within:ring-2 ${
+            error ? "border-red-600 focus-within:ring-red-600/20" : "border-slate-300 focus-within:border-indigo-500 focus-within:ring-indigo-500/20"
+          }`}
+        >
+          <button type="button" aria-label={`${ariaLabel}: one less`} disabled={value <= 0} onClick={() => onChange(Math.max(0, Math.ceil(value) - 1))} className={stepBtn}>
+            <Minus size={14} />
+          </button>
+          <input
+            type="number"
+            min={0}
+            aria-label={ariaLabel}
+            aria-invalid={error ? true : undefined}
+            aria-describedby={error ? errorId : undefined}
+            value={value}
+            onChange={(e) => {
+              const n = Number(e.target.value);
+              if (Number.isFinite(n)) onChange(n);
+            }}
+            className="h-full w-full min-w-0 border-x border-slate-200 bg-transparent text-center text-[14px] font-semibold text-slate-900 outline-none [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+          />
+          <button type="button" aria-label={`${ariaLabel}: one more`} onClick={() => onChange(Math.max(0, Math.floor(value) + 1))} className={stepBtn}>
+            <Plus size={14} />
+          </button>
+        </span>
+      </div>
+      {error && (
+        <p id={errorId} role="alert" className={`mt-1 text-right text-[11px] font-medium leading-tight ${ERROR_TEXT}`}>
+          {error}
+        </p>
+      )}
+    </div>
   );
 };
 
