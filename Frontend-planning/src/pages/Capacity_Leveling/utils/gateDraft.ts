@@ -1,6 +1,6 @@
 import type { LotItem } from "../types";
 import type { GateSaveEntry, GateSaveModeInput } from "../hooks/api";
-import { applyBoardCardOrder, sameNightSet, serializeBoardCardOrder, type BoardCardOrder, type BoardNightCardMap } from "./boardCardOrder.ts";
+import { applyBoardCardOrder, lotsOnDays, sameNightSet, serializeBoardCardOrder, type BoardCardOrder, type BoardNightCardMap } from "./boardCardOrder.ts";
 
 /**
  * Unsaved changes of one gate: cards whose date changed, days whose card order changed, and how
@@ -71,8 +71,9 @@ export const summarizeGateDrafts = (
       }
       return groups;
     };
-    const saved = sequence(applyBoardCardOrder(boardLots, savedOrder));
-    const effective = sequence(applyBoardCardOrder(boardLots, effectiveOrder, manualOrderKeys));
+    const editedDays = lotsOnDays(boardLots, localKeys);
+    const saved = sequence(applyBoardCardOrder(editedDays, savedOrder));
+    const effective = sequence(applyBoardCardOrder(editedDays, effectiveOrder, manualOrderKeys));
     for (const [key, ids] of effective) {
       const idSet = new Set(ids);
       const savedNight = new Set([...(savedNightCards?.get(key) ?? [])].filter((id) => idSet.has(id)));

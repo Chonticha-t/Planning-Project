@@ -277,15 +277,28 @@ export const occupancyWindow = (data: LevelingData, lot: LotItem, arrival = lot.
   return { startDate: arrival, endDate, get dates() { return calendar.all.slice(first, last); } };
 };
 
+const checkedDates = new Map<string, boolean>();
+
+/** A real calendar date as YYYY-MM-DD. Thousands of rows share a few hundred dates, so each is parsed once. */
+const isCalendarDate = (value: string): boolean => {
+  const known = checkedDates.get(value);
+  if (known !== undefined) return known;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const parsed = dayjs(value);
+  const valid = parsed.isValid() && parsed.format("YYYY-MM-DD") === value;
+  checkedDates.set(value, valid);
+  return valid;
+};
+
 /** Planned dates are arrival dates in the arrival-plan version. */
 export const plannedArrivalDate = (
   arrival: string | null | undefined,
   lot?: Pick<LotItem, "plannedDate" | "baseDate">,
   useBaseDates = false
 ): string | null => {
-  if (!arrival || !/^\d{4}-\d{2}-\d{2}$/.test(arrival) || !dayjs(arrival).isValid() || dayjs(arrival).format("YYYY-MM-DD") !== arrival) return null;
+  if (!arrival || !isCalendarDate(arrival)) return null;
   const date = !useBaseDates && lot ? lot.plannedDate : arrival;
-  return date && /^\d{4}-\d{2}-\d{2}$/.test(date) && dayjs(date).isValid() && dayjs(date).format("YYYY-MM-DD") === date ? date : null;
+  return date && isCalendarDate(date) ? date : null;
 };
 
 /** Format a saved plan timestamp as "30 Nov · 08:30" (with clean fallback when timestamp is absent). */
@@ -351,8 +364,23 @@ const compareNullableNumber = (a: number | null, b: number | null) =>
 const compareBoardPriority = (a: BoardPriority, b: BoardPriority) =>
   a[0] - b[0] || a[1] - b[1] || compareNullableNumber(a[2], b[2]) || compareNullableNumber(a[3], b[3]);
 
-/** One visible card per physical lot/gate/planned arrival; retain every allocation. */
-export const buildBoardLots = (data: LevelingData, lots: LotItem[], category: ProcessCategory = "ALL"): LotItem[] => {
+type BuiltBoardCard = { rows: GateArrivalRow[]; sources: LotItem[]; lot: LotItem; priority: BoardPriority; groupRank: number };
+/** Cards of the last board built from one loaded plan; keep one per plan and Process Group. */
+export type BoardCardCache = Map<string, BuiltBoardCard>;
+
+const sameItems = <T,>(a: readonly T[], b: readonly T[]) => a.length === b.length && a.every((item, index) => item === b[index]);
+
+/**
+ * One visible card per physical lot/gate/planned arrival; retain every allocation.
+ * With `cache`, a card whose rows and lots did not change since the last call is used again as it is:
+ * a move changes a few of thousands of cards.
+ */
+export const buildBoardLots = (
+  data: LevelingData,
+  lots: LotItem[],
+  category: ProcessCategory = "ALL",
+  cache?: BoardCardCache
+): LotItem[] => {
   const sources = new Map(lots.map((lot) => [siblingKey(lot.workKey, lot.gate), lot]));
   const gateGroups = buildGateGroupMap(data.gates);
   const buckets = new Map<string, { rows: GateArrivalRow[]; members: Map<string, LotItem>; date: string }>();
@@ -369,8 +397,10 @@ export const buildBoardLots = (data: LevelingData, lots: LotItem[], category: Pr
     bucket.members.set(source.id, source);
     buckets.set(key, bucket);
   }
-  return [...buckets].map(([id, { rows, members, date }]) => {
+  const cards = [...buckets].map(([id, { rows, members, date }]): BuiltBoardCard => {
     const sources = [...members.values()];
+    const known = cache?.get(id);
+    if (known && sameItems(known.rows, rows) && sameItems(known.sources, sources)) return known;
     const representative = sources.find(isMoved) || sources[0];
     const activeRow = rows.find((row) => row.gate_state === "in_gate") ?? rows[0];
     const summary = summarizeGateQuantities(rows);
@@ -425,14 +455,42 @@ export const buildBoardLots = (data: LevelingData, lots: LotItem[], category: Pr
       mustOut: deadlines[0] || "", leadDays: durations.every((value) => value && value > 0) ? Math.max(...durations as number[]) : null,
       ...(totalProcInGate !== undefined ? { totalProcInGate } : {}),
     };
-    return { lot, priority, groupRank };
-  }).sort((a, b) => a.lot.plannedDate.localeCompare(b.lot.plannedDate)
+    return { rows, sources, lot, priority, groupRank };
+  });
+  if (cache) {
+    cache.clear();
+    for (const card of cards) cache.set(card.lot.id, card);
+  }
+  return cards.sort((a, b) => a.lot.plannedDate.localeCompare(b.lot.plannedDate)
     || a.groupRank - b.groupRank
     || compareBoardPriority(a.priority, b.priority)
     || Number(lotKind(a.lot) !== "lot") - Number(lotKind(b.lot) !== "lot")
     || a.lot.label.localeCompare(b.lot.label)
     || a.lot.id.localeCompare(b.lot.id))
     .map(({ lot }) => lot);
+};
+
+/**
+ * The board of one Process Group taken from the board of every group: the same cards as
+ * buildBoardLots(data, lots, category), without building them again. A card with only some of its rows
+ * in the group has other quantities there, so then the board is built.
+ */
+export const boardLotsInCategory = (
+  data: LevelingData,
+  lots: LotItem[],
+  board: LotItem[],
+  category: ProcessCategory
+): LotItem[] => {
+  if (category === "ALL") return board;
+  const gateGroups = buildGateGroupMap(data.gates);
+  const result: LotItem[] = [];
+  for (const card of board) {
+    const rows = card.allocations ?? [];
+    const matching = rows.filter((row) => matchesGateCategory(row.gate_name, row.process_group, category, gateGroups)).length;
+    if (matching === rows.length) result.push(card);
+    else if (matching > 0) return buildBoardLots(data, lots, category);
+  }
+  return result;
 };
 
 export const resolveCapacityForCategory = (
@@ -810,6 +868,8 @@ export const calculateKpis = (
   options?: {
     category?: ProcessCategory;
     visibleGates?: readonly Pick<LevelingData["gates"][number], "gate">[];
+    /** plannedDateIndex(lots, data), when the caller has it already. */
+    planned?: Map<string, string>;
   }
 ): LevelingKpiData => {
   const allowedGates = options?.visibleGates
@@ -826,7 +886,7 @@ export const calculateKpis = (
         .map(([gate]) => `${gate} · ${day.displayDate}`)
     );
   const red = overloaded(grid);
-  const planned = plannedDateIndex(lots, data);
+  const planned = options?.planned ?? plannedDateIndex(lots, data);
   const activeLots = lots.filter(
     (lot) =>
       !lot.passedGate &&

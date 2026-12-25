@@ -7,6 +7,7 @@ import { allocateBoardShifts, allocatePreviewMoveShifts, mpDaysOn } from "./boar
 import {
   applyBoardCardOrder,
   flattenBoardNightCardIds,
+  lotsOnDays,
   moveBoardCardsToShift,
   readBoardCardOrder,
   readBoardNightCards,
@@ -31,6 +32,7 @@ import type { ApiCard, CapacityDay, DayGateLoad, GateArrivalRow, LevelingData, L
 import {
   adjacentGateDates,
   buildGrid,
+  boardLotsInCategory,
   buildBoardLots,
   boardCounts,
   boardCountLabel,
@@ -58,6 +60,7 @@ import {
   toLotItem,
   zeroLoadReason,
   classifyPlanUpdates,
+  type BoardCardCache,
 } from "./levelingCalculations.ts";
 
 test("gate load uses the gate process runtime (pcs_lot / uph * 60); missing UPH, gates outside routing and Input WIP add 0", () => {
@@ -1723,4 +1726,71 @@ test("AT-FIN's cells, KPI and move preview take the % of its line plan", () => {
   // Nobody at the gate: no capacity, not 0%.
   source.capacity[FIN]["2026-11-16"] = { ...day, shifts: { ...day.shifts, day: { ...day.shifts.day, manpower: 0 } } };
   assert.equal(cellOf(withMpPlan(grid, plan((lot) => lot.plannedDate)), "2026-11-16", FIN).capacityMin, 0);
+});
+
+test("a board built with a cache equals a fresh one after moves, and keeps the cards that did not change", () => {
+  const source = data([0, 1, 2, 3].map((i) => card({ id: `card-${i}`, workKey: `work-${i}`, lotNo: i < 2 ? "SAME" : `LOT-${i}` })));
+  const lots = source.cards.map(toLotItem);
+  const cache: BoardCardCache = new Map();
+  const first = buildBoardLots(source, lots, "ALL", cache);
+  assert.deepEqual(first, buildBoardLots(source, lots));
+
+  // One of the two allocations of SAME leaves the day, so both the card it leaves and its new card are built.
+  const moved = lots.map((lot) => (lot.id === "card-1" ? { ...lot, plannedDate: "2026-11-17" } : lot));
+  const second = buildBoardLots(source, moved, "ALL", cache);
+  assert.deepEqual(second, buildBoardLots(source, moved));
+  assert.equal(second.length, 4);
+  assert.equal(second.filter((lot) => first.includes(lot)).length, 2);
+
+  // The same day and id, with a changed lot: never the old card.
+  const noted = moved.map((lot) => (lot.id === "card-3" ? { ...lot, isHold: true } : lot));
+  const third = buildBoardLots(source, noted, "ALL", cache);
+  assert.deepEqual(third, buildBoardLots(source, noted));
+  assert.equal(third.find((lot) => lot.label === "LOT-3")?.isHold, true);
+  assert.deepEqual(buildBoardLots(source, lots, "ALL", cache), first);
+});
+
+test("the board of a Process Group taken from the whole board equals the one built for it", () => {
+  const source = data([
+    card({ id: "gen", workKey: "gen", lotNo: "GEN" }),
+    card({ id: "auto", workKey: "auto", lotNo: "AUTO", processGroup: "EFPC_AUTO" }),
+    card({ id: "smt", workKey: "smt", lotNo: "FULL", gate: "MMOT" }),
+  ]);
+  const lots = source.cards.map(toLotItem);
+  const board = buildBoardLots(source, lots);
+  assert.equal(boardLotsInCategory(source, lots, board, "ALL"), board);
+  for (const category of ["EFPC_GEN", "EFPC_AUTO", "EFPC_NON", "SMT"] as const) {
+    assert.deepEqual(boardLotsInCategory(source, lots, board, category), buildBoardLots(source, lots, category));
+  }
+
+  // One lot shared by two groups: its card in a group counts only that group's rows.
+  const shared = data([
+    card({ id: "a", workKey: "a", lotNo: "SHARED", qty: 1000 }),
+    card({ id: "b", workKey: "b", lotNo: "SHARED", qty: 3000, processGroup: "EFPC_AUTO" }),
+  ]);
+  const sharedLots = shared.cards.map(toLotItem);
+  const gen = boardLotsInCategory(shared, sharedLots, buildBoardLots(shared, sharedLots), "EFPC_GEN");
+  assert.deepEqual(gen, buildBoardLots(shared, sharedLots, "EFPC_GEN"));
+  assert.deepEqual(gen.map((lot) => [lot.qty, lot.allocations?.length]), [[1000, 1]]);
+});
+
+test("lotsOnDays keeps only the cards of the given gate and day, in board order", () => {
+  const source = data([
+    card({ id: "1", workKey: "1", lotNo: "A" }),
+    card({ id: "2", workKey: "2", lotNo: "B", gate: "FIN" }),
+    card({ id: "3", workKey: "3", lotNo: "C", arriveBy: "2026-11-17" }),
+    card({ id: "4", workKey: "4", lotNo: "D" }),
+  ]);
+  const board = buildBoardLots(source, source.cards.map(toLotItem));
+  assert.deepEqual(lotsOnDays(board, new Set([JSON.stringify(["FADL", "2026-11-16"])])).map((lot) => lot.label), ["A", "D"]);
+  assert.deepEqual(lotsOnDays(board, new Set()), []);
+});
+
+test("an impossible or malformed date never becomes a planned date, also when asked again", () => {
+  for (const bad of ["2026-02-30", "2026-13-01", "2026-1-05", "2026-12-25T00:00:00", "abc", "", null, undefined]) {
+    assert.equal(plannedArrivalDate(bad), null);
+    assert.equal(plannedArrivalDate(bad), null);
+    assert.equal(plannedArrivalDate("2026-12-25", { plannedDate: bad as string, baseDate: "2026-12-25" }), null);
+  }
+  assert.equal(plannedArrivalDate("2024-02-29"), "2024-02-29");
 });

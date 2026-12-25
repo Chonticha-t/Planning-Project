@@ -1,8 +1,8 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "motion/react";
 import dayjs from "dayjs";
-import { Check, Save, X } from "lucide-react";
+import { Check, CircleAlert, Save, X } from "lucide-react";
 import { CallyDatePicker } from "@/components/CallyCalendar";
 import { GateShortcuts } from "./GateShortcuts";
 import type { GatePlanCheck, GateRevisionInfo, ProcessCategory } from "../types";
@@ -10,6 +10,7 @@ import type { GateDraftSummary } from "../utils/gateDraft";
 import type { MpOverDay } from "../utils/mpLines";
 import { SAVE_MODE_BADGE } from "../utils/saveModeBadge";
 import { chipClass, DIALOG_LABEL } from "../utils/dialogStyles";
+import { saveNoteError } from "../utils/saveNote";
 
 interface SavePlanModalProps {
   isOpen: boolean;
@@ -47,6 +48,13 @@ const QUICK_REASONS = [
   { label: "Material", value: "Material readiness aligned" },
 ];
 
+const FieldError = ({ id, children }: { id: string; children: React.ReactNode }) => (
+  <p id={id} role="alert" className="flex items-center gap-1.5 text-xs font-semibold text-rose-600">
+    <CircleAlert size={14} className="shrink-0" aria-hidden="true" />
+    {children}
+  </p>
+);
+
 export const SavePlanModal: React.FC<SavePlanModalProps> = ({
   isOpen,
   onClose,
@@ -63,7 +71,10 @@ export const SavePlanModal: React.FC<SavePlanModalProps> = ({
   overDays = [],
 }) => {
   const [reason, setReason] = useState("");
-  const [errorMsg, setErrorMsg] = useState("");
+  /** Save was pressed: from then on a missing field shows its error until it is filled. */
+  const [triedToSave, setTriedToSave] = useState(false);
+  const noteRef = useRef<HTMLTextAreaElement>(null);
+  const cutoffRef = useRef<HTMLDivElement>(null);
   const [selectedGates, setSelectedGates] = useState<ReadonlySet<string>>(new Set());
   const [releasePreset, setReleasePreset] = useState<ReleasePreset>("all");
   const [customDate, setCustomDate] = useState<string>("");
@@ -78,7 +89,7 @@ export const SavePlanModal: React.FC<SavePlanModalProps> = ({
   useEffect(() => {
     if (!isOpen) return;
     setReason(hasReset ? "Reset to Required" : "");
-    setErrorMsg("");
+    setTriedToSave(false);
     if (!initialReleasedThrough) {
       setReleasePreset("all");
       setCustomDate(week1Date || today || "");
@@ -160,18 +171,18 @@ export const SavePlanModal: React.FC<SavePlanModalProps> = ({
   const hasLateLots = lateLots > 0;
   const requiresReason = hasRedCells || hasLateLots;
 
+  const noteProblem = saveNoteError(reason, requiresReason);
+  // A note that is too long shows at once: waiting for Save would not help to shorten it.
+  const noteError = noteProblem && (triedToSave || noteProblem.kind === "too_long") ? noteProblem.text : null;
+  const cutoffMissing = releasePreset === "custom" && !customDate;
+  const cutoffError = triedToSave && cutoffMissing;
+
   const handleSave = () => {
-    if (chosen.length === 0) {
-      setErrorMsg("Select at least one gate.");
-      return;
-    }
-    if (blockedDays.length > 0) return;
-    if (requiresReason && !reason.trim()) {
-      setErrorMsg("Please enter or select a reason.");
-      return;
-    }
-    if (releasePreset === "custom" && !customDate) {
-      setErrorMsg("Please choose a cutoff date.");
+    if (chosen.length === 0 || blockedDays.length > 0) return;
+    if (cutoffMissing || noteProblem) {
+      setTriedToSave(true);
+      if (cutoffMissing) cutoffRef.current?.scrollIntoView({ block: "nearest" });
+      else noteRef.current?.focus();
       return;
     }
     onConfirmSave(reason, chosen.map((item) => item.gate), effectiveReleasedThroughDate);
@@ -203,7 +214,6 @@ export const SavePlanModal: React.FC<SavePlanModalProps> = ({
   const chooseRelease = (id: ReleasePreset, date: string) => {
     setReleasePreset(id);
     if (date) setCustomDate(date);
-    if (errorMsg) setErrorMsg("");
   };
 
   const checkCells = [
@@ -266,7 +276,7 @@ export const SavePlanModal: React.FC<SavePlanModalProps> = ({
                 <div className="flex min-h-6 items-center justify-between gap-2">
                   <h3 className={DIALOG_LABEL}>Gates to save</h3>
                   <GateShortcuts gates={primaryRows.map((row) => row.gate)} selected={selectedGates} currentGate={currentGate}
-                    onChange={(next) => { setSelectedGates(next); setErrorMsg(""); }} />
+                    onChange={setSelectedGates} />
                 </div>
 
                 <ul className={`-m-1 grid max-h-[272px] gap-2 overflow-y-auto p-1 ${GATE_COLUMNS[Math.min(primaryRows.length, 3)] ?? ""}`}>
@@ -286,10 +296,7 @@ export const SavePlanModal: React.FC<SavePlanModalProps> = ({
                           <input
                             type="checkbox"
                             checked={active}
-                            onChange={() => {
-                              toggleGate(gate);
-                              if (errorMsg) setErrorMsg("");
-                            }}
+                            onChange={() => toggleGate(gate)}
                             className="sr-only"
                           />
                           <span className="flex items-center justify-between gap-2">
@@ -321,10 +328,7 @@ export const SavePlanModal: React.FC<SavePlanModalProps> = ({
                           key={gate}
                           type="button"
                           aria-pressed={active}
-                          onClick={() => {
-                            toggleGate(gate);
-                            if (errorMsg) setErrorMsg("");
-                          }}
+                          onClick={() => toggleGate(gate)}
                           className={`${chipClass(active)} h-7`}
                         >
                           {active && <Check size={11} strokeWidth={3} />}
@@ -386,16 +390,16 @@ export const SavePlanModal: React.FC<SavePlanModalProps> = ({
                 </div>
 
                 {releasePreset === "custom" && (
-                  <CallyDatePicker
-                    value={customDate}
-                    min={today}
-                    onChange={(val) => {
-                      setCustomDate(val);
-                      if (errorMsg) setErrorMsg("");
-                    }}
-                    placeholder="Select cutoff date"
-                    className="w-full"
-                  />
+                  <div ref={cutoffRef} className="space-y-2">
+                    <CallyDatePicker
+                      value={customDate}
+                      min={today}
+                      onChange={setCustomDate}
+                      placeholder="Select cutoff date"
+                      className={`w-full ${cutoffError ? "rounded-lg ring-1 ring-rose-600" : ""}`}
+                    />
+                    {cutoffError && <FieldError id="save-gates-cutoff-error">Pick the last date to show.</FieldError>}
+                  </div>
                 )}
 
                 {effectiveReleasedThroughDate && (
@@ -424,10 +428,7 @@ export const SavePlanModal: React.FC<SavePlanModalProps> = ({
                         key={preset.value}
                         type="button"
                         aria-pressed={reason === preset.value}
-                        onClick={() => {
-                          setReason(preset.value);
-                          if (errorMsg) setErrorMsg("");
-                        }}
+                        onClick={() => setReason(preset.value)}
                         className={`${chipClass(reason === preset.value)} h-7`}
                       >
                         {preset.label}
@@ -437,18 +438,20 @@ export const SavePlanModal: React.FC<SavePlanModalProps> = ({
                 )}
 
                 <textarea
+                  ref={noteRef}
                   id="save-gates-reason"
                   rows={3}
                   value={reason}
-                  onChange={(e) => {
-                    setReason(e.target.value);
-                    if (errorMsg) setErrorMsg("");
-                  }}
+                  aria-required={requiresReason}
+                  aria-invalid={noteError ? true : undefined}
+                  aria-describedby={noteError ? "save-gates-reason-error" : undefined}
+                  onChange={(e) => setReason(e.target.value)}
                   placeholder={requiresReason ? "Enter a reason or pick one above" : "Optional note"}
-                  className="block w-full resize-y rounded-lg border border-base-300 bg-base-100 px-3.5 py-2.5 text-[13px] placeholder:text-base-content/45 focus:border-[#4f46e5] focus:outline-none"
+                  className={`block w-full resize-y rounded-lg border bg-base-100 px-3.5 py-2.5 text-[13px] placeholder:text-base-content/45 focus:outline-none ${
+                    noteError ? "border-rose-600 ring-2 ring-rose-600/15" : "border-base-300 focus:border-[#4f46e5]"}`}
                 />
 
-                {errorMsg && <p role="alert" className="text-xs font-semibold text-rose-600">{errorMsg}</p>}
+                {noteError && <FieldError id="save-gates-reason-error">{noteError}</FieldError>}
               </section>
             </div>
 
