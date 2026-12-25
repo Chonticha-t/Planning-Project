@@ -79,7 +79,8 @@ export const SavePlanModal: React.FC<SavePlanModalProps> = ({
   const [releasePreset, setReleasePreset] = useState<ReleasePreset>("all");
   const [customDate, setCustomDate] = useState<string>("");
 
-  const hasReset = gateDrafts.some((item) => item.mode === "reset");
+  // The note is filled in for the gate the dialog opens with, not for a reset on another gate.
+  const hasReset = gateDrafts.some((item) => item.mode === "reset" && (!currentGate || item.gate === currentGate));
   const week1Date = workingDates[6] ?? workingDates[workingDates.length - 1] ?? "";
   const week2Date = workingDates[13] ?? "";
   const primaryGateForRelease = currentGate ?? gateDrafts[0]?.gate ?? gates[0];
@@ -105,12 +106,13 @@ export const SavePlanModal: React.FC<SavePlanModalProps> = ({
     }
   }, [isOpen, hasReset, initialReleasedThrough, week1Date, week2Date, today]);
 
-  const draftGateKey = gateDrafts.map((item) => item.gate).join("|");
+  // Opens with only the gate on the board: planners share the unsaved changes, so another gate in the
+  // list may be a colleague's unfinished work. "All" or a click on a gate adds it.
+  const defaultGateKey = currentGate ?? gateDrafts.map((item) => item.gate).join("|");
   useEffect(() => {
     if (!isOpen) return;
-    if (draftGateKey) setSelectedGates(new Set(draftGateKey.split("|")));
-    else setSelectedGates(new Set(currentGate ? [currentGate] : []));
-  }, [isOpen, draftGateKey, currentGate]);
+    setSelectedGates(new Set(defaultGateKey ? defaultGateKey.split("|") : []));
+  }, [isOpen, defaultGateKey]);
 
   useEffect(() => {
     if (!isOpen) return;
