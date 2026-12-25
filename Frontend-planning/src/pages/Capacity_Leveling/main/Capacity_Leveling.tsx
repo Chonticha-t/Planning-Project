@@ -59,6 +59,7 @@ import {
   type BoardNightCardMap,
 } from "../utils/boardCardOrder";
 import { appendMoveHistory, mergeMoveHistory, reorderMoveHistory } from "../utils/moveHistory";
+import { keepValidUndoSteps, readUndoSteps, storeUndoSteps, type UndoEntry } from "../utils/undoSteps";
 import { buildGateSaveEntries, carryDraftToNewCards, draftCompareDate, gateMode, passedKeptMessage, summarizeGateDrafts } from "../utils/gateDraft";
 import {
   applySharedDraftOp,
@@ -123,29 +124,6 @@ const SOURCE_CHECK_INTERVAL_MS = 60_000;
 
 const formatGateList = (gates: readonly string[]): string =>
   gates.length <= 3 ? gates.join(", ") : `${gates.slice(0, 2).join(", ")} +${gates.length - 2}`;
-
-type UndoEntry =
-  | {
-      kind: "move";
-      id: string;
-      gate: string;
-      undoLabel: string;
-      redoLabel: string;
-      beforeMoves: SharedDraftMoveOpItem[];
-      afterMoves: SharedDraftMoveOpItem[];
-    }
-  | {
-      kind: "reorder";
-      id: string;
-      gate: string;
-      date: string;
-      undoLabel: string;
-      redoLabel: string;
-      beforeOrder: string[] | null;
-      afterOrder: string[] | null;
-      beforeNight: string[] | null;
-      afterNight: string[] | null;
-    };
 
 const stepLabel = (step: UndoEntry | undefined, key: "undoLabel" | "redoLabel"): string | null =>
   step ? `${step.gate} · ${step[key]}` : null;
@@ -1518,6 +1496,34 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
   }, [readOnly, loading, saving, applyPersonalStep]);
   undoRef.current = handleUndo;
   redoRef.current = handleRedo;
+
+  // Undo and Redo survive a refresh of the tab, as the unsaved changes they belong to do. The steps come
+  // back once, on the first board loaded, and only those that still fit it.
+  const undoRestoredRef = useRef(false);
+  const username = user?.username;
+  useEffect(() => {
+    if (readOnly || !data || undoRestoredRef.current) return;
+    undoRestoredRef.current = true;
+    const stored = readUndoSteps(username);
+    if (!stored) return;
+    const kept = keepValidUndoSteps(stored, {
+      revisions: new Map(data.revisions.map((item) => [item.gate, item.revision])),
+      dates: new Map(lotsRef.current.map((lot) => [lot.id, lot.plannedDate])),
+      dateWithoutDraft: (cardId) => {
+        const base = baselineByIdRef.current.get(cardId);
+        return base && (resetGatesRef.current.has(base.gate) ? base.baseDate : base.savedDate);
+      },
+      order: boardCardOrderRef.current,
+      nightCards: boardNightCardsRef.current,
+    });
+    setUndoStack(kept.undo);
+    setRedoStack(kept.redo);
+  }, [readOnly, data, username]);
+  useEffect(() => {
+    if (readOnly || !undoRestoredRef.current) return;
+    const revisions = Object.fromEntries((dataRef.current?.revisions ?? []).map((item) => [item.gate, item.revision]));
+    storeUndoSteps(username ? { user: username, revisions, undo: undoStack, redo: redoStack } : null);
+  }, [readOnly, undoStack, redoStack, username]);
 
   // The toast's button must not outlive its steps: a save, a discard, a saved version on screen, or leaving the page.
   const noBoardSteps = undoStack.length === 0 && redoStack.length === 0;
