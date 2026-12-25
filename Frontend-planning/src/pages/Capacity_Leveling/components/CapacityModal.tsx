@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useId, useRef, useState } from "react";
+import React, { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import dayjs from "dayjs";
 import toast from "react-hot-toast";
 import {
@@ -15,7 +15,6 @@ import {
   CalendarDays,
   RotateCcw,
   Copy,
-  Info,
   Pencil,
   Factory,
   ClockPlus,
@@ -55,7 +54,7 @@ import {
 import { calendarShiftOpen, monthRange, shiftRuns, type FactoryCalendar } from "../utils/capacityCalendar";
 import { SHIFT_FIXED_MIN, GATE_SHIFT_MIN, MANPOWER_GATES, MANPOWER_ONLY_GATES, LINE_MP_GATES, formatMinutes, shiftCapacityMin } from "../utils/levelingCalculations";
 import { mcTypesLabel, mcTypesOf, sameMcTypes, sumMcTypes, withMcType, type McTypes } from "../utils/mcTypes";
-import { dailyMcText, withSpecialDay } from "../utils/specialDays";
+import { dailyMcText, dateStatus, gatesOnDate, gatesOnDateText, SPECIAL_LABEL, withSpecialDay, type GatesOnDate } from "../utils/specialDays";
 import { hasStandard, resetGateToStandard, standardChanges, standardLabel } from "../utils/capacityStandard";
 import { capacityFieldLabels, capacityFormula, formatHours, formulaLineMinutes, mcText } from "../utils/capacityFormula";
 import { customMcError, hasShiftErrors, shiftErrors, type ShiftErrors, type ShiftField } from "../utils/capacityValidation";
@@ -106,17 +105,16 @@ const BREAKS: readonly { label: string; flag: BreakFlag; minKey: BreakMinKey }[]
 /** Length of the close animation in capacityModal.css (cap-dialog-out / cap-backdrop-out). */
 const CLOSE_ANIMATION_MS = 220;
 
-const SPECIAL_LABEL: Record<SpecialDay, string> = { ot: "OT", work: "Normal", off: "Off" };
 const SHIFT_NAME: Record<Shift, string> = { day: "Day", night: "Night" };
 const SHIFTS: readonly Shift[] = ["day", "night"];
 
-/** One status colour set, shared by the calendar, the legend, the action list and the tables. */
+/** One status colour set, shared by the calendar and the tables. */
 const STATUS_STYLE = {
-  mc: { swatch: "bg-indigo-500", pill: "bg-indigo-50 text-indigo-700 ring-1 ring-inset ring-indigo-200", tile: "border-indigo-300 bg-indigo-100", text: "text-indigo-700" },
-  ot: { swatch: "bg-amber-500", pill: "bg-amber-50 text-amber-800 ring-1 ring-inset ring-amber-200", tile: "border-amber-300 bg-amber-100", text: "text-amber-800" },
-  work: { swatch: "bg-emerald-500", pill: "bg-emerald-50 text-emerald-700 ring-1 ring-inset ring-emerald-200", tile: "border-emerald-300 bg-emerald-100", text: "text-emerald-800" },
-  off: { swatch: "bg-slate-500", pill: "bg-slate-100 text-slate-600 ring-1 ring-inset ring-slate-200", tile: "border-slate-300 bg-slate-200", text: "text-slate-700" },
-  mix: { swatch: "border border-dashed border-slate-400 bg-white", pill: "bg-white text-slate-600 border border-dashed border-slate-300", tile: "border-dashed border-slate-400 bg-white", text: "text-slate-700" },
+  mc: { pill: "bg-indigo-50 text-indigo-700 ring-1 ring-inset ring-indigo-200", tile: "border-indigo-300 bg-indigo-100", text: "text-indigo-700" },
+  ot: { pill: "bg-amber-50 text-amber-800 ring-1 ring-inset ring-amber-200", tile: "border-amber-300 bg-amber-100", text: "text-amber-800" },
+  work: { pill: "bg-emerald-50 text-emerald-700 ring-1 ring-inset ring-emerald-200", tile: "border-emerald-300 bg-emerald-100", text: "text-emerald-800" },
+  off: { pill: "bg-slate-100 text-slate-600 ring-1 ring-inset ring-slate-200", tile: "border-slate-300 bg-slate-200", text: "text-slate-700" },
+  mix: { pill: "bg-white text-slate-600 border border-dashed border-slate-300", tile: "border-dashed border-slate-400 bg-white", text: "text-slate-700" },
 } as const;
 
 /**
@@ -281,6 +279,8 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
   const [monthOffset, setMonthOffset] = useState(0);
   const [summaryMode, setSummaryMode] = useState<"standard" | "overrides">("standard");
   const paintModeRef = useRef<"set" | "clear" | null>(null);
+  /** The date whose gates card is open ("2 of 3 gates" under the pointer), and where its tile is. */
+  const [gatesCard, setGatesCard] = useState<{ date: string; anchor: DOMRect } | null>(null);
   // The factory calendar (tbl_date) of the month shown; null while loading or when it failed.
   const [factoryCalendar, setFactoryCalendar] = useState<FactoryCalendar | null>(null);
   const [calendarFailed, setCalendarFailed] = useState(false);
@@ -388,6 +388,7 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
     setCustomMcInput(null);
     setCustomMcTypes(null);
     setCustomMcWithOt(false);
+    setGatesCard(null);
     if (initialGate) setSelectedGate(initialGate);
     if (initialTab) setActiveTab(initialTab);
     if (initialDate) {
@@ -711,6 +712,12 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
     );
     return values.every((v) => v === values[0]) ? values[0] : "mix";
   };
+
+  /** Several gates that differ on a date: what each one has. Null when they are all the same. */
+  const gatesMixOn = (date: string): GatesOnDate | null =>
+    isMultiGate && dateStatus(overrideFor(date), mcOverrideFor(date)) === "mix"
+      ? gatesOnDate(targetEntries.map(({ resourceGroup: rg, gate: g }) => ({ gate: g, shifts: configsByGroup[rg][g].shifts })), targetShifts, date)
+      : null;
 
   // What Custom MC sets: a count, or on a gate with machine types a count per type.
   const { mcTypes: standardMcTypes, mcLines: standardMc } = gateCfg.shifts[overrideTarget === "night" ? "night" : "day"];
@@ -1367,12 +1374,12 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
               )}
             />
           ) : (
-            <p className="text-[12px] leading-relaxed text-slate-600">{targetEntries.map((e) => e.gate).join(", ")}</p>
+            // "All gates" needs no list; only a gate it leaves out is named below.
+            gateScope !== "all" && <p className="text-[12px] leading-snug text-slate-600">{targetEntries.map((e) => e.gate).join(", ")}</p>
           )}
           {unsplitGates.length > 0 && (
-            <p className="flex gap-1.5 text-[12px] leading-snug text-amber-700">
-              <Info size={13} className="mt-px shrink-0" />
-              <span>{unsplitGates.join(", ")} is left out: its MC is set per Q and P. Choose it under One gate.</span>
+            <p className="text-[12px] leading-snug text-slate-600">
+              <span className="font-medium text-amber-700">Except {unsplitGates.join(", ")}</span> (set Q/P under One gate)
             </p>
           )}
         </div>
@@ -1398,12 +1405,7 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
             })}
           </div>
           {offTargets.length > 0 && specialAction !== "off" && specialAction !== "clear" && (
-            <p className="flex gap-1.5 text-[12px] leading-snug text-amber-700">
-              <Info size={13} className="mt-px shrink-0" />
-              <span>
-                {offTargets.join(", ")} {offTargets.length === 1 ? "is" : "are"} off by default — opens on the chosen dates only.
-              </span>
-            </p>
+            <p className="text-[12px] leading-snug text-slate-600">Opens {offTargets.join(", ")} (normally off)</p>
           )}
         </div>
 
@@ -1475,7 +1477,7 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
       </aside>
 
       {/* Calendar */}
-      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto bg-white px-6 py-4">
+      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto bg-white px-6 py-4" onScroll={() => setGatesCard(null)}>
         <div className="mb-2 flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
           <div className="flex items-center gap-2.5">
             <div className="flex items-center overflow-hidden rounded-lg border border-slate-300 bg-white shadow-xs">
@@ -1561,24 +1563,17 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
             const isToday = date === dayjs().format("YYYY-MM-DD");
             const ov = overrideFor(date);
             const mcOv = mcOverrideFor(date);
-            const hasCustomMc = mcOv !== undefined;
             const dayOv = isMultiGate ? undefined : dayCfg.specialDays[date];
             const nightOv = isMultiGate ? undefined : nightCfg.specialDays[date];
             const dayMc = isMultiGate ? undefined : dailyMcText(activeGate, dayCfg, date);
             const nightMc = isMultiGate ? undefined : dailyMcText(activeGate, nightCfg, date);
 
-            const status: keyof typeof STATUS_STYLE | null =
-              ov === "off"
-                ? "off"
-                : hasCustomMc && mcOv !== "mix"
-                ? "mc"
-                : ov === "ot"
-                ? "ot"
-                : ov === "work"
-                ? "work"
-                : ov === "mix" || mcOv === "mix"
-                ? "mix"
-                : null;
+            const status = dateStatus(ov, mcOv);
+            // Several gates that differ on this date: the tile counts them, a card beside it names each value.
+            const gatesMix = gatesMixOn(date);
+            const openGatesCard = (tile: HTMLElement) => {
+              if (gatesMix && !paintModeRef.current) setGatesCard({ date, anchor: tile.getBoundingClientRect() });
+            };
 
             // One gate in Both mode whose shifts differ: the exact Day and Night values, a line each.
             const sides = ((): Record<Shift, string> | null => {
@@ -1599,10 +1594,9 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
             const sidesText = sides && `D ${sides.day}, N ${sides.night}`;
 
             const badgeText = (() => {
-              if (ov === "off") return "Off";
-              if (hasCustomMc && mcOv !== "mix") return `${mcOv}${ov === "ot" ? " · OT" : ""}`;
-              if (ov === "mix" || mcOv === "mix") return sidesText ?? "Mixed";
-              return ov ? SPECIAL_LABEL[ov] : null;
+              if (status === "mix") return gatesMix?.text ?? sidesText;
+              if (status === "mc") return `${mcOv}${ov === "ot" ? " · OT" : ""}`;
+              return status && SPECIAL_LABEL[status];
             })();
 
             // Standard value on dates without a special day, when viewing a single gate
@@ -1622,17 +1616,29 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
                 key={d}
                 type="button"
                 aria-label={`${date}${badgeText ? ` · ${badgeText}` : baseSubText ? ` · standard ${baseSubText}` : ""}${isHoliday ? " · holiday" : ""}`}
+                aria-description={gatesMix ? gatesOnDateText(gatesMix) : undefined}
                 title={
-                  isMultiGate
+                  gatesMix
+                    ? undefined
+                    : isMultiGate
                     ? `${dateObj.format("ddd DD/MM")} · Calendar: ${holidayLabel}`
                     : `${dateObj.format("ddd DD/MM")} · Calendar: ${holidayLabel} · Day: ${dayMc !== undefined ? `${dayMc} ` : ""}${dayOv ? SPECIAL_LABEL[dayOv] : "standard"} · Night: ${nightMc !== undefined ? `${nightMc} ` : ""}${nightOv ? SPECIAL_LABEL[nightOv] : "standard"}`
                 }
                 onMouseDown={(e) => {
                   if (e.button !== 0) return;
                   e.preventDefault();
+                  setGatesCard(null);
                   startPaint(date);
                 }}
-                onMouseEnter={() => continuePaint(date)}
+                onMouseEnter={(e) => {
+                  continuePaint(date);
+                  openGatesCard(e.currentTarget);
+                }}
+                onMouseLeave={() => setGatesCard(null)}
+                onFocus={(e) => {
+                  if (e.currentTarget.matches(":focus-visible")) openGatesCard(e.currentTarget);
+                }}
+                onBlur={() => setGatesCard(null)}
                 onClick={(e) => {
                   if (e.detail === 0) startPaint(date);
                 }}
@@ -1673,8 +1679,8 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
                     <span className="truncate">{badgeText}</span>
                   </span>
                 ) : (
-                  baseSubText && (
-                    <span className={`w-full truncate px-1 text-[12px] ${isHoliday ? "text-rose-600" : "text-slate-500"}`}>{isHoliday && baseSubText === "Off" ? "Holiday" : baseSubText}</span>
+                  (baseSubText || isHoliday) && (
+                    <span className={`w-full truncate px-1 text-[12px] ${isHoliday ? "text-rose-600" : "text-slate-500"}`}>{isHoliday && (!baseSubText || baseSubText === "Off") ? "Holiday" : baseSubText}</span>
                   )
                 )}
               </button>
@@ -1992,6 +1998,8 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
     );
   };
 
+  const gatesCardInfo = activeTab === "special" && gatesCard ? gatesMixOn(gatesCard.date) : null;
+
   return (
     <div
       className={`planning-summary-gate leveling-theme fixed inset-0 z-50 flex items-center justify-center bg-slate-950/40 p-3 sm:p-6 ${closing ? "cap-backdrop-out" : "cap-backdrop-in"}`}
@@ -2105,6 +2113,16 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
           </div>
         </footer>
       </div>
+
+      {gatesCard && gatesCardInfo && (
+        <GatesCard
+          key={gatesCard.date}
+          anchor={gatesCard.anchor}
+          date={gatesCard.date}
+          info={gatesCardInfo}
+          holidays={SHIFTS.filter((s) => !calendarShiftOpen(factoryCalendar, gatesCard.date, s))}
+        />
+      )}
 
       {resetOpen && activeStandard && (
         <div
@@ -2271,6 +2289,56 @@ const NumberInput: React.FC<{
         </span>
       )}
     </span>
+  );
+};
+
+const GATES_CARD_WIDTH = 288;
+/** What the chosen gates have set on one date, beside that date's tile. It only shows: the pointer passes through it. */
+const GatesCard: React.FC<{ anchor: DOMRect; date: string; info: GatesOnDate; holidays: Shift[] }> = ({ anchor, date, info, holidays }) => {
+  const ref = useRef<HTMLDivElement>(null);
+  // Level with the tile, moved up where the card would pass the bottom of the window.
+  useLayoutEffect(() => {
+    const card = ref.current;
+    if (card) card.style.top = `${Math.max(8, Math.min(anchor.top, window.innerHeight - card.offsetHeight - 8))}px`;
+  });
+  const fitsRight = anchor.right + GATES_CARD_WIDTH + 16 <= window.innerWidth;
+  const left = fitsRight ? anchor.right + 8 : Math.max(8, anchor.left - GATES_CARD_WIDTH - 8);
+  const holidayText = holidays.length === SHIFTS.length ? "Holiday" : holidays.map((s) => `${SHIFT_NAME[s]} holiday`).join(", ");
+
+  return (
+    <div
+      ref={ref}
+      data-gates-card
+      aria-hidden
+      style={{ left, width: GATES_CARD_WIDTH }}
+      className="cap-card-in pointer-events-none fixed z-[60] rounded-xl border border-slate-200 bg-white px-4 py-3 text-[13px] text-slate-800 shadow-xl"
+    >
+      <div className="flex items-baseline justify-between gap-3">
+        <span className="text-[14px] font-semibold text-slate-900">{dayjs(date).format("ddd D MMM")}</span>
+        {holidayText && <span className="text-[12px] font-medium text-rose-600">{holidayText}</span>}
+      </div>
+      <div className="mt-0.5 text-[12px] text-slate-600">{info.text} changed from standard</div>
+      <ul className="mt-2.5 space-y-2 border-t border-slate-100 pt-2.5">
+        {info.set.map(({ gate, values }) => (
+          <li key={gate} className="flex items-start justify-between gap-3">
+            <span className="shrink-0 font-medium leading-6 text-slate-900">{gate}</span>
+            <span className="flex flex-col items-end gap-1">
+              {values.map(({ shifts, text, status }) => (
+                <span key={text} className="inline-flex h-6 items-center gap-1.5 text-[12px] text-slate-600">
+                  {shifts.includes("day") && <Sun size={13} className="shrink-0 text-amber-500" />}
+                  {shifts.includes("night") && <Moon size={13} className="shrink-0 text-indigo-500" />}
+                  {shifts.map((s) => SHIFT_NAME[s]).join(" + ")}
+                  <span className={`rounded-md px-1.5 py-0.5 font-medium leading-4 ${STATUS_STYLE[status ?? "mix"].pill}`}>{text}</span>
+                </span>
+              ))}
+            </span>
+          </li>
+        ))}
+      </ul>
+      {info.standardCount > 0 && (
+        <div className="mt-2.5 border-t border-slate-100 pt-2.5 text-[12px] text-slate-600">Other gates ({info.standardCount}): standard</div>
+      )}
+    </div>
   );
 };
 
