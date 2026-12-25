@@ -3,7 +3,6 @@ const crypto = require("crypto");
 const router = express.Router();
 
 const { pool_smart } = require("../../config");
-const { resolveSessionKey } = require("./sessionKey");
 const query = (text, params) => pool_smart.query(text, params);
 
 // Sliding session: a token lives 2 hours; the frontend renews it through POST /refresh while the
@@ -11,7 +10,10 @@ const query = (text, params) => pool_smart.query(text, params);
 // 12 hours after the sign-in (one shift): then the planner signs in again.
 const TOKEN_TTL_SECONDS = 2 * 60 * 60;
 const SESSION_MAX_SECONDS = 12 * 60 * 60;
-const JWT_SECRET = resolveSessionKey(process.env, console.warn);
+const JWT_SECRET =
+  process.env.PLANNING_JWT_SECRET ||
+  process.env.JWT_SECRET ||
+  "fujikura_smart_planning_jwt_secret_2026";
 
 const setNoCache = (res) => {
   res.set({
@@ -122,47 +124,8 @@ const verifyToken = (token) => {
   }
 };
 
-// ── Database Initialization (Auto-create table & first admin) ────────
+// ── Database Initialization (Auto-create table & seed default admin) ─
 let dbInitPromise = null;
-
-const DEFAULT_ADMIN_PASSWORD = "admin";
-
-// The first admin of an empty database gets its password from PLANNING_ADMIN_PASSWORD. There is no
-// built-in password: everyone who reads the code would know it. Existing accounts never change here.
-const ensureAdminAccount = async () => {
-  const { rows: admins } = await query(`
-    SELECT username, password_hash
-    FROM planning.planning_users
-    WHERE role = 'admin' AND is_active
-  `);
-
-  if (admins.length === 0) {
-    const password = process.env.PLANNING_ADMIN_PASSWORD;
-    if (!password) {
-      console.warn(
-        "[auth] There is no active admin account. Set PLANNING_ADMIN_PASSWORD and restart to create one."
-      );
-      return;
-    }
-    await query(
-      `
-        INSERT INTO planning.planning_users (username, password_hash, full_name, role, is_active)
-        VALUES ($1, $2, $3, 'admin', TRUE)
-        ON CONFLICT (username) DO NOTHING;
-      `,
-      ["admin", hashPassword(password), "Administrator"]
-    );
-    return;
-  }
-
-  for (const admin of admins) {
-    if (verifyPassword(DEFAULT_ADMIN_PASSWORD, admin.password_hash)) {
-      console.warn(
-        `[auth] The admin account "${admin.username}" still has the default password. Change it: anyone can guess it.`
-      );
-    }
-  }
-};
 
 const initAuthDb = () => {
   if (dbInitPromise) return dbInitPromise;
@@ -202,7 +165,22 @@ const initAuthDb = () => {
         ADD COLUMN IF NOT EXISTS skipped_by VARCHAR(100);
       `);
 
-      await ensureAdminAccount();
+      // อัปเดตรหัสผ่าน user admin เดิมที่เป็น scrypt hash ให้กลายเป็น plain text 'admin'
+      await query(`
+        UPDATE planning.planning_users
+        SET password_hash = 'admin'
+        WHERE username = 'admin' AND password_hash LIKE 'scrypt$%';
+      `);
+
+      // สร้าง User เริ่มต้น: username = admin, password = admin (Plain text)
+      await query(
+        `
+          INSERT INTO planning.planning_users (username, password_hash, full_name, role, is_active)
+          VALUES ($1, $2, $3, 'admin', TRUE)
+          ON CONFLICT (username) DO NOTHING;
+        `,
+        ["admin", "admin", "Administrator"]
+      );
     } catch (err) {
       console.error("Failed to initialize planning_users table:", err.message);
       dbInitPromise = null;

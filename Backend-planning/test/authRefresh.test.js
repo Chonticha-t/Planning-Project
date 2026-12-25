@@ -8,8 +8,6 @@ const express = require("express");
 const crypto = require("node:crypto");
 
 const authPath = path.join(__dirname, "../routes/10.17.87.244/Planning System/Auth/Auth.js");
-// Auth.js runs in a vm: its own neighbour ./sessionKey is loaded from its folder.
-const requireFromAuth = require("node:module").createRequire(authPath);
 const SECRET = "test-secret";
 const HOUR = 60 * 60;
 
@@ -35,7 +33,7 @@ async function harness(run) {
   };
   const context = {
     module: { exports: {} },
-    require: (name) => (name === "../../config" ? { pool_smart: pool } : requireFromAuth(name)),
+    require: (name) => (name === "../../config" ? { pool_smart: pool } : require(name)),
     process: { env: { PLANNING_JWT_SECRET: SECRET } }, Buffer, console: { error() {}, log() {}, warn() {} },
   };
   vm.runInNewContext(fs.readFileSync(authPath, "utf8"), context, { filename: authPath });

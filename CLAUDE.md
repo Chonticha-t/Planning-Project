@@ -35,7 +35,7 @@ node --test src/pages/Capacity_Leveling/utils/levelingCalculations.test.ts
 ```
 `tsconfig.app.json` sets `"noCheck": true`, so `npm run build` does **not** type-check. To type-check, run `npx tsc -p tsconfig.app.json --noCheck false --noEmit`. That command already reports existing errors, so read only the errors in the files you changed.
 
-Env: the backend reads `Backend-planning/.env`; the README lists the `POSTGRES_*_10_17_87_244` keys. `PLANNING_JWT_SECRET` signs the login tokens; there is no default in the code, and without it each process makes a random key (`Auth/sessionKey.js`), so a restart signs everyone out. `PLANNING_ADMIN_PASSWORD` is the password of the first admin on a database without one. The frontend reads `VITE_API_BASE_URL`, or failing that `VITE_API_PORT` on the page's own host (`src/utils/apiConfig.ts`).
+Env: the backend reads `Backend-planning/.env`; the README lists the `POSTGRES_*_10_17_87_244` keys. The frontend reads `VITE_API_BASE_URL`, or failing that `VITE_API_PORT` on the page's own host (`src/utils/apiConfig.ts`).
 
 ## Backend architecture
 
