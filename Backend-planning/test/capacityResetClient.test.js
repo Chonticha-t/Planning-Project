@@ -33,6 +33,7 @@ function harness() {
     useCallback(callback, deps) { return react.useMemo(() => callback, deps); },
     // Synchronous rendering: the deferred value is always the current value.
     useDeferredValue(value) { return value; },
+    startTransition(callback) { callback(); },
     useEffect(callback, deps) {
       const i = cursor++;
       if (!effects[i] || !same(effects[i].deps, deps)) pending.push(() => {
@@ -41,6 +42,9 @@ function harness() {
       });
     },
   };
+  // The process group lives in the URL (?cat=).
+  let query = new URLSearchParams();
+  const setQuery = update => { query = update(query); dirty = true; };
   const modules = new Map();
   function evaluate(filename, custom = {}) {
     if (modules.has(filename)) return modules.get(filename);
@@ -51,11 +55,12 @@ function harness() {
     } }).outputText;
     // The page registers beforeunload, keydown and mousedown listeners; the harness never dispatches them.
     const events = { addEventListener() {}, removeEventListener() {} };
-    vm.runInNewContext(source, { module, exports: module.exports, AbortController, window: events, document: events,
+    vm.runInNewContext(source, { module, exports: module.exports, AbortController, URLSearchParams, window: events, document: events,
       require(name) {
         if (name in custom) return custom[name];
         if (name.endsWith(".css")) return {};
         if (name === "react") return react;
+        if (name === "react-router-dom") return { useSearchParams: () => [query, setQuery] };
         if (name === "react-hot-toast") return { success() {}, error() {} };
         if (name === "lucide-react") return { AlertTriangle: "icon", RefreshCw: "icon" };
         if (name === "@/context/AuthContext") return { useAuth: () => ({ user: { username: "planner" }, requirePlanner: async callback => callback() }) };
@@ -65,6 +70,7 @@ function harness() {
           toApiFailure: error => ({ message: error.message }),
         };
         if (name.endsWith("/hooks/useEditingPresence")) return { useEditingPresence: () => ({}) };
+        if (name.endsWith("/components/BoardToast")) return { showBoardToast() {}, dismissBoardToast() {} };
         if (name.includes("/components/")) { const type = path.basename(name); return { [type]: type }; }
         if (name.startsWith(".")) {
           const target = path.resolve(path.dirname(filename), name);

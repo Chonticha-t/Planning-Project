@@ -32,6 +32,9 @@ function hookHarness(today = "2026-01-01") {
   let clock = Date.now();
   let cursor = 0;
   let timerId = 0;
+  // The process group lives in the URL (?cat=).
+  let query = new URLSearchParams();
+  const setQuery = update => { query = update(query); };
   const same = (a, b) => a && b && a.length === b.length && a.every((v, i) => Object.is(v, b[i]));
   const react = {
     useState(initial) {
@@ -49,6 +52,7 @@ function hookHarness(today = "2026-01-01") {
       return slots[i].value;
     },
     useDeferredValue(value) { cursor++; return value; },
+    startTransition(callback) { callback(); },
     useCallback(callback, deps) {
       const i = cursor++;
       if (!slots[i] || !same(slots[i].deps, deps)) slots[i] = { callback, deps };
@@ -69,7 +73,7 @@ function hookHarness(today = "2026-01-01") {
     removeEventListener: type => listeners.delete(type),
   };
   const context = {
-    exports: {}, AbortController,
+    exports: {}, AbortController, URLSearchParams,
     Date: class extends Date { static now() { return clock; } },
     document: { ...eventTarget, visibilityState: "visible" },
     window: eventTarget, navigator: { onLine: true },
@@ -80,6 +84,7 @@ function hookHarness(today = "2026-01-01") {
     },
     require(name) {
       if (name === "react") return react;
+      if (name === "react-router-dom") return { useSearchParams: () => [query, setQuery] };
       if (name === "axios") return { get: (url, options) => new Promise((resolve, reject) => {
         requests.push({ url, options, resolve, reject });
       }) };
