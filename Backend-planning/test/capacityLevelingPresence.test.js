@@ -101,6 +101,27 @@ test("presence API uses authenticated identity and prevents deleting someone els
   assert.equal(pool.rows.size, 1);
 }));
 
+test("presence events carry the draft numbers, and the editors still arrive when those cannot be read", async () => {
+  let readDraftVersions = async () => ({ FVAC: { draftSeq: 7, baseRevision: 3 } });
+  const app = express();
+  app.use(createPresenceRouter({ pool: database(), verifyPlanner: (_req, _res, next) => next(), readDraftVersions: () => readDraftVersions() }));
+  const server = app.listen(0, "127.0.0.1");
+  await new Promise(resolve => server.once("listening", resolve));
+  const firstEvent = async () => {
+    const response = await fetch(`http://127.0.0.1:${server.address().port}/presence/events`);
+    const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+    let text = "";
+    while (!text.includes("\n\n")) text += (await reader.read()).value;
+    await reader.cancel();
+    return JSON.parse(text.split("\n")[1].slice("data: ".length));
+  };
+  try {
+    assert.deepEqual(await firstEvent(), { editors: [], activities: [], draftVersions: { FVAC: { draftSeq: 7, baseRevision: 3 } } });
+    readDraftVersions = async () => { throw new Error("relation does not exist"); };
+    assert.deepEqual(await firstEvent(), { editors: [], activities: [] });
+  } finally { server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); }
+});
+
 function presenceReader(response) {
   assert.equal(response.headers.get("content-type"), "text/event-stream; charset=utf-8");
   const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();

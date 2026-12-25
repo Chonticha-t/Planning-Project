@@ -159,7 +159,7 @@ const createPresenceStore = (pool) => {
   };
 };
 
-const createPresenceRouter = ({ pool, verifyPlanner }) => {
+const createPresenceRouter = ({ pool, verifyPlanner, readDraftVersions }) => {
   const router = express.Router();
   const store = createPresenceStore(pool);
   const activityStore = createActivityStore();
@@ -191,9 +191,14 @@ const createPresenceRouter = ({ pool, verifyPlanner }) => {
     }
     pending = (async () => {
       try {
-        const editors = await store.list();
+        // The draft numbers let a screen that missed a change (background tab, lost connection, another backend
+        // process) notice it. Without them the editors are still sent.
+        const [editors, draftVersions] = await Promise.all([
+          store.list(),
+          readDraftVersions ? readDraftVersions().catch(() => undefined) : undefined,
+        ]);
         const activities = activityStore.list();
-        broadcastEvent("presence", { editors, activities });
+        broadcastEvent("presence", { editors, activities, ...(draftVersions ? { draftVersions } : {}) });
       } catch {
         for (const res of viewers) { removeViewer(res); res.end(); }
       }

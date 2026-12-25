@@ -8,7 +8,7 @@ const gzipAsync = promisify(zlib.gzip);
 const { createGateTableCache } = require("../Planning Summary Gate/gateTableCache");
 const { createCapacityLoadProfiler } = require("./capacityLoadPerformance");
 const { createPresenceRouter } = require("./capacityLevelingPresence");
-const { createSharedDraftRouter, clearSharedDrafts } = require("./capacityLevelingSharedDraft");
+const { createSharedDraftRouter, clearSharedDrafts, findUnseenDrafts, readDraftVersions } = require("./capacityLevelingSharedDraft");
 const { createLotNoteRouter } = require("./capacityLevelingLotNotes");
 const { createShiftNoteRouter } = require("./capacityLevelingShiftNotes");
 const {
@@ -662,7 +662,7 @@ const createCapacityLevelingRouter = ({ pool, verifyPlanner, loadCalendar, cache
     maxBytes: maxCacheBytes,
     ...cacheOptions,
   });
-  const presenceRouter = createPresenceRouter({ pool, verifyPlanner });
+  const presenceRouter = createPresenceRouter({ pool, verifyPlanner, readDraftVersions: () => readDraftVersions(pool) });
   router.use(presenceRouter);
   // v2 plan tables; tests pass an in-memory store with the same row shapes.
   const store = planStore ?? createPlanStore();
@@ -1199,6 +1199,8 @@ const createCapacityLevelingRouter = ({ pool, verifyPlanner, loadCalendar, cache
         const current = new Map(currentRows.map((row) => [row.gate_name, row]));
         const stale = entries.filter((entry) => Number(current.get(entry.gate)?.revision_no ?? 0) !== entry.baseRevision);
         if (stale.length) return { conflict: "GATE_REVISION_CONFLICT", gates: stale.map((entry) => entry.gate) };
+        const unseen = await findUnseenDrafts(client, entries);
+        if (unseen.length) return { conflict: "DRAFT_CHANGED", unseen };
         const state = currentRows.length ? await store.readBoardState(client, currentRows) : null;
         const modes = new Map(entries.map((entry) => [entry.gate, entry.mode]));
         const liveGates = new Set();
@@ -1375,12 +1377,16 @@ const createCapacityLevelingRouter = ({ pool, verifyPlanner, loadCalendar, cache
           cards: revisionCards, changes, view: gateView(view, entry.gate),
           releasedThroughDate,
         })));
-        await clearSharedDrafts(client, planned.map(({ entry }) => entry.gate));
+        await clearSharedDrafts(client, planned.map(({ entry }) => entry.gate), { username: actor, displayName: nameOf(req) });
         return { saved: planned.map(({ entry, revisionNo }) => ({ gate: entry.gate, revision: revisionNo })), unchanged, passedKept };
       });
       if (outcome.conflict === "GATE_REVISION_CONFLICT") {
         return res.status(409).json({ status: "ERROR", code: outcome.conflict, gates: outcome.gates,
           message: `Someone saved ${outcome.gates.join(", ")} after you loaded the board. Refresh the board (your draft is kept) and save again.` });
+      }
+      if (outcome.conflict === "DRAFT_CHANGED") {
+        return res.status(409).json({ status: "ERROR", code: outcome.conflict, gates: outcome.unseen.map((item) => item.gate),
+          message: `Not saved: ${outcome.unseen.map((item) => `${item.updatedByName} changed ${item.gate}`).join(", ")} and your board did not show it yet. Refresh the board, check it and save again.` });
       }
       if (outcome.conflict === "GATE_OVER_CAPACITY") {
         const list = outcome.days.slice(0, 5).map((day) =>
@@ -1433,7 +1439,7 @@ const createCapacityLevelingRouter = ({ pool, verifyPlanner, loadCalendar, cache
           baselineRevisionNo: Number(restored.baseline_revision_no), cards: restoredCards,
           changes: restoreChanges(restoredCards, currentCards), view,
           releasedThroughDate: restored.released_through_date ?? null }]);
-        await clearSharedDrafts(client, [gate]);
+        await clearSharedDrafts(client, [gate], { username: actor, displayName: nameOf(req) });
         return { revision: next };
       });
       if (outcome.conflict === "GATE_REVISION_CONFLICT") {

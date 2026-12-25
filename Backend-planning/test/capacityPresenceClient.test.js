@@ -8,7 +8,7 @@ const ts = require("../../Frontend-planning/node_modules/typescript");
 // Run the real hook with controlled React effects, timers and transport boundaries.
 function clientHarness() {
   const slots = [], effects = [], timers = new Map(), windowListeners = new Map(), documentListeners = new Map();
-  const requests = [], streams = [];
+  const requests = [], streams = [], draftVersions = [];
   let cursor = 0, dirty = false, timerId = 0, now = Date.now(), activeScopes = [], enabled = true, result;
   const moduleRoot = path.join(__dirname, "../../Frontend-planning/src/pages/Capacity_Leveling");
   const state = initial => {
@@ -34,7 +34,7 @@ function clientHarness() {
   class FakeStream {
     constructor() { this.listeners = new Map(); this.closed = false; streams.push(this); }
     addEventListener(name, handler) { this.listeners.set(name, handler); }
-    emit(editors) { this.listeners.get("presence")({ data: JSON.stringify({ editors }) }); }
+    emit(editors, draftVersions) { this.listeners.get("presence")({ data: JSON.stringify({ editors, draftVersions }) }); }
     close() { this.closed = true; }
   }
   const timer = (work, ms, repeat = false) => { const id = ++timerId; timers.set(id, { work, ms, repeat }); return id; };
@@ -69,13 +69,13 @@ function clientHarness() {
     activeScopes = scopes; enabled = nextEnabled;
     do {
       dirty = false; cursor = 0;
-      result = hook(activeScopes, enabled);
+      result = hook(activeScopes, enabled, undefined, { onDraftVersions: (versions) => draftVersions.push(versions) });
       while (effects.length) effects.shift()();
     } while (dirty);
     return result;
   };
   return {
-    render, requests, streams, document, navigator,
+    render, requests, streams, draftVersions, document, navigator,
     get result() { return result; },
     advance(ms) { now += ms; },
     event(name) { for (const handler of (name === "visibilitychange" ? documentListeners : windowListeners).get(name) ?? []) handler(); },
@@ -112,6 +112,23 @@ test("opening a page is not editing; edits heartbeat, idle clears the lease, and
     client.render([]);
     await client.tick(200);
     assert.equal(client.requests.at(-1).body.scopes.length, 0);
+  } finally { client.close(); }
+});
+
+test("the draft numbers reach the board as soon as a background tab is opened again", async () => {
+  const client = clientHarness();
+  try {
+    client.render([]);
+    client.streams[0].emit([], { FVAC: { draftSeq: 1, baseRevision: 3 } });
+    client.document.visibilityState = "hidden";
+    client.event("visibilitychange");
+    assert.equal(client.streams[0].closed, true);
+    client.document.visibilityState = "visible";
+    client.event("visibilitychange");
+    // The new stream's first event tells what changed meanwhile; a server without the numbers sends none.
+    client.streams[1].emit([], { FVAC: { draftSeq: 4, baseRevision: 3 } });
+    client.streams[1].emit([]);
+    assert.deepEqual(client.draftVersions.map((versions) => versions.FVAC.draftSeq), [1, 4]);
   } finally { client.close(); }
 });
 

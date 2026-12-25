@@ -345,6 +345,8 @@ const movedCards = (pool) => pool.planTables.cards.filter((card) => card.planned
 const capturedBaselines = (pool) => pool.planTables.revisions.filter((r) => r.baselineRevisionNo === r.revisionNo)
   .map((r) => [r.gate, r.revisionNo, r.saveMode === "normal" ? "first_save" : r.saveMode,
     pool.planTables.baselineRows.filter((row) => row.gate_name === r.gate && row.revisionNo === r.revisionNo).length]);
+// Saved revisions are never rewritten; only the shared draft of a saved gate is emptied.
+const rewrites = (pool) => pool.log.map((entry) => entry.sql).filter((sql) => /^(UPDATE|DELETE)/.test(sql) && !/shared_draft/.test(sql));
 const revisionsOf = (pool, gate) => pool.planTables.revisions.filter((r) => r.gate === gate).map((r) => r.revisionNo);
 // One /save body: moves and card order grouped by gate. `gates` adds gates saved without changes,
 // `base` maps a gate to the revision it was edited from (default 0 = never saved).
@@ -522,7 +524,7 @@ test("same-day order saves as the gate's first revision and reloads in another s
   // Only the saved gate has a revision; the other gates still follow Summary Gate live.
   assert.deepEqual(pool.planTables.revisions.map((r) => [r.gate, r.revisionNo]), [["FADL", 1]]);
   assert.deepEqual(movedCards(pool), []);
-  assert.ok(!pool.log.some(entry => /^(UPDATE|DELETE)/.test(entry.sql)));
+  assert.deepEqual(rewrites(pool), []);
   await withApi(pool, async api => {
     assert.equal((await api("/save", { method: "POST", body: saveBody({ base: { FADL: 1 } }) })).status, 401);
   }, { admin: false });
@@ -1074,7 +1076,7 @@ test("saving a gate creates its next revision with who saved it and only the mov
     [[move.workKey, "FADL", "PRD-A", "2026-11-16", "2026-11-18"]]);
   assert.deepEqual(pool.planTables.changes.map((change) => [change.card_key, change.change_type, change.from_date, change.to_date]),
     [[move.workKey, "date", "2026-11-16", "2026-11-18"]]);
-  assert.ok(!pool.log.some((entry) => /^(UPDATE|DELETE)/.test(entry.sql)));
+  assert.deepEqual(rewrites(pool), []);
 
   // A card that left Summary Gate, or a revision newer than the gate's latest, rolls back without writing.
   for (const body of [saveBody({ base: { FADL: 2 }, moves: [{ ...move, workKey: "LOT:GONE@2026-11-25" }] }), saveBody({ base: { FADL: 7 }, moves: [move] })]) {
@@ -1086,6 +1088,35 @@ test("saving a gate creates its next revision with who saved it and only the mov
   }
 });
 
+test("a save is refused while the gate's shared draft holds a colleague's move this screen has not shown", async () => {
+  const draftRow = { gate_name: "FADL", base_revision: 0, draft_seq: 6, draft_mode: "normal", board_order: {}, sync_lots: [],
+    moves: { "w9|FADL": { plannedDate: "2026-11-19" } }, updated_by: "somchai", updated_by_name: "Somchai", updated_at: new Date() };
+  const pool = fakePool([
+    [/CURRENT_DATE::text/, [{ today: "2026-11-12" }]],
+    [/FROM planning\.planning_summary_gate/, [work()]],
+    [/shared_draft[\s\S]*FOR UPDATE/, [draftRow]],
+  ]);
+  const move = { workKey: arrivalWorkKey(work()), gate: "FADL", plannedDate: "2026-11-18" };
+  const bodyWith = (draftSeq) => {
+    const body = saveBody({ moves: [move] });
+    if (draftSeq !== undefined) body.gates[0].draftSeq = draftSeq;
+    return body;
+  };
+  await withApi(pool, async (api) => {
+    const refused = await api("/save", { method: "POST", body: bodyWith(5) });
+    assert.equal(refused.status, 409);
+    const answer = await refused.json();
+    assert.deepEqual([answer.code, answer.gates], ["DRAFT_CHANGED", ["FADL"]]);
+    assert.match(answer.message, /Somchai changed FADL/);
+    // Nothing was saved, and the colleague's draft is still there.
+    assert.equal(pool.planTables.revisions.length, 0);
+    assert.ok(!pool.log.some((entry) => /UPDATE planning\.capacity_leveling_shared_draft/.test(entry.sql)));
+    assert.equal((await api("/save", { method: "POST", body: bodyWith(-1) })).status, 400);
+    // Once the screen shows it, the same save goes through and empties the draft.
+    assert.equal((await api("/save", { method: "POST", body: bodyWith(6) })).status, 200);
+    assert.ok(pool.log.some((entry) => /UPDATE planning\.capacity_leveling_shared_draft/.test(entry.sql)));
+  });
+});
 
 test("arrival cards group physical lots across due dates, retain allocations and do not clamp history", () => {
   const rows = [work(), work({ due_date: "2026-12-01", pri: 2 }), work({ lot_no: "OLD", arrive_by: "2026-11-01" }), work({ lot_no: "NEED WIP", gate_state: "need_wip", pri: 3 })];

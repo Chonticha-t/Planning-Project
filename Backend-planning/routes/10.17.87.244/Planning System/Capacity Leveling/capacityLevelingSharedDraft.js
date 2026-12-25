@@ -13,11 +13,25 @@ const VALID_MODES = new Set(["normal", "sync", "reset"]);
 const VALID_OP_TYPES = new Set(["move", "reorder", "sync", "reset", "discard"]);
 const NIGHT_ORDER_KEY = "__night__";
 
+// A gate's row stays once it exists: a move back, a discard or a Save only empties it. draft_seq therefore never
+// starts again at 1, and a screen that missed a change can tell by comparing numbers.
 const SELECT_ALL_DRAFTS_SQL = `
   SELECT gate_name, base_revision, draft_seq, draft_mode, moves, board_order, sync_lots,
          updated_by, updated_by_name, updated_at
   FROM planning.capacity_leveling_shared_draft
   ORDER BY gate_name`;
+
+const SELECT_DRAFT_VERSIONS_SQL = `
+  SELECT gate_name, base_revision, draft_seq, updated_by, updated_by_name
+  FROM planning.capacity_leveling_shared_draft`;
+
+// Without a row there is nothing to lock, and two first changes made at the same moment would lose one.
+const ENSURE_GATE_ROW_SQL = `
+  INSERT INTO planning.capacity_leveling_shared_draft (
+    gate_name, base_revision, draft_seq, draft_mode, moves, board_order, sync_lots, updated_by, updated_by_name
+  )
+  VALUES ($1, 0, 0, 'normal', '{}'::jsonb, '{}'::jsonb, '[]'::jsonb, $2, $3)
+  ON CONFLICT (gate_name) DO NOTHING`;
 
 const SELECT_GATE_FOR_UPDATE_SQL = `
   SELECT gate_name, base_revision, draft_seq, draft_mode, moves, board_order, sync_lots,
@@ -45,19 +59,30 @@ const UPSERT_DRAFT_SQL = `
   RETURNING gate_name, base_revision, draft_seq, draft_mode, moves, board_order, sync_lots,
             updated_by, updated_by_name, updated_at`;
 
-const DELETE_GATE_DRAFT_SQL = `
-  DELETE FROM planning.capacity_leveling_shared_draft
-  WHERE gate_name = $1
-  RETURNING draft_seq`;
-
-const SELECT_GATES_DRAFT_SQL = `
-  SELECT gate_name
+const LOCK_GATES_DRAFT_SQL = `
+  SELECT gate_name, base_revision, draft_seq, draft_mode, moves, board_order, sync_lots,
+         updated_by, updated_by_name, updated_at
   FROM planning.capacity_leveling_shared_draft
-  WHERE gate_name = ANY($1)`;
+  WHERE gate_name = ANY($1)
+  ORDER BY gate_name COLLATE "C"
+  FOR UPDATE`;
 
-const DELETE_GATES_DRAFT_SQL = `
-  DELETE FROM planning.capacity_leveling_shared_draft
-  WHERE gate_name = ANY($1)`;
+// base_revision becomes the revision just saved, so a screen on another backend process sees that the plan is newer.
+const EMPTY_GATES_DRAFT_SQL = `
+  UPDATE planning.capacity_leveling_shared_draft draft SET
+    base_revision = COALESCE(
+      (SELECT MAX(revision_no) FROM planning.capacity_leveling_revision WHERE gate_name = draft.gate_name),
+      draft.base_revision
+    ),
+    draft_seq = draft.draft_seq + 1,
+    draft_mode = 'normal',
+    moves = '{}'::jsonb,
+    board_order = '{}'::jsonb,
+    sync_lots = '[]'::jsonb,
+    updated_by = $2,
+    updated_by_name = $3,
+    updated_at = CURRENT_TIMESTAMP
+  WHERE draft.gate_name = ANY($1)`;
 
 const parseGateParam = (value) => {
   const gate = typeof value === "string" ? value.trim() : "";
@@ -288,27 +313,63 @@ const applyOpToState = (current, op, actor, nowIso) => {
   };
 };
 
+const EMPTY_STATE = Object.freeze({ draftMode: "normal", moves: {}, boardOrder: {}, nightOrder: {}, syncLots: [] });
+
+const isEntryEmpty = (entry) => isDraftEmpty(entry.draftMode, entry.moves, entry.boardOrder, entry.nightOrder);
+
+const toDraftVersions = (rows) => Object.fromEntries(rows.map((row) => [
+  row.gate_name,
+  {
+    draftSeq: Number(row.draft_seq ?? 0),
+    baseRevision: Number(row.base_revision ?? 0),
+    updatedByName: row.updated_by_name || row.updated_by,
+  },
+]));
+
+/** Each gate's draft number, sent with the presence events so a screen that fell behind notices by itself. */
+const readDraftVersions = async (db) => toDraftVersions((await db.query(SELECT_DRAFT_VERSIONS_SQL)).rows);
+
 /**
- * Deletes shared drafts for the specified gates inside an existing transaction.
+ * Runs work on the shared drafts inside an existing transaction.
  * Uses a savepoint so a missing optional table (42P01) never aborts the outer Save/Restore transaction.
  */
-const clearSharedDrafts = async (client, gates) => {
-  if (!Array.isArray(gates) || !gates.length) return;
+const withDraftTable = async (client, missing, work) => {
   try {
-    await client.query("SAVEPOINT clear_shared_drafts");
-    const existing = await client.query(SELECT_GATES_DRAFT_SQL, [gates]);
-    if (existing?.rows?.length) {
-      await client.query(DELETE_GATES_DRAFT_SQL, [gates]);
-    }
-    await client.query("RELEASE SAVEPOINT clear_shared_drafts");
+    await client.query("SAVEPOINT shared_drafts");
+    const result = await work();
+    await client.query("RELEASE SAVEPOINT shared_drafts");
+    return result;
   } catch (error) {
-    if (error?.code === "42P01") {
-      try { await client.query("ROLLBACK TO SAVEPOINT clear_shared_drafts"); } catch {}
-      return;
-    }
-    throw error;
+    if (error?.code !== "42P01") throw error;
+    try { await client.query("ROLLBACK TO SAVEPOINT shared_drafts"); } catch {}
+    return missing;
   }
 };
+
+/** Empties the shared drafts of gates that actor just saved or restored, in the same transaction. */
+const clearSharedDrafts = async (client, gates, actor) => {
+  if (!Array.isArray(gates) || !gates.length) return;
+  const params = [gates, actor.username, actor.displayName].map((value) => (typeof value === "string" ? value.slice(0, NAME_MAX_LENGTH) : value));
+  await withDraftTable(client, undefined, () => client.query(EMPTY_GATES_DRAFT_SQL, params));
+};
+
+/**
+ * Gates whose shared draft holds a change the saving screen has not shown (entry.draftSeq is the last number it
+ * shows): saving them would throw that change away. The rows stay locked until the save ends, so a change made
+ * meanwhile waits and is then answered with GATE_REVISION_CONFLICT. A client that sends no number is not checked.
+ */
+const findUnseenDrafts = (client, entries) => withDraftTable(client, [], async () => {
+  const { rows } = await client.query(LOCK_GATES_DRAFT_SQL, [entries.map((entry) => entry.gate)]);
+  const stored = new Map(rows.map((row) => [row.gate_name, toSharedDraftEntry(row)]));
+  return entries.flatMap((entry) => {
+    const draft = stored.get(entry.gate);
+    if (!draft || entry.draftSeq === undefined || draft.draftSeq === entry.draftSeq) return [];
+    // Left over from an earlier version: no screen shows it.
+    if (draft.baseRevision !== entry.baseRevision) return [];
+    if (entry.draftSeq === 0 && isEntryEmpty(draft)) return [];
+    return [{ gate: entry.gate, updatedByName: draft.updatedByName || draft.updatedBy }];
+  });
+});
 
 const createSharedDraftRouter = ({
   pool,
@@ -326,11 +387,11 @@ const createSharedDraftRouter = ({
       const drafts = {};
       for (const row of rows) {
         const entry = toSharedDraftEntry(row);
-        if (entry) drafts[entry.gate] = entry;
+        if (entry && !isEntryEmpty(entry)) drafts[entry.gate] = entry;
       }
-      return res.json({ status: "OK", data: drafts });
+      return res.json({ status: "OK", data: drafts, versions: toDraftVersions(rows) });
     } catch (error) {
-      if (error?.code === "42P01") return res.json({ status: "OK", data: {} });
+      if (error?.code === "42P01") return res.json({ status: "OK", data: {}, versions: {} });
       return fail(res, error, "Unable to load shared drafts. Please try again.");
     }
   });
@@ -350,26 +411,39 @@ const createSharedDraftRouter = ({
     const displayName = String(req.user?.full_name || username).slice(0, NAME_MAX_LENGTH);
     const actor = { username, displayName };
 
-    const client = await pool.connect();
+    let client;
     try {
+      client = await pool.connect();
       await client.query("BEGIN");
+      await client.query(ENSURE_GATE_ROW_SQL, [gate, username, displayName]);
       const existingRow = (await client.query(SELECT_GATE_FOR_UPDATE_SQL, [gate])).rows[0] ?? null;
       const existing = toSharedDraftEntry(existingRow);
+      const nextSeq = Number(existing?.draftSeq ?? 0) + 1;
+      const store = async (baseRevision, state) => toSharedDraftEntry((await client.query(UPSERT_DRAFT_SQL, [
+        gate,
+        baseRevision,
+        nextSeq,
+        state.draftMode,
+        JSON.stringify(state.moves),
+        JSON.stringify(packBoardOrderColumn(state.boardOrder, state.nightOrder)),
+        JSON.stringify(state.syncLots),
+        username,
+        displayName,
+      ])).rows[0]);
 
       if (op.type === "discard") {
-        const deleted = (await client.query(DELETE_GATE_DRAFT_SQL, [gate])).rows[0] ?? null;
-        const draftSeq = Number(deleted?.draft_seq ?? existing?.draftSeq ?? 0) + 1;
+        await store(existing?.baseRevision ?? 0, EMPTY_STATE);
         await client.query("COMMIT");
         broadcastDraft?.({
           gate,
           draft: null,
-          draftSeq,
+          draftSeq: nextSeq,
           opType: "discard",
           summary: op.summary || "discarded draft",
           actor,
           tabId: op.tabId,
         });
-        return res.json({ status: "OK", data: { gate, draft: null, draftSeq } });
+        return res.json({ status: "OK", data: { gate, draft: null, draftSeq: nextSeq } });
       }
 
       const currentRev = readCurrentRevision
@@ -388,26 +462,9 @@ const createSharedDraftRouter = ({
 
       // Discard stale draft content left over from an earlier revision before applying the new op.
       const baseState = existing && existing.baseRevision === currentRev ? existing : null;
-      const nextSeq = Number(existing?.draftSeq ?? 0) + 1;
       const nextState = applyOpToState(baseState, op, actor, new Date().toISOString());
-
-      let savedDraft = null;
-      if (isDraftEmpty(nextState.draftMode, nextState.moves, nextState.boardOrder, nextState.nightOrder)) {
-        await client.query(DELETE_GATE_DRAFT_SQL, [gate]);
-      } else {
-        const { rows } = await client.query(UPSERT_DRAFT_SQL, [
-          gate,
-          currentRev,
-          nextSeq,
-          nextState.draftMode,
-          JSON.stringify(nextState.moves),
-          JSON.stringify(packBoardOrderColumn(nextState.boardOrder, nextState.nightOrder)),
-          JSON.stringify(nextState.syncLots),
-          username,
-          displayName,
-        ]);
-        savedDraft = toSharedDraftEntry(rows[0]);
-      }
+      const stored = await store(currentRev, nextState);
+      const savedDraft = isEntryEmpty(nextState) ? null : stored;
 
       await client.query("COMMIT");
       broadcastDraft?.({
@@ -421,10 +478,10 @@ const createSharedDraftRouter = ({
       });
       return res.json({ status: "OK", data: { gate, draft: savedDraft, draftSeq: nextSeq } });
     } catch (error) {
-      try { await client.query("ROLLBACK"); } catch {}
+      try { await client?.query("ROLLBACK"); } catch {}
       return fail(res, error, "Unable to update shared draft. Please try again.");
     } finally {
-      client.release();
+      client?.release();
     }
   });
 
@@ -434,6 +491,8 @@ const createSharedDraftRouter = ({
 module.exports = {
   createSharedDraftRouter,
   clearSharedDrafts,
+  findUnseenDrafts,
+  readDraftVersions,
   parseDraftOp,
   applyOpToState,
   toSharedDraftEntry,

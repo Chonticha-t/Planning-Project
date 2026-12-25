@@ -4,7 +4,7 @@ import type {
   BoardCardOrderGroup, CapacityResourceGroup, CurrentPlanDetail, ExcludedNeedWipItem, GateHistoryPage, GateRevisionDetail, GateShiftConfig,
   LevelingData, LotNoteEntry, Shift, ShiftNoteEntry,
 } from "../types";
-import type { SharedGateDraft } from "../utils/sharedDraft";
+import type { DraftVersions, SharedGateDraft } from "../utils/sharedDraft";
 import { parseFactoryCalendar } from "../utils/capacityCalendar";
 import type { CapacityMachine } from "../utils/mcNos";
 
@@ -234,6 +234,8 @@ export interface GateSaveEntry {
   gate: string;
   /** The gate revision this board was edited from (0 = never saved). */
   baseRevision: number;
+  /** Number of the last shared draft change on this board (0 = none); the server refuses the save when it has a newer one. */
+  draftSeq?: number;
   mode: GateSaveModeInput;
   /** Optional trimmed lot numbers synced selectively when mode === "sync". */
   syncLots?: string[];
@@ -402,9 +404,10 @@ export type SharedDraftOpPayload =
   | { type: "reset"; baseRevision: number; tabId?: string | null; summary?: string }
   | { type: "discard"; tabId?: string | null; summary?: string };
 
+/** Every gate's unsaved changes, and the draft number of every gate that ever had some. */
 export const fetchSharedDrafts = async (signal?: AbortSignal) => {
-  const { data } = await axios.get<{ data: Record<string, SharedGateDraft> }>(`${BASE}/drafts`, { signal });
-  return data.data ?? {};
+  const { data } = await axios.get<{ data: Record<string, SharedGateDraft>; versions?: DraftVersions }>(`${BASE}/drafts`, { signal });
+  return { drafts: data.data ?? {}, versions: data.versions ?? {} };
 };
 
 export const applySharedDraftOp = async (gate: string, payload: SharedDraftOpPayload) => {

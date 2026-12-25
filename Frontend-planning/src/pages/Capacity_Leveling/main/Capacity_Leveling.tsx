@@ -83,7 +83,10 @@ import {
   applyAllSharedDrafts,
   applyGateSharedDraft,
   buildSharedNewLotKeys,
+  describeMissedChanges,
+  gatesBehind,
   needWipEventMessage,
+  type DraftVersions,
   type NeedWipEvent,
   type NoteUpdatedEvent,
   type PassedDraftLotNotice,
@@ -187,7 +190,15 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
   const baselineByIdRef = useRef<Map<string, LotItem>>(
     new Map((snapshot?.cards.map(toCapacityLotItem) ?? []).map((lot) => [lot.id, lot]))
   );
+  // Number of the last shared draft change each gate shows. The ref tells what is new; the state changes together
+  // with the lots, so a Save always sends the number that belongs to the lots it carries.
   const sharedDraftSeqRef = useRef<Map<string, number>>(new Map());
+  const [shownDraftSeqs, setShownDraftSeqs] = useState<ReadonlyMap<string, number>>(new Map());
+  const noteDraftSeq = useCallback((gate: string, seq: number | null) => {
+    if (seq === null) sharedDraftSeqRef.current.delete(gate);
+    else sharedDraftSeqRef.current.set(gate, seq);
+    setShownDraftSeqs(new Map(sharedDraftSeqRef.current));
+  }, []);
   const presenceTabIdRef = useRef<string | null>(null);
   // Gates where a colleague's change arrived while one of ours was still on its way (see handleDraftSync).
   const overlappedGatesRef = useRef<Set<string>>(new Set());
@@ -315,16 +326,16 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
           syncLots: syncLotsByGateRef.current,
         });
 
-      const [initialNext, sharedDrafts] = await Promise.all([
+      const [initialNext, shared] = await Promise.all([
         fetchBoard(),
-        shouldFetchShared
-          ? fetchSharedDrafts(controller.signal).catch(() => ({} as Record<string, SharedGateDraft>))
-          : Promise.resolve({} as Record<string, SharedGateDraft>),
+        shouldFetchShared ? fetchSharedDrafts(controller.signal).catch(() => null) : Promise.resolve(null),
       ]);
       if (controller.signal.aborted || requestRef.current !== controller) return false;
 
       let next = initialNext;
       const revisionsByGate = new Map(next.revisions.map((item) => [item.gate, item.revision]));
+      const sharedDrafts: Record<string, SharedGateDraft> = { ...shared?.drafts };
+      const versions: DraftVersions = shared?.versions ?? {};
       // Changes the server does not have yet stay on the board.
       if (shouldFetchShared) {
         for (const gate of draftSync.pendingGates()) {
@@ -384,13 +395,27 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
           const currentRev = revisionsByGate.get(draft.gate) ?? 0;
           if (draft.baseRevision !== currentRev) continue;
           activeSharedDrafts[draft.gate] = draft;
-          sharedDraftSeqRef.current.set(
-            draft.gate,
-            Math.max(sharedDraftSeqRef.current.get(draft.gate) ?? 0, draft.draftSeq)
-          );
         }
       }
       const sharedGateSet = new Set(Object.keys(activeSharedDrafts));
+      // Nothing is unsaved on the server for these gates: a move still on this screen was taken back or saved by a
+      // colleague meanwhile, so it must not come back. A change newer than this answer is left alone.
+      const clearedGates = new Set(dropDraftGates);
+      let fellBehind = false;
+      for (const [gate, version] of Object.entries(versions)) {
+        if (version.baseRevision > (revisionsByGate.get(gate) ?? 0)) continue;
+        const isNewer = (sharedDraftSeqRef.current.get(gate) ?? 0) > version.draftSeq;
+        if (isNewer) {
+          fellBehind = true;
+          noteDraftSeq(gate, null);
+          continue;
+        }
+        if (!sharedDrafts[gate]) clearedGates.add(gate);
+        const showsStored = dropDraftGates.has(gate)
+          ? !shared?.drafts[gate]
+          : (activeSharedDrafts[gate]?.draftMode ?? "normal") === gateMode(gate, resetGatesRef.current, syncGatesRef.current);
+        if (showsStored) noteDraftSeq(gate, version.draftSeq);
+      }
       const sharedApplied = keepDraft && sharedGateSet.size > 0
         ? applyAllSharedDrafts(baselineLots, activeSharedDrafts, revisionsByGate, next.today)
         : null;
@@ -409,7 +434,7 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
         : new Map<string, string>();
 
       const mergedLots = (sharedApplied ? sharedApplied.lots : baselineLots).map((lot) => {
-        if (dropDraftGates.has(lot.gate) || sharedGateSet.has(lot.gate)) return lot;
+        if (clearedGates.has(lot.gate) || sharedGateSet.has(lot.gate)) return lot;
         const draftId = carried.get(lot.id) ?? lot.id;
         const draftDate = draft.get(draftId);
         const restored = draftDate && draftDate >= next.today && !lot.passedGate ? { ...lot, plannedDate: draftDate } : lot;
@@ -432,6 +457,7 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
         draftRef.current = new Map();
         draftHistoryRef.current = new Map();
         sharedDraftSeqRef.current.clear();
+        setShownDraftSeqs(new Map());
         setDraftMetaByGate({});
         setBoardCardOrder(new Map());
         setBoardNightCards(new Map());
@@ -452,7 +478,7 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
           const nextKeys = new Set<string>();
           for (const key of prev) {
             const gate = key.split("|")[0];
-            if (!sharedGateSet.has(gate) && !dropDraftGates.has(gate)) {
+            if (!sharedGateSet.has(gate) && !clearedGates.has(gate)) {
               nextKeys.add(key);
             }
           }
@@ -463,7 +489,7 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
           const nextOrder = new Map<string, readonly string[]>();
           for (const [key, ids] of prev) {
             const [orderGate] = JSON.parse(key) as [string, string];
-            if (!sharedGateSet.has(orderGate) && !dropDraftGates.has(orderGate)) {
+            if (!sharedGateSet.has(orderGate) && !clearedGates.has(orderGate)) {
               nextOrder.set(key, ids);
             }
           }
@@ -476,7 +502,7 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
           const nextNight = new Map<string, ReadonlySet<string>>();
           for (const [key, ids] of prev) {
             const [orderGate] = JSON.parse(key) as [string, string];
-            if (!sharedGateSet.has(orderGate) && !dropDraftGates.has(orderGate)) {
+            if (!sharedGateSet.has(orderGate) && !clearedGates.has(orderGate)) {
               nextNight.set(key, ids);
             }
           }
@@ -488,13 +514,18 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
         setPassedDraftNotices(sharedApplied.passedDraftLots);
       } else {
         setDraftMetaByGate({});
-        if (dropDraftGates.size > 0) {
-          setJustAddedLotKeys((prev) => new Set([...prev].filter((key) => !dropDraftGates.has(key.split("|")[0]))));
+        if (clearedGates.size > 0) {
+          setJustAddedLotKeys((prev) => new Set([...prev].filter((key) => !clearedGates.has(key.split("|")[0]))));
+          const isKept = ([key]: readonly [string, unknown]) => !clearedGates.has((JSON.parse(key) as [string, string])[0]);
+          setBoardCardOrder((prev) => new Map([...prev].filter(isKept)));
+          setBoardNightCards((prev) => new Map([...prev].filter(isKept)));
         }
         setPassedDraftNotices([]);
       }
 
       setFailure(null);
+      // A colleague's change arrived while this was loading: put it back on the board just loaded.
+      if (fellBehind) window.setTimeout(() => void catchUpRef.current(), 0);
       return true;
     } catch (error) {
       if (controller.signal.aborted) return;
@@ -503,7 +534,10 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
     } finally {
       if (requestRef.current === controller) setLoading(false);
     }
-  }, [snapshot, readOnly, setLiveGates]);
+  }, [snapshot, readOnly, setLiveGates, noteDraftSeq]);
+  const catchUpRef = useRef<() => Promise<unknown>>(async () => undefined);
+  const loadingRef = useRef(loading);
+  loadingRef.current = loading;
 
   useEffect(() => {
     void load();
@@ -1658,10 +1692,126 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
       today,
       boardNightCardsRef.current
     );
+    // The next gate may be shown before this one is rendered; it must build on this board.
+    lotsRef.current = applied.lots;
+    boardCardOrderRef.current = applied.boardCardOrder;
+    boardNightCardsRef.current = applied.boardNightCards;
     setLots(applied.lots);
     setBoardCardOrder(applied.boardCardOrder);
     setBoardNightCards(applied.boardNightCards);
     return applied.passedDraftLots;
+  }, []);
+
+  /**
+   * Shows what the server has stored for one gate, and loads the board again when its source rows change too
+   * (Plan Updates, Reset to Required). opType is what a colleague just did; without it this screen is catching up
+   * on changes it missed, and the answer says in one line what those were (null when the board looks the same).
+   */
+  const showStoredDraft = useCallback(
+    (gate: string, stored: SharedGateDraft | null, opType?: SharedDraftEvent["opType"], updatedByName?: string): string | null => {
+      const current = dataRef.current;
+      if (!current) return null;
+      const lastPerson = updatedByName || stored?.updatedByName || stored?.updatedBy || "A colleague";
+      setDraftMetaByGate((prev) => {
+        const next = { ...prev };
+        if (stored) next[gate] = { updatedByName: stored.updatedByName || stored.updatedBy, updatedAt: stored.updatedAt };
+        else delete next[gate];
+        return next;
+      });
+      const draft = draftSync.overlay(gate, stored, current.revisions.find((item) => item.gate === gate)?.revision ?? 0);
+      const mode = draft?.draftMode ?? "normal";
+      const isDiscarded = opType ? opType === "discard" : !draft;
+      const shownLots = syncLotsByGateRef.current[gate] ?? [];
+      const rowsChange =
+        opType === "sync" ||
+        opType === "reset" ||
+        mode !== gateMode(gate, resetGatesRef.current, syncGatesRef.current) ||
+        (mode === "sync" && (draft!.syncLots.length !== shownLots.length || draft!.syncLots.some((lot) => !shownLots.includes(lot))));
+
+      if (rowsChange) {
+        const nextReset = new Set(resetGatesRef.current);
+        const nextSync = new Set(syncGatesRef.current);
+        const nextSyncLots: Record<string, readonly string[]> = { ...syncLotsByGateRef.current };
+        nextReset.delete(gate);
+        nextSync.delete(gate);
+        delete nextSyncLots[gate];
+        if (mode === "reset") nextReset.add(gate);
+        else if (mode === "sync") {
+          nextSync.add(gate);
+          if (draft?.syncLots.length) nextSyncLots[gate] = draft.syncLots;
+        }
+        setLiveGates(nextReset, nextSync, nextSyncLots);
+        void load(true, "keep", isDiscarded ? new Set([gate]) : new Set());
+        return `${lastPerson} updated ${gate}`;
+      }
+
+      const orderOf = (order: BoardCardOrder, night: BoardNightCardMap) =>
+        JSON.stringify([...order, ...[...night].map(([key, ids]) => [key, [...ids]])]
+          .filter(([key]) => (JSON.parse(key as string) as [string, string])[0] === gate).map((entry) => JSON.stringify(entry)).sort());
+      const lotsBefore = lotsRef.current;
+      const orderBefore = orderOf(boardCardOrderRef.current, boardNightCardsRef.current);
+      const passedLots = showGateDraft(gate, draft, current.today);
+      if (isDiscarded) {
+        setJustAddedLotKeys((prev) => new Set([...prev].filter((key) => key.split("|")[0] !== gate)));
+        setUndoStack((prev) => prev.filter((step) => step.gate !== gate));
+        setRedoStack((prev) => prev.filter((step) => step.gate !== gate));
+        setPassedDraftNotices((prev) => prev.filter((item) => item.gate !== gate));
+      } else if (passedLots.length > 0) {
+        setPassedDraftNotices((prev) => [...prev.filter((item) => item.gate !== gate), ...passedLots]);
+      }
+      return describeMissedChanges(gate, lotsBefore, lotsRef.current, draft, lastPerson,
+        orderBefore !== orderOf(boardCardOrderRef.current, boardNightCardsRef.current));
+    },
+    [load, setLiveGates, showGateDraft]
+  );
+
+  /**
+   * Loads the shared drafts and shows every gate this screen fell behind on, or the given gates in any case.
+   * Gives one line per gate that looked different, or null when the server could not be reached.
+   */
+  const isCatchingUpRef = useRef(false);
+  const catchUp = useCallback(async (gates?: readonly string[]): Promise<string[] | null> => {
+    if (readOnly || snapshot || typeof fetchSharedDrafts !== "function" || (!gates && isCatchingUpRef.current)) return [];
+    isCatchingUpRef.current = true;
+    const shownBefore = new Map(sharedDraftSeqRef.current);
+    try {
+      const { drafts, versions } = await fetchSharedDrafts();
+      const current = dataRef.current;
+      if (!current) return [];
+      const lines: string[] = [];
+      let hasNewerPlan = false;
+      for (const gate of gates ?? gatesBehind(versions, shownBefore, draftSync.isBusy)) {
+        const version = versions[gate];
+        // Something newer reached this screen while this was on its way.
+        if (!version || sharedDraftSeqRef.current.get(gate) !== shownBefore.get(gate)) continue;
+        noteDraftSeq(gate, version.draftSeq);
+        const revision = current.revisions.find((item) => item.gate === gate)?.revision ?? 0;
+        if (version.baseRevision > revision) {
+          hasNewerPlan = true;
+          lines.push(`${version.updatedByName || "A colleague"} saved ${gate} plan`);
+          continue;
+        }
+        const line = showStoredDraft(gate, drafts[gate]?.baseRevision === revision ? drafts[gate] : null, undefined, version.updatedByName);
+        if (line) lines.push(line);
+      }
+      if (hasNewerPlan) void load(true, "keep");
+      return lines;
+    } catch {
+      return null;
+    } finally {
+      isCatchingUpRef.current = false;
+    }
+  }, [readOnly, snapshot, load, noteDraftSeq, showStoredDraft]);
+
+  const showMissedChanges = useCallback((lines: readonly string[] | null) => {
+    if (lines?.length) toast(lines.join(". "), { id: "peer-draft-missed", duration: 6000, style: { maxWidth: 460 } });
+  }, []);
+  catchUpRef.current = () => catchUp().then(showMissedChanges);
+
+  // Sent when the live connection opens (also after a background tab or a lost network) and every few seconds.
+  const handleDraftVersions = useCallback((versions: DraftVersions) => {
+    if (!dataRef.current || loadingRef.current) return;
+    if (gatesBehind(versions, sharedDraftSeqRef.current, draftSync.isBusy).length) void catchUpRef.current();
   }, []);
 
   const handleIncomingDraft = useCallback(
@@ -1670,19 +1820,7 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
       if (event.tabId && event.tabId === presenceTabIdRef.current) return;
       const lastSeq = sharedDraftSeqRef.current.get(event.gate) ?? 0;
       if (event.draftSeq <= lastSeq) return;
-      sharedDraftSeqRef.current.set(event.gate, event.draftSeq);
-      setDraftMetaByGate((prev) => {
-        const next = { ...prev };
-        if (event.draft) {
-          next[event.gate] = {
-            updatedByName: event.draft.updatedByName || event.draft.updatedBy,
-            updatedAt: event.draft.updatedAt,
-          };
-        } else {
-          delete next[event.gate];
-        }
-        return next;
-      });
+      noteDraftSeq(event.gate, event.draftSeq);
 
       const currentData = dataRef.current;
       if (!currentData) return;
@@ -1692,51 +1830,8 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
         return;
       }
 
-      const draft = draftSync.overlay(event.gate, event.draft, currentRev);
       if (draftSync.pendingGates().includes(event.gate)) overlappedGatesRef.current.add(event.gate);
-      const wasReset = resetGatesRef.current.has(event.gate);
-      const wasSync = syncGatesRef.current.has(event.gate);
-      const nextMode = draft?.draftMode ?? "normal";
-      const liveModeChanged =
-        event.opType === "sync" ||
-        event.opType === "reset" ||
-        (wasReset && nextMode !== "reset") ||
-        (wasSync && nextMode !== "sync");
-
-      if (liveModeChanged) {
-        const nextReset = new Set(resetGatesRef.current);
-        const nextSync = new Set(syncGatesRef.current);
-        const nextSyncLots: Record<string, readonly string[]> = { ...syncLotsByGateRef.current };
-        if (nextMode === "reset") {
-          nextReset.add(event.gate);
-          nextSync.delete(event.gate);
-          delete nextSyncLots[event.gate];
-        } else if (nextMode === "sync") {
-          nextReset.delete(event.gate);
-          nextSync.add(event.gate);
-          if (draft?.syncLots.length) nextSyncLots[event.gate] = draft.syncLots;
-          else delete nextSyncLots[event.gate];
-        } else {
-          nextReset.delete(event.gate);
-          nextSync.delete(event.gate);
-          delete nextSyncLots[event.gate];
-        }
-        setLiveGates(nextReset, nextSync, nextSyncLots);
-        void load(true, "keep", event.opType === "discard" ? new Set([event.gate]) : new Set());
-      } else {
-        const passedLots = showGateDraft(event.gate, draft, currentData.today);
-        if (event.opType === "discard") {
-          setJustAddedLotKeys((prev) => new Set([...prev].filter((key) => key.split("|")[0] !== event.gate)));
-          setUndoStack((prev) => prev.filter((step) => step.gate !== event.gate));
-          setRedoStack((prev) => prev.filter((step) => step.gate !== event.gate));
-          setPassedDraftNotices((prev) => prev.filter((item) => item.gate !== event.gate));
-        } else if (passedLots.length > 0) {
-          setPassedDraftNotices((prev) => [
-            ...prev.filter((item) => item.gate !== event.gate),
-            ...passedLots,
-          ]);
-        }
-      }
+      showStoredDraft(event.gate, event.draft, event.opType);
 
       const actorName = event.actor?.displayName || event.actor?.username || "Teammate";
       toast(
@@ -1744,14 +1839,14 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
         { id: `peer-draft-${event.gate}`, duration: 2400 }
       );
     },
-    [readOnly, snapshot, load, setLiveGates, showGateDraft]
+    [readOnly, snapshot, load, noteDraftSeq, showStoredDraft]
   );
 
   /** Forgets every unsaved change of these gates on this screen; the caller loads the board again. */
   const forgetGateDrafts = useCallback(
     (savedGates: ReadonlySet<string>) => {
       for (const gate of savedGates) {
-        sharedDraftSeqRef.current.delete(gate);
+        noteDraftSeq(gate, null);
         for (const lot of lotsRef.current) {
           if (lot.gate === gate) {
             draftRef.current.delete(lot.id);
@@ -1778,39 +1873,33 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
       setRedoStack((prev) => prev.filter((step) => !savedGates.has(step.gate)));
       setPassedDraftNotices((prev) => prev.filter((item) => !savedGates.has(item.gate)));
     },
-    [setLiveGates]
+    [setLiveGates, noteDraftSeq]
   );
-
-  const showStoredDraft = async (gate: string) => {
-    const draft = (await fetchSharedDrafts())[gate] ?? null;
-    const current = dataRef.current;
-    if (!current) return;
-    const revision = current.revisions.find((item) => item.gate === gate)?.revision ?? 0;
-    // A newer saved version reloads the board by itself (handleIncomingPlanSaved).
-    if (draft && draft.baseRevision !== revision) return;
-    const mode = draft?.draftMode ?? "normal";
-    if ((mode === "reset") !== resetGatesRef.current.has(gate) || (mode === "sync") !== syncGatesRef.current.has(gate)) {
-      void load(true, "keep");
-      return;
-    }
-    if (draft) sharedDraftSeqRef.current.set(gate, draft.draftSeq);
-    showGateDraft(gate, draftSync.overlay(gate, draft, revision), current.today);
-  };
 
   // What became of this screen's own changes on the server (their messages are in draftSync).
   const handleDraftSync = (event: DraftSyncEvent) => {
     if (event.type === "stored") {
       const { gate } = event.change;
       const { draft, draftSeq } = event.result;
-      sharedDraftSeqRef.current.set(gate, Math.max(sharedDraftSeqRef.current.get(gate) ?? 0, draftSeq));
+      const shownSeq = sharedDraftSeqRef.current.get(gate) ?? 0;
+      const isOverlapped = overlappedGatesRef.current.delete(gate);
+      if (draftSeq <= shownSeq) {
+        // A colleague's change came after ours and is on screen under it: show the two as the server has them.
+        if (isOverlapped) void catchUp([gate]);
+        return;
+      }
+      noteDraftSeq(gate, draftSeq);
+      if (isOverlapped || draftSeq !== shownSeq + 1) {
+        // The answer also holds a colleague's change, made at the same time or missed by this screen.
+        showMissedChanges([showStoredDraft(gate, draft)].filter((line) => line !== null));
+        return;
+      }
       setDraftMetaByGate((prev) => {
         const next = { ...prev };
         if (draft) next[gate] = { updatedByName: draft.updatedByName || draft.updatedBy, updatedAt: draft.updatedAt };
         else delete next[gate];
         return next;
       });
-      // A colleague changed this gate at the same time: show it as the server put the two together.
-      if (overlappedGatesRef.current.delete(gate)) void showStoredDraft(gate).catch(() => undefined);
     } else if (event.type === "rejected") {
       forgetGateDrafts(new Set([event.gate]));
       setLots((prev) => prev.map((lot) => (lot.gate === event.gate ? (baselineByIdRef.current.get(lot.id) ?? lot) : lot)));
@@ -1868,6 +1957,7 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
     liveActivity,
     {
       onDraft: handleIncomingDraft,
+      onDraftVersions: handleDraftVersions,
       onPlanSaved: handleIncomingPlanSaved,
       onNoteUpdated: handleIncomingNoteUpdated,
       onNeedWip: handleIncomingNeedWip,
@@ -2614,7 +2704,7 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
           const chosen = new Set(selectedGates);
           const revisionOf = (gate: string) => data.revisions.find((item) => item.gate === gate)?.revision ?? 0;
           // Only moved cards are stored; unmoved cards keep following the gate's saved source rows.
-          const entries = buildGateSaveEntries(
+          const boardEntries = buildGateSaveEntries(
             lots,
             sourceBoardLots,
             effectiveBoardCardOrder,
@@ -2629,7 +2719,14 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
             releasedThroughDate !== undefined ? { ...entry, releasedThroughDate } : entry
           ));
           // The save carries everything on screen, stored or not; nothing of these gates is sent beside it.
-          draftSync.hold(chosen);
+          const justStored = await draftSync.hold(chosen);
+          // Which shared changes this board shows. Our own change that was still on its way is one of them, unless a
+          // colleague's came before it. The server refuses the save when it has one this board does not show.
+          const entries = boardEntries.map((entry) => {
+            const shownSeq = shownDraftSeqs.get(entry.gate) ?? 0;
+            const ownSeq = justStored.get(entry.gate)?.draftSeq;
+            return { ...entry, draftSeq: ownSeq === shownSeq + 1 ? ownSeq : shownSeq };
+          });
           const result = await saveGates(entries, reason);
           stored = result.saved.map((item) => item.gate);
           setSaveModalOpen(false);
@@ -2648,7 +2745,7 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
             return next;
           });
           setJustAddedLotKeys((prev) => new Set([...prev].filter((key) => !chosen.has(key.split("|")[0]))));
-          for (const gate of chosen) sharedDraftSeqRef.current.delete(gate);
+          for (const gate of chosen) noteDraftSeq(gate, null);
           setPassedDraftNotices((prev) => prev.filter((item) => !chosen.has(item.gate)));
           toast.success(
             result.saved.length
@@ -2676,6 +2773,16 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
             );
             setSaveModalOpen(false);
             void load(true);
+          } else if (failed.code === "DRAFT_CHANGED") {
+            // A colleague changed one of these gates and this board had not shown it: show it instead of losing it.
+            const missed = await catchUp(selectedGates);
+            setSaveModalOpen(false);
+            toast.error(
+              missed
+                ? `Not saved yet. ${missed.join(". ") || `A colleague changed ${formatGateList(selectedGates)}`}. The board shows it now, please check and Save again`
+                : failed.message,
+              { id: "save-draft-changed", duration: 10000, style: { maxWidth: 460 } }
+            );
           } else {
             toast.error(failed.message, { duration: 6000 });
           }
@@ -2685,7 +2792,7 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
         }
       });
     },
-    [data, saving, requirePlanner, lots, sourceBoardLots, today, load, effectiveBoardCardOrder, manualOrderKeys, effectiveBoardNightCards, readOnly, boardCardOrder, boardNightCards, setLiveGates]
+    [data, saving, requirePlanner, lots, sourceBoardLots, today, load, effectiveBoardCardOrder, manualOrderKeys, effectiveBoardNightCards, readOnly, boardCardOrder, boardNightCards, setLiveGates, shownDraftSeqs, noteDraftSeq, catchUp]
   );
 
   // After a restore in gate History: that gate drops its draft and reloads on its new revision.

@@ -5,6 +5,8 @@ import {
   applyAllSharedDrafts,
   applyGateSharedDraft,
   buildSharedNewLotKeys,
+  describeMissedChanges,
+  gatesBehind,
   needWipEventMessage,
   type SharedGateDraft,
 } from "./sharedDraft.ts";
@@ -51,6 +53,46 @@ const makeDraft = (overrides: Partial<SharedGateDraft> = {}): SharedGateDraft =>
   updatedByName: "Tong",
   updatedAt: "2026-12-04T08:00:00.000Z",
   ...overrides,
+});
+
+test("gatesBehind finds gates with another number than this screen shows, higher or lower, but not busy ones", () => {
+  const versions = {
+    FVAC: { draftSeq: 7, baseRevision: 3 },
+    FADL: { draftSeq: 4, baseRevision: 1 },
+    FIN: { draftSeq: 2, baseRevision: 1 },
+    MBLK: { draftSeq: 9, baseRevision: 0 },
+  };
+  const shown = new Map([["FVAC", 5], ["FADL", 4], ["FIN", 6]]);
+  assert.deepEqual(gatesBehind(versions, shown, () => false), ["FVAC", "FIN", "MBLK"]);
+  assert.deepEqual(gatesBehind(versions, shown, (gate) => gate === "FVAC"), ["FIN", "MBLK"]);
+  assert.deepEqual(gatesBehind({}, shown, () => false), []);
+});
+
+test("describeMissedChanges says who moved what, and nothing about what is already on screen", () => {
+  const board = [
+    makeLot({ id: "w1|FVAC", label: "261162683" }),
+    makeLot({ id: "w2|FVAC", label: "261052258" }),
+    makeLot({ id: "w3|FVAC", label: "NEED WIP", kind: "need", product: "PRD-N" }),
+    makeLot({ id: "w4|FIN", gate: "FIN", label: "261169751" }),
+  ];
+  const at = (dates: Record<string, string>) => board.map((lot) => (dates[lot.id] ? { ...lot, plannedDate: dates[lot.id] } : lot));
+  const moved = (plannedDate: string, name: string) => ({ plannedDate, changedAt: "2026-12-04T08:00:00.000Z", changedBy: `${name} · Draft` });
+  const draft = makeDraft({ updatedByName: "Tong", moves: {
+    "w1|FVAC": moved("2026-12-07", "Tong"), "w3|FVAC": moved("2026-12-08", "Tong"), "w2|FVAC": moved("2026-12-09", "Mali"),
+  } });
+  const after = at({ "w1|FVAC": "2026-12-07", "w2|FVAC": "2026-12-09", "w3|FVAC": "2026-12-08", "w4|FIN": "2026-12-20" });
+  assert.equal(describeMissedChanges("FVAC", board, after, draft, "Tong"),
+    "Tong moved 261162683 to 07/12, PRD-N NEED WIP to 08/12 (FVAC). Mali moved 261052258 to 09/12 (FVAC)");
+  // Already on screen: only what is new is named.
+  assert.equal(describeMissedChanges("FVAC", at({ "w1|FVAC": "2026-12-07", "w3|FVAC": "2026-12-08" }), after, draft, "Tong"),
+    "Mali moved 261052258 to 09/12 (FVAC)");
+  assert.equal(describeMissedChanges("FVAC", after, after, draft, "Tong"), null);
+  assert.equal(describeMissedChanges("FVAC", after, after, draft, "Tong", true), "Tong changed the queue order (FVAC)");
+  // Moved back or discarded: it is not in the draft any more, so it was the last person.
+  assert.equal(describeMissedChanges("FVAC", at({ "w1|FVAC": "2026-12-07" }), board, null, "Mali"), "Mali moved 261162683 to 04/12 (FVAC)");
+  const many = Array.from({ length: 5 }, (_, index) => makeLot({ id: `m${index}|FVAC`, label: `L${index}` }));
+  assert.equal(describeMissedChanges("FVAC", many, many.map((lot) => ({ ...lot, plannedDate: "2026-12-07" })), makeDraft(), "Tong"),
+    "Tong moved L0 to 07/12, L1 to 07/12, L2 to 07/12 +2 more (FVAC)");
 });
 
 test("applyAllSharedDrafts overlays active moves/order, ignores stale revisions, and reports passedGate lots", () => {

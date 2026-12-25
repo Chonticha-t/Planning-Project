@@ -15,7 +15,7 @@ const send = async (change: PendingChange) => {
   const { gate, op } = change;
   // Sent late, a reset or a discard would also throw away what a colleague changed since: look first.
   if ((op.type === "reset" || op.type === "discard") && Date.now() - Date.parse(change.queuedAt) > LATE_MS) {
-    const current = (await fetchSharedDrafts())[gate];
+    const current = (await fetchSharedDrafts()).drafts[gate];
     if (current && current.updatedBy !== change.by && current.updatedAt !== change.knownDraftAt) throw new DraftChangedError();
   }
   return applySharedDraftOp(gate, op);

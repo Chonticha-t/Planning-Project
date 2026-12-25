@@ -158,6 +158,7 @@ export function createDraftQueue<Result>({
 }: DraftQueueOptions<Result>) {
   const lines = new Map<string, PendingChange[]>();
   const sending = new Map<string, PendingChange>();
+  const requests = new Map<string, Promise<Result>>();
   const held = new Set<string>();
   const watchers = new Set<(status: DraftQueueStatus) => void>();
   let waitingFor: DraftQueueStatus["waitingFor"] = null;
@@ -216,9 +217,12 @@ export function createDraftQueue<Result>({
     if (!change || sending.has(gate) || held.has(gate)) return;
     sending.set(gate, change);
     const stillQueued = () => (lines.get(gate) ?? []).includes(change);
-    void send(change).then(
+    const request = send(change);
+    requests.set(gate, request);
+    void request.then(
       (result) => {
         sending.delete(gate);
+        requests.delete(gate);
         // Dropped meanwhile (its gate was saved or restored): the answer no longer matters.
         if (!stillQueued()) return pump(gate);
         remove(gate, (item) => item === change);
@@ -230,6 +234,7 @@ export function createDraftQueue<Result>({
       },
       (error: unknown) => {
         sending.delete(gate);
+        requests.delete(gate);
         if (!stillQueued()) return pump(gate);
         const { kind, message } = classifySendFailure(error);
         if (kind === "retry") return wait("connection");
@@ -277,8 +282,21 @@ export function createDraftQueue<Result>({
       settle();
       pumpAll();
     },
-    /** While these gates are being saved nothing of them is sent: the save already carries what is on screen. */
-    hold: (gates: Iterable<string>) => { for (const gate of gates) held.add(gate); },
+    /**
+     * While these gates are being saved nothing of them is sent: the save already carries what is on screen.
+     * Waits for the change of each gate that is already on its way, and gives the answers to those that were stored.
+     */
+    hold: async (gates: Iterable<string>): Promise<Map<string, Result>> => {
+      const answers = new Map<string, Result>();
+      const onTheirWay: Promise<void>[] = [];
+      for (const gate of gates) {
+        held.add(gate);
+        const request = requests.get(gate);
+        if (request) onTheirWay.push(request.then((result) => { answers.set(gate, result); }, () => undefined));
+      }
+      await Promise.all(onTheirWay);
+      return answers;
+    },
     /** The save of these gates ended; the saved ones need none of their changes any more. */
     release: (gates: Iterable<string>, stored: Iterable<string> = []) => {
       for (const gate of stored) lines.delete(gate);
@@ -302,5 +320,7 @@ export function createDraftQueue<Result>({
       return changes.reduce(applyPendingChange, draft && draft.baseRevision === revision ? draft : null);
     },
     pendingGates: () => [...lines.keys()],
+    /** True while a change of this gate waits or is on its way, or the gate is being saved. */
+    isBusy: (gate: string) => lines.has(gate) || held.has(gate),
   };
 }

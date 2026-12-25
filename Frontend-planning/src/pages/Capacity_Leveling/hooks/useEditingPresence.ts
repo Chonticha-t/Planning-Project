@@ -9,7 +9,7 @@ import {
   type LiveBoardActivity,
   type LivePeerActivity,
 } from "../utils/editingPresence";
-import type { NeedWipEvent, NoteUpdatedEvent, PlanSavedEvent, SharedDraftEvent } from "../utils/sharedDraft";
+import type { DraftVersions, NeedWipEvent, NoteUpdatedEvent, PlanSavedEvent, SharedDraftEvent } from "../utils/sharedDraft";
 
 const BASE = `${getApiBaseUrl()}/capacity_leveling`;
 const IDLE_MS = 120000;
@@ -20,6 +20,8 @@ const ACTIVITY_DEBOUNCE_MS = 60;
 
 export interface PresenceStreamCallbacks {
   onDraft?: (event: SharedDraftEvent) => void;
+  /** The draft numbers on the server: right after the stream opens (or opens again) and every few seconds. */
+  onDraftVersions?: (versions: DraftVersions) => void;
   onPlanSaved?: (event: PlanSavedEvent) => void;
   onNoteUpdated?: (event: NoteUpdatedEvent) => void;
   onNeedWip?: (event: NeedWipEvent) => void;
@@ -121,6 +123,7 @@ export function useEditingPresence(
           const body = JSON.parse((event as MessageEvent).data) as {
             editors: EditingUser[];
             activities?: LivePeerActivity[];
+            draftVersions?: DraftVersions;
           };
           if (!Array.isArray(body?.editors)) {
             retry();
@@ -134,6 +137,7 @@ export function useEditingPresence(
           }
           setConnected(true);
           awaitPresence();
+          if (body.draftVersions) callbacksRef.current?.onDraftVersions?.(body.draftVersions);
         } catch { retry(); }
       });
       source.addEventListener("activity", event => {

@@ -146,6 +146,34 @@ test("a save holds its gates: a saved gate needs its changes no more, one that w
   assert.deepEqual([queue.pendingGates(), sent.length], [["FIN"], 3]);
 });
 
+test("a save waits for the change that is already on its way and gets its answer; one that failed gives none", async () => {
+  const { queue, sent } = bench();
+  assert.equal((await queue.hold(["MBLK"])).size, 0, "nothing on its way: no waiting");
+  queue.push("FVAC", move("L1", "2027-01-08"), me);
+  queue.push("FIN", move("L2", "2027-01-08"), me);
+  queue.push("FVAC", move("L3", "2027-01-08"), me);
+  let answers: Map<string, string> | null = null;
+  void queue.hold(["FVAC", "FIN"]).then((result) => { answers = result; });
+  await sent[0].ok();
+  assert.equal(answers, null, "FIN is still on its way");
+  await sent[1].fail(offline);
+  assert.deepEqual([...(answers ?? [])], [["FVAC", "saved"]]);
+  assert.equal(sent.length, 2, "L3 is not sent while the gate is being saved");
+});
+
+test("a gate is busy while a change waits or is on its way, and while it is being saved", async () => {
+  const { queue, sent } = bench();
+  assert.equal(queue.isBusy("FVAC"), false);
+  queue.push("FVAC", move("L1", "2027-01-08"), me);
+  assert.equal(queue.isBusy("FVAC"), true);
+  await sent[0].ok();
+  assert.equal(queue.isBusy("FVAC"), false);
+  void queue.hold(["FVAC"]);
+  assert.equal(queue.isBusy("FVAC"), true);
+  queue.release(["FVAC"], ["FVAC"]);
+  assert.equal(queue.isBusy("FVAC"), false);
+});
+
 test("a discard replaces what waited before it, and is dropped when a colleague's save already cleared the draft", async () => {
   const { queue, sent, names, events } = bench();
   queue.push("FVAC", move("L1", "2027-01-08"), me);

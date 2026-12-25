@@ -4,14 +4,19 @@ const express = require("express");
 const {
   createSharedDraftRouter,
   clearSharedDrafts,
+  findUnseenDrafts,
+  readDraftVersions,
   parseDraftOp,
 } = require("../routes/10.17.87.244/Planning System/Capacity Leveling/capacityLevelingSharedDraft");
 const { ValidationError } = require("../routes/10.17.87.244/Planning System/Capacity Leveling/capacityLeveling");
 
 function makeSharedDraftPool() {
   const rows = new Map();
+  const log = [];
   let tableMissing = false;
+  let connectError = null;
   const runQuery = async (sql, params = []) => {
+    log.push(sql.trim());
     if (/^(BEGIN|COMMIT|ROLLBACK|SAVEPOINT|RELEASE SAVEPOINT)/i.test(sql.trim())) {
       return { rows: [] };
     }
@@ -22,7 +27,19 @@ function makeSharedDraftPool() {
       const row = rows.get(params[0]);
       return { rows: row ? [{ ...row }] : [] };
     }
-    if (sql.includes("SELECT gate_name") && sql.includes("ORDER BY gate_name")) {
+    if (sql.includes("SELECT gate_name") && sql.includes("ANY($1)")) {
+      return { rows: params[0].flatMap((gate) => (rows.has(gate) ? [{ ...rows.get(gate) }] : [])) };
+    }
+    if (sql.includes("ON CONFLICT (gate_name) DO NOTHING")) {
+      if (!rows.has(params[0])) {
+        rows.set(params[0], {
+          gate_name: params[0], base_revision: 0, draft_seq: 0, draft_mode: "normal", moves: {}, board_order: {},
+          sync_lots: [], updated_by: params[1], updated_by_name: params[2], updated_at: new Date("2026-12-04T07:00:00.000Z"),
+        });
+      }
+      return { rows: [] };
+    }
+    if (sql.includes("SELECT gate_name")) {
       return {
         rows: [...rows.values()]
           .sort((a, b) => a.gate_name.localeCompare(b.gate_name))
@@ -45,22 +62,29 @@ function makeSharedDraftPool() {
       rows.set(row.gate_name, row);
       return { rows: [{ ...row }] };
     }
-    if (sql.includes("DELETE FROM planning.capacity_leveling_shared_draft") && sql.includes("gate_name = $1")) {
-      const prev = rows.get(params[0]);
-      rows.delete(params[0]);
-      return { rows: prev ? [{ draft_seq: prev.draft_seq }] : [] };
-    }
-    if (sql.includes("DELETE FROM planning.capacity_leveling_shared_draft") && sql.includes("ANY($1)")) {
-      for (const gate of params[0]) rows.delete(gate);
+    if (sql.includes("UPDATE planning.capacity_leveling_shared_draft") && sql.includes("ANY($1)")) {
+      for (const gate of params[0]) {
+        const row = rows.get(gate);
+        if (row) {
+          rows.set(gate, { ...row, draft_seq: row.draft_seq + 1, draft_mode: "normal", moves: {}, board_order: {}, sync_lots: [],
+            updated_by: params[1], updated_by_name: params[2] });
+        }
+      }
       return { rows: [] };
     }
     return { rows: [] };
   };
   return {
     rows,
+    log,
+    /** Gates with an unsaved change; an emptied gate keeps its row and its number. */
+    draftGates: () => [...rows.values()].filter((row) =>
+      row.draft_mode !== "normal" || Object.keys(row.moves).length || Object.keys(row.board_order).length).map((row) => row.gate_name),
     setTableMissing(flag) { tableMissing = flag; },
+    setConnectError(error) { connectError = error; },
     query: runQuery,
     async connect() {
+      if (connectError) throw connectError;
       return { query: runQuery, release() {} };
     },
   };
@@ -114,6 +138,8 @@ async function withSharedDraftServer(run, { currentRevisions = { FVAC: 3, FIN: 1
     await new Promise((resolve) => server.close(resolve));
   }
 }
+
+const saver = { username: "mali", displayName: "Mali" };
 
 test("parseDraftOp validates move, reorder, sync, reset, and discard payloads", () => {
   const move = parseDraftOp({
@@ -176,7 +202,7 @@ test("shared draft lifecycle: move, reorder, revert-to-empty, discard, conflict,
     assert.equal(listRes.data.FVAC.draftSeq, 2);
     assert.deepEqual(listRes.data.FVAC.boardOrder["2026-12-10"], ["card-b", "card-a"]);
 
-    // Reverting both move and reorder deletes the row automatically when empty
+    // Reverting both move and reorder leaves no draft
     await req("/drafts/FVAC/op", "POST", {
       type: "move",
       baseRevision: 3,
@@ -191,13 +217,13 @@ test("shared draft lifecycle: move, reorder, revert-to-empty, discard, conflict,
       })
     ).json();
     assert.equal(cleared.data.draft, null);
-    assert.equal(pool.rows.size, 0);
+    assert.deepEqual(pool.draftGates(), []);
 
     // Sync + Reset + Discard
     await req("/drafts/FVAC/op", "POST", { type: "sync", baseRevision: 3, syncLots: ["L2", "L1"] });
     assert.deepEqual(pool.rows.get("FVAC").sync_lots, ["L1", "L2"]);
     await req("/drafts/FVAC/op", "POST", { type: "discard" });
-    assert.equal(pool.rows.size, 0);
+    assert.deepEqual(pool.draftGates(), []);
 
     // Stale baseRevision returns 409 GATE_REVISION_CONFLICT
     currentRevisions.FVAC = 4;
@@ -215,7 +241,8 @@ test("shared draft lifecycle: move, reorder, revert-to-empty, discard, conflict,
     assert.equal(missingGet.status, 200);
     assert.deepEqual((await missingGet.json()).data, {});
     const client = await pool.connect();
-    await clearSharedDrafts(client, ["FVAC"]);
+    await clearSharedDrafts(client, ["FVAC"], saver);
+    assert.deepEqual(await findUnseenDrafts(client, [{ gate: "FVAC", baseRevision: 4, draftSeq: 0 }]), []);
   });
 });
 
@@ -261,6 +288,74 @@ test("shared draft reorder op persists and broadcasts nightCardIds without alter
       nightCardIds: null,
     });
     assert.equal((await r3.json()).data.draft, null);
-    assert.equal(pool.rows.size, 0);
+    assert.deepEqual(pool.draftGates(), []);
+  });
+});
+
+const moveTo = (plannedDate) => ({ type: "move", baseRevision: 3, moves: [{ cardId: "w1|FVAC", plannedDate }] });
+
+test("the draft number never starts again: not after a move back, a discard or a save", async () => {
+  await withSharedDraftServer(async ({ req, pool, broadcasts }) => {
+    const send = async (op) => (await (await req("/drafts/FVAC/op", "POST", op)).json()).data;
+    assert.equal((await send(moveTo("2026-12-10"))).draftSeq, 1);
+    assert.deepEqual(await send(moveTo(null)), { gate: "FVAC", draft: null, draftSeq: 2 });
+    assert.equal((await send(moveTo("2026-12-11"))).draftSeq, 3);
+    assert.deepEqual(await send({ type: "discard" }), { gate: "FVAC", draft: null, draftSeq: 4 });
+    assert.equal((await send(moveTo("2026-12-10"))).draftSeq, 5);
+    await clearSharedDrafts(await pool.connect(), ["FVAC"], saver);
+    assert.equal((await readDraftVersions(pool)).FVAC.updatedByName, "Mali"); // who saved, for screens that missed it
+    assert.equal((await send(moveTo("2026-12-11"))).draftSeq, 7);
+    // What the other screens receive: every number is higher than the one before.
+    assert.deepEqual(broadcasts.map((event) => event.draftSeq), [1, 2, 3, 4, 5, 7]);
+  });
+});
+
+test("an emptied gate is not listed as a draft, but its number is", async () => {
+  await withSharedDraftServer(async ({ req, pool }) => {
+    await req("/drafts/FVAC/op", "POST", moveTo("2026-12-10"));
+    await req("/drafts/FVAC/op", "POST", moveTo(null));
+    await req("/drafts/FIN/op", "POST", { ...moveTo("2026-12-10"), baseRevision: 1 });
+    const body = await (await req("/drafts", "GET", undefined, false)).json();
+    assert.deepEqual(Object.keys(body.data), ["FIN"]);
+    assert.deepEqual(body.versions, {
+      FVAC: { draftSeq: 2, baseRevision: 3, updatedByName: "Tong Jinda" },
+      FIN: { draftSeq: 1, baseRevision: 1, updatedByName: "Tong Jinda" },
+    });
+    assert.deepEqual(await readDraftVersions(pool), body.versions);
+  });
+});
+
+test("the gate's row exists before it is locked, so two first changes at the same moment wait for each other", async () => {
+  await withSharedDraftServer(async ({ req, pool }) => {
+    await req("/drafts/FVAC/op", "POST", moveTo("2026-12-10"));
+    const insert = pool.log.findIndex((sql) => /DO NOTHING/.test(sql));
+    const lock = pool.log.findIndex((sql) => /FOR UPDATE/.test(sql));
+    assert.ok(insert >= 0 && insert < lock, `insert at ${insert}, lock at ${lock}`);
+  });
+});
+
+test("no database connection answers 503 instead of leaving the request open", async () => {
+  await withSharedDraftServer(async ({ req, pool }) => {
+    pool.setConnectError(new Error("timeout exceeded when trying to connect"));
+    assert.equal((await req("/drafts/FVAC/op", "POST", moveTo("2026-12-10"))).status, 503);
+  });
+});
+
+test("findUnseenDrafts names the gates whose latest change the saving screen has not shown", async () => {
+  await withSharedDraftServer(async ({ req, pool }) => {
+    const client = await pool.connect();
+    const unseen = (draftSeq, baseRevision = 3) => findUnseenDrafts(client, [{ gate: "FVAC", baseRevision, draftSeq }]);
+    assert.deepEqual(await unseen(0), []); // nobody changed this gate yet
+    await req("/drafts/FVAC/op", "POST", moveTo("2026-12-10"));
+    await req("/drafts/FVAC/op", "POST", moveTo("2026-12-11"));
+    assert.deepEqual(await unseen(2), []);
+    assert.deepEqual(await unseen(1), [{ gate: "FVAC", updatedByName: "Tong Jinda" }]);
+    assert.deepEqual(await unseen(0), [{ gate: "FVAC", updatedByName: "Tong Jinda" }]);
+    assert.deepEqual(await unseen(undefined), []); // a page opened before this check
+    assert.deepEqual(await unseen(1, 4), []); // left over from an earlier version
+    // A colleague's discard counts too; a screen that shows no draft at all is right about an empty one.
+    await req("/drafts/FVAC/op", "POST", { type: "discard" });
+    assert.equal((await unseen(2)).length, 1);
+    assert.deepEqual(await unseen(0), []);
   });
 });

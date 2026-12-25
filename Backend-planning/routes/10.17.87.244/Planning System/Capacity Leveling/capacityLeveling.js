@@ -1057,6 +1057,10 @@ const parseGateSavePayload = (body, today) => {
     seen.add(entry.gate);
     const baseRevision = entry.baseRevision ?? 0;
     if (!Number.isSafeInteger(baseRevision) || baseRevision < 0) throw new ValidationError("The gate version is invalid.");
+    // The last shared draft change this screen shows (0 = none); a page opened before this check existed sends nothing.
+    if (entry.draftSeq !== undefined && (!Number.isSafeInteger(entry.draftSeq) || entry.draftSeq < 0)) {
+      throw new ValidationError("The gate draft number is invalid.");
+    }
     const mode = entry.mode ?? "normal";
     if (!GATE_SAVE_MODES.includes(mode)) throw new ValidationError("The save mode is invalid.");
     const syncLots = mode === "sync" ? parseSyncLotList(entry.syncLots) : undefined;
@@ -1078,6 +1082,7 @@ const parseGateSavePayload = (body, today) => {
     if (total > 5000) throw new ValidationError("Too many changes in one save.");
     return {
       gate: entry.gate, baseRevision, mode,
+      ...(entry.draftSeq !== undefined ? { draftSeq: entry.draftSeq } : {}),
       ...(syncLots ? { syncLots } : {}),
       ...(releasedThroughDate !== undefined ? { releasedThroughDate } : {}),
       moves, boardCardOrder,

@@ -28,6 +28,9 @@ export interface SharedGateDraft {
   updatedAt: string;
 }
 
+/** Each gate's draft number, the saved version it belongs to and who changed it last; an emptied draft keeps its number. */
+export type DraftVersions = Readonly<Record<string, { draftSeq: number; baseRevision: number; updatedByName?: string }>>;
+
 export interface SharedDraftEvent {
   gate: string;
   draft: SharedGateDraft | null;
@@ -60,6 +63,47 @@ export const needWipEventMessage = (event: NeedWipEvent): string => {
   if ("restoreAll" in event) return `${who} restored all Input WIP to ${event.gate}`;
   const what = `${event.prdName} (Input WIP, due ${event.dueDate})`;
   return event.action === "exclude" ? `${who} removed ${what} from ${event.gate}` : `${who} restored ${what} to ${event.gate}`;
+};
+
+/** Gates whose number on the server is not the one this screen shows; gates with own changes on the way are left out. */
+export const gatesBehind = (
+  versions: DraftVersions,
+  shown: ReadonlyMap<string, number>,
+  isBusy: (gate: string) => boolean
+): string[] =>
+  Object.entries(versions)
+    .filter(([gate, version]) => !isBusy(gate) && (shown.get(gate) ?? 0) !== version.draftSeq)
+    .map(([gate]) => gate);
+
+/**
+ * What colleagues changed on a gate while this screen was not following, as one short line with who moved what.
+ * Compares the board before and after, so it says nothing about a change that is already on screen.
+ * lastPerson is who changed the gate last: a move that was taken back is not in the draft any more.
+ */
+export const describeMissedChanges = (
+  gate: string,
+  before: readonly LotItem[],
+  after: readonly LotItem[],
+  draft: SharedGateDraft | null,
+  lastPerson: string,
+  orderChanged = false
+): string | null => {
+  const shownDates = new Map(before.filter((lot) => lot.gate === gate).map((lot) => [lot.id, lot.plannedDate]));
+  const movedBy = new Map<string, string[]>();
+  for (const lot of after) {
+    const shownDate = shownDates.get(lot.id);
+    if (shownDate === undefined || shownDate === lot.plannedDate) continue;
+    const who = draft?.moves[lot.id]?.changedBy?.replace(/ · Draft$/, "") || lastPerson;
+    const label = lot.label.trim();
+    // Input WIP has no lot number of its own: name its product.
+    const name = lot.kind === "lot" ? label : [lot.product, label].filter(Boolean).join(" ");
+    const to = `${lot.plannedDate.slice(8, 10)}/${lot.plannedDate.slice(5, 7)}`;
+    movedBy.set(who, [...(movedBy.get(who) ?? []), `${name} to ${to}`]);
+  }
+  if (!movedBy.size) return orderChanged ? `${lastPerson} changed the queue order (${gate})` : null;
+  return [...movedBy]
+    .map(([who, list]) => `${who} moved ${list.slice(0, 3).join(", ")}${list.length > 3 ? ` +${list.length - 3} more` : ""} (${gate})`)
+    .join(". ");
 };
 
 export interface PassedDraftLotNotice {
