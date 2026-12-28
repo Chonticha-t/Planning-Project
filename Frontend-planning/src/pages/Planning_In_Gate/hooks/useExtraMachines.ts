@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import toast from "react-hot-toast";
 import { toApiFailure } from "../../Capacity_Leveling/hooks/api";
+import { latestUndone } from "../utils/changeEffect";
 import { CHANGE_DONE, type ExtraDraft, type ExtraMachine, type UndoneChange } from "../utils/extraLines";
 import { changeMachine, fetchExtraMachines, undoMachineChange, type ExtraMachinesResponse } from "./extraMachineApi";
 import { useInGateRead } from "./useInGateRead";
@@ -60,9 +61,11 @@ export function useExtraMachines(from: string, to: string, enabled: boolean) {
     }
   };
 
+  const undone = useMemo(() => (data ? latestUndone(data.undone, data.machines) : NONE_UNDONE), [data]);
   return {
     machines: data?.machines ?? NONE,
-    undone: data?.undone ?? NONE_UNDONE,
+    /** Each machine of a date once, the latest first; none that is added or stopped again. */
+    undone,
     /** False while the list is unknown: loading for the first time, failed, or no table yet. */
     ready: Boolean(data?.schemaReady),
     closeReady: Boolean(data?.closeReady),

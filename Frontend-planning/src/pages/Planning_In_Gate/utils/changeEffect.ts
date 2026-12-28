@@ -1,6 +1,6 @@
 import dayjs from "dayjs";
 import type { LineBoardData } from "../hooks/useLineBoard";
-import { changeText, startChoices, type ExtraDraft, type ShiftClockOptions, type UndoneChange } from "./extraLines.ts";
+import { changeText, startChoices, type ExtraDraft, type ExtraMachine, type ShiftClockOptions, type UndoneChange } from "./extraLines.ts";
 
 /* The words of the Adjust capacity dialogs: which day, and what a change does in Planning In Gate. */
 
@@ -25,6 +25,22 @@ export const undoneText = (change: UndoneChange, clock?: ShiftClockOptions, now:
   const at = dayjs(change.undoneAt);
   return `${changeText(change, clock)}, undone by ${change.undoneBy} ${at.isSame(now, "day") ? `at ${at.format("HH:mm")}` : at.format("DD/MM HH:mm")}`;
 };
+
+/**
+ * What is worth saying about undone changes: where a machine went and who took it back. So each machine
+ * of a date only once, the last time, and not at all when it is added or stopped again. `undone` has the
+ * latest first.
+ */
+export function latestUndone(undone: readonly UndoneChange[], machines: readonly ExtraMachine[]): UndoneChange[] {
+  const keyOf = ({ gate, date, mcNo }: ExtraMachine) => `${gate}|${date}|${mcNo}`;
+  const told = new Set(machines.map(keyOf));
+  return undone.filter((change) => {
+    const key = keyOf(change);
+    if (told.has(key)) return false;
+    told.add(key);
+    return true;
+  });
+}
 
 const count = (lots: number) => `${lots} lot${lots === 1 ? "" : "s"}`;
 const overText = (before: number, after: number) => (before === after ? "" : ` Over capacity: from ${before} to ${count(after)}.`);

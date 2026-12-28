@@ -2,7 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { AUTO_SHIFT_SCHEDULE, DEFAULT_SHIFT_SCHEDULE, type ExtraDraft, type UndoneChange } from "./extraLines.ts";
-import { boardChangeEffect, boardOutlook, boardUndoEffect, dayText, undoneText } from "./changeEffect.ts";
+import { boardChangeEffect, boardOutlook, boardUndoEffect, dayText, latestUndone, undoneText } from "./changeEffect.ts";
 
 const add: ExtraDraft = { mcNo: "Line 7", action: "open", startTime: "13:00", runUntil: "day" };
 const stop: ExtraDraft = { ...add, mcNo: "Line 2", action: "close" };
@@ -36,6 +36,15 @@ test("undoing reads the other way round", () => {
   assert.deepEqual([boardOutlook(add, false), boardOutlook(add, true), boardOutlook(stop, false), boardOutlook(stop, true)].map((effect) => effect.lots),
     ["Line 7 takes waiting lots.", "Its lots go back to the other lines.", "Its lots move to another line or shift.", "Line 2 takes lots again."]);
   assert.equal(boardOutlook(add, false).otherPage, "Planning In Gate");
+});
+
+test("each machine of a date is told once, the last time it was undone, and not while it is changed again", () => {
+  const undone = (id: string, value: Partial<UndoneChange> = {}) => ({ ...add, id, gate: "FVAC", date: "2026-12-28", openedBy: "Anna", openedAt: "", undoneBy: "Boon", undoneAt: "", ...value }) as UndoneChange;
+  const ids = (list: UndoneChange[], active: UndoneChange[] = []) => latestUndone(list, active).map((change) => change.id);
+  const list = [undone("5"), undone("4", { action: "close" }), undone("3", { mcNo: "Line 8" }), undone("2", { date: "2026-12-29" }), undone("1", { gate: "FADL" }), undone("0")];
+  assert.deepEqual(ids(list), ["5", "3", "2", "1"]);
+  assert.deepEqual(ids(list, [undone("9")]), ["3", "2", "1"]);
+  assert.deepEqual(ids([]), []);
 });
 
 test("days carry their date, and an undone change says who took it back and when", () => {

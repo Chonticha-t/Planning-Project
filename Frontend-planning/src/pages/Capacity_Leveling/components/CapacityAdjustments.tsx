@@ -1,6 +1,6 @@
-import React from "react";
+import React, { useState } from "react";
 import dayjs from "dayjs";
-import { Power, Undo2 } from "lucide-react";
+import { ChevronRight, Power, Undo2 } from "lucide-react";
 import { useAuth } from "@/context/AuthContext";
 import { AdjustCapacityDialog, UndoChangeDialog } from "../../Planning_In_Gate/components/AdjustCapacityDialog";
 import { boardOutlook, dayText, undoneText, type ChangeEffect } from "../../Planning_In_Gate/utils/changeEffect";
@@ -55,6 +55,7 @@ export const AdjustmentDialogs: React.FC<{
 export const AdjustmentList: React.FC<{ model: Adjustments; onAdd: () => void }> = ({ model, onAdd }) => {
   const { store, today, changes, undone, infoOf, clockOf } = model;
   const { requirePlanner } = useAuth();
+  const [undoneOpen, setUndoneOpen] = useState(false);
   return (
     <div className="min-h-0 flex-1 overflow-y-auto">
       {store.error && (
@@ -122,11 +123,17 @@ export const AdjustmentList: React.FC<{ model: Adjustments; onAdd: () => void }>
         </div>
       )}
 
-      {undone.length > 0 && <section className="mt-5">
-        <h3 className="text-[12.5px] font-semibold text-slate-700">Recently undone</h3>
-        <ul className="mt-1.5 space-y-1 text-[12.5px] text-slate-500">
+      {undone.length > 0 && <section className="mt-4">
+        <h3>
+          <button type="button" aria-expanded={undoneOpen} onClick={() => setUndoneOpen((open) => !open)}
+            className="inline-flex cursor-pointer items-center gap-1.5 rounded-md px-1.5 py-1 text-[12.5px] font-medium text-slate-600 hover:bg-slate-100 hover:text-slate-900 focus-visible:outline-2 focus-visible:outline-indigo-500">
+            <ChevronRight size={14} className={`shrink-0 transition-transform ${undoneOpen ? "rotate-90" : ""}`} />
+            Recently undone ({undone.length})
+          </button>
+        </h3>
+        {undoneOpen && <ul className="mt-1 space-y-1 pl-[26px] text-[12.5px] text-slate-600">
           {undone.map((change) => <li key={change.id}>{dayText(change.date, today)}, {change.gate}: {undoneText(change, clockOf(change.gate, change.date))}</li>)}
-        </ul>
+        </ul>}
       </section>}
     </div>
   );
