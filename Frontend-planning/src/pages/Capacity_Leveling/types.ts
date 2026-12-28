@@ -2,6 +2,18 @@ import type { GateQuantitySummary, PlanningSummaryGateRow } from "../Planning_Su
 import type { ExtraMachine } from "../Planning_In_Gate/utils/extraLines";
 
 export type ProcessCategory = "ALL" | "EFPC_GEN" | "EFPC_AUTO" | "EFPC_NON" | "SMT";
+/** Where one lot is now (GET /lot-status). */
+export interface LotStatus {
+  inWip: boolean;
+  procDisp: string | null;
+  /** Null while Summary Gate has no row for the lot, or still shows an earlier process. */
+  gate: string | null;
+  inGate: boolean;
+  /** The gate Summary Gate still shows after the lot moved on in WIP. */
+  summaryAt: string | null;
+  /** Set while the lot is in WIP but no SO due uses it. */
+  notNeeded: { reason: "no_so" | "stock" | "other_lots" | "unknown"; soBal: number | null; stock: number | null } | null;
+}
 export type CapacityResourceGroup = "EFPC_GEN" | "EFPC_AUTO" | "EFPC_NON" | "SMT";
 
 export type PlanMode = "required" | "planned";

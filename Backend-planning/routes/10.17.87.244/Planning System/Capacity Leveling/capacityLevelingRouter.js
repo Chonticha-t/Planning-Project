@@ -11,6 +11,7 @@ const { createPresenceRouter } = require("./capacityLevelingPresence");
 const { createSharedDraftRouter, clearSharedDrafts, findUnseenDrafts, readDraftVersions } = require("./capacityLevelingSharedDraft");
 const { createLotNoteRouter } = require("./capacityLevelingLotNotes");
 const { createShiftNoteRouter } = require("./capacityLevelingShiftNotes");
+const { createLotStatusRouter } = require("./capacityLevelingLotStatus");
 const {
   createExcludedNeedWipStore,
   excludedNeedKey,
@@ -687,6 +688,7 @@ const createCapacityLevelingRouter = ({ pool, verifyPlanner, loadCalendar, cache
   const broadcastNote = (payload) => presenceRouter.broadcastNote?.(payload);
   router.use(createLotNoteRouter({ pool, verifyPlanner, fail, broadcastNote }));
   router.use(createShiftNoteRouter({ pool, verifyPlanner, fail, broadcastNote }));
+  router.use(createLotStatusRouter({ pool, fail }));
   router.use(createSharedDraftRouter({
     pool,
     verifyPlanner,

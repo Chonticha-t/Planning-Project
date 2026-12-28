@@ -2,7 +2,7 @@ import axios from "axios";
 import { getApiBaseUrl } from "@/utils/apiConfig";
 import type {
   BoardCardOrderGroup, CapacityResourceGroup, CurrentPlanDetail, ExcludedNeedWipItem, GateHistoryPage, GateRevisionDetail, GateShiftConfig,
-  LevelingData, LotNoteEntry, Shift, ShiftNoteEntry,
+  LevelingData, LotNoteEntry, LotStatus, Shift, ShiftNoteEntry,
 } from "../types";
 import type { DraftVersions, SharedGateDraft } from "../utils/sharedDraft";
 import { parseFactoryCalendar } from "../utils/capacityCalendar";
@@ -573,6 +573,18 @@ export const restoreExcludedNeedWip = async (payload: {
   restoreAll?: boolean;
 }): Promise<void> => {
   await axios.delete(`${BASE}/excluded-need-wip`, { data: payload });
+};
+
+/** Where a lot is now, and whether an SO due still needs it. */
+export const fetchLotStatus = async (
+  lot: { lotNo: string; product: string; dueDate: string },
+  signal?: AbortSignal
+): Promise<LotStatus> => {
+  const { data } = await axios.get<{ data: LotStatus }>(`${BASE}/lot-status`, {
+    params: { lot_no: lot.lotNo, prd_name: lot.product, ...(lot.dueDate ? { due_date: lot.dueDate } : {}) },
+    signal,
+  });
+  return data.data;
 };
 
 export interface RemovedWipLotDetail {

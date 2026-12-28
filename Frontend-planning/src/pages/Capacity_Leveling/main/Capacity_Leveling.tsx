@@ -108,7 +108,9 @@ import { dismissBoardToast, showBoardToast } from "../components/BoardToast";
 import { CapacityModal } from "../components/CapacityModal";
 import { SavePlanModal } from "../components/SavePlanModal";
 import { ResetRequiredModal } from "../components/ResetRequiredModal";
-import { PlanUpdatesPopover, type PlanUpdatesInitialFocus, type UpdateLotsSelection } from "../components/UpdateLotsModal";
+import { PlanUpdatesPopover, type PlanUpdatesInitialFocus } from "../components/UpdateLotsModal";
+import { findSameCard } from "../utils/lotUpdates";
+import { buildSelectionFromItems, type UpdateLotsSelection } from "../utils/updateSelection";
 import { DraftChangesPopover, type GateDraftDetail, type DraftMovedItem, type DraftReorderedDay, type DraftSyncedItem } from "../components/DraftChangesPopover";
 import { UnstoredChangesNotice } from "../components/UnstoredChangesNotice";
 import { GateHistoryModal } from "../components/GateHistoryModal";
@@ -267,6 +269,8 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
     setSyncLotsByGate(prunedSyncLots);
   }, []);
   const [planUpdatesList, setPlanUpdatesList] = useState<PlanUpdateItem[]>([]);
+  // False until the list has been read for the board on screen.
+  const [planUpdatesReady, setPlanUpdatesReady] = useState(false);
   const [lotNotes, setLotNotes] = useState<Readonly<Record<string, LotNoteEntry>>>({});
   const [shiftNotes, setShiftNotes] = useState<Readonly<Record<string, ShiftNoteEntry>>>({});
   const [justAddedLotKeys, setJustAddedLotKeys] = useState<ReadonlySet<string>>(() => new Set());
@@ -468,6 +472,7 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
         Object.keys(syncLotsByGateRef.current).length > 0
       ) {
         setPlanUpdatesList([]);
+        setPlanUpdatesReady(false);
       }
       setLots(mergedLots);
 
@@ -668,6 +673,7 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
           savedGates
         );
         setPlanUpdatesList(classified);
+        setPlanUpdatesReady(true);
       } catch {
         // Background check is best-effort; ignore transient network errors.
       }
@@ -972,10 +978,19 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
     () => gateLots.filter((lot) => !lot.passedGate && lot.plannedDate < firstRangeDate),
     [gateLots, firstRangeDate]
   );
-  const selectedLot = useMemo(
-    () => allBoardLots.find((lot) => lot.id === selectedLotId) ?? null,
-    [allBoardLots, selectedLotId]
-  );
+  // The card whose details are open. An applied update can give it a new id, so the drawer follows it there.
+  const lastSelectedLotRef = useRef<LotItem | null>(null);
+  const selectedLot = useMemo(() => {
+    if (!selectedLotId) return null;
+    const last = lastSelectedLotRef.current;
+    return allBoardLots.find((lot) => lot.id === selectedLotId)
+      ?? (last?.id === selectedLotId ? findSameCard(allBoardLots, last) : null);
+  }, [allBoardLots, selectedLotId]);
+  useEffect(() => {
+    if (!selectedLot) return;
+    lastSelectedLotRef.current = selectedLot;
+    if (selectedLot.id !== selectedLotId) setSelectedLotId(selectedLot.id);
+  }, [selectedLot, selectedLotId]);
 
   const activeMovingLots = useMemo(() => {
     if (draggedLot) {
@@ -2849,6 +2864,11 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
   const handleSelectionChange = useCallback((ids: string[]) => setSelectedLotIds(new Set(ids)), []);
   const handleDragEnd = useCallback(() => setDraggedLot(null), []);
   const handleCloseLotDetail = useCallback(() => setSelectedLotId(null), []);
+  // The Updates tab of the lot details: the same Apply as Plan Updates, for one card.
+  const handleApplyLotUpdates = useCallback(
+    (items: readonly PlanUpdateItem[]) => handleConfirmUpdateLots(buildSelectionFromItems(items, gateNames)),
+    [handleConfirmUpdateLots, gateNames]
+  );
   const selectedLotGate = selectedLot?.gate;
   const handleOpenLotCapacity = useCallback(() => handleOpenCapacity(selectedLotGate, "standard"), [handleOpenCapacity, selectedLotGate]);
   const handleSummaryShowOnBoard = useCallback((date: string) => {
@@ -3219,6 +3239,11 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
             isDraggingCard={Boolean(draggedLot)}
             lotNotes={lotNotes}
             onLotNoteChange={handleLotNoteChange}
+            planUpdates={planUpdatesList}
+            planUpdatesReady={planUpdatesReady}
+            gateNames={gateNames}
+            busy={loading}
+            onApplyUpdates={handleApplyLotUpdates}
           />
 
           <ConfirmExcludeNeedWipModal

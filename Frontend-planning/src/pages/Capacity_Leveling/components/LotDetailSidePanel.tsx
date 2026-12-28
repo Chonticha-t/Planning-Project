@@ -32,7 +32,10 @@ import { checkFixedMachineStatus } from "../utils/fixedMachines";
 import { DatePickerPopover } from "./DatePickerPopover";
 import { LotNoteBox } from "./LotNoteBox";
 import { ProductWipRoutingModal } from "./ProductWipRoutingModal";
-import { prefetchProductWipRouting } from "../hooks/api";
+import { LotUpdatesTab } from "./LotUpdatesTab";
+import { prefetchProductWipRouting, type PlanUpdateItem } from "../hooks/api";
+import { useLotStatus } from "../hooks/useLotStatus";
+import { countUpdates, lotUpdatesOf } from "../utils/lotUpdates";
 import {
   countMoveHistoryKinds,
   filterMoveHistory,
@@ -63,12 +66,20 @@ interface LotDetailSidePanelProps {
   isDraggingCard?: boolean;
   lotNotes?: Readonly<Record<string, LotNoteEntry>>;
   onLotNoteChange?: (lotNo: string, entry: LotNoteEntry | null) => void;
+  /** The plan updates of the bell (Plan Updates); the Updates tab shows the open card's own. */
+  planUpdates: readonly PlanUpdateItem[];
+  /** False while the list is being read again. */
+  planUpdatesReady: boolean;
+  /** Every gate in board order. */
+  gateNames: readonly string[];
+  busy: boolean;
+  onApplyUpdates: (items: readonly PlanUpdateItem[]) => void;
 }
 
 const formatDate = (value: string | null) => (value ? dayjs(value).format("DD/MM/YYYY") : "-");
 const INITIAL_VISIBLE_HISTORY = 5;
 
-type DetailTab = "overview" | "dues" | "history";
+type DetailTab = "overview" | "dues" | "history" | "updates";
 type ChipTone = "plain" | "good" | "warn" | "bad";
 
 const BTN_OUTLINE =
@@ -168,6 +179,11 @@ const LotDetailSidePanelView: React.FC<LotDetailSidePanelProps> = ({
   readOnly = false,
   lotNotes,
   onLotNoteChange,
+  planUpdates,
+  planUpdatesReady,
+  gateNames,
+  busy,
+  onApplyUpdates,
 }) => {
   const panelRef = useRef<HTMLElement>(null);
   const releaseBoxRef = useRef<HTMLButtonElement>(null);
@@ -197,6 +213,12 @@ const LotDetailSidePanelView: React.FC<LotDetailSidePanelProps> = ({
   }, [hasLot]);
 
   const activeLot = lot || renderedLot;
+  const lotUpdates = useMemo(
+    () => (activeLot && !readOnly ? lotUpdatesOf(activeLot, planUpdates, gateNames) : { own: [], inputWip: [] }),
+    [activeLot, readOnly, planUpdates, gateNames]
+  );
+  const statusLotNo = lot && !readOnly && lotKind(lot) === "lot" ? lot.label.trim() || null : null;
+  const { status: lotStatus, failed: lotStatusFailed } = useLotStatus(statusLotNo, lot?.product ?? "", lot?.dueDate ?? "", planUpdates);
   const posKey = `${activeLot?.id ?? ""}|${queuePosition?.position ?? ""}`;
   const posInput = posDraft && posDraft.key === posKey ? posDraft.value : (queuePosition ? String(queuePosition.position) : "");
   const nextPosition = Number(posInput);
@@ -446,10 +468,15 @@ const LotDetailSidePanelView: React.FC<LotDetailSidePanelProps> = ({
   const fixedStatus = cell ? checkFixedMachineStatus(activeLot.fixedMcNos, dayCapacity) : null;
   const fixedExplicit = Boolean(fixedStatus && (fixedStatus.shifts.day.explicit || fixedStatus.shifts.night.explicit));
   const fixedClosed = fixedStatus?.status === "closed" || fixedStatus?.status === "shift_closed";
-  const tabs: { id: DetailTab; label: string; count: number }[] = [
+  const tabs: { id: DetailTab; label: string; count: number; alert?: string }[] = [
     { id: "overview", label: "Overview", count: 0 },
     { id: "dues", label: "SO dues", count: sameProductDues.length },
     { id: "history", label: "Move history", count: historyEntries.length },
+    // A saved version is compared with nothing live, so its history view has no updates.
+    ...(readOnly ? [] : [{
+      id: "updates" as const, label: "Updates", count: countUpdates(lotUpdates.own),
+      alert: lotStatus?.notNeeded ? "No SO due needs this lot now" : undefined,
+    }]),
   ];
   const tabPanelProps = (id: DetailTab) => ({
     role: "tabpanel",
@@ -553,7 +580,7 @@ const LotDetailSidePanelView: React.FC<LotDetailSidePanelProps> = ({
           </div>
 
           <div role="tablist" aria-label="Lot detail sections" className="mt-3 flex gap-6 border-b border-slate-200 px-5">
-            {tabs.map(({ id, label, count }) => {
+            {tabs.map(({ id, label, count, alert }) => {
               const active = activeTab === id;
               return (
                 <button
@@ -574,6 +601,7 @@ const LotDetailSidePanelView: React.FC<LotDetailSidePanelProps> = ({
                       {count}
                     </span>
                   )}
+                  {alert && <span role="img" aria-label={alert} title={alert} className="h-1.5 w-1.5 rounded-full bg-amber-500" />}
                 </button>
               );
             })}
@@ -882,6 +910,20 @@ const LotDetailSidePanelView: React.FC<LotDetailSidePanelProps> = ({
             )}
           </section>
         </div>
+
+        {!readOnly && (
+          <div {...tabPanelProps("updates")}>
+            <LotUpdatesTab
+              isLot={Boolean(noteLotNo)}
+              updates={lotUpdates}
+              status={lotStatus}
+              statusFailed={lotStatusFailed}
+              busy={busy}
+              checking={!planUpdatesReady}
+              onApply={onApplyUpdates}
+            />
+          </div>
+        )}
 
         <div {...tabPanelProps("history")}>
           {historyEntries.length === 0 ? (

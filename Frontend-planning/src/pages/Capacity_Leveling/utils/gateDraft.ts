@@ -105,7 +105,7 @@ export interface DraftCardIdentity {
 
 // What does not change when Summary Gate recomputes: the lot number, or for Need WIP the product,
 // item and SO due date. Unidentified work has none, so its draft is not carried.
-const cardIdentity = (card: DraftCardIdentity) => {
+export const cardIdentity = (card: DraftCardIdentity) => {
   if (card.kind === "lot") return card.lotNo ? `lot|${card.lotNo}` : "";
   if (card.kind === "need") return `need|${(card.product ?? "").trim()}|${(card.item ?? "").trim()}|${(card.dueDate ?? "").trim()}`;
   return "";
