@@ -125,6 +125,10 @@ export interface ShiftCapacity {
   open: boolean;
   otOn: boolean;
   capacityMin: number | null;
+  /** Normal-shift capacity in minutes (excluding OT), when returned by the server. */
+  normalCapacityMin?: number | null;
+  /** OT capacity in minutes when otOn is true (0 otherwise), when returned by the server. */
+  otCapacityMin?: number | null;
   isDefaultMc?: boolean;
   /** Lines/machines (MC, or the Daily MC) this open shift runs with. Absent on a closed shift or an older API. */
   mc?: number;

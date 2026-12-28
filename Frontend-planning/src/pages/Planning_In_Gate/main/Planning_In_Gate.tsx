@@ -22,6 +22,7 @@ import { useLineBoard } from "../hooks/useLineBoard";
 import { LineSummary } from "../components/LineSummary";
 import { isMpGate } from "../../Capacity_Leveling/utils/mpLines";
 import { MachineChangeModal } from "../components/MachineChangeModal";
+import { startChoices } from "../utils/extraLines";
 
 const Planning_In_Gate = () => {
   const { requirePlanner } = useAuth();
@@ -46,15 +47,20 @@ const Planning_In_Gate = () => {
   const gateMachines = useGateMachines(showLines);
   const extraMachines = useExtraMachines(date, view === "day");
   const lineBoard = useLineBoard({
-    gate, date, lots: activeQueueLots, capacity: dayCapacity, fullCapacity: saved?.snapshot.capacity?.[gate]?.[date],
+    gate, date, lots: activeQueueLots, capacity: dayCapacity,
+    fullCapacity: saved?.snapshot.capacity?.[gate]?.[date],
+    requiredCapacity: saved?.snapshot.requiredCapacity?.[gate]?.[date],
     machines: gateMachines, allocations, extras: extraMachines.machines, now: factoryNow, nightCardIds: planNightCardIds,
   });
+  const hasTimeLeftToday = factoryNow === null
+    || startChoices(factoryNow, lineBoard.runs, { schedule: lineBoard.schedule, otOn: lineBoard.otOn }).length > 0;
   // Why the gate's machines cannot be opened or closed here at all; `openBlocked` adds what only stops opening one more.
   const changeBlocked = MANPOWER_ONLY_GATES.has(gate) ? `${gate} counts people, not machines`
     : isMpGate(gate) ? `${gate} lines follow its MP groups. Change max lines or people in Capacity Configuration.`
     : extraMachines.schemaMissing ? "Not set up yet: database table missing"
     : !extraMachines.ready ? extraMachines.error ?? "Loading…"
-    : !lineBoard.runs.day && !lineBoard.runs.night ? "The gate is closed today" : null;
+    : !lineBoard.runs.day && !lineBoard.runs.night ? "The gate is closed today"
+    : !hasTimeLeftToday ? "Today's shifts have ended" : null;
   const openBlocked = changeBlocked ?? (lineBoard.choices.length ? null
     : lineBoard.stopped.length ? "No other machine to open. Reopen a closed one on its line."
     : `All ${lineBoard.lines.length} machines are already open`);

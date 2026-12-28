@@ -18,7 +18,7 @@ import type { CountUnit, InGateCategory, InGateView, MonthOutputScope, WorkMode 
 import { gateRevisionLabel, gateRevisionOf, planStatus, savedPlanGates, savedViewRows } from "../utils/savedPlan";
 import { waitingLots } from "../utils/finishedPlan";
 import { factoryWorkDate, followToday } from "../utils/todayRollover";
-import { capacityLeft, factoryMinute } from "../utils/extraLines";
+import { capacityLeft, factoryMinute, shiftScheduleOf } from "../utils/extraLines";
 import { dayStepper } from "../utils/dayStep";
 import {
   buildSaveOrderItems,
@@ -152,7 +152,15 @@ export default function usePlanningInGate() {
   // Today each shift counts only the time left, so a lot that no longer fits shows in the next shift or over capacity.
   const boardCapacity = useMemo(() => saved
     ? Object.fromEntries(Object.entries(saved.snapshot.capacity).map(([name, days]) =>
-      [name, days[today] ? { ...days, [today]: capacityLeft(days[today], factoryNow) } : days]))
+      [name, days[today]
+        ? {
+            ...days,
+            [today]: capacityLeft(days[today], factoryNow, {
+              schedule: shiftScheduleOf(name),
+              requiredDay: saved.snapshot.requiredCapacity?.[name]?.[today],
+            }),
+          }
+        : days]))
     : {}, [saved, today, factoryNow]);
   const monthAllocations = useMemo(
     () =>

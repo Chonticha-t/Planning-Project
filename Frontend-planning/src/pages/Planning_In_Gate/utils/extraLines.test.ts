@@ -3,8 +3,10 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import type { CapacityDay, LotItem, ShiftCapacity } from "../../Capacity_Leveling/types";
 import {
-  allocateOnLines, capacityLeft, clockText, closeLines, extraLine, factoryMinute, lineMinutes, movedLots, nextLineName,
-  openExtraLines, shareLeft, startChoices, stopLine, workMinute, type ExtraDraft,
+  allocateOnLines, AUTO_SHIFT_SCHEDULE, capacityLeft, clockText, closeLines, DEFAULT_SHIFT_SCHEDULE, extraLine,
+  factoryMinute, isShiftEnded, lineMinutes, movedLots, nextLineName, openExtraLines, shareLeft, shiftEndText,
+  shiftHoursText, shiftLineMeta, shiftMinutesLeft, shiftScheduleOf, shiftTimeNote, startChoices, stopLine, stopTakes,
+  usesAutoShiftSchedule, workMinute, type ExtraDraft,
 } from "./extraLines.ts";
 import { boardColumns, boardShiftOf, lineOptions, placeLots, type BoardShift, type LotPlacement } from "./lineBoard.ts";
 
@@ -183,4 +185,156 @@ test("a machine opened while another is closed takes its waiting lots, and close
   assert.deepEqual(where(after), { a: "1day", b: "1night", c: "1over" });
   const opened = openExtraLines(after, lines, [extraLine({ ...machine, runUntil: "night" }, FULL, AT_14)]);
   assert.deepEqual(where(opened), { a: "1day", b: "2day", c: "1night" });
+});
+
+test("closeLines and openExtraLines keep same-product lots together when groupByProduct is enabled", () => {
+  // 3 lines at 14:00 (300 min D/S left each). M1 has PRD-A(100), M2 has PRD-A(100), M3 has PRD-B(50).
+  // Closing M1 moves PRD-A onto M2 (already running PRD-A, 100+100 <= 300) instead of least-loaded M3 (PRD-B).
+  const whole = { mc: 3, mcNos: ["M1", "M2", "M3"], capacityMin: 1800 };
+  const capacity = capacityLeft(day(whole, whole), AT_14);
+  const lines = lineOptions(capacity, [{ mcNo: "M1", mcType: null }, { mcNo: "M2", mcType: null }, { mcNo: "M3", mcType: null }]).options;
+  const a1 = lot("a1", 100, { product: "PRD-A", gate: "AT-FADL", plannedDate: "D" });
+  const a2 = lot("a2", 100, { product: "PRD-A", gate: "AT-FADL", plannedDate: "D" });
+  const b1 = lot("b1", 50, { product: "PRD-B", gate: "AT-FADL", plannedDate: "D" });
+  const before: LotPlacement[] = [
+    { lot: a1, order: 0, shift: "day", line: 0, fixedNotOpen: false },
+    { lot: a2, order: 1, shift: "day", line: 1, fixedNotOpen: false },
+    { lot: b1, order: 2, shift: "day", line: 2, fixedNotOpen: false },
+  ];
+  const stopped = [stopLine(lines[0], stop, FULL, AT_14), lines[1], lines[2]];
+  const grouped = closeLines(before, stopped, () => "day", { groupByProduct: true });
+  assert.equal(where(grouped).a1, "1day", "moved PRD-A joins M2 (PRD-A) rather than M3 (PRD-B)");
+  const balanced = closeLines(before, stopped, () => "day");
+  assert.equal(where(balanced).a1, "2day", "without groupByProduct it picks least-loaded M3");
+});
+
+test("usesAutoShiftSchedule and shiftScheduleOf apply AUTO_SHIFT_SCHEDULE to FPC-AUTO gates only", () => {
+  for (const gate of ["AT-FVAC", "AT-FADL", "AT-FIN"]) {
+    assert.equal(usesAutoShiftSchedule(gate), true, gate);
+    assert.equal(shiftScheduleOf(gate), AUTO_SHIFT_SCHEDULE, gate);
+  }
+  for (const gate of ["FVAC", "FADL", "FIN", "NON-FADL", "NON-FBLK", "NON-FIN", "MMOT", "MBLK", "MFIN"]) {
+    assert.equal(usesAutoShiftSchedule(gate), false, gate);
+    assert.equal(shiftScheduleOf(gate), DEFAULT_SHIFT_SCHEDULE, gate);
+  }
+  assert.equal(shiftScheduleOf(undefined), DEFAULT_SHIFT_SCHEDULE);
+});
+
+test("FPC-AUTO shift clock counts 08:00-16:45 / 20:00-04:45 without OT, and pauses across break gaps with OT", () => {
+  const autoNormal = day(
+    { mc: 1, otOn: false, capacityMin: 445, normalCapacityMin: 445, otCapacityMin: 0 },
+    { mc: 1, otOn: false, capacityMin: 445, normalCapacityMin: 445, otCapacityMin: 0 },
+  );
+  // Without OT: D/S ends at 16:45, N/S ends at 04:45.
+  assert.equal(capacityLeft(autoNormal, workMinute("08:00"), { schedule: AUTO_SHIFT_SCHEDULE }).shifts.day.capacityMin, 445);
+  assert.equal(capacityLeft(autoNormal, workMinute("11:20"), { schedule: AUTO_SHIFT_SCHEDULE }).shifts.day.capacityMin, 275.48);
+  const at1645 = capacityLeft(autoNormal, workMinute("16:45"), { schedule: AUTO_SHIFT_SCHEDULE });
+  assert.deepEqual([at1645.shifts.day.capacityMin, at1645.shifts.day.timeLeft, at1645.shifts.night.capacityMin], [0, 0, 445]);
+  assert.equal(capacityLeft(autoNormal, workMinute("18:00"), { schedule: AUTO_SHIFT_SCHEDULE }).shifts.day.capacityMin, 0);
+  const at0445 = capacityLeft(autoNormal, workMinute("04:45"), { schedule: AUTO_SHIFT_SCHEDULE });
+  assert.deepEqual([at0445.shifts.night.capacityMin, at0445.shifts.night.timeLeft], [0, 0]);
+  assert.equal(capacityLeft(autoNormal, workMinute("06:00"), { schedule: AUTO_SHIFT_SCHEDULE }).shifts.night.capacityMin, 0);
+
+  // With OT (445 normal + 165 OT = 610): pauses across 16:45-17:25 and 04:45-05:35 gaps, ends at 19:55 / 07:55.
+  const autoOt = day(
+    { mc: 1, otOn: true, capacityMin: 610, normalCapacityMin: 445, otCapacityMin: 165 },
+    { mc: 1, otOn: true, capacityMin: 610, normalCapacityMin: 445, otCapacityMin: 165 },
+  );
+  assert.equal(capacityLeft(autoOt, workMinute("08:00"), { schedule: AUTO_SHIFT_SCHEDULE }).shifts.day.capacityMin, 610);
+  assert.equal(capacityLeft(autoOt, workMinute("11:20"), { schedule: AUTO_SHIFT_SCHEDULE }).shifts.day.capacityMin, 440.48);
+  for (const gapTime of ["16:45", "17:00", "17:25"]) {
+    assert.equal(capacityLeft(autoOt, workMinute(gapTime), { schedule: AUTO_SHIFT_SCHEDULE }).shifts.day.capacityMin, 165, gapTime);
+  }
+  assert.equal(capacityLeft(autoOt, workMinute("18:40"), { schedule: AUTO_SHIFT_SCHEDULE }).shifts.day.capacityMin, 82.5);
+  const at1955 = capacityLeft(autoOt, workMinute("19:55"), { schedule: AUTO_SHIFT_SCHEDULE });
+  assert.deepEqual([at1955.shifts.day.capacityMin, at1955.shifts.day.timeLeft, at1955.shifts.night.capacityMin], [0, 0, 610]);
+  for (const gapTime of ["04:45", "05:00", "05:35"]) {
+    assert.equal(capacityLeft(autoOt, workMinute(gapTime), { schedule: AUTO_SHIFT_SCHEDULE }).shifts.night.capacityMin, 165, gapTime);
+  }
+  assert.equal(capacityLeft(autoOt, workMinute("06:45"), { schedule: AUTO_SHIFT_SCHEDULE }).shifts.night.capacityMin, 82.5);
+  const at0755 = capacityLeft(autoOt, workMinute("07:55"), { schedule: AUTO_SHIFT_SCHEDULE });
+  assert.deepEqual([at0755.shifts.night.capacityMin, at0755.shifts.night.timeLeft], [0, 0]);
+
+  // Fallback via requiredDay when normalCapacityMin / otCapacityMin are absent on an OT shift.
+  const otWithoutSplit = day({ mc: 1, otOn: true, capacityMin: 610 }, { mc: 1, otOn: true, capacityMin: 610 });
+  const fromRequired = capacityLeft(otWithoutSplit, workMinute("17:00"), { schedule: AUTO_SHIFT_SCHEDULE, requiredDay: autoNormal });
+  assert.equal(fromRequired.shifts.day.capacityMin, 165);
+  // Proportional fallback when neither explicit split nor requiredDay is provided.
+  assert.equal(shiftMinutesLeft("day", workMinute("17:00"), 610, { otOn: true, schedule: AUTO_SHIFT_SCHEDULE }), 135.56);
+});
+
+test("FPC-AUTO extraLine, stopLine, and stopTakes follow Normal + OT shift windows", () => {
+  const autoOt = day(
+    { mc: 1, otOn: true, capacityMin: 610, normalCapacityMin: 445, otCapacityMin: 165 },
+    { mc: 1, otOn: true, capacityMin: 610, normalCapacityMin: 445, otCapacityMin: 165 },
+  );
+  const autoNormal = day(
+    { mc: 1, otOn: false, capacityMin: 445, normalCapacityMin: 445, otCapacityMin: 0 },
+    { mc: 1, otOn: false, capacityMin: 445, normalCapacityMin: 445, otCapacityMin: 0 },
+  );
+  const otClock = { schedule: AUTO_SHIFT_SCHEDULE, shiftMeta: shiftLineMeta(autoOt) };
+  const normalClock = { schedule: AUTO_SHIFT_SCHEDULE, shiftMeta: shiftLineMeta(autoNormal) };
+
+  // Opening from 17:25 to end of D/S counts exact 165 OT min when OT is on, and 0 (does not run D/S) when OT is off.
+  const openedOt = extraLine({ mcNo: "M3", action: "open", startTime: "17:25", runUntil: "day" }, { day: 610, night: 610 }, workMinute("14:00"), null, otClock);
+  assert.deepEqual([openedOt.shifts, openedOt.shiftMin], [{ day: true, night: false }, { day: 165, night: 0 }]);
+  const openedNoOt = extraLine({ mcNo: "M3", action: "open", startTime: "17:25", runUntil: "day" }, { day: 445, night: 445 }, workMinute("14:00"), null, normalClock);
+  assert.deepEqual([openedNoOt.shifts, openedNoOt.shiftMin], [{ day: false, night: false }, { day: 0, night: 0 }]);
+
+  // Closing a running line at 17:25 on an OT day keeps the exact 445 normal minutes in D/S.
+  const line = lineOptions(capacityLeft(autoOt, workMinute("08:00"), { schedule: AUTO_SHIFT_SCHEDULE })).options[0];
+  const closedAtOt = stopLine(line, { mcNo: "Line 1", action: "close", startTime: "17:25", runUntil: "day" }, { day: 610, night: 610 }, workMinute("08:00"), otClock);
+  assert.deepEqual(closedAtOt.shiftMin, { day: 445, night: 610 });
+
+  // Closing from 16:45 to N/S does not affect D/S when OT is off, but does cut D/S OT when OT is on.
+  const closeAt1645: ExtraDraft = { mcNo: "Line 1", action: "close", startTime: "16:45", runUntil: "night" };
+  assert.equal(stopTakes(closeAt1645, "day", { otOn: false, schedule: AUTO_SHIFT_SCHEDULE }), false);
+  assert.equal(stopTakes(closeAt1645, "day", { otOn: true, schedule: AUTO_SHIFT_SCHEDULE }), true);
+});
+
+test("FPC-AUTO startChoices and labels skip break gaps, offer OT starts, and reflect shift end times", () => {
+  const withOt = startChoices(workMinute("16:20"), { day: true, night: true }, {
+    schedule: AUTO_SHIFT_SCHEDULE,
+    otOn: { day: true, night: true },
+  });
+  const values = withOt.map((c) => c.value);
+  const labels = withOt.map((c) => c.label);
+  assert.deepEqual(labels.slice(0, 4), ["16:20 (now)", "16:30", "17:25 (OT)", "17:30"]);
+  assert.ok(!values.includes("17:00"), "skips D/S break gap 16:45-17:24");
+  assert.ok(values.includes("20:00"), "includes N/S start");
+  assert.ok(!values.includes("05:00") && !values.includes("05:30"), "skips N/S break gap 04:45-05:34");
+  assert.ok(labels.includes("05:35 (OT)"), "offers N/S OT start");
+  assert.equal(values[values.length - 1], "07:30");
+
+  // During D/S break gap (16:50) with D/S OT on and N/S OT off: starts at 17:25 (OT), ends at 04:30.
+  const inGap = startChoices(workMinute("16:50"), { day: true, night: true }, {
+    schedule: AUTO_SHIFT_SCHEDULE,
+    otOn: { day: true, night: false },
+  });
+  assert.equal(inGap[0].label, "17:25 (OT)");
+  assert.equal(inGap[inGap.length - 1]?.value, "04:30");
+
+  // No open shift window remaining -> empty choices.
+  assert.deepEqual(startChoices(workMinute("16:50"), { day: true, night: false }, { schedule: AUTO_SHIFT_SCHEDULE, otOn: { day: false, night: false } }), []);
+  assert.deepEqual(startChoices(workMinute("07:55"), { day: true, night: true }, { schedule: AUTO_SHIFT_SCHEDULE, otOn: { day: true, night: true } }), []);
+
+  // Banner notes, hours tooltips, and end labels.
+  assert.equal(shiftTimeNote("day", workMinute("17:00"), true, AUTO_SHIFT_SCHEDULE), "OT starts 17:25");
+  assert.equal(shiftTimeNote("night", workMinute("05:00"), true, AUTO_SHIFT_SCHEDULE), "OT starts 05:35");
+  assert.equal(shiftTimeNote("day", workMinute("16:45"), false, AUTO_SHIFT_SCHEDULE), "ended");
+  assert.equal(shiftTimeNote("day", workMinute("19:55"), true, AUTO_SHIFT_SCHEDULE), "ended");
+  assert.equal(shiftTimeNote("night", workMinute("04:45"), false, AUTO_SHIFT_SCHEDULE), "ended");
+  assert.equal(shiftTimeNote("night", workMinute("07:55"), true, AUTO_SHIFT_SCHEDULE), "ended");
+  assert.equal(shiftTimeNote("day", workMinute("17:00"), false, DEFAULT_SHIFT_SCHEDULE), "time left from 17:00");
+  assert.equal(isShiftEnded("day", workMinute("16:45"), false, AUTO_SHIFT_SCHEDULE), true);
+  assert.equal(isShiftEnded("day", workMinute("16:45"), true, AUTO_SHIFT_SCHEDULE), false);
+  assert.equal(shiftEndText("day", false, AUTO_SHIFT_SCHEDULE), "16:45");
+  assert.equal(shiftEndText("day", true, AUTO_SHIFT_SCHEDULE), "19:55");
+  assert.equal(shiftEndText("night", false, AUTO_SHIFT_SCHEDULE), "04:45");
+  assert.equal(shiftEndText("night", true, AUTO_SHIFT_SCHEDULE), "07:55");
+  assert.equal(shiftEndText("day", false, DEFAULT_SHIFT_SCHEDULE), "20:00");
+  assert.equal(shiftHoursText("day", false, AUTO_SHIFT_SCHEDULE), "08:00–16:45");
+  assert.equal(shiftHoursText("day", true, AUTO_SHIFT_SCHEDULE), "08:00–16:45, OT 17:25–19:55");
+  assert.equal(shiftHoursText("night", true, AUTO_SHIFT_SCHEDULE), "20:00–04:45, OT 05:35–07:55");
+  assert.equal(shiftHoursText("day", true, DEFAULT_SHIFT_SCHEDULE), "08:00–20:00");
 });
