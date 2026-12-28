@@ -26,6 +26,7 @@ import {
   AlertTriangle,
   Loader2,
   Users,
+  Power,
 } from "lucide-react";
 
 import { useAuth } from "@/context/AuthContext";
@@ -39,6 +40,7 @@ import type {
   ShiftConfig,
   SpecialDay,
 } from "../types";
+import { CapacityAdjustments, type AdjustmentsSource } from "./CapacityAdjustments";
 import { Dropdown } from "./Dropdown";
 import { fetchCapacity, fetchCapacityMachines, fetchFactoryCalendar, saveCapacity, toApiFailure } from "../hooks/api";
 import {
@@ -60,8 +62,10 @@ import { dailyMcText, dateStatus, gatesOnDate, gatesOnDateText, SPECIAL_LABEL, w
 import { hasStandard, resetGateToStandard, standardChanges, standardLabel } from "../utils/capacityStandard";
 import { capacityBasis, capacityFieldLabels, capacityFormula, formatHours, formulaLineMinutes, gatePeople, lineLimitText, mcText } from "../utils/capacityFormula";
 import { customMcError, hasShiftErrors, shiftErrors, type ShiftErrors, type ShiftField } from "../utils/capacityValidation";
+import { BTN_PRIMARY, BTN_SECONDARY } from "../utils/dialogStyles";
 import type { EditingScope } from "../utils/editingPresence";
 import { fpcLineOf, gateInCategory, SMT_GATES } from "../../Planning_Summary_Gate/utils/gateUnits";
+import { factoryWorkDate } from "../../Planning_In_Gate/utils/todayRollover";
 import "./capacityModal.css";
 
 interface CapacityModalProps {
@@ -74,6 +78,8 @@ interface CapacityModalProps {
   initialCategory?: ProcessCategory;
   initialTab?: "standard" | "special" | "table";
   initialDate?: string | null;
+  /** Machines added or stopped on one date, shared with Planning In Gate (the Adjustments tab). */
+  adjustments: AdjustmentsSource;
 }
 
 const RESOURCE_GROUP_OPTIONS: { id: CapacityResourceGroup; label: string; gateGroup: "FPC" | "SMT" }[] = [
@@ -95,7 +101,7 @@ type SpecialAction = SpecialDay | "mc" | "clear";
 type GateScope = "gate" | CapacityResourceGroup | "all";
 type GateEntry = { resourceGroup: CapacityResourceGroup; gate: string };
 type ConfigsByGroup = Record<CapacityResourceGroup, Record<string, GateShiftConfig>>;
-type TabId = "standard" | "special" | "table";
+type TabId = "standard" | "special" | "table" | "adjust";
 type BreakFlag = "break1" | "break2" | "lunch";
 type BreakMinKey = "break1Min" | "break2Min" | "lunchMin";
 const BREAKS: readonly { label: string; flag: BreakFlag; minKey: BreakMinKey }[] = [
@@ -136,11 +142,6 @@ const DIALOG_VARS = {
   "--color-primary": "#4f46e5",
   "--color-primary-content": "#ffffff",
 } as React.CSSProperties;
-
-const BTN_SECONDARY =
-  "inline-flex h-8 items-center justify-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 text-[13px] font-medium text-slate-700 shadow-xs transition-colors hover:bg-slate-50 hover:text-slate-900 disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer";
-const BTN_PRIMARY =
-  "inline-flex h-8 items-center justify-center gap-1.5 rounded-md bg-indigo-600 px-3.5 text-[13px] font-medium text-white shadow-xs transition-colors hover:bg-indigo-500 disabled:cursor-not-allowed disabled:bg-indigo-300 cursor-pointer";
 
 /** One of a row of choices; the chosen one is solid. */
 const segBtn = (active: boolean) =>
@@ -226,6 +227,7 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
   initialCategory,
   initialTab,
   initialDate,
+  adjustments,
 }) => {
   const { requirePlanner } = useAuth();
   const confirm = useConfirm();
@@ -866,6 +868,7 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
   const tabs: { id: TabId; label: string; Icon: typeof Gauge; count?: number }[] = [
     { id: "standard", label: "Standard Capacity", Icon: Gauge },
     { id: "special", label: "Special Days & Daily MC", Icon: CalendarDays, count: totalOverrideCount },
+    { id: "adjust", label: "Adjustments", Icon: Power, count: adjustments.store.machines.filter((change) => change.date >= factoryWorkDate()).length },
     { id: "table", label: "All Gates", Icon: Table2 },
   ];
 
@@ -2162,6 +2165,7 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
 
         {activeTab === "standard" && renderStandard()}
         {activeTab === "special" && renderSpecial()}
+        {activeTab === "adjust" && <CapacityAdjustments source={adjustments} gate={activeGate} unsaved={isDirty} />}
         {activeTab === "table" && renderTable()}
 
         {/* Footer */}

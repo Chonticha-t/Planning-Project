@@ -236,6 +236,7 @@ const emptyCell = (capacity: CapacityDay | undefined, gate?: string): GateCell =
     missingPlanning: 0,
     shiftLoadMin: { day: 0, night: 0 },
     ...(mcTypeBreakdown ? { mcTypeBreakdown } : {}),
+    ...(capacity?.machineChanges ? { machineChanges: capacity.machineChanges } : {}),
   };
 };
 

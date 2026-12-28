@@ -2,7 +2,7 @@ import { useCallback, useMemo } from "react";
 import type { BoardShiftAllocation, CapacityDay, LotItem } from "../../Capacity_Leveling/types";
 import type { CapacityMachine } from "../../Capacity_Leveling/utils/mcNos";
 import {
-  allocateOnLines, closeLines, extraLine, lineMinutes, movedBetween, movedLots, nextLineName, openExtraLines, SHIFT_END, stopLine, workMinute,
+  allocateOnLines, closeLines, extraLine, lineMinutes, movedBetween, movedLots, openExtraLines, SHIFT_END, stopLine, workMinute,
   type ExtraDraft, type ExtraLine, type ExtraMachine, type StoppableLine,
 } from "../utils/extraLines";
 import { buildMpBoard } from "../utils/mpBoard";
@@ -20,15 +20,15 @@ interface Options {
   machines: readonly CapacityMachine[];
   /** The plan's shift of each lot (allocateBoardShifts). */
   allocations: ReadonlyMap<string, BoardShiftAllocation>;
-  /** Machines opened or closed during the shift on this day, every gate. */
+  /** Machines added or stopped during the shift on this day, every gate. */
   extras: readonly ExtraMachine[];
-  /** The factory minute now when the board shows today, else null. */
+  /** The factory minute now when the board shows today, the day's start on a later date with changes, else null. */
   now: number | null;
   /** Cards the plan puts in N/S by hand; they never move to D/S. */
   nightCardIds: ReadonlySet<string>;
 }
 
-/** A line of the board; `extra` when it was opened during the shift, `stop` when it was closed. */
+/** A line of the board; `extra` when it was added during the shift, `stop` when it was stopped. */
 export type BoardLineOption = LineOption & Partial<Pick<ExtraLine, "extra">> & Pick<StoppableLine, "stop">;
 
 /** The minutes a line works today, both shifts. */
@@ -36,7 +36,7 @@ const minutesOf = (line: LineOption) => (line.shiftMin.day ?? 0) + (line.shiftMi
 
 /**
  * The gate's lines for the day and the lots placed on them, in the queue's shifts and order, plus the
- * machines opened or closed during the shift. Shared by the summary card and the Lines table below it,
+ * machines added or stopped during the shift. Shared by the summary card and the Lines table below it,
  * so both show the same numbers.
  */
 export function useLineBoard({ gate, date, lots, capacity, fullCapacity, machines, allocations, extras, now, nightCardIds }: Options) {
@@ -81,7 +81,7 @@ export function useLineBoard({ gate, date, lots, capacity, fullCapacity, machine
   const columns = useMemo(() => boardColumns(board.lines, board.placed), [board]);
   const moved = useMemo(() => movedLots(placements, board.placed), [placements, board.placed]);
   const placed = useMemo(() => columns.flatMap((column) => column.lots), [columns]);
-  // AT-FIN: lines belong to MP groups and are never opened or closed here (utils/mpBoard.ts).
+  // AT-FIN: lines belong to MP groups and are never added or stopped here (utils/mpBoard.ts).
   const mp = useMemo(() => buildMpBoard(gate, date, lots, capacity, nightCardIds), [gate, date, lots, capacity, nightCardIds]);
   const mpPlaced = useMemo(() => (mp ? [...mp.columns.flatMap((column) => column.lots), ...mp.over.map((part) => part.item), ...mp.other.map((part) => part.item)] : null), [mp]);
 
@@ -91,11 +91,6 @@ export function useLineBoard({ gate, date, lots, capacity, fullCapacity, machine
   const closed = useMemo(
     () => setup.options.filter((option) => !option.open && !lines.some((line) => line.mcNo === option.mcNo)),
     [setup.options, lines],
-  );
-  /** What can be opened now: the gate's closed machines, or one more unnamed line on a gate without a machine list. */
-  const choices = useMemo(
-    () => (gateMachines.length ? closed.map(({ label, mcType }) => ({ mcNo: label, mcType })) : [{ mcNo: nextLineName(lines), mcType: null }]),
-    [gateMachines.length, closed, lines],
   );
   /** The board as it would be with one more change, for the dialog. */
   const preview = useCallback((draft: ExtraDraft) => {
@@ -133,20 +128,20 @@ export function useLineBoard({ gate, date, lots, capacity, fullCapacity, machine
       over: next.over,
     };
   }, [withChanges, gateExtras, board]);
-  // Closed lines of the capacity setting, and those of them that are closed at this moment.
+  // Stopped lines of the capacity setting, and those of them that are stopped at this moment.
   const stopped = useMemo(() => lines.filter((line) => line.stop), [lines]);
   const stoppedNow = stopped.filter((line) => now !== null && workMinute(line.stop!.startTime) <= now).length;
 
   if (mp && mpPlaced) {
     return {
       mp, setup, lines: mp.columns as BoardLineOption[], columns: mp.columns as typeof columns, placed: mpPlaced, capacity,
-      moved: new Map() as typeof moved, named, choices: [] as typeof choices, preview, previewUndo, now, closed: [] as typeof closed,
+      moved: new Map() as typeof moved, named, preview, previewUndo, now, closed: [] as typeof closed,
       lineTotal: baseLines.length, opened: [] as typeof board.opened, stopped: [] as typeof stopped, running: mp.columns.length,
       baseLines, over: mp.over.length, overBefore: mp.over.length, runs: { day: full.day > 0, night: full.night > 0 },
     };
   }
   return {
-    mp: null, setup, lines, columns, placed, capacity, moved, named, choices, preview, previewUndo, now,
+    mp: null, setup, lines, columns, placed, capacity, moved, named, preview, previewUndo, now,
     closed: named ? closed : [],
     lineTotal: Math.max(lines.length, named ? setup.options.length : gateMachines.length),
     opened: board.opened,

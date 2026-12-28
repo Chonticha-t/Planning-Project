@@ -3,7 +3,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import type { CapacityDay, LotItem, ShiftCapacity } from "../../Capacity_Leveling/types";
 import {
-  allocateOnLines, capacityLeft, clockText, closeLines, extraLine, factoryMinute, lineMinutes, movedBetween, movedLots, nextLineName,
+  allocateOnLines, capacityLeft, changeHours, changeText, clockText, closeLines, extraLine, factoryMinute, lineMinutes, movedBetween, movedLots, nextLineName,
   openExtraLines, shareLeft, startChoices, stopLine, workMinute, type ExtraDraft,
 } from "./extraLines.ts";
 import { boardColumns, boardShiftOf, lineOptions, placeLots, type BoardShift, type LotPlacement } from "./lineBoard.ts";
@@ -18,7 +18,7 @@ const AT_14 = 14 * 60;
 const FULL = { day: 600, night: 600 };
 const machine: ExtraDraft = { mcNo: "M3", action: "open", startTime: "14:00", runUntil: "day" };
 
-/** Two lines at 14:00 (300 min left each in D/S) with the given lots, and the opened machines. */
+/** Two lines at 14:00 (300 min left each in D/S) with the given lots, and the added machines. */
 const run = (rows: [LotItem, BoardShift][], drafts: ExtraDraft[], options: { capacity?: CapacityDay; types?: Record<string, string>; keepNight?: string[] } = {}) => {
   const shifts = new Map(rows.map(([item, value]) => [item.id, value]));
   const lines = lineOptions(capacityLeft(options.capacity ?? day({ mcNos: ["M1", "M2"] }, { mcNos: ["M1", "M2"] }), AT_14),
@@ -107,10 +107,24 @@ test("unnamed lines are numbered after every line, and start times stay inside t
   const { options } = lineOptions(day({ mc: 6 }, { mc: 6 }));
   assert.equal(nextLineName(options), "Line 7");
   assert.equal(nextLineName([...options, extraLine({ ...machine, mcNo: "Line 8" }, FULL, AT_14)]), "Line 9");
-  const labels = (now: number, runs: { day: boolean; night: boolean }) => startChoices(now, runs).map((choice) => choice.label);
+  const labels = (now: number | null, runs: { day: boolean; night: boolean }) => startChoices(now, runs).map((choice) => choice.label);
   assert.deepEqual(labels(18 * 60 + 40, { day: true, night: false }), ["18:40 (now)", "19:00", "19:30"]);
   assert.deepEqual(labels(18 * 60 + 40, { day: false, night: true }).slice(0, 2), ["20:00", "20:30"]);
   assert.equal(labels(18 * 60, { day: true, night: true }).pop(), "07:30");
+  // A later date has no "now": its whole day is offered.
+  assert.deepEqual(labels(null, { day: true, night: true }).slice(0, 2), ["08:00", "08:30"]);
+  assert.equal(labels(null, { day: false, night: true })[0], "20:00");
+  assert.deepEqual([changeText(machine), changeText({ ...machine, mcNo: "Line 2", action: "close", runUntil: "night" })], ["M3 added 14:00–20:00", "Line 2 stopped 14:00–08:00"]);
+});
+
+test("a time after midnight says the calendar day it falls on", () => {
+  const night = { ...machine, date: "2026-12-31", runUntil: "night" as const };
+  assert.deepEqual([changeHours(night), changeHours({ ...night, startTime: "01:00" }), changeHours({ ...night, runUntil: "day" })],
+    ["14:00–08:00 (01/01)", "01:00–08:00 (01/01)", "14:00–20:00"]);
+  const labels = startChoices(null, { day: false, night: true }, "2026-12-31").map((choice) => choice.label);
+  assert.deepEqual([labels[0], labels[8], labels[labels.length - 1]], ["20:00", "00:00 (01/01)", "07:30 (01/01)"]);
+  // The time now needs no date.
+  assert.equal(startChoices(25 * 60, { day: true, night: true }, "2026-12-31")[0].label, "01:00 (now)");
 });
 
 const stop: ExtraDraft = { mcNo: "M1", action: "close", startTime: "14:00", runUntil: "day" };

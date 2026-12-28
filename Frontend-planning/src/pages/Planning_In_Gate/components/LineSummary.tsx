@@ -1,10 +1,10 @@
 import type { ShiftCapacity } from "../../Capacity_Leveling/types";
-import { Plus } from "lucide-react";
+import { SlidersHorizontal } from "lucide-react";
 import type { LineBoardData } from "../hooks/useLineBoard";
 import { MpQuota } from "../../Capacity_Leveling/components/MpQuota";
 import { stopTakes } from "../utils/extraLines";
 
-/** "MC 6 + Line 7 − Line 2 · 4 man": the lines set in capacity, those opened and closed during the shift, then people and OT. */
+/** "MC 6 + Line 7 − Line 2 · 4 man": the lines set in capacity, those added and stopped during the shift, then people and OT. */
 const shiftText = (shift: ShiftCapacity | undefined, changes: string) =>
   shift?.open ? `MC ${shift.mc ?? "—"}${changes}${shift.manpower ? ` · ${shift.manpower} man` : ""}${shift.otOn ? " · OT" : ""}` : "OFF";
 
@@ -12,14 +12,14 @@ const shiftText = (shift: ShiftCapacity | undefined, changes: string) =>
  * The gate's day at a glance, above the Lines table: lines open, each shift, and total lots.
  * `title` (on hover over the gate) tells which plan revision and In Gate order the queue follows.
  */
-export function LineSummary({ board, gate, title, onOpenMachine, openBlocked }: {
+export function LineSummary({ board, gate, title, onAdjust, adjustBlocked }: {
   board: LineBoardData;
   gate: string;
   title: string;
-  /** Opens the "Open machine" dialog; absent on another day than today. */
-  onOpenMachine?: () => void;
-  /** Why no machine can be opened now, shown beside the disabled button. */
-  openBlocked?: string | null;
+  /** Opens the "Adjust capacity" dialog; absent on a past day. */
+  onAdjust?: () => void;
+  /** Why no machine can be added or stopped, shown beside the disabled button. */
+  adjustBlocked?: string | null;
 }) {
   const { mp, setup, running, closed, placed, capacity, opened, stopped, lineTotal } = board;
   const changesIn = (code: "day" | "night") => [
@@ -55,12 +55,12 @@ export function LineSummary({ board, gate, title, onOpenMachine, openBlocked }: 
     </div>
     <div className="flex flex-wrap items-center gap-3">
       <span className="font-semibold text-base-content/60"><span className="font-extrabold text-base-content">{placed.length}</span> lots</span>
-      {onOpenMachine && <span className="inline-flex flex-wrap items-center gap-2">
-        {openBlocked && <span id="open-machine-blocked" className="font-medium text-base-content/65">{openBlocked}</span>}
-        <button type="button" aria-describedby={openBlocked ? "open-machine-blocked" : undefined} disabled={Boolean(openBlocked)} onClick={onOpenMachine}
+      {onAdjust && <span className="inline-flex flex-wrap items-center gap-2">
+        {adjustBlocked && <span id="adjust-capacity-blocked" className="font-medium text-base-content/65">{adjustBlocked}</span>}
+        <button type="button" aria-describedby={adjustBlocked ? "adjust-capacity-blocked" : undefined} disabled={Boolean(adjustBlocked)} onClick={onAdjust}
           className="btn btn-xs btn-primary h-8 rounded-lg px-3 text-xs font-bold shadow-xs">
-          <Plus size={13} />
-          Open machine
+          <SlidersHorizontal size={13} />
+          Adjust capacity
         </button>
       </span>}
     </div>

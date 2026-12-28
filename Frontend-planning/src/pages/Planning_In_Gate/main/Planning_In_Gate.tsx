@@ -4,7 +4,7 @@ import { History, RotateCcw } from "lucide-react";
 import "../../Planning_Summary_Gate/gateTheme.css";
 import { useAuth } from "@/context/AuthContext";
 import { ConfirmReorderModal } from "../../Capacity_Leveling/components/ConfirmReorderModal";
-import { MANPOWER_ONLY_GATES } from "../../Capacity_Leveling/utils/levelingCalculations";
+import { dayAdjustment, peopleGateReason } from "../../Capacity_Leveling/utils/capacityChanges";
 import usePlanningInGate, { type StagedReorder } from "../hooks/usePlanningInGate";
 import { useInGateOrderHistory } from "../hooks/useInGateOrderHistory";
 import { InGateHeader } from "../components/InGateHeader";
@@ -20,8 +20,9 @@ import { useExtraMachines } from "../hooks/useExtraMachines";
 import { useGateMachines } from "../hooks/useGateMachines";
 import { useLineBoard } from "../hooks/useLineBoard";
 import { LineSummary } from "../components/LineSummary";
-import { isMpGate } from "../../Capacity_Leveling/utils/mpLines";
-import { MachineChangeModal, MachineUndoModal } from "../components/MachineChangeModal";
+import { AdjustCapacityDialog, UndoChangeDialog, type DialogDay } from "../components/AdjustCapacityDialog";
+import { boardChangeEffect, boardUndoEffect } from "../utils/changeEffect";
+import { SHIFT_START } from "../utils/extraLines";
 
 const Planning_In_Gate = () => {
   const { requirePlanner } = useAuth();
@@ -39,28 +40,39 @@ const Planning_In_Gate = () => {
   const [historyOpen, setHistoryOpen] = useState(false);
   const [resetModalOpen, setResetModalOpen] = useState(false);
   const [pendingReorder, setPendingReorder] = useState<StagedReorder | null>(null);
-  // The machine dialog: { closing: "F-49-35" } closes that line, {} opens one more.
-  const [machineChange, setMachineChange] = useState<{ closing?: string } | null>(null);
-  // The stored change to take back (close an opened machine, reopen a closed one), asked first.
+  // The Adjust capacity dialog: { stopping: "F-49-35" } stops that line, {} adds or stops any.
+  const [machineChange, setMachineChange] = useState<{ stopping?: string } | null>(null);
+  // The stored change to undo, asked first.
   const [undoId, setUndoId] = useState<string | null>(null);
-  const [justOpened, setJustOpened] = useState<{ mcNo: string } | null>(null);
+  const [justAdded, setJustAdded] = useState<{ mcNo: string } | null>(null);
   const showLines = view === "day" && Boolean(saved && gate);
   const gateMachines = useGateMachines(showLines);
-  const extraMachines = useExtraMachines(date, view === "day");
+  const extraMachines = useExtraMachines(date, date, view === "day");
+  // A later date shares its full shifts over the lines again only once a machine is, or is about to be, changed on it.
+  const later = date > today;
+  const boardNow = factoryNow ?? (later && (machineChange || extraMachines.machines.some((item) => item.gate === gate)) ? SHIFT_START.day : null);
+  const fullCapacity = saved?.snapshot.capacity?.[gate]?.[date];
   const lineBoard = useLineBoard({
-    gate, date, lots: activeQueueLots, capacity: dayCapacity, fullCapacity: saved?.snapshot.capacity?.[gate]?.[date],
-    machines: gateMachines, allocations, extras: extraMachines.machines, now: factoryNow, nightCardIds: planNightCardIds,
+    gate, date, lots: activeQueueLots, capacity: dayCapacity, fullCapacity,
+    machines: gateMachines, allocations, extras: extraMachines.machines, now: boardNow, nightCardIds: planNightCardIds,
   });
-  // Why the gate's machines cannot be opened or closed here at all; `openBlocked` adds what only stops opening one more.
-  const changeBlocked = MANPOWER_ONLY_GATES.has(gate) ? `${gate} counts people, not machines`
-    : isMpGate(gate) ? `${gate} lines follow its MP groups. Change max lines or people in Capacity Configuration.`
-    : extraMachines.schemaMissing ? "Not set up yet: database table missing"
+  const dialogDay: DialogDay = useMemo(() => ({
+    gate, date, today, day: fullCapacity, now: factoryNow,
+    changes: extraMachines.machines.filter((item) => item.gate === gate && item.date === date), machines: gateMachines.filter((machine) => machine.gate === gate),
+  }), [gate, date, today, fullCapacity, factoryNow, extraMachines.machines, gateMachines]);
+  // Why the gate's machines cannot be added or stopped on this date.
+  const gateBlocked = peopleGateReason(gate)
+    ?? (extraMachines.schemaMissing ? "Not set up yet: database table missing"
     : !extraMachines.ready ? extraMachines.error ?? "Loading…"
-    : !lineBoard.runs.day && !lineBoard.runs.night ? "The gate is closed today" : null;
-  const openBlocked = changeBlocked ?? (lineBoard.choices.length ? null
-    : lineBoard.stopped.length ? "No other machine to open. Reopen a closed one on its line."
-    : `All ${lineBoard.lines.length} machines are already open`);
-  const canClose = factoryNow !== null && !changeBlocked && extraMachines.closeReady;
+    : !lineBoard.runs.day && !lineBoard.runs.night ? "The gate is closed on this date" : null);
+  const canChange = date >= today;
+  const canClose = canChange && !gateBlocked && extraMachines.closeReady;
+  const choices = useMemo(() => dayAdjustment(dialogDay.day, dialogDay.changes, dialogDay.machines), [dialogDay]);
+  const adjustBlocked = gateBlocked ?? (choices.open.length || (canClose && choices.close.length) ? null
+    : lineBoard.stopped.length ? "No other machine to add. Undo a stop on its line instead."
+    : `All ${lineBoard.lines.length} machines already run`);
+  const undoing = extraMachines.machines.find((item) => item.id === undoId);
+  const undoEffect = undoId ? lineBoard.previewUndo(undoId) : null;
   const refreshAll = () => { refresh(); extraMachines.reload(); };
   const orderHistory = useInGateOrderHistory(gate, date, historyOpen, historyRefreshToken);
   // The queue follows the Capacity Leveling revision of the chosen gate (FVAC r3).
@@ -131,8 +143,8 @@ const Planning_In_Gate = () => {
         </div>}
         {/* The gate name only; the plan revision and order revision are on hover and in History. */}
         {showLines && saved && <LineSummary board={lineBoard} gate={gate}
-          onOpenMachine={factoryNow === null ? undefined : () => void requirePlanner(() => setMachineChange({}))}
-          openBlocked={openBlocked} title={[
+          onAdjust={canChange ? () => void requirePlanner(() => setMachineChange({})) : undefined}
+          adjustBlocked={adjustBlocked} title={[
           gateRevision
             ? `${planLabel} · saved ${dayjs(gateRevision.savedAt).isValid() ? dayjs(gateRevision.savedAt).format("DD/MM HH:mm") : gateRevision.savedAt} · ${gateRevision.savedByName}\nLot status as at this save`
             : `${planLabel} · follows Summary Gate live`,
@@ -237,10 +249,11 @@ const Planning_In_Gate = () => {
                 activeQueueLots={activeQueueLots}
                 canEdit={workMode === "edit"}
                 onDragReorder={handleDragReorder}
-                onCloseMachine={canClose ? (mcNo) => void requirePlanner(() => setMachineChange({ closing: mcNo })) : undefined}
-                onUndoChange={factoryNow === null ? undefined : (change) => void requirePlanner(() => setUndoId(change.id))}
+                onStopMachine={canClose ? (mcNo) => void requirePlanner(() => setMachineChange({ stopping: mcNo })) : undefined}
+                onUndoChange={canChange ? (change) => void requirePlanner(() => setUndoId(change.id)) : undefined}
                 saving={extraMachines.busy}
-                justOpened={justOpened}
+                justOpened={justAdded}
+                undone={extraMachines.undone.filter((item) => item.gate === gate && item.date === date).slice(0, 2)}
               />
             </div> : null}
         </div>
@@ -263,19 +276,21 @@ const Planning_In_Gate = () => {
             } : undefined}
           />
         )}
-        {machineChange && factoryNow !== null && (machineChange.closing ? canClose : !openBlocked) && (
-          <MachineChangeModal gate={gate} board={lineBoard} closing={machineChange.closing} now={factoryNow} busy={extraMachines.busy}
+        {machineChange && canChange && (machineChange.stopping ? canClose : !adjustBlocked) && (
+          <AdjustCapacityDialog info={dialogDay} stopping={machineChange.stopping} closeReady={extraMachines.closeReady} busy={extraMachines.busy}
+            effectOf={(draft) => boardChangeEffect(lineBoard, gate, draft, factoryNow)}
             onCancel={() => setMachineChange(null)}
             onConfirm={async (draft) => {
-              if (!await extraMachines.change(gate, draft)) return;
+              if (!await extraMachines.change(gate, date, draft)) return;
               setMachineChange(null);
-              if (draft.action === "open") setJustOpened({ mcNo: draft.mcNo });
+              if (draft.action === "open") setJustAdded({ mcNo: draft.mcNo });
             }} />
         )}
-        {undoId && factoryNow !== null && (
-          <MachineUndoModal gate={gate} board={lineBoard} id={undoId} busy={extraMachines.busy}
+        {/* Gone once the change is, for example when another planner took it back first. */}
+        {undoing && undoEffect && canChange && (
+          <UndoChangeDialog info={dialogDay} change={undoing} effect={boardUndoEffect(lineBoard, undoEffect)} busy={extraMachines.busy}
             onCancel={() => setUndoId(null)}
-            onConfirm={async (change) => { if (await extraMachines.undo(change)) setUndoId(null); }} />
+            onConfirm={async () => { if (await extraMachines.undo(undoing)) setUndoId(null); }} />
         )}
         {resetModalOpen && saved && (
           <ResetInGateOrderModal

@@ -35,6 +35,7 @@ import {
 import { nextCardSelection } from "../utils/cardSelection";
 import { MoveToMenu } from "./MoveToMenu";
 import { ShiftNoteSlot } from "./ShiftNoteSlot";
+import { MachineChangeLines } from "./MachineChangeLines";
 
 interface ShiftBoardViewProps {
   data: LevelingData;
@@ -1143,6 +1144,9 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
               <div className="text-[11px] text-base-content/55 tabular-nums mt-1.5 truncate">
                 {actualLotCount} Lot{isMpGate(boardGate) ? "" : ` · ${loadMinText} / ${capMinText} min`}
               </div>
+              {cell?.machineChanges && (
+                <div className="mt-1 text-[11px]"><MachineChangeLines changes={cell.machineChanges} /></div>
+              )}
 
               {/* Per-machine-type breakdown (e.g. AT-FVAC: Q-Cure / P Type) */}
               {(() => {

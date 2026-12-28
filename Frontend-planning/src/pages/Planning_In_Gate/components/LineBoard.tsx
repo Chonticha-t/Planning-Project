@@ -7,7 +7,8 @@ import { adviseMpDay, lotMp, mpAdviceText, mpShiftGroups } from "../../Capacity_
 import { ProductWipRoutingModal } from "../../Capacity_Leveling/components/ProductWipRoutingModal";
 import { prefetchProductWipRouting } from "../../Capacity_Leveling/hooks/api";
 import { lineGroups, type LineShiftPlan, type ShiftPlan, type ShiftSlice } from "../utils/lineBoard";
-import { clockText, SHIFT_END, SHIFT_START, stopTakes, type ExtraMachine } from "../utils/extraLines";
+import { CHANGE_DONE, changeHours, clockText, SHIFT_END, SHIFT_START, stopTakes, type ExtraMachine, type UndoneChange } from "../utils/extraLines";
+import { undoneText } from "../utils/changeEffect";
 import type { LineBoardData } from "../hooks/useLineBoard";
 import { ROUTING_MESSAGES, useLotRouting, type LotRouting } from "../hooks/useLotRouting";
 import { routeBadge } from "../utils/routeBadge";
@@ -32,10 +33,8 @@ const slicesOf = (plan: LineShiftPlan, key: SectionKey) => (key === "over" || ke
 
 type Column = LineBoardData["columns"][number];
 
-/** The hours a line is opened or closed, e.g. "14:00–20:00". */
-const changeHours = (change: NonNullable<Column["extra"]>) => `${change.startTime}–${change.runUntil === "day" ? "20:00" : "08:00"}`;
 type StoredChange = Pick<ExtraMachine, "id" | "mcNo" | "action">;
-/** The tint of a line opened (blue) or closed (grey) during the shift. */
+/** The tint of a line added (blue) or stopped (grey) during the shift. */
 const lineTint = (column: Column, head = false) => (column.extra ? (head ? "bg-[#316be8]/15" : "bg-[#316be8]/8")
   : column.stop ? (head ? "bg-base-content/15" : "bg-base-content/6") : "");
 
@@ -45,12 +44,14 @@ interface Props {
   activeQueueLots?: readonly LotItem[];
   canEdit?: boolean;
   onDragReorder?: (movingLotId: string, targetLotId: string, position: "before" | "after") => void;
-  /** Asks to close a running line of the capacity setting; absent when that is not possible now. */
-  onCloseMachine?: (mcNo: string) => void;
-  /** Takes a change back: closes a machine opened during the shift, or reopens a closed one. */
+  /** Asks to stop a running line of the capacity setting; absent when that is not possible now. */
+  onStopMachine?: (mcNo: string) => void;
+  /** Asks to undo a change: an added machine leaves, a stopped one runs again. */
   onUndoChange?: (change: StoredChange) => void;
+  /** The latest changes of this gate and date that someone took back. */
+  undone?: readonly UndoneChange[];
   saving?: boolean;
-  /** The machine this planner just opened: its column is scrolled into view once, since it sits after every other line. */
+  /** The machine this planner just added: its column is scrolled into view once, since it sits after every other line. */
   justOpened?: { mcNo: string } | null;
 }
 
@@ -60,7 +61,7 @@ interface Props {
  * Lots keep the plan's shift and the queue order.
  * A gate with machine types (AT-FVAC Q-CURE, P-TYPE) gets one table per type.
  * In Planning (edit) mode, lots can be reordered by drag-and-drop.
- * A machine opened during the shift is a blue column at the end and a closed one a grey column; the lots
+ * A machine added during the shift is a blue column at the end and a stopped one a grey column; the lots
  * they moved say where they came from.
  * AT-FIN gets one table per MP group (people per line) and a list of the lots that fit on no line, with why.
  */
@@ -70,13 +71,14 @@ export function LineBoard({
   activeQueueLots = [],
   canEdit = false,
   onDragReorder,
-  onCloseMachine,
+  onStopMachine,
   onUndoChange,
+  undone = [],
   saving = false,
   justOpened = null,
 }: Props) {
   const { mp, lines, columns, placed, moved, baseLines, now, opened, stopped, over, overBefore } = board;
-  // Where each moved lot was before a machine was opened or closed: "Line 2 N/S" or "over capacity".
+  // Where each moved lot was before a machine was added or stopped: "Line 2 N/S" or "over capacity".
   const movedFrom = useMemo(() => new Map([...moved].map(([id, item]) => [id, item.shift === "over" ? "over capacity"
     : `${baseLines[item.line]?.label ?? "another line"} ${item.shift === "day" ? "D/S" : "N/S"}`])), [moved, baseLines]);
   const plans = useMemo(() => columns.map((column) => column.plan), [columns]);
@@ -96,7 +98,7 @@ export function LineBoard({
     if (!justOpened || shownOpened.current === justOpened) return;
     const column = [...(boardRef.current?.querySelectorAll<HTMLElement>("[data-opened]") ?? [])]
       .find((item) => item.dataset.opened === justOpened.mcNo);
-    if (!column) return; // The opened machines have not come back yet.
+    if (!column) return; // The added machines have not come back yet.
     shownOpened.current = justOpened;
     column.scrollIntoView({ block: "nearest", inline: "nearest" });
   }, [justOpened, opened]);
@@ -179,7 +181,7 @@ export function LineBoard({
       onDrop={handleDrop}
       movedFrom={movedFrom}
       now={now}
-      onCloseMachine={onCloseMachine}
+      onStopMachine={onStopMachine}
       onUndoChange={onUndoChange}
       saving={saving}
     />
@@ -187,11 +189,15 @@ export function LineBoard({
 
   return <>
     {(opened.length > 0 || stopped.length > 0) && <div role="status" className="flex flex-wrap items-center gap-x-4 gap-y-1 rounded-xl border border-blue-200 bg-blue-50 px-3.5 py-2.5 text-xs font-medium tabular-nums text-blue-950">
-      {opened.length > 0 && <strong>{opened.map((line) => line.label).join(", ")} opened today</strong>}
-      {stopped.length > 0 && <strong>{stopped.map((line) => line.label).join(", ")} closed today</strong>}
-      <span>Over capacity: {overBefore === over ? over : `${overBefore} → ${over}`} lots</span>
+      {opened.length > 0 && <strong>{opened.map((line) => line.label).join(", ")} added</strong>}
+      {stopped.length > 0 && <strong>{stopped.map((line) => line.label).join(", ")} stopped</strong>}
+      <span>Over capacity: {overBefore !== over && `from ${overBefore} to `}{over} lot{over === 1 ? "" : "s"}</span>
       <span>{moved.size} lot{moved.size === 1 ? "" : "s"} moved{moved.size > 0 && ", marked in blue"}</span>
+      <span className="text-blue-950/70">Planning Leveling counts the same change in this date's capacity.</span>
     </div>}
+    {undone.length > 0 && <ul className="flex flex-col gap-0.5 px-1 text-xs tabular-nums text-base-content/60">
+      {undone.map((change) => <li key={change.id}>{undoneText(change)}</li>)}
+    </ul>}
     {routing.error && (
       <div role="alert" className="text-xs text-amber-700">
         {routing.error}{" "}
@@ -283,7 +289,7 @@ function ShiftTable({
   onDrop,
   movedFrom,
   now,
-  onCloseMachine,
+  onStopMachine,
   onUndoChange,
   saving,
 }: {
@@ -307,7 +313,7 @@ function ShiftTable({
   movedFrom: ReadonlyMap<string, string>;
   /** The factory minute now on today's board: its running shift counts only the time left. */
   now: number | null;
-  onCloseMachine?: (mcNo: string) => void;
+  onStopMachine?: (mcNo: string) => void;
   onUndoChange?: (change: StoredChange) => void;
   saving: boolean;
 }) {
@@ -330,7 +336,7 @@ function ShiftTable({
           {columns.map((column, index) => {
             const change = column.extra ?? column.stop;
             return <th key={column.key} scope="col" data-opened={column.extra ? column.label : undefined}
-            title={change?.openedBy ? `${column.stop ? "Closed" : "Opened"} by ${change.openedBy}` : undefined}
+            title={change?.openedBy ? `${column.stop ? "Stopped" : "Added"} by ${change.openedBy}` : undefined}
             className={`border-r border-slate-300 px-3 py-2 text-left font-normal last:border-r-0 ${lineTint(column, true)}`}>
             <div className="flex items-center justify-between gap-2">
               {/* The machine's name when the shift chose its machines; otherwise "Line n" alone. */}
@@ -339,11 +345,11 @@ function ShiftTable({
                   <div className="text-[11px] font-extrabold uppercase tracking-wide">Line {numbers[index]}</div>
                   <div className="truncate text-sm font-bold text-base-content">{column.mcNo}</div>
                 </> : <div className="text-sm font-bold text-base-content">{column.extra ? column.label : `Line ${numbers[index]}`}</div>}
-                {change && <div className="text-[11px] font-semibold tabular-nums text-base-content/65">{column.stop && "Closed "}{changeHours(change)}</div>}
+                {change && <div className="text-[11px] font-semibold tabular-nums text-base-content/65">{CHANGE_DONE[change.action]} {changeHours(change)}</div>}
               </div>
-              {change?.id && onUndoChange && <LineAction label={`${column.stop ? "Reopen" : "Close"} ${column.label}`} disabled={saving}
-                onClick={() => onUndoChange({ id: change.id!, mcNo: column.label, action: change.action })}>{column.stop ? "Reopen" : "Close"}</LineAction>}
-              {!change && onCloseMachine && <LineAction label={`Close ${column.label}`} disabled={saving} onClick={() => onCloseMachine(column.label)}>Close</LineAction>}
+              {change?.id && onUndoChange && <LineAction label={`Undo ${column.label}`} disabled={saving}
+                onClick={() => onUndoChange({ id: change.id!, mcNo: column.label, action: change.action })}>Undo</LineAction>}
+              {!change && onStopMachine && <LineAction label={`Stop ${column.label}`} disabled={saving} onClick={() => onStopMachine(column.label)}>Stop</LineAction>}
             </div>
           </th>;
           })}
@@ -433,9 +439,9 @@ function LotCell({
   onDragEnd: () => void;
   onDragOver: (lot: LotItem, e: React.DragEvent) => void;
   onDrop: (lot: LotItem, e: React.DragEvent) => void;
-  /** Background of a line opened or closed during the shift. */
+  /** Background of a line added or stopped during the shift. */
   tint: string;
-  /** Where the lot was before a machine was opened or closed, when that moved it. */
+  /** Where the lot was before a machine was added or stopped, when that moved it. */
   movedFrom?: string;
 }) {
   const { lot } = part.item;
@@ -513,7 +519,7 @@ function LineAction({ label, disabled, onClick, children }: { label: string; dis
 
 function TotalCell({ plan, running, closed, ended }: { plan: ShiftPlan; running: boolean; closed: boolean; ended: boolean }) {
   if (running && ended) return <td className="border-r border-slate-300 px-3 py-1.5 text-base-content/45 last:border-r-0">Shift ended</td>;
-  if (!running) return <td className="border-r border-slate-300 px-3 py-1.5 text-base-content/35 last:border-r-0">{closed ? "Closed" : "Not running"}</td>;
+  if (!running) return <td className="border-r border-slate-300 px-3 py-1.5 text-base-content/35 last:border-r-0">{closed ? "Stopped" : "Not running"}</td>;
   const pct = plan.capacityMin ? Math.round((plan.usedMin / plan.capacityMin) * 100) : null;
   const status = pct === null ? null : loadStatus(pct);
   const barClass = status === "red" ? "bg-rose-500" : status === "yellow" ? "bg-amber-500" : "bg-emerald-500";

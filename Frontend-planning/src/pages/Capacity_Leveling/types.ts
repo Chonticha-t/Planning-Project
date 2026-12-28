@@ -1,4 +1,5 @@
 import type { GateQuantitySummary, PlanningSummaryGateRow } from "../Planning_Summary_Gate/types";
+import type { ExtraMachine } from "../Planning_In_Gate/utils/extraLines";
 
 export type ProcessCategory = "ALL" | "EFPC_GEN" | "EFPC_AUTO" | "EFPC_NON" | "SMT";
 export type CapacityResourceGroup = "EFPC_GEN" | "EFPC_AUTO" | "EFPC_NON" | "SMT";
@@ -128,6 +129,8 @@ export interface ShiftCapacity {
   isDefaultMc?: boolean;
   /** Lines/machines (MC, or the Daily MC) this open shift runs with. Absent on a closed shift or an older API. */
   mc?: number;
+  /** True when that count is the date's own Daily MC. */
+  dailyMc?: boolean;
   /** People per line entered for this shift, when any. */
   manpower?: number | null;
   /** Per-machine-type shift capacity in minutes (e.g. AT-FVAC: { Q, P }) when mc_types is set, for the gate or for a Daily MC. */
@@ -147,6 +150,8 @@ export interface CapacityDay {
   /** Summed per-machine-type day capacity (e.g. AT-FVAC: { Q, P }) across open shifts. */
   mcTypeCapacityMin?: Record<string, number> | null;
   shifts: Record<Shift, ShiftCapacity>;
+  /** Machines added or stopped on this date, already counted in the minutes above (capacityChanges.ts). */
+  machineChanges?: readonly ExtraMachine[];
 }
 
 export interface GateInfo {
@@ -337,6 +342,8 @@ export interface GateCell {
   previewMcTypeBreakdown?: Record<string, GateMcTypeCell>;
   /** Actual lots on a typed gate whose product has no mc_type in prd_process_resource. */
   unassignedMcType?: { loadMin: number; lotCount: number };
+  /** Machines added or stopped on this date (CapacityDay.machineChanges). */
+  machineChanges?: readonly ExtraMachine[];
 }
 
 export interface DayGateLoad {

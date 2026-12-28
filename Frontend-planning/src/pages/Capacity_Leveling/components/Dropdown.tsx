@@ -1,7 +1,14 @@
 import React, { useEffect, useRef, useState } from "react";
 import { Check, ChevronDown } from "lucide-react";
 
-export type DropdownOption = { value: string; label: string; hint?: string; group?: string };
+export type DropdownOption = {
+  value: string;
+  label: string;
+  hint?: string;
+  group?: string;
+  /** What the closed field says, where the label needs its group to make sense; replaces the label and the group tag. */
+  chosen?: string;
+};
 
 /**
  * A single-choice dropdown in the dialog's style (the native <select> list cannot be styled).
@@ -12,14 +19,16 @@ export const Dropdown: React.FC<{
   ariaLabel: string;
   value: string;
   options: DropdownOption[];
+  /** Shown while `value` is none of the options; without it the first option shows as chosen. */
+  placeholder?: string;
   onChange: (value: string) => void;
-}> = ({ ariaLabel, value, options, onChange }) => {
+}> = ({ ariaLabel, value, options, placeholder, onChange }) => {
   const [open, setOpen] = useState(false);
   const [highlight, setHighlight] = useState(0);
   const rootRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
-  const selectedIndex = Math.max(0, options.findIndex((o) => o.value === value));
-  const selected = options[selectedIndex];
+  const selectedIndex = Math.max(placeholder ? -1 : 0, options.findIndex((o) => o.value === value));
+  const selected: DropdownOption | undefined = options[selectedIndex];
 
   useEffect(() => {
     if (!open) return;
@@ -37,7 +46,7 @@ export const Dropdown: React.FC<{
   }, [open, highlight]);
 
   const openList = () => {
-    setHighlight(selectedIndex);
+    setHighlight(Math.max(0, selectedIndex));
     setOpen(true);
   };
   const choose = (index: number) => {
@@ -79,15 +88,15 @@ export const Dropdown: React.FC<{
         type="button"
         aria-haspopup="listbox"
         aria-expanded={open}
-        aria-label={`${ariaLabel}: ${selected?.label ?? ""}`}
+        aria-label={`${ariaLabel}: ${selected?.chosen ?? selected?.label ?? placeholder ?? ""}`}
         onClick={() => (open ? setOpen(false) : openList())}
         onKeyDown={onKeyDown}
         className={`flex h-9 w-full items-center gap-2 rounded-md border bg-white px-3 text-left text-[13px] shadow-xs outline-none transition-colors cursor-pointer ${
           open ? "border-indigo-500 ring-2 ring-indigo-500/20" : "border-slate-300 hover:border-slate-400 focus-visible:border-indigo-500 focus-visible:ring-2 focus-visible:ring-indigo-500/20"
         }`}
       >
-        <span className="min-w-0 flex-1 truncate font-medium text-slate-900">{selected?.label}</span>
-        {selected?.group && <span className="shrink-0 rounded bg-slate-100 px-1.5 py-0.5 text-[11px] font-medium text-slate-500">{selected.group}</span>}
+        <span className={`min-w-0 flex-1 truncate ${selected ? "font-medium text-slate-900" : "text-slate-500"}`}>{selected?.chosen ?? selected?.label ?? placeholder}</span>
+        {selected?.group && !selected.chosen && <span className="shrink-0 rounded bg-slate-100 px-1.5 py-0.5 text-[11px] font-medium text-slate-500">{selected.group}</span>}
         <ChevronDown size={15} className={`shrink-0 text-slate-400 transition-transform ${open ? "rotate-180" : ""}`} />
       </button>
 
@@ -96,7 +105,7 @@ export const Dropdown: React.FC<{
           ref={listRef}
           role="listbox"
           aria-label={ariaLabel}
-          className="absolute left-0 right-0 z-40 mt-1 max-h-72 overflow-y-auto rounded-lg border border-slate-200 bg-white p-1 shadow-lg ring-1 ring-black/5"
+          className="absolute left-0 right-0 z-40 mt-1 max-h-[min(20rem,38vh)] overflow-y-auto rounded-lg border border-slate-200 bg-white p-1 shadow-lg ring-1 ring-black/5"
         >
           {options.map((option, index) => {
             const isSelected = index === selectedIndex;
@@ -106,7 +115,7 @@ export const Dropdown: React.FC<{
               <React.Fragment key={option.value}>
                 {showGroup && (
                   <div
-                    className={`px-2.5 pb-1 pt-2 text-[10.5px] font-semibold uppercase tracking-wider text-slate-400 ${
+                    className={`px-2.5 pb-1 pt-2 text-[10.5px] font-semibold uppercase tracking-wider text-slate-600 ${
                       index > 0 ? "mt-1 border-t border-slate-100" : ""
                     }`}
                   >

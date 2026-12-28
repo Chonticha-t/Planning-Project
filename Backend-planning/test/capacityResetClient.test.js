@@ -70,6 +70,8 @@ function harness() {
           toApiFailure: error => ({ message: error.message }),
         };
         if (name.endsWith("/hooks/useEditingPresence")) return { useEditingPresence: () => ({}) };
+        if (name.endsWith("/hooks/useExtraMachines")) return { useExtraMachines: () => ({ machines: [], ready: true }) };
+        if (name.endsWith("/hooks/useGateMachines")) return { useGateMachines: () => [] };
         if (name.endsWith("/components/BoardToast")) return { showBoardToast() {}, dismissBoardToast() {} };
         if (name.includes("/components/")) { const type = path.basename(name); return { [type]: type }; }
         if (name.startsWith(".")) {

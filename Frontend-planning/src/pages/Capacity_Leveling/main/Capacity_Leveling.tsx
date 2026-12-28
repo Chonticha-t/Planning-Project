@@ -115,6 +115,10 @@ import { GateHistoryModal } from "../components/GateHistoryModal";
 import { useAuth } from "@/context/AuthContext";
 import { Skeleton, SkeletonRegion } from "@/components/Skeleton";
 import { useEditingPresence } from "../hooks/useEditingPresence";
+import { useExtraMachines } from "../../Planning_In_Gate/hooks/useExtraMachines";
+import { useGateMachines } from "../../Planning_In_Gate/hooks/useGateMachines";
+import { factoryWorkDate } from "../../Planning_In_Gate/utils/todayRollover";
+import { withCapacityChanges } from "../utils/capacityChanges";
 import { EditingPresence } from "../components/EditingPresence";
 import {
   cardPresenceKey,
@@ -126,6 +130,8 @@ import {
 /** Days shown from today, inclusive. */
 const RANGE_DAYS = 28;
 const MAX_UNDO_STEPS = 50;
+/** How far ahead a machine can be added or stopped (DAYS_AHEAD in the backend's inGateExtraMachine.js). */
+const CHANGES_DAYS_AHEAD = 90;
 const SOURCE_CHECK_INTERVAL_MS = 60_000;
 
 const formatGateList = (gates: readonly string[]): string =>
@@ -177,7 +183,20 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
   }, [readOnly, setParams]);
   const [planMode, setPlanMode] = useState<PlanMode>("planned");
 
-  const [data, setData] = useState<LevelingData | null>(snapshot ?? null);
+  const [loadedData, setData] = useState<LevelingData | null>(snapshot ?? null);
+  // Machines added or stopped on one date, here or in Planning In Gate, count in that date's capacity.
+  // A saved version (snapshot) keeps the capacity it was opened with.
+  const [changesFrom, changesTo] = useMemo(() => {
+    const start = factoryWorkDate();
+    return [start, dayjs(start).add(CHANGES_DAYS_AHEAD, "day").format("YYYY-MM-DD")];
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- a new load may be on a new day
+  }, [loadedData?.today]);
+  const machineChanges = useExtraMachines(changesFrom, changesTo, !readOnly);
+  const gateMachines = useGateMachines(!readOnly);
+  const data = useMemo(
+    () => (loadedData && !readOnly ? withCapacityChanges(loadedData, machineChanges.machines, gateMachines) : loadedData),
+    [loadedData, readOnly, machineChanges.machines, gateMachines]
+  );
   const dataRef = useRef<LevelingData | null>(data);
   dataRef.current = data;
   const [loading, setLoading] = useState(!snapshot);
@@ -615,7 +634,7 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
 
   // Quietly check Summary Gate in the background while editing; notify via "Update Lots (+N)" without jumping the board.
   useEffect(() => {
-    if (readOnly || preview || !data || typeof fetchSourceCheck !== "function") return;
+    if (readOnly || preview || !loadedData || typeof fetchSourceCheck !== "function") return;
     let active = true;
     let controller: AbortController | null = null;
     const check = async () => {
@@ -631,11 +650,11 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
               const [gate = "", lotNo = "", arriveBy = ""] = key.split("|");
               return { key, gate, lotNo, prdName: "", dueDate: "", processGroup: null, prdCategory: null, arriveBy, gateState: null };
             });
-        const firstDay = data.days[0]?.date ?? data.today;
-        const lastDay = data.days[data.days.length - 1]?.date ?? dayjs(data.today).add(RANGE_DAYS - 1, "day").format("YYYY-MM-DD");
-        const savedGates = new Set(data.revisions.map((item) => item.gate));
+        const firstDay = loadedData.days[0]?.date ?? loadedData.today;
+        const lastDay = loadedData.days[loadedData.days.length - 1]?.date ?? dayjs(loadedData.today).add(RANGE_DAYS - 1, "day").format("YYYY-MM-DD");
+        const savedGates = new Set(loadedData.revisions.map((item) => item.gate));
         const classified = classifyPlanUpdates(
-          data.cards,
+          loadedData.cards,
           {
             lots: incomingLots,
             needWips: res.needWips,
@@ -666,7 +685,7 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
       if (timer !== null && typeof window !== "undefined") window.clearInterval(timer);
       if (typeof window !== "undefined") window.removeEventListener("focus", onFocus);
     };
-  }, [readOnly, preview, data]);
+  }, [readOnly, preview, loadedData]);
 
   const [planUpdatesFocus, setPlanUpdatesFocus] = useState<PlanUpdatesInitialFocus | null>(null);
 
@@ -3060,6 +3079,13 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
 
       {data && (
         <>
+          {machineChanges.error && (
+            <div role="alert" className="text-xs text-amber-700">
+              {machineChanges.error} Load % does not count them.{" "}
+              <button type="button" className="link font-semibold" onClick={machineChanges.reload}>Retry</button>
+            </div>
+          )}
+
           {/* 2. Gate Load Grid matching GateMatrixTable (with inline KPI badges) */}
           <GateLoadGrid
             gates={visibleGridGates}
@@ -3245,6 +3271,7 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
         initialCategory={category}
         initialTab={capacityModalTarget.tab}
         initialDate={capacityModalTarget.date}
+        adjustments={{ store: machineChanges, machines: gateMachines, data: loadedData, lots }}
       />
     </div>
   );

@@ -4,8 +4,8 @@ import { lotLoad, pickLine, type BoardShift, type LineOption, type LotPlacement 
 
 /*
  * Today's Lines board counts only the time left in each shift, and a planner can open one more line,
- * or close a running one, from a start time. Minutes below are counted from 00:00 of the factory day (08:00-08:00), so 01:00
- * after midnight is 1500.
+ * or close a running one, from a start time, today or on a later date. Minutes below are counted from
+ * 00:00 of the factory day (08:00-08:00), so 01:00 after midnight is 1500.
  */
 
 type Shift = "day" | "night";
@@ -16,7 +16,7 @@ export const SHIFT_END: Record<Shift, number> = { day: SHIFT_START.night, night:
 const CLOCK_STEP = 5;
 const round2 = (value: number) => Math.round(value * 100) / 100;
 
-/** A machine, or an unnamed "Line 7", opened or closed during the shift (planning.in_gate_extra_machine). */
+/** A machine, or an unnamed "Line 7", added ("open") or stopped ("close") on one factory day (planning.in_gate_extra_machine). */
 export interface ExtraMachine {
   id: string;
   gate: string;
@@ -30,6 +30,9 @@ export interface ExtraMachine {
   openedBy: string;
   openedAt: string;
 }
+
+/** A change someone took back in the last days. */
+export type UndoneChange = ExtraMachine & { undoneBy: string; undoneAt: string };
 
 export type ExtraDraft = Pick<ExtraMachine, "mcNo" | "action" | "startTime" | "runUntil">;
 type Change = ExtraDraft & Partial<ExtraMachine>;
@@ -91,7 +94,39 @@ const UNNAMED = /^Line (\d+)$/;
 export const nextLineName = (lines: readonly LineOption[]): string =>
   `Line ${Math.max(lines.length, ...lines.map((line) => Number(UNNAMED.exec(line.label)?.[1] ?? 0))) + 1}`;
 
-/** An opened machine as a line. `now` is null on another day: it then counts from its start time only. */
+export interface MachineChoice { mcNo: string; mcType: string | null }
+
+/** What can still be added (the gate's machines that are off, or one more unnamed line on a gate without a machine list) and stopped (the running lines without a change). */
+export function machineChoices(
+  options: readonly LineOption[], lines: readonly (LineOption & { extra?: Change; stop?: Change })[], hasMachineList: boolean,
+): { open: MachineChoice[]; close: MachineChoice[] } {
+  const choice = ({ label, mcType }: LineOption): MachineChoice => ({ mcNo: label, mcType });
+  return {
+    open: hasMachineList
+      ? options.filter((option) => !option.open && !lines.some((line) => line.mcNo === option.mcNo)).map(choice)
+      : [{ mcNo: nextLineName(lines), mcType: null }],
+    close: lines.filter((line) => !line.extra && !line.stop).map(choice),
+  };
+}
+
+/** "29/12": the calendar day after a factory date, where its hours after midnight fall. */
+export const nextDay = (date: string): string => {
+  const day = new Date(`${date}T00:00:00Z`);
+  day.setUTCDate(day.getUTCDate() + 1);
+  return `${day.toISOString().slice(8, 10)}/${day.toISOString().slice(5, 7)}`;
+};
+
+/** "12:00–20:00", or "20:00–08:00 (29/12)" for hours that end on the next calendar day. */
+export const changeHours = (change: Pick<ExtraMachine, "startTime" | "runUntil"> & { date?: string }): string =>
+  `${change.startTime}–${change.runUntil === "day" ? "20:00" : `08:00${change.date ? ` (${nextDay(change.date)})` : ""}`}`;
+
+export const CHANGE_DONE: Record<ExtraMachine["action"], string> = { open: "added", close: "stopped" };
+
+/** "Line 7 added 12:00–20:00". */
+export const changeText = (change: Pick<ExtraMachine, "mcNo" | "action" | "startTime" | "runUntil"> & { date?: string }): string =>
+  `${change.mcNo} ${CHANGE_DONE[change.action]} ${changeHours(change)}`;
+
+/** An added machine as a line. `now` is null on another day: it then counts from its start time only. */
 export function extraLine(
   extra: Change, full: Record<Shift, number>, now: number | null, mcType: string | null = null,
 ): ExtraLine {
@@ -233,7 +268,7 @@ export function closeLines(
  * The lots after the opened lines join. D/S lots of the other lines stay where they are; each opened
  * line then takes, in queue order, the N/S and over-capacity lots the gate now has D/S time for, and
  * over-capacity lots fill the time left in N/S. Time is counted for the gate (or the
- * lot's machine type) as a whole and a lot that does not fit is never passed by a later one. Lots fixed to the opened machine
+ * lot's machine type) as a whole and a lot that does not fit is never passed by a later one. Lots fixed to the added machine
  * go to it first. `keepNight` marks lots a planner put in N/S by hand.
  */
 export function openExtraLines(
@@ -324,11 +359,18 @@ export function movedBetween(
 
 export interface StartChoice { value: string; label: string }
 
-/** Start times to offer: now, then every half hour, inside the shifts the gate runs today. */
-export function startChoices(now: number, runs: Record<Shift, boolean>): StartChoice[] {
+/**
+ * Start times to offer: now (`null` on a later date: from 08:00), then every half hour, inside the shifts
+ * the gate runs. With the factory `date`, a time after midnight says which day it is: "01:00 (29/12)".
+ */
+export function startChoices(at: number | null, runs: Record<Shift, boolean>, date?: string): StartChoice[] {
+  const now = at ?? DAY_START;
   const times = [now];
   for (let minute = (Math.floor(now / 30) + 1) * 30; minute < SHIFT_END.night; minute += 30) times.push(minute);
   return times
     .filter((minute) => (minute < SHIFT_END.day ? runs.day : runs.night))
-    .map((minute) => ({ value: clockText(minute), label: minute === now ? `${clockText(minute)} (now)` : clockText(minute) }));
+    .map((minute) => {
+      const clock = clockText(minute);
+      return { value: clock, label: minute === at ? `${clock} (now)` : minute >= 24 * 60 && date ? `${clock} (${nextDay(date)})` : clock };
+    });
 }

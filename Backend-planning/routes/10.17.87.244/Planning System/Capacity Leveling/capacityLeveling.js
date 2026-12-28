@@ -298,6 +298,8 @@ const effectiveShift = (shift, { isWorkingDay, special, mcOverride, mcTypesOverr
     // Lines (MC) and people this shift runs with, for display (Planning In Gate's line board).
     mc,
     manpower: shift.manpower ?? null,
+    // The date's own Daily MC decided the count (Adjust capacity says so).
+    ...(hasMcOverride ? { dailyMc: true } : {}),
     ...(mcTypeCapacityMin ? { mcTypeCapacityMin } : {}),
     ...(mcNos ? { mcNos } : {}),
     ...(peopleCapacityMin !== null ? { peopleCapacityMin } : {}),

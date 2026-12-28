@@ -2,12 +2,13 @@ import React, { useState } from "react";
 import { createPortal } from "react-dom";
 import dayjs from "dayjs";
 import { X } from "lucide-react";
-import type { DayGateLoad, GateInfo, GateMcTypeCell, PlanMode, LevelingKpiData, ProcessCategory } from "../types";
+import type { DayGateLoad, GateCell, GateInfo, GateMcTypeCell, PlanMode, LevelingKpiData, ProcessCategory } from "../types";
 import { formatGateQuantity } from "../../Planning_Summary_Gate/utils/gateUnits";
 import { LINE_MP_GATES, loadStatus, pctPillClass } from "../utils/levelingCalculations";
 import { dailyGateTotals } from "../utils/dailyGateTotals";
 import { mcTypesOf } from "../utils/mcTypes";
 import { mpShiftGroups, mpShortText, type MpDay } from "../utils/mpLines";
+import { MachineChangeLines } from "./MachineChangeLines";
 
 interface HoverBreakdownTooltip {
   top: number;
@@ -34,6 +35,8 @@ interface HoverBreakdownTooltip {
   allTypes?: { pct: number; loadMin: number; capacityMin: number | null };
   /** AT-FIN: lines and people each shift uses, per MP group, and the lots that fit in neither. */
   mpDay?: MpDay;
+  /** Machines added or stopped on this date, already in the capacity. */
+  machineChanges?: GateCell["machineChanges"];
 }
 
 export type GridUnitMode = "pct" | "piece" | "sheet" | "lot";
@@ -280,6 +283,7 @@ const GateLoadGridView: React.FC<GateLoadGridProps> = ({
                           ? { pct: gInfo.totalPct, loadMin: gInfo.loadMin, capacityMin: gInfo.capacityMin }
                           : undefined,
                         mpDay,
+                        machineChanges: gInfo?.machineChanges,
                       });
                     };
 
@@ -888,6 +892,11 @@ const GateLoadGridView: React.FC<GateLoadGridProps> = ({
                           {hoverTooltip.mpDay.plan.over.length} lot{hoverTooltip.mpDay.plan.over.length === 1 ? "" : "s"} over capacity. Click for what to change.
                         </span>
                       )}
+                    </div>
+                  )}
+                  {hoverTooltip.machineChanges && (
+                    <div className="pt-1 mt-0.5 border-t border-base-200">
+                      <MachineChangeLines changes={hoverTooltip.machineChanges} />
                     </div>
                   )}
                 </>

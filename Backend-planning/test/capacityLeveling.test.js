@@ -55,6 +55,9 @@ test("FADL and AT-FADL multiply MC by manpower; other gates and a shift without 
   assert.equal(dayCapacity(at("FADL", { mcLines: 5, manpower: 4, efficiency: 0.5, otEnabled: true }, { enabled: false }), "2026-12-14", true).capacityMin, 5 * 4 * 0.5 * 615);
   assert.equal(dayCapacity(at("FADL", { mcLines: 5, manpower: 4, specialMc: { "2026-12-14": 2 } }, { enabled: false }), "2026-12-14", true).capacityMin, 2 * 4 * 465);
   // No manpower entered: MC alone. Manpower 0 leaves the open shift with no capacity.
+  // The shift says when its count is the date's own Daily MC (Adjust capacity shows it).
+  const daily = dayCapacity(at("FADL", { mcLines: 5, specialMc: { "2026-12-14": 2 } }, { mcLines: 5 }), "2026-12-14", true).shifts;
+  assert.deepEqual([daily.day.mc, daily.day.dailyMc, daily.night.mc, daily.night.dailyMc], [2, true, 5, undefined]);
   assert.equal(dayCapacity(at("FADL", { mcLines: 5, manpower: null }, { enabled: false }), "2026-12-14", true).capacityMin, 5 * 465);
   assert.equal(dayCapacity(at("FADL", { mcLines: 5, manpower: 0 }, { enabled: false }), "2026-12-14", true).capacityMin, 0);
   // AT-FADL: 4 lines × 3 man (Man / Line) × 465; a Daily MC sets the lines open that day.

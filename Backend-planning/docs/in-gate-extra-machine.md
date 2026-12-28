@@ -1,19 +1,50 @@
-# Machines opened or closed during the shift (Planning In Gate, Lines)
+# Machines added or stopped on one date (Adjust capacity)
 
-"Open machine" on the Lines board adds one machine, or one unnamed line on a gate without machines in
-`planning.machines_classify`, to **today's** board from a start time to the end of D/S or N/S. "Close" in a line's head stops a running
-machine the same way, and "Reopen" takes that back. Both are stored in `planning.in_gate_extra_machine` (`inGateExtraMachine.js`) and read only by Planning In
-Gate: Capacity Configuration, Planning Leveling, other days and saved revisions do not see it.
+"Adjust capacity" adds one more machine, or one unnamed line on a gate without machines in
+`planning.machines_classify`, on **one factory day**, today or up to 90 days ahead, from a start time to the end of
+D/S or N/S; or it stops a running machine the same way. The pages always say **add** / **stop** / **undo**; the
+table and the API keep the values `open` / `close`. The changes are stored in `planning.in_gate_extra_machine` (`inGateExtraMachine.js`) as one list that two pages share:
 
-- `GET /in_gate/extra_machine?date=` lists the machines opened or closed on a factory day (08:00-08:00). No login.
-  `closeReady: false` means the table has no `action` column yet: opening works, closing is hidden.
-- `POST /in_gate/extra_machine` `{ gate, date, mcNo, startTime, runUntil, action }` opens (`"open"`, the default) or
-  closes (`"close"`) one (planner). Today only;
+- **Planning In Gate**, Lines: the button above the board and "Stop" or "Undo" in a line's head, for the date shown.
+- **Planning Leveling**, Capacity Configuration > Adjustments: any gate and any date of the board, and the list from
+  today on. A change is stored at once; the dialog's Save changes button has nothing to do with it.
+
+A date's capacity is built in three steps: Standard Capacity (every day), Special
+Days & Daily MC (a whole date), Adjustments (some hours of a date). Planning Leveling then counts the load % with it and
+Planning In Gate shows the lines.
+
+Both pages read the list again every 30 seconds and when the window gets the focus. The capacity settings
+(`capacity_setting`, `capacity_special_day`) and saved revisions do not change.
+
+- `GET /in_gate/extra_machine?date=` (one day) or `?from=&to=` (at most 400 days) lists the machines added or stopped
+  on those factory days (08:00-08:00), and in `undone` the changes someone took back in the last 7 days, with who and
+  when. No login.
+  `closeReady: false` means the table has no `action` column yet: adding works, stopping is hidden.
+- `POST /in_gate/extra_machine` `{ gate, date, mcNo, startTime, runUntil, action }` adds (`"open"`, the default) or
+  stops (`"close"`) one (planner). Today or up to 90 days ahead; today the shift must not be over.
   FIN, NON-FIN and MFIN are refused because their capacity counts people, and AT-FIN because its lines
   follow its MP groups (`Capacity Leveling/mpLines.js`): its people and max lines change only in Capacity Configuration.
-- `DELETE /in_gate/extra_machine/:id` takes the change back (planner): an opened machine leaves, a closed one
+- `DELETE /in_gate/extra_machine/:id` undoes the change (planner): an added machine leaves, a stopped one
   runs again. The row stays; `closed_by` / `closed_at` say who took it back and when.
-- A machine has at most one active change per day (409 `ALREADY_CHANGED`).
+- A machine has at most one active change per day (409 `ALREADY_CHANGED`, which names who made it).
+- A change has no end time of its own, so it cannot be ended partway: undo takes all of its hours back, also the ones
+  already worked, and the dialog warns about it. Ending one early needs a new column in smartfactory.
+
+## The dialog
+
+`AdjustCapacityDialog.tsx` is the same on both pages and works everything out from the date's capacity, its changes and
+the gate's machines:
+
+- The summary under the times has two lines: the lines before and after with the minutes gained or lost, then what happens
+  to the lots and which other page is updated too. Each page adds what only it knows: Planning Leveling the load %,
+  Planning In Gate the lots. A Daily MC on that date is named, because it stays as it is.
+- One list holds what can be added and what can be stopped, each under its heading; the times and the summary appear once
+  something is chosen. Nothing is chosen for the planner, so when someone else has just added Line 7 the dialog asks
+  again instead of moving on to Line 8.
+- Another gate or date clears the machine and the times. Times after midnight carry their calendar date.
+- It warns when no line is left running and, in Capacity Configuration, when that page has unsaved edits.
+- From 00:00 to 08:00 the running night still belongs to the day before, which `/load` no longer returns: the
+  Adjustments tab reads that one day on its own.
 
 ## Table
 
@@ -40,7 +71,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS in_gate_extra_machine_open_uq
   ON planning.in_gate_extra_machine (gate_name, work_date, mc_no) WHERE closed_at IS NULL;
 ```
 
-A table made before closing was added needs only:
+A table made before stopping was possible needs only:
 
 ```sql
 ALTER TABLE planning.in_gate_extra_machine
@@ -48,17 +79,30 @@ ALTER TABLE planning.in_gate_extra_machine
 ```
 
 smartfactory owns the schema: change it in `capacity_leveling_v2`. `planning_db_sync` copies the table (key
-`extra_machine_id`), so a failover starts with the day's opened machines.
+`extra_machine_id`), so a failover starts with the day's changes.
 
-## How the board uses it
+## How Planning Leveling counts it
+
+`Capacity_Leveling/utils/capacityChanges.ts` lays the changes over the capacity `/load` returns, in the browser:
+
+- An added machine adds one line's minutes × the share of the shift's 12 hours from its start time. FVAC with 6 lines
+  of 445 min has 5,340 min a day; Line 7 from 12:00 to 20:00 adds 445 × 8/12, so 5,637 min. A stopped one takes the same
+  share away. On AT-FVAC only the machine's own type (Q, P) changes.
+- The whole shift counts, also today: the date's % does not shrink as the day goes on.
+- A change counts nothing when the setting already runs (or no longer runs) that machine, or the date or shift is closed.
+- The Required view and saved versions keep the capacity without changes.
+- `/load` and `/current` never include the changes. Planning In Gate lays them on its lines itself, so adding them on
+  the server would count them twice.
+
+## How the Lines board uses it
 
 - Today, every line counts only the time left in the shift. The settings hold no clock times for breaks,
-  so the time left is the shift's minutes × the share of its 12 hours still to come. A machine opened at
-  14:00 therefore gets half of a full D/S.
-- Lots already in D/S keep their line. The opened machine takes the next N/S and over-capacity lots in
+  so the time left is the shift's minutes × the share of its 12 hours still to come. A machine added at
+  14:00 therefore gets half of a full D/S. A later date with changes counts its full shifts.
+- Lots already in D/S keep their line. The added machine takes the next N/S and over-capacity lots in
   queue order, and over-capacity lots then fill the room left in N/S
   (frontend `Planning_In_Gate/utils/extraLines.ts`). Nothing stores which lot runs on which line.
-- When a machine is closed, the lots share the time that is left again in queue order. Lots that keep their
-  shift keep their line; the closed machine's lots go to the line with the least work.
+- When a machine is stopped, the lots share the time that is left again in queue order. Lots that keep their
+  shift keep their line; the stopped machine's lots go to the line with the least work.
 - On AT-FVAC each machine type (Q, P) shares only its own machines' time today, so a Q lot never counts on a
-  free P machine. Planning Leveling still counts the gate as a whole.
+  free P machine.
