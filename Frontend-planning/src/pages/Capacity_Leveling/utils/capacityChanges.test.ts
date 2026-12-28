@@ -5,7 +5,7 @@ import type { CapacityDay, GateArrivalRow, LevelingData, LotItem, ShiftCapacity 
 import type { ExtraMachine } from "../../Planning_In_Gate/utils/extraLines.ts";
 import { buildGrid } from "./levelingCalculations.ts";
 import {
-  adjustDay, cellWithChanges, changeMinutes, dayAdjustment, lineCounts, lineCountText, peopleGateReason, withCapacityChanges,
+  adjustDay, cellWithChanges, changeMinutes, changesOnDate, dayAdjustment, lineCounts, lineCountText, peopleGateReason, withCapacityChanges,
 } from "./capacityChanges.ts";
 
 const DATE = "2026-12-29";
@@ -111,6 +111,26 @@ test("the summary counts the lines running when a change starts, per shift when 
   assert.equal(text(day({ mc: 1, capacityMin: 445 }), change({ mcNo: "Line 1", action: "close" })), "From 1 to 0 lines");
   assert.equal(text(day({ mc: 2, capacityMin: 890 }), change({ mcNo: "Line 1", action: "close" })), "From 2 to 1 line");
   assert.deepEqual(lineCounts(day({ open: false }, { open: false }, { off: true, capacityMin: 0 }), change(), [], [change()], []), []);
+});
+
+test("a calendar date names up to two changes of one gate, and counts more or several gates", () => {
+  const added = change();
+  const stopped = change({ id: "2", mcNo: "Line 2", action: "close", startTime: "20:00", runUntil: "night" });
+  const other = change({ id: "3", gate: "FADL", mcNo: "Line 6", startTime: "08:00", runUntil: "night" });
+  const all = [added, stopped, other, change({ id: "4", date: "2026-12-30" })];
+  const on = (gates: string[], shifts: ("day" | "night")[], list = all) => changesOnDate(list, gates, shifts, DATE);
+  assert.deepEqual(on(["FVAC"], ["day", "night"]), {
+    marks: [{ text: "Line 7 added", action: "open" }, { text: "Line 2 stopped", action: "close" }],
+    details: ["Line 7 added 12:00–20:00 by Tong", "Line 2 stopped 20:00–08:00 (30/12) by Tong"],
+  });
+  // Only what runs in the shift shown.
+  assert.deepEqual([on(["FVAC"], ["day"])?.marks.map((mark) => mark.text), on(["FVAC"], ["night"])?.marks.map((mark) => mark.text)], [["Line 7 added"], ["Line 2 stopped"]]);
+  assert.deepEqual(on(["FVAC"], ["day", "night"], [...all, change({ id: "5", mcNo: "Line 8" })])?.marks, [{ text: "3 changes", action: null }]);
+  assert.deepEqual(on(["FVAC", "FADL"], ["day"]), {
+    marks: [{ text: "2 changes", action: null }], details: ["FVAC: Line 7 added 12:00–20:00 by Tong", "FADL: Line 6 added 08:00–08:00 (30/12) by Tong"],
+  });
+  assert.equal(on(["FADL", "FIN"], ["day"], [other])?.marks[0].text, "1 change");
+  assert.equal(on(["FIN"], ["day", "night"]), null);
 });
 
 test("gates that count people have no machine to add or stop", () => {

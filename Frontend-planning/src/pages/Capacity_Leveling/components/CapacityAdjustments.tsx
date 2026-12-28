@@ -107,18 +107,13 @@ export const CapacityAdjustments: React.FC<{
 
   return (
     <div className="min-h-0 flex-1 overflow-y-auto bg-white px-6 py-5 tabular-nums">
-      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-        <p className="max-w-[620px] text-[13px] text-slate-600">
-          Add or stop a machine for some hours of one date. It is the same list as Adjust capacity in Planning In Gate, and each change is saved at once.
-        </p>
-        <div className="flex items-center gap-2.5">
-          {blocked && <span id="adjustments-blocked" className="text-[12.5px] font-medium text-slate-600">{blocked}</span>}
-          <button type="button" disabled={Boolean(blocked) || !store.ready} aria-describedby={blocked ? "adjustments-blocked" : undefined}
-            onClick={() => void requirePlanner(openDialog)} className={BTN_PRIMARY}>
-            <SlidersHorizontal size={14} />
-            Adjust capacity
-          </button>
-        </div>
+      <div className="mb-4 flex flex-wrap items-center justify-end gap-2.5">
+        {blocked && <span id="adjustments-blocked" className="text-[12.5px] font-medium text-slate-600">{blocked}</span>}
+        <button type="button" disabled={Boolean(blocked) || !store.ready} aria-describedby={blocked ? "adjustments-blocked" : undefined}
+          onClick={() => void requirePlanner(openDialog)} className={BTN_PRIMARY}>
+          <SlidersHorizontal size={14} />
+          Adjust capacity
+        </button>
       </div>
 
       {store.error && (

@@ -58,6 +58,7 @@ import {
 import { calendarShiftOpen, monthRange, shiftRuns, type FactoryCalendar } from "../utils/capacityCalendar";
 import { SHIFT_FIXED_MIN, GATE_SHIFT_MIN, MANPOWER_GATES, MANPOWER_ONLY_GATES, LINE_MP_GATES, formatMinutes, shiftCapacityMin } from "../utils/levelingCalculations";
 import { mcTypesLabel, mcTypesOf, sameMcTypes, sumMcTypes, withMcType, type McTypes } from "../utils/mcTypes";
+import { changesOnDate } from "../utils/capacityChanges";
 import { dailyMcText, dateStatus, gatesOnDate, gatesOnDateText, SPECIAL_LABEL, withSpecialDay, type GatesOnDate } from "../utils/specialDays";
 import { hasStandard, resetGateToStandard, standardChanges, standardLabel } from "../utils/capacityStandard";
 import { capacityBasis, capacityFieldLabels, capacityFormula, formatHours, formulaLineMinutes, gatePeople, lineLimitText, mcText } from "../utils/capacityFormula";
@@ -737,6 +738,10 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
     );
     return values.every((v) => v === values[0]) ? values[0] : "mix";
   };
+
+  /** The machines added or stopped on a date (Adjustments tab), from today on. The calendar shows them, it does not change them. */
+  const machineChangesOn = (date: string) =>
+    changesOnDate(adjustments.store.machines, targetEntries.map((entry) => entry.gate), targetShifts, date);
 
   /** Several gates that differ on a date: what each one has. Null when they are all the same. */
   const gatesMixOn = (date: string): GatesOnDate | null =>
@@ -1558,6 +1563,13 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
           </div>
         )}
 
+        {adjustments.store.error && !adjustments.store.ready && (
+          <div className="mb-3 flex items-center gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[12px] text-amber-800">
+            <AlertTriangle size={13} />
+            Machines added or stopped could not be loaded, so the dates do not show them.
+          </div>
+        )}
+
         {/* What a click on a date does now. */}
         <div className="mb-5 flex items-center gap-2 text-[13px]">
           <brush.Icon size={15} className={`shrink-0 ${brush.text}`} />
@@ -1601,6 +1613,7 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
             const nightMc = isMultiGate ? undefined : dailyMcText(activeGate, nightCfg, date);
 
             const status = dateStatus(ov, mcOv);
+            const machineChanges = machineChangesOn(date);
             // Several gates that differ on this date: the tile counts them, a card beside it names each value.
             const gatesMix = gatesMixOn(date);
             const openGatesCard = (tile: HTMLElement) => {
@@ -1648,13 +1661,13 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
                 key={d}
                 type="button"
                 aria-label={`${date}${badgeText ? ` · ${badgeText}` : baseSubText ? ` · standard ${baseSubText}` : ""}${isHoliday ? " · holiday" : ""}`}
-                aria-description={gatesMix ? gatesOnDateText(gatesMix) : undefined}
+                aria-description={[gatesMix && gatesOnDateText(gatesMix), ...(machineChanges?.details ?? [])].filter(Boolean).join(". ") || undefined}
                 title={
                   gatesMix
                     ? undefined
                     : isMultiGate
-                    ? `${dateObj.format("ddd DD/MM")} · Calendar: ${holidayLabel}`
-                    : `${dateObj.format("ddd DD/MM")} · Calendar: ${holidayLabel} · Day: ${dayMc !== undefined ? `${dayMc} ` : ""}${dayOv ? SPECIAL_LABEL[dayOv] : "standard"} · Night: ${nightMc !== undefined ? `${nightMc} ` : ""}${nightOv ? SPECIAL_LABEL[nightOv] : "standard"}`
+                    ? [`${dateObj.format("ddd DD/MM")} · Calendar: ${holidayLabel}`, ...(machineChanges?.details ?? [])].join("\n")
+                    : [`${dateObj.format("ddd DD/MM")} · Calendar: ${holidayLabel} · Day: ${dayMc !== undefined ? `${dayMc} ` : ""}${dayOv ? SPECIAL_LABEL[dayOv] : "standard"} · Night: ${nightMc !== undefined ? `${nightMc} ` : ""}${nightOv ? SPECIAL_LABEL[nightOv] : "standard"}`, ...(machineChanges?.details ?? [])].join("\n")
                 }
                 onMouseDown={(e) => {
                   if (e.button !== 0) return;
@@ -1694,6 +1707,13 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
                     </span>
                   )}
                 </span>
+                {machineChanges && (
+                  <span className="w-full px-1 text-[11.5px] font-semibold leading-tight">
+                    {machineChanges.marks.map(({ text, action }) => (
+                      <span key={text} className={`block truncate ${action === "open" ? "text-blue-700" : "text-slate-600"}`}>{text}</span>
+                    ))}
+                  </span>
+                )}
                 {sides ? (
                   <span className={`flex w-full flex-col gap-0.5 px-1 text-[12px] font-medium leading-tight ${status ? "text-slate-900" : "text-slate-600"}`}>
                     <span className="flex items-center gap-1">
@@ -2214,6 +2234,7 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
           anchor={gatesCard.anchor}
           date={gatesCard.date}
           info={gatesCardInfo}
+          changes={machineChangesOn(gatesCard.date)?.details ?? []}
           holidays={SHIFTS.filter((s) => !calendarShiftOpen(factoryCalendar, gatesCard.date, s))}
         />
       )}
@@ -2388,7 +2409,7 @@ const NumberInput: React.FC<{
 
 const GATES_CARD_WIDTH = 288;
 /** What the chosen gates have set on one date, beside that date's tile. It only shows: the pointer passes through it. */
-const GatesCard: React.FC<{ anchor: DOMRect; date: string; info: GatesOnDate; holidays: Shift[] }> = ({ anchor, date, info, holidays }) => {
+const GatesCard: React.FC<{ anchor: DOMRect; date: string; info: GatesOnDate; changes: string[]; holidays: Shift[] }> = ({ anchor, date, info, changes, holidays }) => {
   const ref = useRef<HTMLDivElement>(null);
   // Level with the tile, moved up where the card would pass the bottom of the window.
   useLayoutEffect(() => {
@@ -2431,6 +2452,11 @@ const GatesCard: React.FC<{ anchor: DOMRect; date: string; info: GatesOnDate; ho
       </ul>
       {info.standardCount > 0 && (
         <div className="mt-2.5 border-t border-slate-100 pt-2.5 text-[12px] text-slate-600">Other gates ({info.standardCount}): standard</div>
+      )}
+      {changes.length > 0 && (
+        <ul className="mt-2.5 space-y-1 border-t border-slate-100 pt-2.5 text-[12px] text-slate-600">
+          {changes.map((change) => <li key={change}>{change}</li>)}
+        </ul>
       )}
     </div>
   );

@@ -46,6 +46,14 @@ the gate's machines:
 - From 00:00 to 08:00 the running night still belongs to the day before, which `/load` no longer returns: the
   Adjustments tab reads that one day on its own.
 
+## Where the changes show
+
+- Planning In Gate: the line's column and the banner above the board.
+- Planning Leveling: the date's capacity and load %, the load grid's tooltip and the board's day header.
+- Capacity Configuration: the Adjustments tab lists and changes them. The Special Days & Daily MC calendar only names them
+  on their date, from today on ("Line 7 added", "3 changes"), for the gates and shifts chosen there; the MC on the tile
+  stays the setting, because a change covers only some hours.
+
 ## Table
 
 smartfactory's `capacity_leveling_v2` creates it on both databases (10.17.87.244 and 10.17.88.61). Until it exists the board works as before and the

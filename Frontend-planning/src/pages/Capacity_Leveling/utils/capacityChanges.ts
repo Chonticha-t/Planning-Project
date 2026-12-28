@@ -2,7 +2,7 @@ import type { CapacityDay, GateCell, LevelingData, LotItem } from "../types";
 import { buildGrid, MANPOWER_ONLY_GATES } from "./levelingCalculations.ts";
 import { isMpGate } from "./mpLines.ts";
 import {
-  extraLine, lineMinutes, machineChoices, SHIFT_END, SHIFT_START, shareLeft, stopTakes, workMinute,
+  CHANGE_DONE, changeText, extraLine, lineMinutes, machineChoices, SHIFT_END, SHIFT_START, shareLeft, stopTakes, workMinute,
   type ExtraDraft, type ExtraMachine, type MachineChoice,
 } from "../../Planning_In_Gate/utils/extraLines.ts";
 import { activeLines, lineOptions, type GateMachine } from "../../Planning_In_Gate/utils/lineBoard.ts";
@@ -87,6 +87,23 @@ export function changesByDay(changes: readonly ExtraMachine[]): Map<string, Extr
     days.set(key, [...(days.get(key) ?? []), change]);
   }
   return days;
+}
+
+/** What a tile of the Special Days & Daily MC calendar says about a date's changes, and the full lines behind it. */
+export interface DateChanges { marks: { text: string; action: ExtraMachine["action"] | null }[]; details: string[] }
+
+/** The changes on a date that run in the chosen shifts. A tile names up to two of one gate; more, or several gates, are counted. */
+export function changesOnDate(
+  changes: readonly ExtraMachine[], gates: readonly string[], shifts: readonly Shift[], date: string,
+): DateChanges | null {
+  const list = changes.filter((change) => change.date === date && gates.includes(change.gate) && shifts.some((shift) => stopTakes(change, shift)));
+  if (!list.length) return null;
+  const several = gates.length > 1;
+  return {
+    marks: several || list.length > 2 ? [{ text: `${list.length} change${list.length === 1 ? "" : "s"}`, action: null }]
+      : list.map(({ mcNo, action }) => ({ text: `${mcNo} ${CHANGE_DONE[action]}`, action })),
+    details: list.map((change) => `${several ? `${change.gate}: ` : ""}${changeText(change)} by ${change.openedBy}`),
+  };
 }
 
 const machinesOf = <T extends GateMachine & { gate: string }>(machines: readonly T[], gate: string) => machines.filter((machine) => machine.gate === gate);
