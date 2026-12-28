@@ -3,7 +3,7 @@ import type { DialogDay } from "../../Planning_In_Gate/components/AdjustCapacity
 import type { useExtraMachines } from "../../Planning_In_Gate/hooks/useExtraMachines";
 import { useInGateRead } from "../../Planning_In_Gate/hooks/useInGateRead";
 import type { ChangeEffect } from "../../Planning_In_Gate/utils/changeEffect";
-import { factoryMinute, type ExtraMachine } from "../../Planning_In_Gate/utils/extraLines";
+import { factoryMinute, shiftClockOf, type ExtraMachine } from "../../Planning_In_Gate/utils/extraLines";
 import { factoryWorkDate } from "../../Planning_In_Gate/utils/todayRollover";
 import type { GateCell, LevelingData, LotItem } from "../types";
 import { cellWithChanges } from "../utils/capacityChanges";
@@ -50,8 +50,9 @@ export function useAdjustments(source: AdjustmentsSource, enabled: boolean) {
   const read = useInGateRead(`date|${shownDate}`, enabled && Boolean(data) && !isOnBoard(shownDate), readDate, dateError);
 
   const dayOf = (gate: string, date: string) => data?.capacity[gate]?.[date] ?? read.data?.capacity[gate]?.[date];
+  const clockOf = (gate: string, date: string) => shiftClockOf(gate, dayOf(gate, date), (data?.requiredCapacity ?? read.data?.requiredCapacity)?.[gate]?.[date]);
   const infoOf = (gate: string, date: string): DialogDay => ({
-    gate, date, today, day: dayOf(gate, date), now: date === today ? factoryMinute() : null,
+    gate, date, today, day: dayOf(gate, date), clock: clockOf(gate, date), now: date === today ? factoryMinute() : null,
     machines: machines.filter((machine) => machine.gate === gate),
     changes: store.machines.filter((change) => change.gate === gate && change.date === date),
   });
@@ -63,7 +64,7 @@ export function useAdjustments(source: AdjustmentsSource, enabled: boolean) {
   };
 
   return {
-    store, today, changes, infoOf, loadOf, target, undoing,
+    store, today, changes, infoOf, clockOf, loadOf, target, undoing,
     undone: store.undone.filter((change) => change.date >= today).slice(0, UNDONE_SHOWN),
     dateLoading: read.loading,
     dateError: read.error,

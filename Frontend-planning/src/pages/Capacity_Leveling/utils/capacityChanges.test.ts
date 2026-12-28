@@ -2,7 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import type { CapacityDay, GateArrivalRow, LevelingData, LotItem, ShiftCapacity } from "../types";
-import type { ExtraMachine } from "../../Planning_In_Gate/utils/extraLines.ts";
+import { extraLine, shiftClockOf, type ExtraMachine } from "../../Planning_In_Gate/utils/extraLines.ts";
 import { buildGrid } from "./levelingCalculations.ts";
 import {
   adjustDay, cellWithChanges, changeMinutes, changesOnDate, dayAdjustment, lineCounts, lineCountText, peopleGateReason, withCapacityChanges,
@@ -136,4 +136,25 @@ test("a calendar date names up to two changes of one gate, and counts more or se
 test("gates that count people have no machine to add or stop", () => {
   assert.deepEqual(["FIN", "NON-FIN", "MFIN", "AT-FIN"].map((gate) => Boolean(peopleGateReason(gate))), [true, true, true, true]);
   assert.deepEqual(["FVAC", "AT-FVAC", "FADL", "AT-FADL", "NON-FBLK", "MMOT"].map(peopleGateReason), [null, null, null, null, null, null]);
+});
+
+test("FPC-AUTO counts a change by its own shift hours, the same minutes as Planning In Gate's line", () => {
+  // 6 lines: D/S 445 min and 165 min OT each, N/S 445 min without OT.
+  const auto = day({ otOn: true, capacityMin: 3660, normalCapacityMin: 2670, otCapacityMin: 990 }, { normalCapacityMin: 2670, otCapacityMin: 0 });
+  const clock = shiftClockOf("AT-FADL", auto);
+  const full = { day: 610, night: 445 };
+  for (const startTime of ["08:00", "14:00", "17:25", "18:40"]) for (const runUntil of ["day", "night"] as const) {
+    const added = change({ gate: "AT-FADL", startTime, runUntil });
+    const line = extraLine(added, full, null, null, clock);
+    assert.deepEqual(minutesOf(adjustDay(auto, [added], [], clock)).slice(0, 2), [3660 + line.shiftMin.day!, 2670 + line.shiftMin.night!].map((value) => Math.round(value * 100) / 100), `${startTime} ${runUntil}`);
+  }
+  // From 17:25 only the OT is left: a line added gains 165 min and a line stopped loses them.
+  assert.equal(changeMinutes(auto, [change({ startTime: "17:25" })], change({ startTime: "17:25" }), [], clock), 165);
+  const stop = change({ action: "close", mcNo: "Line 2", startTime: "17:25" });
+  assert.equal(changeMinutes(auto, [stop], stop, [], clock), -165);
+  const data = { capacity: { "AT-FADL": { [DATE]: auto } } } as unknown as LevelingData;
+  const shown = withCapacityChanges(data, [change({ gate: "AT-FADL", startTime: "17:25" })], []).capacity["AT-FADL"][DATE];
+  assert.deepEqual([shown.shifts.day.capacityMin, shown.machineChanges?.[0].text], [3825, "Line 7 added 17:25–19:55"]);
+  // N/S without OT ends at 04:45, so a stop until then takes nothing after it.
+  assert.deepEqual(lineCounts(auto, { startTime: "14:00", runUntil: "night" }, [], [change({ startTime: "14:00", runUntil: "night" })], [], clock).map(({ shift: code, after }) => [code, after]), [["day", 7], ["night", 7]]);
 });

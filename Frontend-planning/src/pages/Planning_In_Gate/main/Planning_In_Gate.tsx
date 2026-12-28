@@ -22,7 +22,7 @@ import { useLineBoard } from "../hooks/useLineBoard";
 import { LineSummary } from "../components/LineSummary";
 import { AdjustCapacityDialog, UndoChangeDialog, type DialogDay } from "../components/AdjustCapacityDialog";
 import { boardChangeEffect, boardUndoEffect } from "../utils/changeEffect";
-import { SHIFT_START } from "../utils/extraLines";
+import { SHIFT_START, startChoices } from "../utils/extraLines";
 
 const Planning_In_Gate = () => {
   const { requirePlanner } = useAuth();
@@ -54,20 +54,23 @@ const Planning_In_Gate = () => {
   const fullCapacity = saved?.snapshot.capacity?.[gate]?.[date];
   const lineBoard = useLineBoard({
     gate, date, lots: activeQueueLots, capacity: dayCapacity, fullCapacity,
+    requiredCapacity: saved?.snapshot.requiredCapacity?.[gate]?.[date],
     machines: gateMachines, allocations, extras: extraMachines.machines, now: boardNow, nightCardIds: planNightCardIds,
   });
   const dialogDay: DialogDay = useMemo(() => ({
-    gate, date, today, day: fullCapacity, now: factoryNow,
+    gate, date, today, day: fullCapacity, clock: lineBoard.clock, now: factoryNow,
     changes: extraMachines.machines.filter((item) => item.gate === gate && item.date === date), machines: gateMachines.filter((machine) => machine.gate === gate),
-  }), [gate, date, today, fullCapacity, factoryNow, extraMachines.machines, gateMachines]);
+  }), [gate, date, today, fullCapacity, lineBoard.clock, factoryNow, extraMachines.machines, gateMachines]);
+  const timeLeft = factoryNow === null || startChoices(factoryNow, lineBoard.runs, { schedule: lineBoard.schedule, otOn: lineBoard.otOn }).length > 0;
   // Why the gate's machines cannot be added or stopped on this date.
   const gateBlocked = peopleGateReason(gate)
     ?? (extraMachines.schemaMissing ? "Not set up yet: database table missing"
     : !extraMachines.ready ? extraMachines.error ?? "Loading…"
-    : !lineBoard.runs.day && !lineBoard.runs.night ? "The gate is closed on this date" : null);
+    : !lineBoard.runs.day && !lineBoard.runs.night ? "The gate is closed on this date"
+    : !timeLeft ? "Today's shifts have ended" : null);
   const canChange = date >= today;
   const canClose = canChange && !gateBlocked && extraMachines.closeReady;
-  const choices = useMemo(() => dayAdjustment(dialogDay.day, dialogDay.changes, dialogDay.machines), [dialogDay]);
+  const choices = useMemo(() => dayAdjustment(dialogDay.day, dialogDay.changes, dialogDay.machines, dialogDay.clock), [dialogDay]);
   const adjustBlocked = gateBlocked ?? (choices.open.length || (canClose && choices.close.length) ? null
     : lineBoard.stopped.length ? "No other machine to add. Undo a stop on its line instead."
     : `All ${lineBoard.lines.length} machines already run`);

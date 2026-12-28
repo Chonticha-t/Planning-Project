@@ -111,6 +111,22 @@ test("holidays and closed shifts are OFF; special days override one shift only",
   assert.equal(dayCapacity(gate({ otEnabled: true, specialDays: { "2026-11-17": "work" } }, { enabled: false }), "2026-11-17", true).capacityMin, 465);
 });
 
+test("effectiveShift and dayCapacity expose normalCapacityMin and otCapacityMin for open shifts", () => {
+  // Normal working shift without OT: all capacity is normal, OT is 0.
+  const normal = dayCapacity(gate({ mcLines: 2 }, { enabled: false }), "2026-11-16", true);
+  assert.deepEqual([normal.shifts.day.capacityMin, normal.shifts.day.normalCapacityMin, normal.shifts.day.otCapacityMin], [930, 930, 0]);
+  // Normal working shift with OT and efficiency: splits cleanly and sums to capacityMin.
+  const withOt = dayCapacity(gate({ mcLines: 2, otEnabled: true, efficiency: 0.9 }, { enabled: false }), "2026-11-16", true);
+  assert.deepEqual([withOt.shifts.day.capacityMin, withOt.shifts.day.normalCapacityMin, withOt.shifts.day.otCapacityMin], [1107, 837, 270]);
+  // Holiday reopened with Special Day OT still exposes both normal and OT capacity.
+  const holidayOt = dayCapacity(gate({ mcLines: 1, specialDays: { "2026-11-15": "ot" } }, { enabled: false }), "2026-11-15", false);
+  assert.deepEqual([holidayOt.shifts.day.capacityMin, holidayOt.shifts.day.normalCapacityMin, holidayOt.shifts.day.otCapacityMin], [615, 465, 150]);
+  // AT-FIN fixed minutes (445 normal, 610 with OT -> 165 OT per line).
+  const atFin = dayCapacity({ gate: "AT-FIN", group: "FPC", shifts: { day: shift({ mcLines: 2, otEnabled: true }), night: shift({ mcLines: 2 }) } }, "2026-12-14", true);
+  assert.deepEqual([atFin.shifts.day.capacityMin, atFin.shifts.day.normalCapacityMin, atFin.shifts.day.otCapacityMin], [1220, 890, 330]);
+  assert.deepEqual([atFin.shifts.night.capacityMin, atFin.shifts.night.normalCapacityMin, atFin.shifts.night.otCapacityMin], [890, 890, 0]);
+});
+
 test("a per-shift calendar closes only the Holiday shift, and special days still override it", () => {
   const nightOff = { day: true, night: false };
   const result = dayCapacity(gate(), "2026-12-19", nightOff);

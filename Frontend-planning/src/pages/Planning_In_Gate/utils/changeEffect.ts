@@ -1,6 +1,6 @@
 import dayjs from "dayjs";
 import type { LineBoardData } from "../hooks/useLineBoard";
-import { changeText, startChoices, type ExtraDraft, type UndoneChange } from "./extraLines.ts";
+import { changeText, startChoices, type ExtraDraft, type ShiftClockOptions, type UndoneChange } from "./extraLines.ts";
 
 /* The words of the Adjust capacity dialogs: which day, and what a change does in Planning In Gate. */
 
@@ -21,9 +21,9 @@ export interface ChangeEffect {
 export const dayText = (date: string, today: string) => `${date === today ? "Today" : dayjs(date).format("ddd")} ${dayjs(date).format("DD/MM")}`;
 
 /** "Line 7 added 12:50–20:00, undone by Anna at 13:05". */
-export const undoneText = (change: UndoneChange, now: string | Date = new Date()): string => {
+export const undoneText = (change: UndoneChange, clock?: ShiftClockOptions, now: string | Date = new Date()): string => {
   const at = dayjs(change.undoneAt);
-  return `${changeText(change)}, undone by ${change.undoneBy} ${at.isSame(now, "day") ? `at ${at.format("HH:mm")}` : at.format("DD/MM HH:mm")}`;
+  return `${changeText(change, clock)}, undone by ${change.undoneBy} ${at.isSame(now, "day") ? `at ${at.format("HH:mm")}` : at.format("DD/MM HH:mm")}`;
 };
 
 const count = (lots: number) => `${lots} lot${lots === 1 ? "" : "s"}`;
@@ -31,7 +31,7 @@ const overText = (before: number, after: number) => (before === after ? "" : ` O
 const movedText = (lots: number) => (lots ? `${count(lots)} move${lots === 1 ? "s" : ""} to another line or shift.` : "No lot moves.");
 
 /** On Planning In Gate, which has the queue. `now` is null on a later date. */
-export function boardChangeEffect(board: Pick<LineBoardData, "preview" | "over" | "runs" | "placed">, gate: string, draft: ExtraDraft, now: number | null): ChangeEffect | null {
+export function boardChangeEffect(board: Pick<LineBoardData, "preview" | "over" | "runs" | "placed" | "schedule" | "otOn">, gate: string, draft: ExtraDraft, now: number | null): ChangeEffect | null {
   const effect = board.preview(draft);
   if (!effect) return null;
   const over = overText(board.over, effect.over);
@@ -39,7 +39,7 @@ export function boardChangeEffect(board: Pick<LineBoardData, "preview" | "over" 
   if (draft.action === "close") return { ...shared, lots: `${movedText(effect.lots)}${over}` };
   if (effect.lots > 0) return { ...shared, lots: `${draft.mcNo} takes ${count(effect.lots)}.${over}` };
   // Only what can still be done: a start at the first time offered cannot be earlier.
-  const advice = [draft.startTime !== startChoices(now, board.runs)[0]?.value && "start earlier", draft.runUntil === "day" && board.runs.night && "run it to the end of N/S"]
+  const advice = [draft.startTime !== startChoices(now, board.runs, board)[0]?.value && "start earlier", draft.runUntil === "day" && board.runs.night && "run it to the end of N/S"]
     .filter(Boolean).join(" or ");
   return {
     ...shared, lots: `${draft.mcNo} has no lot yet.${over}`,

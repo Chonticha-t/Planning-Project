@@ -126,6 +126,10 @@ export interface ShiftCapacity {
   open: boolean;
   otOn: boolean;
   capacityMin: number | null;
+  /** Normal-shift capacity in minutes (excluding OT), when returned by the server. */
+  normalCapacityMin?: number | null;
+  /** OT capacity in minutes when otOn is true (0 otherwise), when returned by the server. */
+  otCapacityMin?: number | null;
   isDefaultMc?: boolean;
   /** Lines/machines (MC, or the Daily MC) this open shift runs with. Absent on a closed shift or an older API. */
   mc?: number;
@@ -151,7 +155,7 @@ export interface CapacityDay {
   mcTypeCapacityMin?: Record<string, number> | null;
   shifts: Record<Shift, ShiftCapacity>;
   /** Machines added or stopped on this date, already counted in the minutes above (capacityChanges.ts). */
-  machineChanges?: readonly ExtraMachine[];
+  machineChanges?: readonly (ExtraMachine & { text: string })[];
 }
 
 export interface GateInfo {
@@ -343,7 +347,7 @@ export interface GateCell {
   /** Actual lots on a typed gate whose product has no mc_type in prd_process_resource. */
   unassignedMcType?: { loadMin: number; lotCount: number };
   /** Machines added or stopped on this date (CapacityDay.machineChanges). */
-  machineChanges?: readonly ExtraMachine[];
+  machineChanges?: readonly (ExtraMachine & { text: string })[];
 }
 
 export interface DayGateLoad {

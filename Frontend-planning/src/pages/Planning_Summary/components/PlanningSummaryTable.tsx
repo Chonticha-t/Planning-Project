@@ -810,7 +810,10 @@ const PlanningSummaryTable = memo(
             }
             return (
               <div className="flex items-center gap-1.5 h-full overflow-hidden">
-                <span className="font-semibold text-[13.5px] text-base-content w-[52px] shrink-0 truncate">
+                <span
+                  title={proc}
+                  className="font-semibold text-[13.5px] text-base-content min-w-[52px] truncate"
+                >
                   {proc || "-"}
                 </span>
                 <GateBadge gate={gate} />

@@ -758,7 +758,7 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
 
   /** The machines added or stopped on a date, from today on. */
   const machineChangesOn = (date: string) =>
-    changesOnDate(adjust.changes, targetEntries.map((entry) => entry.gate), targetShifts, date);
+    changesOnDate(adjust.changes, targetEntries.map((entry) => entry.gate), targetShifts, date, (gate) => adjust.clockOf(gate, date));
 
   /** Several gates that differ on a date: what each one has. Null when they are all the same. */
   const gatesMixOn = (date: string): GatesOnDate | null =>

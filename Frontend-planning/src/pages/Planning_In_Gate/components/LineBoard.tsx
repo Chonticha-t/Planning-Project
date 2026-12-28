@@ -7,7 +7,9 @@ import { adviseMpDay, lotMp, mpAdviceText, mpShiftGroups } from "../../Capacity_
 import { ProductWipRoutingModal } from "../../Capacity_Leveling/components/ProductWipRoutingModal";
 import { prefetchProductWipRouting } from "../../Capacity_Leveling/hooks/api";
 import { lineGroups, type LineShiftPlan, type ShiftPlan, type ShiftSlice } from "../utils/lineBoard";
-import { CHANGE_DONE, changeHours, clockText, SHIFT_END, SHIFT_START, stopTakes, type ExtraMachine, type UndoneChange } from "../utils/extraLines";
+import {
+  CHANGE_DONE, changeHours, isShiftEnded, otOf, shiftTimeNote, stopTakes, type ExtraMachine, type ShiftClockOptions, type UndoneChange,
+} from "../utils/extraLines";
 import { undoneText } from "../utils/changeEffect";
 import type { LineBoardData } from "../hooks/useLineBoard";
 import { ROUTING_MESSAGES, useLotRouting, type LotRouting } from "../hooks/useLotRouting";
@@ -77,7 +79,7 @@ export function LineBoard({
   saving = false,
   justOpened = null,
 }: Props) {
-  const { mp, lines, columns, placed, moved, baseLines, now, opened, stopped, over, overBefore } = board;
+  const { mp, lines, columns, placed, moved, baseLines, now, opened, stopped, over, overBefore, clock } = board;
   // Where each moved lot was before a machine was added or stopped: "Line 2 N/S" or "over capacity".
   const movedFrom = useMemo(() => new Map([...moved].map(([id, item]) => [id, item.shift === "over" ? "over capacity"
     : `${baseLines[item.line]?.label ?? "another line"} ${item.shift === "day" ? "D/S" : "N/S"}`])), [moved, baseLines]);
@@ -181,6 +183,7 @@ export function LineBoard({
       onDrop={handleDrop}
       movedFrom={movedFrom}
       now={now}
+      clock={clock}
       onStopMachine={onStopMachine}
       onUndoChange={onUndoChange}
       saving={saving}
@@ -196,7 +199,7 @@ export function LineBoard({
       <span className="text-blue-950/70">Planning Leveling counts the same change in this date's capacity.</span>
     </div>}
     {undone.length > 0 && <ul className="flex flex-col gap-0.5 px-1 text-xs tabular-nums text-base-content/60">
-      {undone.map((change) => <li key={change.id}>{undoneText(change)}</li>)}
+      {undone.map((change) => <li key={change.id}>{undoneText(change, clock)}</li>)}
     </ul>}
     {routing.error && (
       <div role="alert" className="text-xs text-amber-700">
@@ -289,6 +292,7 @@ function ShiftTable({
   onDrop,
   movedFrom,
   now,
+  clock,
   onStopMachine,
   onUndoChange,
   saving,
@@ -313,15 +317,15 @@ function ShiftTable({
   movedFrom: ReadonlyMap<string, string>;
   /** The factory minute now on today's board: its running shift counts only the time left. */
   now: number | null;
+  /** When the gate's shifts end on this date. */
+  clock: ShiftClockOptions;
   onStopMachine?: (mcNo: string) => void;
   onUndoChange?: (change: StoredChange) => void;
   saving: boolean;
 }) {
-  const timeNote = (key: SectionKey) => {
-    if (now === null || (key !== "day" && key !== "night")) return null;
-    if (now >= SHIFT_END[key]) return "ended";
-    return now > SHIFT_START[key] ? `time left from ${clockText(now)}` : null;
-  };
+  const { schedule } = clock;
+  const otOn = otOf(clock);
+  const timeNote = (key: SectionKey) => (key === "day" || key === "night" ? shiftTimeNote(key, now, otOn[key], schedule) : null);
   const sections = SECTIONS.filter((section) => section.key === "day" || section.key === "night" || plans.some((plan) => slicesOf(plan, section.key).length));
   const empty = columns.every((column) => column.lots.length === 0);
   return <div className="overflow-x-auto rounded-xl border border-base-300">
@@ -345,7 +349,7 @@ function ShiftTable({
                   <div className="text-[11px] font-extrabold uppercase tracking-wide">Line {numbers[index]}</div>
                   <div className="truncate text-sm font-bold text-base-content">{column.mcNo}</div>
                 </> : <div className="text-sm font-bold text-base-content">{column.extra ? column.label : `Line ${numbers[index]}`}</div>}
-                {change && <div className="text-[11px] font-semibold tabular-nums text-base-content/65">{CHANGE_DONE[change.action]} {changeHours(change)}</div>}
+                {change && <div className="text-[11px] font-semibold tabular-nums text-base-content/65">{CHANGE_DONE[change.action]} {changeHours(change, clock)}</div>}
               </div>
               {change?.id && onUndoChange && <LineAction label={`Undo ${column.label}`} disabled={saving}
                 onClick={() => onUndoChange({ id: change.id!, mcNo: column.label, action: change.action })}>Undo</LineAction>}
@@ -398,9 +402,12 @@ function ShiftTable({
             </tr>}
             {(section.key === "day" || section.key === "night") && <tr className="border-b border-base-300 bg-slate-50 text-xs">
               <td className="border-r border-slate-300 px-1 text-center text-[10px] font-extrabold uppercase tracking-wide text-slate-700">Total</td>
-              {plans.map((plan, index) => <TotalCell key={columns[index].key} plan={plan[section.key as "day" | "night"]} running={columns[index].shifts[section.key as "day" | "night"]}
-                closed={stopTakes(columns[index].stop, section.key as "day" | "night")}
-                ended={now !== null && now >= SHIFT_END[section.key as "day" | "night"]} />)}
+              {plans.map((plan, index) => {
+                const shiftCode = section.key as "day" | "night";
+                return <TotalCell key={columns[index].key} plan={plan[shiftCode]} running={columns[index].shifts[shiftCode]}
+                  closed={stopTakes(columns[index].stop, shiftCode, { otOn: otOn[shiftCode], schedule })}
+                  ended={isShiftEnded(shiftCode, now, otOn[shiftCode], schedule)} />;
+              })}
             </tr>}
           </Fragment>;
         })}

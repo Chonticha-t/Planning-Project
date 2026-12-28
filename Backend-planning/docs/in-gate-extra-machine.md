@@ -2,7 +2,7 @@
 
 "Adjust capacity" adds one more machine, or one unnamed line on a gate without machines in
 `planning.machines_classify`, on **one factory day**, today or up to 90 days ahead, from a start time to the end of
-D/S or N/S; or it stops a running machine the same way. The pages always say **add** / **stop** / **undo**; the
+D/S or N/S (20:00 and 08:00; FPC-AUTO by its own shift hours, below); or it stops a running machine the same way. The pages always say **add** / **stop** / **undo**; the
 table and the API keep the values `open` / `close`. The changes are stored in `planning.in_gate_extra_machine` (`inGateExtraMachine.js`) as one list that two pages share:
 
 - **Planning In Gate**, Lines: the button above the board and "Stop" or "Undo" in a line's head, for the date shown.
@@ -103,6 +103,11 @@ smartfactory owns the schema: change it in `capacity_leveling_v2`. `planning_db_
 - An added machine adds one line's minutes × the share of the shift's 12 hours from its start time. FVAC with 6 lines
   of 445 min has 5,340 min a day; Line 7 from 12:00 to 20:00 adds 445 × 8/12, so 5,637 min. A stopped one takes the same
   share away. On AT-FVAC only the machine's own type (Q, P) changes.
+- FPC-AUTO gates run by the shop floor's hours (`AUTO_SHIFT_SCHEDULE` in `extraLines.ts`): D/S 08:00-16:45 and OT
+  17:25-19:55, N/S 20:00-04:45 and OT 05:35-07:55. The normal minutes are spread over the normal hours and the OT minutes
+  over the OT hours, and no start is offered in the break between them. A machine added on AT-FVAC from 17:25 gets exactly
+  the 165 min of OT. Both pages take these hours from `shiftClockOf`, so they show the same times and minutes. The table
+  still stores only `day` or `night`; the API does not know these hours and checks 20:00 and 08:00.
 - The whole shift counts, also today: the date's % does not shrink as the day goes on.
 - A change counts nothing when the setting already runs (or no longer runs) that machine, or the date or shift is closed.
 - The Required view and saved versions keep the capacity without changes.
@@ -112,7 +117,7 @@ smartfactory owns the schema: change it in `capacity_leveling_v2`. `planning_db_
 ## How the Lines board uses it
 
 - Today, every line counts only the time left in the shift. The settings hold no clock times for breaks,
-  so the time left is the shift's minutes × the share of its 12 hours still to come. A machine added at
+  so the time left is the shift's minutes × the share of its 12 hours still to come (FPC-AUTO: of its own hours, above). A machine added at
   14:00 therefore gets half of a full D/S. A later date with changes counts its full shifts.
 - Lots already in D/S keep their line. The added machine takes the next N/S and over-capacity lots in
   queue order, and over-capacity lots then fill the room left in N/S

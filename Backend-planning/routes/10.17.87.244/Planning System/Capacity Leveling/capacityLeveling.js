@@ -278,8 +278,11 @@ const effectiveShift = (shift, { isWorkingDay, special, mcOverride, mcTypesOverr
   const isDefaultMc = !manpowerOnly && !hasMcOverride && shift.mcLines === null;
   const mc = hasMcOverride ? mcOverride : isDefaultMc ? 1 : shift.mcLines;
   const units = manpowerOnly ? (shift.manpower ?? 1) : mc * manpowerFactor(gate, shift);
-  const minPerMc = shiftMinutesPerMachine(shift, code, otOn, gate);
+  const normalMinPerMc = shiftMinutesPerMachine(shift, code, false, gate);
+  const minPerMc = otOn ? shiftMinutesPerMachine(shift, code, true, gate) : normalMinPerMc;
   const capacityMin = round2(units * shift.efficiency * minPerMc);
+  const normalCapacityMin = otOn ? round2(units * shift.efficiency * normalMinPerMc) : capacityMin;
+  const otCapacityMin = otOn ? round2(Math.max(0, capacityMin - normalCapacityMin)) : 0;
   // A Daily MC brings its own count per type; one saved without types has no capacity per type.
   const mcTypes = hasMcOverride ? mcTypesOverride : shift.mcTypes;
   const typeKeys = !manpowerOnly && mcTypes ? MC_TYPE_GATES[gate] : null;
@@ -294,6 +297,8 @@ const effectiveShift = (shift, { isWorkingDay, special, mcOverride, mcTypesOverr
     open: true,
     otOn,
     capacityMin,
+    normalCapacityMin,
+    otCapacityMin,
     isDefaultMc,
     // Lines (MC) and people this shift runs with, for display (Planning In Gate's line board).
     mc,

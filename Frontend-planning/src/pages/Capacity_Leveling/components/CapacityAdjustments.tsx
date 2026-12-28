@@ -53,7 +53,7 @@ export const AdjustmentDialogs: React.FC<{
 
 /** All Gates, Added / stopped: the machines added or stopped at every gate from today on, and the ones just undone. */
 export const AdjustmentList: React.FC<{ model: Adjustments; onAdd: () => void }> = ({ model, onAdd }) => {
-  const { store, today, changes, undone, infoOf } = model;
+  const { store, today, changes, undone, infoOf, clockOf } = model;
   const { requirePlanner } = useAuth();
   return (
     <div className="min-h-0 flex-1 overflow-y-auto">
@@ -89,8 +89,8 @@ export const AdjustmentList: React.FC<{ model: Adjustments; onAdd: () => void }>
             </thead>
             <tbody>
               {changes.map((change) => {
-                const { day, changes: onDate, machines } = infoOf(change.gate, change.date);
-                const added = changeMinutes(day, onDate, change, machines);
+                const { day, changes: onDate, machines, clock } = infoOf(change.gate, change.date);
+                const added = changeMinutes(day, onDate, change, machines, clock);
                 return (
                   <tr key={change.id} className="border-t border-slate-100">
                     <td className="px-4 py-2.5 font-medium text-slate-900">{dayText(change.date, today)}</td>
@@ -101,7 +101,7 @@ export const AdjustmentList: React.FC<{ model: Adjustments; onAdd: () => void }>
                         {CHANGE_DONE[change.action]}
                       </span>
                     </td>
-                    <td className="px-4 py-2.5 text-slate-700">{changeHours(change)}</td>
+                    <td className="px-4 py-2.5 text-slate-700">{changeHours(change, clock)}</td>
                     <td className="px-4 py-2.5 text-right text-slate-700"
                       title={added === 0 ? "The capacity setting already has this machine that way, or the date is closed" : undefined}>
                       {added === null ? "—" : added === 0 ? "Not counted" : `${added > 0 ? "+" : "−"}${minutes(Math.abs(added))} min`}
@@ -125,7 +125,7 @@ export const AdjustmentList: React.FC<{ model: Adjustments; onAdd: () => void }>
       {undone.length > 0 && <section className="mt-5">
         <h3 className="text-[12.5px] font-semibold text-slate-700">Recently undone</h3>
         <ul className="mt-1.5 space-y-1 text-[12.5px] text-slate-500">
-          {undone.map((change) => <li key={change.id}>{dayText(change.date, today)}, {change.gate}: {undoneText(change)}</li>)}
+          {undone.map((change) => <li key={change.id}>{dayText(change.date, today)}, {change.gate}: {undoneText(change, clockOf(change.gate, change.date))}</li>)}
         </ul>
       </section>}
     </div>

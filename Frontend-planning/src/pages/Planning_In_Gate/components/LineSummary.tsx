@@ -2,7 +2,7 @@ import type { ShiftCapacity } from "../../Capacity_Leveling/types";
 import { SlidersHorizontal } from "lucide-react";
 import type { LineBoardData } from "../hooks/useLineBoard";
 import { MpQuota } from "../../Capacity_Leveling/components/MpQuota";
-import { stopTakes } from "../utils/extraLines";
+import { shiftHoursText, stopTakes } from "../utils/extraLines";
 
 /** "MC 6 + Line 7 − Line 2 · 4 man": the lines set in capacity, those added and stopped during the shift, then people and OT. */
 const shiftText = (shift: ShiftCapacity | undefined, changes: string) =>
@@ -21,10 +21,10 @@ export function LineSummary({ board, gate, title, onAdjust, adjustBlocked }: {
   /** Why no machine can be added or stopped, shown beside the disabled button. */
   adjustBlocked?: string | null;
 }) {
-  const { mp, setup, running, closed, placed, capacity, opened, stopped, lineTotal } = board;
+  const { mp, setup, running, closed, placed, capacity, opened, stopped, lineTotal, schedule, otOn } = board;
   const changesIn = (code: "day" | "night") => [
     ...opened.filter((line) => line.shifts[code]).map((line) => ` + ${line.label}`),
-    ...stopped.filter((line) => stopTakes(line.stop, code)).map((line) => ` − ${line.label}`),
+    ...stopped.filter((line) => stopTakes(line.stop, code, { otOn: otOn[code], schedule })).map((line) => ` − ${line.label}`),
   ].join("");
   const day = capacity?.shifts?.day;
   const night = capacity?.shifts?.night;
@@ -41,7 +41,7 @@ export function LineSummary({ board, gate, title, onAdjust, adjustBlocked }: {
         const quota = mp?.day.plan.shifts[code];
         const ended = Boolean(mp && shift?.open && shift.timeLeft === 0);
         return <span key={code} className="inline-flex flex-wrap items-center gap-x-3 gap-y-1">
-          <ShiftInfo code={code === "day" ? "D/S" : "N/S"} hours={code === "day" ? "08:00–20:00" : "20:00–08:00"} open={Boolean(shift?.open)}
+          <ShiftInfo code={code === "day" ? "D/S" : "N/S"} hours={shiftHoursText(code, otOn[code], schedule)} open={Boolean(shift?.open)}
             text={!mp || !shift?.open ? shiftText(shift, changesIn(code)) : ended ? "Shift ended" : shift.otOn ? "OT" : ""} />
           {quota?.open && <>
             {quota.lines === null

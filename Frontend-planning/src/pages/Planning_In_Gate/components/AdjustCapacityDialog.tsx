@@ -10,7 +10,7 @@ import { DIALOG_LABEL } from "../../Capacity_Leveling/utils/dialogStyles";
 import type { GateMachine } from "../utils/lineBoard";
 import { dayText, type ChangeEffect } from "../utils/changeEffect";
 import {
-  changeText, nextDay, SHIFT_END, startChoices, workMinute, type ExtraDraft, type ExtraMachine,
+  changeText, clockText, endOn, nextDay, otOf, SHIFT_END, startChoices, workMinute, type ExtraDraft, type ExtraMachine, type ShiftClockOptions,
 } from "../utils/extraLines";
 
 /*
@@ -30,6 +30,8 @@ export interface DialogDay {
   today: string;
   /** The date's capacity as set, without its changes. */
   day: CapacityDay | undefined;
+  /** When the gate's shifts end on this date (shiftClockOf). */
+  clock: ShiftClockOptions;
   /** The changes of this gate and date. */
   changes: readonly ExtraMachine[];
   /** The gate's machines. */
@@ -142,9 +144,9 @@ function WhatChanges({ info, hours, before, after, effect, note }: {
   effect: ChangeEffect | null;
   note?: string | null;
 }) {
-  const { gate, day, machines } = info;
-  const counts = lineCounts(day, hours, before, after, machines);
-  const capacity = (changes: Changes) => (day ? adjustDay(day, changes, machines).capacityMin : null);
+  const { gate, day, machines, clock } = info;
+  const counts = lineCounts(day, hours, before, after, machines, clock);
+  const capacity = (changes: Changes) => (day ? adjustDay(day, changes, machines, clock).capacityMin : null);
   const [was, will] = [capacity(before), capacity(after)];
   const daily = (["day", "night"] as const).map((shift) => day?.shifts[shift]).find((shift) => shift?.open && shift.dailyMc);
   // From the rounded numbers, so an undo takes off exactly what adding showed.
@@ -206,8 +208,8 @@ interface Form {
  * under their own headings; the times and what changes follow once something is chosen.
  */
 export function AdjustCapacityDialog({ info, stopping, closeReady, onUndo, blocked: blockedBy, note, effectOf, busy, onCancel, onConfirm }: AdjustProps) {
-  const { gate, date, day, changes, machines, now } = info;
-  const { open, close, runs, named } = useMemo(() => dayAdjustment(day, changes, machines), [day, changes, machines]);
+  const { gate, date, day, changes, machines, now, clock } = info;
+  const { open, close, runs, named } = useMemo(() => dayAdjustment(day, changes, machines, clock), [day, changes, machines, clock]);
   // Another gate or date starts afresh: a machine or time chosen for the last one never comes along.
   const scope = `${gate}|${date}`;
   const fresh: Form = { scope, picked: "", start: null, until: null };
@@ -224,11 +226,11 @@ export function AdjustCapacityDialog({ info, stopping, closeReady, onUndo, block
   const gone = Boolean(form.picked) && !chosen;
   const stops = chosen?.action === "close";
 
-  const starts = useMemo(() => startChoices(now, runs, date), [now, runs, date]);
+  const starts = useMemo(() => startChoices(now, runs, { date, schedule: clock.schedule, otOn: otOf(clock) }), [now, runs, date, clock]);
   const startTime = starts.some((item) => item.value === form.start) ? form.start! : starts[0]?.value ?? "";
   const ends = [
-    ...(runs.day && startTime !== "" && workMinute(startTime) < SHIFT_END.day ? [{ value: "day" as const, label: "20:00, end of D/S" }] : []),
-    ...(runs.night ? [{ value: "night" as const, label: `08:00 (${nextDay(date)}), end of N/S` }] : []),
+    ...(runs.day && startTime !== "" && workMinute(startTime) < endOn("day", clock) ? [{ value: "day" as const, label: `${clockText(endOn("day", clock))}, end of D/S` }] : []),
+    ...(runs.night ? [{ value: "night" as const, label: `${clockText(endOn("night", clock))} (${nextDay(date)}), end of N/S` }] : []),
   ];
   const runUntil = ends.find((end) => end.value === form.until)?.value ?? ends[0]?.value;
 
@@ -247,7 +249,7 @@ export function AdjustCapacityDialog({ info, stopping, closeReady, onUndo, block
       <h3 className={DIALOG_LABEL}>Already on this date</h3>
       <ul className="max-h-24 space-y-1 overflow-y-auto text-xs text-base-content/75">
         {changes.map((change) => <li key={change.id} className="flex items-baseline justify-between gap-3">
-          <span><span className="font-semibold text-base-content">{changeText(change)}</span> by {change.openedBy}</span>
+          <span><span className="font-semibold text-base-content">{changeText(change, clock)}</span> by {change.openedBy}</span>
           {onUndo && <button type="button" disabled={busy} onClick={() => onUndo(change)} aria-label={`Undo ${change.mcNo}`}
             className="shrink-0 cursor-pointer rounded px-1.5 font-semibold text-indigo-700 hover:underline">Undo</button>}
         </li>)}
@@ -292,11 +294,11 @@ export function UndoChangeDialog({ info, change, effect, note, busy, onCancel, o
   onCancel: () => void;
   onConfirm: () => void;
 }) {
-  const { gate, changes, now } = info;
+  const { gate, changes, now, clock } = info;
   const { mcNo, startTime } = change;
   const added = change.action === "open";
   return <MachineDialog
-    title={`Undo ${mcNo} · ${gate}`} note={`${dayText(info.date, info.today)}: ${changeText(change)} by ${change.openedBy}`}
+    title={`Undo ${mcNo} · ${gate}`} note={`${dayText(info.date, info.today)}: ${changeText(change, clock)} by ${change.openedBy}`}
     icon={Undo2} takesTime={added} confirmText={`Undo ${mcNo}`} busy={busy} onCancel={onCancel} onConfirm={onConfirm}
   >
     <WhatChanges info={info} hours={change} before={changes} after={changes.filter((item) => item.id !== change.id)} effect={effect} note={note} />

@@ -2,8 +2,8 @@ import type { CapacityDay, GateCell, LevelingData, LotItem } from "../types";
 import { buildGrid, MANPOWER_ONLY_GATES } from "./levelingCalculations.ts";
 import { isMpGate } from "./mpLines.ts";
 import {
-  CHANGE_DONE, changeText, extraLine, lineMinutes, machineChoices, SHIFT_END, SHIFT_START, shareLeft, stopTakes, workMinute,
-  type ExtraDraft, type ExtraMachine, type MachineChoice,
+  CHANGE_DONE, changeText, endOn, extraLine, lineMinutes, machineChoices, otOf, SHIFT_START, shiftClockOf, shiftMinutesLeft, stopTakes, workMinute,
+  type ExtraDraft, type ExtraMachine, type MachineChoice, type ShiftClockOptions,
 } from "../../Planning_In_Gate/utils/extraLines.ts";
 import { activeLines, lineOptions, type GateMachine } from "../../Planning_In_Gate/utils/lineBoard.ts";
 
@@ -12,7 +12,8 @@ import { activeLines, lineOptions, type GateMachine } from "../../Planning_In_Ga
  * Capacity Configuration, as part of that date's capacity in Planning Leveling. A machine counts its
  * minutes from its start time to the end of the shift chosen, on top of the capacity setting, which
  * stays as it is. Planning In Gate lays the same changes on its lines itself (useLineBoard.ts), so its
- * own capacity must stay without them.
+ * own capacity must stay without them. `clock` (shiftClockOf) says when the gate's shifts end; without it
+ * they end at 20:00 and 08:00.
  */
 
 type Shift = "day" | "night";
@@ -20,8 +21,10 @@ const SHIFTS: readonly Shift[] = ["day", "night"];
 type Change = ExtraDraft & Partial<ExtraMachine>;
 const round2 = (value: number) => Math.round(value * 100) / 100;
 
+const takes = (change: Change, shift: Shift, clock?: ShiftClockOptions) => stopTakes(change, shift, { schedule: clock?.schedule, otOn: otOf(clock)[shift] });
+
 /** A date's capacity with its changes. A change of a line the setting no longer runs (or already runs) counts nothing. */
-export function adjustDay(day: CapacityDay, changes: readonly Change[], machines: readonly GateMachine[]): CapacityDay {
+export function adjustDay(day: CapacityDay, changes: readonly Change[], machines: readonly GateMachine[], clock?: ShiftClockOptions): CapacityDay {
   if (day.off || !changes.length) return day;
   const lines = activeLines(lineOptions(day, machines).options, null);
   const full = lineMinutes(lines);
@@ -38,10 +41,12 @@ export function adjustDay(day: CapacityDay, changes: readonly Change[], machines
     if (change.action === "close") {
       if (!line) continue;
       const from = workMinute(change.startTime);
-      for (const shift of SHIFTS) if (line.shifts[shift] && stopTakes(change, shift)) count(shift, -full[shift] * shareLeft(shift, from), line.mcType);
+      for (const shift of SHIFTS) if (line.shifts[shift] && takes(change, shift, clock)) {
+        count(shift, -shiftMinutesLeft(shift, from, full[shift], { ...clock?.shiftMeta?.[shift], schedule: clock?.schedule }), line.mcType);
+      }
     } else if (!line) {
       const mcType = machines.find((machine) => machine.mcNo === change.mcNo)?.mcType ?? null;
-      const opened = extraLine(change, full, null, mcType);
+      const opened = extraLine(change, full, null, mcType, clock);
       for (const shift of SHIFTS) count(shift, opened.shiftMin[shift] ?? 0, mcType);
     }
   }
@@ -67,10 +72,12 @@ export function adjustDay(day: CapacityDay, changes: readonly Change[], machines
 }
 
 /** The minutes one of a date's changes adds (or takes, below 0). Null when the date's capacity is unknown; 0 when the setting has the machine that way already. */
-export function changeMinutes(day: CapacityDay | undefined, changes: readonly ExtraMachine[], change: ExtraMachine, machines: readonly GateMachine[]): number | null {
+export function changeMinutes(
+  day: CapacityDay | undefined, changes: readonly ExtraMachine[], change: ExtraMachine, machines: readonly GateMachine[], clock?: ShiftClockOptions,
+): number | null {
   if (!day || day.off) return day ? 0 : null;
-  const all = adjustDay(day, changes, machines).capacityMin;
-  const without = adjustDay(day, changes.filter((item) => item.id !== change.id), machines).capacityMin;
+  const all = adjustDay(day, changes, machines, clock).capacityMin;
+  const without = adjustDay(day, changes.filter((item) => item.id !== change.id), machines, clock).capacityMin;
   return all === null || without === null ? null : round2(all - without);
 }
 
@@ -94,15 +101,15 @@ export interface DateChanges { marks: { text: string; action: ExtraMachine["acti
 
 /** The changes on a date that run in the chosen shifts. A tile names up to two of one gate; more, or several gates, are counted. */
 export function changesOnDate(
-  changes: readonly ExtraMachine[], gates: readonly string[], shifts: readonly Shift[], date: string,
+  changes: readonly ExtraMachine[], gates: readonly string[], shifts: readonly Shift[], date: string, clockOf: (gate: string) => ShiftClockOptions | undefined = () => undefined,
 ): DateChanges | null {
-  const list = changes.filter((change) => change.date === date && gates.includes(change.gate) && shifts.some((shift) => stopTakes(change, shift)));
+  const list = changes.filter((change) => change.date === date && gates.includes(change.gate) && shifts.some((shift) => takes(change, shift, clockOf(change.gate))));
   if (!list.length) return null;
   const several = gates.length > 1;
   return {
     marks: several || list.length > 2 ? [{ text: `${list.length} change${list.length === 1 ? "" : "s"}`, action: null }]
       : list.map(({ mcNo, action }) => ({ text: `${mcNo} ${CHANGE_DONE[action]}`, action })),
-    details: list.map((change) => `${several ? `${change.gate}: ` : ""}${changeText(change)} by ${change.openedBy}`),
+    details: list.map((change) => `${several ? `${change.gate}: ` : ""}${changeText(change, clockOf(change.gate))} by ${change.openedBy}`),
   };
 }
 
@@ -112,7 +119,7 @@ const machinesOf = <T extends GateMachine & { gate: string }>(machines: readonly
  * The board's data with every date's changes in its capacity. The Required view keeps the capacity
  * without them, as it does without OT: they are how the plan is made to fit, not what was required.
  */
-export function withCapacityChanges<T extends Pick<LevelingData, "capacity" | "capacityByGroup">>(
+export function withCapacityChanges<T extends Pick<LevelingData, "capacity" | "capacityByGroup" | "requiredCapacity">>(
   data: T, changes: readonly ExtraMachine[], machines: readonly (GateMachine & { gate: string })[],
 ): T {
   if (!changes.length) return data;
@@ -122,7 +129,12 @@ export function withCapacityChanges<T extends Pick<LevelingData, "capacity" | "c
     for (const dayChanges of byDay.values()) {
       const { gate, date } = dayChanges[0];
       const day = grid[gate]?.[date];
-      if (day && !day.off) next[gate] = { ...next[gate], [date]: { ...adjustDay(day, dayChanges, machinesOf(machines, gate)), machineChanges: dayChanges } };
+      if (!day || day.off) continue;
+      const clock = shiftClockOf(gate, day, data.requiredCapacity?.[gate]?.[date]);
+      next[gate] = { ...next[gate], [date]: {
+        ...adjustDay(day, dayChanges, machinesOf(machines, gate), clock),
+        machineChanges: dayChanges.map((change) => ({ ...change, text: changeText(change, clock) })),
+      } };
     }
     return next;
   };
@@ -154,13 +166,13 @@ export interface DayAdjustment {
 
 /** What can be added and stopped on a date. `day` is the capacity setting's day, without changes. */
 export function dayAdjustment(
-  day: CapacityDay | undefined, changes: readonly ExtraMachine[], machines: readonly GateMachine[],
+  day: CapacityDay | undefined, changes: readonly ExtraMachine[], machines: readonly GateMachine[], clock?: ShiftClockOptions,
 ): DayAdjustment {
   const options = lineOptions(day, machines).options;
   const base = activeLines(options, null);
   const full = lineMinutes(base);
   const opened = changes.filter((change) => change.action === "open" && !base.some((line) => line.label === change.mcNo))
-    .map((change) => extraLine(change, full, SHIFT_START.day, machines.find((machine) => machine.mcNo === change.mcNo)?.mcType ?? null));
+    .map((change) => extraLine(change, full, SHIFT_START.day, machines.find((machine) => machine.mcNo === change.mcNo)?.mcType ?? null, clock));
   const running = base.map((line) => ({ ...line, stop: changes.find((change) => change.action === "close" && change.mcNo === line.label) }));
   return {
     ...machineChoices(options, [...running, ...opened], machines.length > 0),
@@ -174,19 +186,19 @@ export interface LineCount { shift: Shift; before: number; after: number }
 /** How many lines run when a change starts, in each shift its hours cover: with the changes before it and after it. */
 export function lineCounts(
   day: CapacityDay | undefined, hours: Pick<ExtraDraft, "startTime" | "runUntil">,
-  before: readonly Change[], after: readonly Change[], machines: readonly GateMachine[],
+  before: readonly Change[], after: readonly Change[], machines: readonly GateMachine[], clock?: ShiftClockOptions,
 ): LineCount[] {
   if (!day || day.off) return [];
   const lines = activeLines(lineOptions(day, machines).options, null);
   const start = workMinute(hours.startTime);
-  const runsAt = (change: Change, minute: number) => workMinute(change.startTime) <= minute && minute < SHIFT_END[change.runUntil];
+  const runsAt = (change: Change, minute: number) => workMinute(change.startTime) <= minute && minute < endOn(change.runUntil, clock);
   const count = (shift: Shift, minute: number, changes: readonly Change[]) => {
     const active = changes.filter((change) => runsAt(change, minute));
     return lines.filter((line) => line.shifts[shift] && !active.some((change) => change.action === "close" && change.mcNo === line.label)).length
       + active.filter((change) => change.action === "open" && !lines.some((line) => line.label === change.mcNo)).length;
   };
   return SHIFTS
-    .filter((shift) => lines.some((line) => line.shifts[shift]) && start < SHIFT_END[shift] && (shift === "day" || hours.runUntil === "night"))
+    .filter((shift) => lines.some((line) => line.shifts[shift]) && start < endOn(shift, clock) && (shift === "day" || hours.runUntil === "night"))
     .map((shift) => {
       const minute = Math.max(start, SHIFT_START[shift]);
       return { shift, before: count(shift, minute, before), after: count(shift, minute, after) };
