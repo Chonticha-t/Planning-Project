@@ -191,17 +191,16 @@ export function changesByDay(changes: readonly ExtraMachine[]): Map<string, Extr
 /** What a tile of the By date calendar says about a date's changes, and the full lines behind it. */
 export interface DateChanges { marks: { text: string; action: ExtraMachine["action"] | null }[]; details: string[] }
 
-/** The changes on a date that run in the chosen shifts. A tile names up to two of one gate; more, or several gates, are counted. */
+/** A gate's changes on a date that run in the chosen shifts. A tile names up to two; more are counted. */
 export function changesOnDate(
-  changes: readonly ExtraMachine[], gates: readonly string[], shifts: readonly Shift[], date: string, clockOf: (gate: string) => ShiftClockOptions | undefined = () => undefined,
+  changes: readonly ExtraMachine[], gate: string, shifts: readonly Shift[], date: string, clock?: ShiftClockOptions,
 ): DateChanges | null {
-  const list = changes.filter((change) => change.date === date && gates.includes(change.gate) && shifts.some((shift) => takes(change, shift, clockOf(change.gate))));
+  const list = changes.filter((change) => change.date === date && change.gate === gate && shifts.some((shift) => takes(change, shift, clock)));
   if (!list.length) return null;
-  const several = gates.length > 1;
   return {
-    marks: several || list.length > 2 ? [{ text: `${list.length} change${list.length === 1 ? "" : "s"}`, action: null }]
+    marks: list.length > 2 ? [{ text: `${list.length} changes`, action: null }]
       : list.map(({ mcNo, action }) => ({ text: `${mcNo} ${CHANGE_DONE[action]}`, action })),
-    details: list.map((change) => `${several ? `${change.gate}: ` : ""}${changeText(change, clockOf(change.gate))} by ${change.openedBy}`),
+    details: list.map((change) => `${changeText(change, clock)} by ${change.openedBy}`),
   };
 }
 

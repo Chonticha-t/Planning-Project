@@ -53,7 +53,7 @@ the gate's machines:
 - `/load` does not return every date's capacity, for example the running night's (which from 00:00 to 08:00 belongs to
   the day before). Capacity Configuration reads such a date on its own (`useAdjustments.ts`) and the dialog says
   "Loading this date…" until it is there.
-- Some hours is off, with the reason under it, for several gates at once and for the gates that count people. Dates that
+- Some hours is off, with the reason under it, for the gates that count people. Dates that
   have passed or are more than 90 days ahead are dimmed.
 
 ## Where the changes show
@@ -61,7 +61,7 @@ the gate's machines:
 - Planning In Gate: the line's column and the banner above the board.
 - Planning Leveling: the date's capacity and load %, the load grid's tooltip and the board's day header.
 - Capacity Configuration: the By date calendar names them on their date, from today on ("Line 7 added", "3 changes"), for
-  the gates chosen there and, under Whole shift, the shift chosen there. The MC on the tile stays the setting, because a
+  the gate chosen there and, under Whole shift, the shift chosen there. The MC on the tile stays the setting, because a
   change covers only some hours. All Gates > Added / stopped lists them with Undo.
 
 ## Table

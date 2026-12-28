@@ -38,25 +38,20 @@ export interface McLimit {
 }
 
 /**
- * The lowest limit among the gates a Custom MC is written to, or null when none of them has machines
- * in machines_classify (their count cannot be checked). With `type`, only that type's machines count,
- * plus those whose mc_type names no type of the gate. The backend (capacityLeveling.js
- * dailyMcOverMachines) applies the same rule on save.
+ * A gate's limit, or null when it has no machine in machines_classify (its count cannot be checked).
+ * With `type`, only that type's machines count, plus those whose mc_type names no type of the gate.
+ * The backend (capacityLeveling.js dailyMcOverMachines) applies the same rule on save.
  */
 export const mcLimit = (
   machines: readonly CapacityMachine[],
-  gates: readonly string[],
+  gate: string,
   type?: { key: string; label: string }
 ): McLimit | null => {
-  let lowest: McLimit | null = null;
-  for (const gate of gates) {
-    const own = machinesOfGate(machines, gate);
-    if (!own.length) continue;
-    const keys = mcTypesOf(gate)?.map((item) => item.key) ?? [];
-    const count = type ? own.filter((machine) => [type.key, null].includes(machineTypeKey(machine.mcType, keys))).length : own.length;
-    if (!lowest || count < lowest.count) lowest = { gate, count, ...(type ? { type: type.label } : {}) };
-  }
-  return lowest;
+  const own = machinesOfGate(machines, gate);
+  if (!own.length) return null;
+  if (!type) return { gate, count: own.length };
+  const keys = mcTypesOf(gate)?.map((item) => item.key) ?? [];
+  return { gate, count: own.filter((machine) => [type.key, null].includes(machineTypeKey(machine.mcType, keys))).length, type: type.label };
 };
 
 /** "AT-FVAC has only 4 Q-Cure machines." */
