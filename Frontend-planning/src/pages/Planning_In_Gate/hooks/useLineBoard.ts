@@ -2,7 +2,7 @@ import { useCallback, useMemo } from "react";
 import type { BoardShiftAllocation, CapacityDay, LotItem } from "../../Capacity_Leveling/types";
 import type { CapacityMachine } from "../../Capacity_Leveling/utils/mcNos";
 import {
-  allocateOnLines, closeLines, extraLine, lineMinutes, movedLots, nextLineName, openExtraLines, SHIFT_END, stopLine, workMinute,
+  allocateOnLines, closeLines, extraLine, lineMinutes, movedBetween, movedLots, nextLineName, openExtraLines, SHIFT_END, stopLine, workMinute,
   type ExtraDraft, type ExtraLine, type ExtraMachine, type StoppableLine,
 } from "../utils/extraLines";
 import { buildMpBoard } from "../utils/mpBoard";
@@ -30,6 +30,9 @@ interface Options {
 
 /** A line of the board; `extra` when it was opened during the shift, `stop` when it was closed. */
 export type BoardLineOption = LineOption & Partial<Pick<ExtraLine, "extra">> & Pick<StoppableLine, "stop">;
+
+/** The minutes a line works today, both shifts. */
+const minutesOf = (line: LineOption) => (line.shiftMin.day ?? 0) + (line.shiftMin.night ?? 0);
 
 /**
  * The gate's lines for the day and the lots placed on them, in the queue's shifts and order, plus the
@@ -97,13 +100,12 @@ export function useLineBoard({ gate, date, lots, capacity, fullCapacity, machine
   /** The board as it would be with one more change, for the dialog. */
   const preview = useCallback((draft: ExtraDraft) => {
     const next = withChanges([...gateExtras, draft]);
-    const total = (line: LineOption) => (line.shiftMin.day ?? 0) + (line.shiftMin.night ?? 0);
     if (draft.action === "close") {
       const index = board.lines.findIndex((line) => !line.extra && line.label === draft.mcNo);
       if (index < 0) return null;
       return {
-        minutes: total(board.lines[index]) - total(next.lines[index]),
-        fullMinutes: total(board.lines[index]),
+        minutes: minutesOf(board.lines[index]) - minutesOf(next.lines[index]),
+        fullMinutes: minutesOf(board.lines[index]),
         lots: movedLots(board.placed, next.placed).size,
         over: next.over,
       };
@@ -112,12 +114,25 @@ export function useLineBoard({ gate, date, lots, capacity, fullCapacity, machine
     if (own < 0) return null;
     const line = next.lines[own];
     return {
-      minutes: total(line),
+      minutes: minutesOf(line),
       fullMinutes: (line.shifts.day ? full.day : 0) + (line.shifts.night ? full.night : 0),
       lots: next.placed.filter((item) => item.line === own).length,
       over: next.over,
     };
   }, [withChanges, gateExtras, board, full]);
+  /** The board without one stored change, for the card that asks before taking it back. */
+  const previewUndo = useCallback((id: string) => {
+    const line = board.lines.find((item) => (item.extra ?? item.stop)?.id === id);
+    if (!line) return null;
+    const next = withChanges(gateExtras.filter((extra) => extra.id !== id));
+    const after = next.lines.find((item) => item.key === line.key);
+    return {
+      change: (line.extra ?? line.stop)!,
+      minutes: Math.abs((after ? minutesOf(after) : 0) - minutesOf(line)),
+      lots: movedBetween(board.placed, board.lines, next.placed, next.lines).size,
+      over: next.over,
+    };
+  }, [withChanges, gateExtras, board]);
   // Closed lines of the capacity setting, and those of them that are closed at this moment.
   const stopped = useMemo(() => lines.filter((line) => line.stop), [lines]);
   const stoppedNow = stopped.filter((line) => now !== null && workMinute(line.stop!.startTime) <= now).length;
@@ -125,13 +140,13 @@ export function useLineBoard({ gate, date, lots, capacity, fullCapacity, machine
   if (mp && mpPlaced) {
     return {
       mp, setup, lines: mp.columns as BoardLineOption[], columns: mp.columns as typeof columns, placed: mpPlaced, capacity,
-      moved: new Map() as typeof moved, named, choices: [] as typeof choices, preview, now, closed: [] as typeof closed,
+      moved: new Map() as typeof moved, named, choices: [] as typeof choices, preview, previewUndo, now, closed: [] as typeof closed,
       lineTotal: baseLines.length, opened: [] as typeof board.opened, stopped: [] as typeof stopped, running: mp.columns.length,
       baseLines, over: mp.over.length, overBefore: mp.over.length, runs: { day: full.day > 0, night: full.night > 0 },
     };
   }
   return {
-    mp: null, setup, lines, columns, placed, capacity, moved, named, choices, preview, now,
+    mp: null, setup, lines, columns, placed, capacity, moved, named, choices, preview, previewUndo, now,
     closed: named ? closed : [],
     lineTotal: Math.max(lines.length, named ? setup.options.length : gateMachines.length),
     opened: board.opened,

@@ -21,7 +21,7 @@ import { useGateMachines } from "../hooks/useGateMachines";
 import { useLineBoard } from "../hooks/useLineBoard";
 import { LineSummary } from "../components/LineSummary";
 import { isMpGate } from "../../Capacity_Leveling/utils/mpLines";
-import { MachineChangeModal } from "../components/MachineChangeModal";
+import { MachineChangeModal, MachineUndoModal } from "../components/MachineChangeModal";
 
 const Planning_In_Gate = () => {
   const { requirePlanner } = useAuth();
@@ -41,6 +41,8 @@ const Planning_In_Gate = () => {
   const [pendingReorder, setPendingReorder] = useState<StagedReorder | null>(null);
   // The machine dialog: { closing: "F-49-35" } closes that line, {} opens one more.
   const [machineChange, setMachineChange] = useState<{ closing?: string } | null>(null);
+  // The stored change to take back (close an opened machine, reopen a closed one), asked first.
+  const [undoId, setUndoId] = useState<string | null>(null);
   const [justOpened, setJustOpened] = useState<{ mcNo: string } | null>(null);
   const showLines = view === "day" && Boolean(saved && gate);
   const gateMachines = useGateMachines(showLines);
@@ -236,7 +238,7 @@ const Planning_In_Gate = () => {
                 canEdit={workMode === "edit"}
                 onDragReorder={handleDragReorder}
                 onCloseMachine={canClose ? (mcNo) => void requirePlanner(() => setMachineChange({ closing: mcNo })) : undefined}
-                onUndoChange={factoryNow === null ? undefined : (change) => void requirePlanner(() => void extraMachines.undo(change))}
+                onUndoChange={factoryNow === null ? undefined : (change) => void requirePlanner(() => setUndoId(change.id))}
                 saving={extraMachines.busy}
                 justOpened={justOpened}
               />
@@ -269,6 +271,11 @@ const Planning_In_Gate = () => {
               setMachineChange(null);
               if (draft.action === "open") setJustOpened({ mcNo: draft.mcNo });
             }} />
+        )}
+        {undoId && factoryNow !== null && (
+          <MachineUndoModal gate={gate} board={lineBoard} id={undoId} busy={extraMachines.busy}
+            onCancel={() => setUndoId(null)}
+            onConfirm={async (change) => { if (await extraMachines.undo(change)) setUndoId(null); }} />
         )}
         {resetModalOpen && saved && (
           <ResetInGateOrderModal

@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { ChevronRight } from "lucide-react";
 import type { LotItem } from "../../Capacity_Leveling/types";
+import { smallToggleClass } from "../../Capacity_Leveling/utils/dialogStyles";
 import { loadStatus } from "../../Capacity_Leveling/utils/levelingCalculations";
 import { adviseMpDay, lotMp, mpAdviceText, mpShiftGroups } from "../../Capacity_Leveling/utils/mpLines";
 import { ProductWipRoutingModal } from "../../Capacity_Leveling/components/ProductWipRoutingModal";
@@ -331,17 +332,19 @@ function ShiftTable({
             return <th key={column.key} scope="col" data-opened={column.extra ? column.label : undefined}
             title={change?.openedBy ? `${column.stop ? "Closed" : "Opened"} by ${change.openedBy}` : undefined}
             className={`border-r border-slate-300 px-3 py-2 text-left font-normal last:border-r-0 ${lineTint(column, true)}`}>
-            <div className="float-right flex flex-col items-end text-[11px] font-semibold tabular-nums text-base-content/75">
-              {change && <span>{column.stop && "Closed "}{changeHours(change)}</span>}
+            <div className="flex items-center justify-between gap-2">
+              {/* The machine's name when the shift chose its machines; otherwise "Line n" alone. */}
+              <div className="min-w-0">
+                {column.mcNo ? <>
+                  <div className="text-[11px] font-extrabold uppercase tracking-wide">Line {numbers[index]}</div>
+                  <div className="truncate text-sm font-bold text-base-content">{column.mcNo}</div>
+                </> : <div className="text-sm font-bold text-base-content">{column.extra ? column.label : `Line ${numbers[index]}`}</div>}
+                {change && <div className="text-[11px] font-semibold tabular-nums text-base-content/65">{column.stop && "Closed "}{changeHours(change)}</div>}
+              </div>
               {change?.id && onUndoChange && <LineAction label={`${column.stop ? "Reopen" : "Close"} ${column.label}`} disabled={saving}
                 onClick={() => onUndoChange({ id: change.id!, mcNo: column.label, action: change.action })}>{column.stop ? "Reopen" : "Close"}</LineAction>}
               {!change && onCloseMachine && <LineAction label={`Close ${column.label}`} disabled={saving} onClick={() => onCloseMachine(column.label)}>Close</LineAction>}
             </div>
-            {/* The machine's name when the shift chose its machines; otherwise "Line n" alone. */}
-            {column.mcNo ? <>
-              <div className="text-[11px] font-extrabold uppercase tracking-wide">Line {numbers[index]}</div>
-              <div className="truncate text-sm font-bold text-base-content">{column.mcNo}</div>
-            </> : <div className="text-sm font-bold text-base-content">{column.extra ? column.label : `Line ${numbers[index]}`}</div>}
           </th>;
           })}
         </tr>
@@ -502,10 +505,10 @@ function LotCell({
   </td>;
 }
 
-/** A small text button in a line's head. */
+/** A small button in a line's head, the same as the small ones in the Save Plan dialog. */
 function LineAction({ label, disabled, onClick, children }: { label: string; disabled: boolean; onClick: () => void; children: string }) {
   return <button type="button" aria-label={label} disabled={disabled} onClick={onClick}
-    className="cursor-pointer font-bold underline underline-offset-2 hover:text-base-content disabled:opacity-50">{children}</button>;
+    className={`${smallToggleClass(false)} shrink-0`}>{children}</button>;
 }
 
 function TotalCell({ plan, running, closed, ended }: { plan: ShiftPlan; running: boolean; closed: boolean; ended: boolean }) {

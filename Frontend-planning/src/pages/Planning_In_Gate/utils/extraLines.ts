@@ -313,6 +313,15 @@ export function movedLots(before: readonly LotPlacement[], after: readonly LotPl
     .map((item) => [item.lot.id, item]));
 }
 
+/** movedLots between two boards whose lines differ (one was taken away): lines are matched by key, not by position. */
+export function movedBetween(
+  before: readonly LotPlacement[], beforeLines: readonly Pick<LineOption, "key">[],
+  after: readonly LotPlacement[], afterLines: readonly Pick<LineOption, "key">[],
+): Map<string, LotPlacement> {
+  const position = new Map(beforeLines.map((line, index) => [line.key, index]));
+  return movedLots(before, after.map((item) => ({ ...item, line: position.get(afterLines[item.line]?.key) ?? -1 })));
+}
+
 export interface StartChoice { value: string; label: string }
 
 /** Start times to offer: now, then every half hour, inside the shifts the gate runs today. */

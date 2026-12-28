@@ -3,7 +3,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import type { CapacityDay, LotItem, ShiftCapacity } from "../../Capacity_Leveling/types";
 import {
-  allocateOnLines, capacityLeft, clockText, closeLines, extraLine, factoryMinute, lineMinutes, movedLots, nextLineName,
+  allocateOnLines, capacityLeft, clockText, closeLines, extraLine, factoryMinute, lineMinutes, movedBetween, movedLots, nextLineName,
   openExtraLines, shareLeft, startChoices, stopLine, workMinute, type ExtraDraft,
 } from "./extraLines.ts";
 import { boardColumns, boardShiftOf, lineOptions, placeLots, type BoardShift, type LotPlacement } from "./lineBoard.ts";
@@ -183,4 +183,13 @@ test("a machine opened while another is closed takes its waiting lots, and close
   assert.deepEqual(where(after), { a: "1day", b: "1night", c: "1over" });
   const opened = openExtraLines(after, lines, [extraLine({ ...machine, runUntil: "night" }, FULL, AT_14)]);
   assert.deepEqual(where(opened), { a: "1day", b: "2day", c: "1night" });
+});
+
+test("taking one of two opened lines away moves only its own lots", () => {
+  const lines = [{ key: "line:1" }, { key: "extra:Line 2" }, { key: "extra:Line 3" }];
+  const at = (id: string, line: number): LotPlacement => ({ lot: lot(id, 100), order: 0, shift: "day", line, fixedNotOpen: false });
+  const before = [at("a", 0), at("b", 1), at("c", 2)];
+  // Line 3 is now the second column, but its lot did not move.
+  const after = [at("a", 0), at("b", 0), at("c", 1)];
+  assert.deepEqual([...movedBetween(before, lines, after, [lines[0], lines[2]]).keys()], ["b"]);
 });
