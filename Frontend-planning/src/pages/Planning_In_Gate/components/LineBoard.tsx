@@ -6,7 +6,7 @@ import { adviseMpDay, lotMp, mpAdviceText, mpShiftGroups } from "../../Capacity_
 import { ProductWipRoutingModal } from "../../Capacity_Leveling/components/ProductWipRoutingModal";
 import { prefetchProductWipRouting } from "../../Capacity_Leveling/hooks/api";
 import { lineGroups, type LineShiftPlan, type ShiftPlan, type ShiftSlice } from "../utils/lineBoard";
-import { clockText, SHIFT_END, SHIFT_START, stopTakes, type ExtraMachine } from "../utils/extraLines";
+import { isShiftEnded, shiftEndText, shiftTimeNote, stopTakes, type ExtraMachine, type ShiftSchedule } from "../utils/extraLines";
 import type { LineBoardData } from "../hooks/useLineBoard";
 import { ROUTING_MESSAGES, useLotRouting, type LotRouting } from "../hooks/useLotRouting";
 import { routeBadge } from "../utils/routeBadge";
@@ -31,8 +31,12 @@ const slicesOf = (plan: LineShiftPlan, key: SectionKey) => (key === "over" || ke
 
 type Column = LineBoardData["columns"][number];
 
-/** The hours a line is opened or closed, e.g. "14:00–20:00". */
-const changeHours = (change: NonNullable<Column["extra"]>) => `${change.startTime}–${change.runUntil === "day" ? "20:00" : "08:00"}`;
+/** The hours a line is opened or closed, e.g. "14:00–16:45" or "14:00–20:00". */
+const changeHours = (
+  change: NonNullable<Column["extra"]>,
+  otOn: Record<"day" | "night", boolean>,
+  schedule: ShiftSchedule,
+) => `${change.startTime}–${shiftEndText(change.runUntil, otOn[change.runUntil], schedule)}`;
 type StoredChange = Pick<ExtraMachine, "id" | "mcNo" | "action">;
 /** The tint of a line opened (blue) or closed (grey) during the shift. */
 const lineTint = (column: Column, head = false) => (column.extra ? (head ? "bg-[#316be8]/15" : "bg-[#316be8]/8")
@@ -74,7 +78,7 @@ export function LineBoard({
   saving = false,
   justOpened = null,
 }: Props) {
-  const { mp, lines, columns, placed, moved, baseLines, now, opened, stopped, over, overBefore } = board;
+  const { mp, lines, columns, placed, moved, baseLines, now, opened, stopped, over, overBefore, schedule, otOn } = board;
   // Where each moved lot was before a machine was opened or closed: "Line 2 N/S" or "over capacity".
   const movedFrom = useMemo(() => new Map([...moved].map(([id, item]) => [id, item.shift === "over" ? "over capacity"
     : `${baseLines[item.line]?.label ?? "another line"} ${item.shift === "day" ? "D/S" : "N/S"}`])), [moved, baseLines]);
@@ -178,6 +182,8 @@ export function LineBoard({
       onDrop={handleDrop}
       movedFrom={movedFrom}
       now={now}
+      schedule={schedule}
+      otOn={otOn}
       onCloseMachine={onCloseMachine}
       onUndoChange={onUndoChange}
       saving={saving}
@@ -282,6 +288,8 @@ function ShiftTable({
   onDrop,
   movedFrom,
   now,
+  schedule,
+  otOn,
   onCloseMachine,
   onUndoChange,
   saving,
@@ -306,15 +314,13 @@ function ShiftTable({
   movedFrom: ReadonlyMap<string, string>;
   /** The factory minute now on today's board: its running shift counts only the time left. */
   now: number | null;
+  schedule: ShiftSchedule;
+  otOn: Record<"day" | "night", boolean>;
   onCloseMachine?: (mcNo: string) => void;
   onUndoChange?: (change: StoredChange) => void;
   saving: boolean;
 }) {
-  const timeNote = (key: SectionKey) => {
-    if (now === null || (key !== "day" && key !== "night")) return null;
-    if (now >= SHIFT_END[key]) return "ended";
-    return now > SHIFT_START[key] ? `time left from ${clockText(now)}` : null;
-  };
+  const timeNote = (key: SectionKey) => (key === "day" || key === "night" ? shiftTimeNote(key, now, otOn[key], schedule) : null);
   const sections = SECTIONS.filter((section) => section.key === "day" || section.key === "night" || plans.some((plan) => slicesOf(plan, section.key).length));
   const empty = columns.every((column) => column.lots.length === 0);
   return <div className="overflow-x-auto rounded-xl border border-base-300">
@@ -332,7 +338,7 @@ function ShiftTable({
             title={change?.openedBy ? `${column.stop ? "Closed" : "Opened"} by ${change.openedBy}` : undefined}
             className={`border-r border-slate-300 px-3 py-2 text-left font-normal last:border-r-0 ${lineTint(column, true)}`}>
             <div className="float-right flex flex-col items-end text-[11px] font-semibold tabular-nums text-base-content/75">
-              {change && <span>{column.stop && "Closed "}{changeHours(change)}</span>}
+              {change && <span>{column.stop && "Closed "}{changeHours(change, otOn, schedule)}</span>}
               {change?.id && onUndoChange && <LineAction label={`${column.stop ? "Reopen" : "Close"} ${column.label}`} disabled={saving}
                 onClick={() => onUndoChange({ id: change.id!, mcNo: column.label, action: change.action })}>{column.stop ? "Reopen" : "Close"}</LineAction>}
               {!change && onCloseMachine && <LineAction label={`Close ${column.label}`} disabled={saving} onClick={() => onCloseMachine(column.label)}>Close</LineAction>}
@@ -389,9 +395,12 @@ function ShiftTable({
             </tr>}
             {(section.key === "day" || section.key === "night") && <tr className="border-b border-base-300 bg-slate-50 text-xs">
               <td className="border-r border-slate-300 px-1 text-center text-[10px] font-extrabold uppercase tracking-wide text-slate-700">Total</td>
-              {plans.map((plan, index) => <TotalCell key={columns[index].key} plan={plan[section.key as "day" | "night"]} running={columns[index].shifts[section.key as "day" | "night"]}
-                closed={stopTakes(columns[index].stop, section.key as "day" | "night")}
-                ended={now !== null && now >= SHIFT_END[section.key as "day" | "night"]} />)}
+              {plans.map((plan, index) => {
+                const shiftCode = section.key as "day" | "night";
+                return <TotalCell key={columns[index].key} plan={plan[shiftCode]} running={columns[index].shifts[shiftCode]}
+                  closed={stopTakes(columns[index].stop, shiftCode, { otOn: otOn[shiftCode], schedule })}
+                  ended={isShiftEnded(shiftCode, now, otOn[shiftCode], schedule)} />;
+              })}
             </tr>}
           </Fragment>;
         })}

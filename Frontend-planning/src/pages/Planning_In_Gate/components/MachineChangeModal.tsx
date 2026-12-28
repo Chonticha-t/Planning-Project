@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import type { LineBoardData } from "../hooks/useLineBoard";
-import { SHIFT_END, startChoices, workMinute, type ExtraDraft } from "../utils/extraLines";
+import { isShiftEnded, shiftEndMinute, shiftEndText, startChoices, workMinute, type ExtraDraft } from "../utils/extraLines";
 
 interface Props {
   gate: string;
@@ -22,17 +22,19 @@ const lotText = (count: number) => `${count} lot${count === 1 ? "" : "s"}`;
 
 /** Opens one more machine, or closes a running one, on today's board to the end of a shift. Shows the effect before it is stored. */
 export function MachineChangeModal({ gate, board, closing, now, busy, onCancel, onConfirm }: Props) {
-  const { choices, runs, preview, named, over } = board;
+  const { choices, runs, preview, named, over, schedule, otOn } = board;
   const action = closing ? "close" : "open";
   const [picked, setPicked] = useState(choices[0]?.mcNo ?? "");
   const [picksStart, setPicksStart] = useState<string | null>(null);
   const [until, setUntil] = useState<"day" | "night" | null>(null);
-  const starts = useMemo(() => startChoices(now, runs), [now, runs]);
+  const starts = useMemo(() => startChoices(now, runs, { schedule, otOn }), [now, runs, schedule, otOn]);
   // A choice that is gone (time moved on, someone opened the machine) falls back to the first one.
   const mcNo = closing ?? (choices.some((choice) => choice.mcNo === picked) ? picked : choices[0]?.mcNo ?? "");
   const startTime = starts.some((start) => start.value === picksStart) ? picksStart! : starts[0]?.value ?? "";
-  const dayPossible = runs.day && startTime !== "" && workMinute(startTime) < SHIFT_END.day;
-  const runUntil = until === "day" && dayPossible ? "day" : until === "night" && runs.night ? "night" : dayPossible ? "day" : "night";
+  const dayEnd = shiftEndMinute("day", otOn.day, schedule);
+  const dayPossible = runs.day && startTime !== "" && workMinute(startTime) < dayEnd;
+  const nightPossible = runs.night && !isShiftEnded("night", now, otOn.night, schedule);
+  const runUntil = until === "day" && dayPossible ? "day" : until === "night" && nightPossible ? "night" : dayPossible ? "day" : "night";
   const draft: ExtraDraft | null = mcNo && startTime ? { mcNo, action, startTime, runUntil } : null;
   const effect = draft ? preview(draft) : null;
   const verb = closing ? "Close" : "Open";
@@ -77,8 +79,8 @@ export function MachineChangeModal({ gate, board, closing, now, busy, onCancel, 
           <label className={LABEL}>
             {closing ? "Closed until" : "Run until"}
             <select className={FIELD} value={runUntil} onChange={(event) => setUntil(event.target.value as "day" | "night")}>
-              <option value="day" disabled={!dayPossible}>End of D/S (20:00)</option>
-              <option value="night" disabled={!runs.night}>End of N/S (08:00)</option>
+              <option value="day" disabled={!dayPossible}>End of D/S ({shiftEndText("day", otOn.day, schedule)})</option>
+              <option value="night" disabled={!nightPossible}>End of N/S ({shiftEndText("night", otOn.night, schedule)})</option>
             </select>
           </label>
         </div>

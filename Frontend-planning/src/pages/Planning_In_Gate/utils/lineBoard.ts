@@ -1,4 +1,36 @@
 import type { CapacityDay, LotItem } from "../../Capacity_Leveling/types";
+import { FPC_AUTO_GATES } from "../../Planning_Summary_Gate/utils/gateUnits.ts";
+
+/** FPC-AUTO gates keep lots of the same product on the same line in Planning In Gate. */
+export const shouldGroupLinesByProduct = (gate: string): boolean => FPC_AUTO_GATES.has(gate);
+
+export interface PlaceLotsOptions {
+  /** Keep lots of the same product on the same line while shift capacity allows (FPC-AUTO). */
+  groupByProduct?: boolean;
+}
+
+/** Normalized product identity for line grouping; blank or mixed-product cards do not group. */
+export const lineProductKey = (lot: Pick<LotItem, "product">): string => {
+  const name = lot.product?.trim() ?? "";
+  if (!name || name === "Multiple products") return "";
+  return name.toUpperCase();
+};
+
+/** Per-line product state passed into `pickLine` when grouping same-product lots on the same line. */
+export interface ProductLineContext {
+  /** Products already placed on each line in the target shift. */
+  products: readonly ReadonlySet<string>[];
+  /** Most recent product placed on each line in the target shift. */
+  lastProduct: readonly (string | null)[];
+  /** Whether each line already has at least one lot in the target shift. */
+  hasLots: readonly boolean[];
+  /** Most recent product placed on each line at the end of D/S (for D/S -> N/S continuity). */
+  dayLastProduct?: readonly (string | null)[];
+  /** Products that still have at least one more lot later in the target shift. */
+  upcomingProducts?: ReadonlySet<string>;
+  /** Products already placed on each line across any shift (for over / other alignment). */
+  anyShiftProducts?: readonly ReadonlySet<string>[];
+}
 
 /** One open line (or machine) of the gate on the chosen date. */
 export interface BoardLine {
@@ -242,13 +274,23 @@ export interface LotPlacement {
   fixedNotOpen: boolean;
 }
 
+const leastLoaded = (candidates: readonly number[], used: (line: number) => number): number =>
+  candidates.reduce((best, index) => (used(index) < used(best) ? index : best));
+
 /**
  * The line a lot goes to: of the lines running that shift, the one with the least work in it. A product
  * with fixed machines goes only to those machines when one of them runs the shift; a product with a
  * machine type (Q, P on AT-FVAC) only to lines of that type.
+ * When `productContext` is supplied (FPC-AUTO), prefers a line already running the same product that still
+ * has shift room, continues D/S -> N/S on the same machine, claims an empty line before mixing products,
+ * and avoids interrupting another product that still has lots queued in the same shift.
  */
 export function pickLine(
-  lot: LotItem, shift: BoardShift, lines: readonly LineOption[], used: (line: number) => number,
+  lot: LotItem,
+  shift: BoardShift,
+  lines: readonly LineOption[],
+  used: (line: number) => number,
+  productContext?: ProductLineContext,
 ): { line: number; fixedNotOpen: boolean } {
   const all = lines.map((_, index) => index);
   const running = shift === "day" || shift === "night" ? all.filter((index) => lines[index].shifts[shift]) : [];
@@ -258,31 +300,165 @@ export function pickLine(
   const type = lot.mcType?.trim().toUpperCase();
   const typed = !allowed.length && type ? pool.filter((index) => lines[index].mcType?.trim().toUpperCase().startsWith(type)) : [];
   const candidates = allowed.length ? allowed : typed.length ? typed : pool;
-  return {
-    line: candidates.reduce((best, index) => (used(index) < used(best) ? index : best)),
-    // A line without a machine name may be the fixed machine, so only named lines can rule it out.
-    fixedNotOpen: fixed.length > 0 && !allowed.length && pool.every((index) => lines[index].mcNo),
-  };
+  // A line without a machine name may be the fixed machine, so only named lines can rule it out.
+  const fixedNotOpen = fixed.length > 0 && !allowed.length && pool.every((index) => lines[index].mcNo);
+
+  const prod = productContext ? lineProductKey(lot) : "";
+  if (!productContext || !prod) {
+    return { line: leastLoaded(candidates, used), fixedNotOpen };
+  }
+
+  if (shift === "day" || shift === "night") {
+    const load = lotLoad(lot) ?? 0;
+    const fits = (line: number): boolean => {
+      const cap = lines[line].shiftMin[shift];
+      return typeof cap === "number" && cap > 0 && used(line) + load <= cap + 0.01;
+    };
+
+    // 1. Continue on a line whose latest lot in this shift is the same product and still has room.
+    const sameTail = candidates.filter((line) => productContext.lastProduct[line] === prod && fits(line));
+    if (sameTail.length) return { line: leastLoaded(sameTail, used), fixedNotOpen };
+
+    // 2. Otherwise reuse a line that already ran this product earlier in this shift and still has room.
+    const sameShift = candidates.filter((line) => productContext.products[line].has(prod) && fits(line));
+    if (sameShift.length) return { line: leastLoaded(sameShift, used), fixedNotOpen };
+
+    // 3. In N/S, continue on an empty line that finished D/S with this same product.
+    if (shift === "night" && productContext.dayLastProduct) {
+      const carried = candidates.filter(
+        (line) => !productContext.hasLots[line] && productContext.dayLastProduct![line] === prod && fits(line),
+      );
+      if (carried.length) return { line: leastLoaded(carried, used), fixedNotOpen };
+    }
+
+    // 4. Claim an empty line before mixing onto a line running another product; in N/S avoid
+    //    overwriting a line whose D/S product still has lots queued in N/S.
+    const empty = candidates.filter((line) => !productContext.hasLots[line]);
+    if (empty.length) {
+      if (shift === "night" && productContext.dayLastProduct && productContext.upcomingProducts) {
+        const unreserved = empty.filter((line) => {
+          const prev = productContext.dayLastProduct![line];
+          return !prev || prev === prod || !productContext.upcomingProducts!.has(prev);
+        });
+        if (unreserved.length) return { line: leastLoaded(unreserved, used), fixedNotOpen };
+      }
+      return { line: leastLoaded(empty, used), fixedNotOpen };
+    }
+
+    // 5. All lines busy and no same-product line has room: prefer lines that still fit, and among
+    //    them avoid interrupting a product that still has more lots coming in this shift.
+    const fitting = candidates.filter(fits);
+    const available = fitting.length ? fitting : candidates;
+    if (productContext.upcomingProducts?.size) {
+      const finished = available.filter((line) => {
+        const tail = productContext.lastProduct[line];
+        return !tail || !productContext.upcomingProducts!.has(tail);
+      });
+      if (finished.length) return { line: leastLoaded(finished, used), fixedNotOpen };
+    }
+    return { line: leastLoaded(available, used), fixedNotOpen };
+  }
+
+  // Over-capacity / No-load lots line up under a machine already running the same product when one exists.
+  const sameInSection = candidates.filter((line) => productContext.products[line].has(prod));
+  if (sameInSection.length) return { line: leastLoaded(sameInSection, used), fixedNotOpen };
+  if (productContext.anyShiftProducts) {
+    const sameEarlier = candidates.filter((line) => productContext.anyShiftProducts![line].has(prod));
+    if (sameEarlier.length) return { line: leastLoaded(sameEarlier, used), fixedNotOpen };
+  }
+  return { line: leastLoaded(candidates, used), fixedNotOpen };
 }
 
 /** Each lot placed on a line, in the shift `shiftOf` gives it (D/S, N/S, over capacity). */
 export function placeLots(
-  lots: readonly LotItem[], lines: readonly LineOption[], shiftOf: (lot: LotItem) => BoardShift,
+  lots: readonly LotItem[],
+  lines: readonly LineOption[],
+  shiftOf: (lot: LotItem) => BoardShift,
+  options?: PlaceLotsOptions,
 ): LotPlacement[] {
   if (!lines.length) return [];
   const inShift = { day: lines.map(() => 0), night: lines.map(() => 0) };
   const total = lines.map(() => 0);
-  return lots
+  const sorted = lots
     .map((lot, order) => ({ lot, order, shift: shiftOf(lot) }))
-    .sort((a, b) => SHIFT_ORDER[a.shift] - SHIFT_ORDER[b.shift] || a.order - b.order)
-    .map(({ lot, order, shift }) => {
-      const timed = shift === "day" || shift === "night" ? inShift[shift] : null;
-      const target = pickLine(lot, shift, lines, (index) => (timed ?? total)[index]);
-      const load = lotLoad(lot) ?? 0;
-      total[target.line] += load;
-      if (timed) timed[target.line] += load;
-      return { lot, order, shift, ...target };
-    });
+    .sort((a, b) => SHIFT_ORDER[a.shift] - SHIFT_ORDER[b.shift] || a.order - b.order);
+
+  const groupByProduct = Boolean(options?.groupByProduct);
+  const products: Record<BoardShift, Set<string>[]> = {
+    day: lines.map(() => new Set<string>()),
+    night: lines.map(() => new Set<string>()),
+    over: lines.map(() => new Set<string>()),
+    other: lines.map(() => new Set<string>()),
+  };
+  const anyShiftProducts = lines.map(() => new Set<string>());
+  const lastProduct: Record<BoardShift, (string | null)[]> = {
+    day: lines.map(() => null),
+    night: lines.map(() => null),
+    over: lines.map(() => null),
+    other: lines.map(() => null),
+  };
+  const hasLots: Record<BoardShift, boolean[]> = {
+    day: lines.map(() => false),
+    night: lines.map(() => false),
+    over: lines.map(() => false),
+    other: lines.map(() => false),
+  };
+  const remainingCount: Record<BoardShift, Map<string, number>> = {
+    day: new Map(),
+    night: new Map(),
+    over: new Map(),
+    other: new Map(),
+  };
+  const upcomingSets: Record<BoardShift, Set<string>> = {
+    day: new Set(),
+    night: new Set(),
+    over: new Set(),
+    other: new Set(),
+  };
+  if (groupByProduct) {
+    for (const { lot, shift } of sorted) {
+      const prod = lineProductKey(lot);
+      if (!prod) continue;
+      remainingCount[shift].set(prod, (remainingCount[shift].get(prod) ?? 0) + 1);
+      upcomingSets[shift].add(prod);
+    }
+  }
+
+  return sorted.map(({ lot, order, shift }) => {
+    const prod = groupByProduct ? lineProductKey(lot) : "";
+    if (groupByProduct && prod) {
+      const left = (remainingCount[shift].get(prod) ?? 0) - 1;
+      if (left > 0) remainingCount[shift].set(prod, left);
+      else {
+        remainingCount[shift].delete(prod);
+        upcomingSets[shift].delete(prod);
+      }
+    }
+    const timed = shift === "day" || shift === "night" ? inShift[shift] : null;
+    const context: ProductLineContext | undefined = groupByProduct
+      ? {
+          products: products[shift],
+          lastProduct: lastProduct[shift],
+          hasLots: hasLots[shift],
+          dayLastProduct: shift === "night" ? lastProduct.day : undefined,
+          upcomingProducts: upcomingSets[shift],
+          anyShiftProducts,
+        }
+      : undefined;
+    const target = pickLine(lot, shift, lines, (index) => (timed ?? total)[index], context);
+    const load = lotLoad(lot) ?? 0;
+    total[target.line] += load;
+    if (timed) timed[target.line] += load;
+    if (groupByProduct) {
+      hasLots[shift][target.line] = true;
+      if (prod) {
+        products[shift][target.line].add(prod);
+        anyShiftProducts[target.line].add(prod);
+        lastProduct[shift][target.line] = prod;
+      }
+    }
+    return { lot, order, shift, ...target };
+  });
 }
 
 /** The columns of the placed lots, each shift in queue order. */
@@ -333,8 +509,9 @@ export function buildLineBoard<L extends LineOption>(
   lines: readonly L[],
   shiftOf: (lot: LotItem) => BoardShift,
   priorityOf: (lot: LotItem) => SoPriority | null = () => null,
+  options?: PlaceLotsOptions,
 ): Array<BoardColumn<L>> {
-  return boardColumns(lines, placeLots(lots, lines, shiftOf), priorityOf);
+  return boardColumns(lines, placeLots(lots, lines, shiftOf, options), priorityOf);
 }
 
 /**
