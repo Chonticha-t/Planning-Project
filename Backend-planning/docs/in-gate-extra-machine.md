@@ -53,7 +53,8 @@ the gate's machines:
 - `/load` does not return every date's capacity, for example the running night's (which from 00:00 to 08:00 belongs to
   the day before). Capacity Configuration reads such a date on its own (`useAdjustments.ts`) and the dialog says
   "Loading this date…" until it is there.
-- Some hours is off, with the reason under it, for the gates that count people. Dates that
+- Some hours is off, with the reason under it, for the gates that count people; choosing such a gate goes back to
+  Custom MC. Dates that
   have passed or are more than 90 days ahead are dimmed.
 
 ## Where the changes show

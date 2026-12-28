@@ -619,6 +619,11 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
     setSelectedGate(gate);
     setCustomMcInput(null);
     setCustomMcTypes(null);
+    // Add or stop a machine does not stay chosen on a gate that counts people.
+    if (someHours && peopleGateReason(gate)) {
+      setSomeHours(false);
+      setSpecialAction("mc");
+    }
   };
 
   const updateShift = (code: Shift, patch: Partial<ShiftConfig>) => {
@@ -1463,7 +1468,7 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
           <div aria-hidden className="mb-2 text-[13px] font-semibold text-slate-900 [@media(max-height:760px)]:mb-1">Some hours</div>
           <label
             className={`relative flex items-center gap-2.5 rounded-lg border px-2.5 py-2 transition-colors has-[input:focus-visible]:ring-2 has-[input:focus-visible]:ring-indigo-500 ${
-              someHours ? ACTION_STYLE.mc.card : "border-transparent"
+              someHours && !hoursBlocked ? ACTION_STYLE.mc.card : "border-transparent"
             } ${hoursBlocked ? "cursor-not-allowed" : `cursor-pointer ${someHours ? "" : "hover:bg-slate-50"}`}`}
           >
             <input
@@ -1983,6 +1988,9 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
           <AdjustmentList
             model={adjust}
             onAdd={() => {
+              // A gate that counts people has no machine to add: start from the first gate of its group that has.
+              const withMachines = gatesOfGroup(resourceGroup).find((gate) => !peopleGateReason(gate));
+              if (peopleGateReason(activeGate) && withMachines) selectGate(resourceGroup, withMachines);
               setSomeHours(true);
               setMonthOffset(0);
               setActiveTab("special");

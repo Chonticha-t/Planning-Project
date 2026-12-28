@@ -174,8 +174,8 @@ export function changeMinutes(
 }
 
 /** Why no machine is added or stopped at a gate, whatever the date: its capacity counts people. Null at every other gate. */
-export const peopleGateReason = (gate: string): string | null => MANPOWER_ONLY_GATES.has(gate) ? `${gate} counts people, not machines`
-  : isMpGate(gate) ? `${gate} lines follow its MP groups. Set max lines or people in Capacity Configuration > Every day.` : null;
+export const peopleGateReason = (gate: string): string | null =>
+  MANPOWER_ONLY_GATES.has(gate) || isMpGate(gate) ? `Not for ${gate}: it counts people, not machines.` : null;
 
 export const changeKey = (gate: string, date: string) => `${gate}|${date}`;
 

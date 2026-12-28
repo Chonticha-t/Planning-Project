@@ -196,7 +196,8 @@ test("a calendar date names up to two changes of its gate, and counts more", () 
 });
 
 test("gates that count people have no machine to add or stop", () => {
-  assert.deepEqual(["FIN", "NON-FIN", "MFIN", "AT-FIN"].map((gate) => Boolean(peopleGateReason(gate))), [true, true, true, true]);
+  assert.deepEqual(["FIN", "NON-FIN", "MFIN", "AT-FIN"].map(peopleGateReason),
+    ["FIN", "NON-FIN", "MFIN", "AT-FIN"].map((gate) => `Not for ${gate}: it counts people, not machines.`));
   assert.deepEqual(["FVAC", "AT-FVAC", "FADL", "AT-FADL", "NON-FBLK", "MMOT"].map(peopleGateReason), [null, null, null, null, null, null]);
 });
 
