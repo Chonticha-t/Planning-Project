@@ -313,19 +313,6 @@
       color: var(--color-slate-500);
     }
 
-    /* The selected card's dark outline */
-    & [class~="border-[#1e1b4b]"] {
-      border-color: var(--color-base-content);
-    }
-
-    & [class~="border-l-[#1e1b4b]"] {
-      border-left-color: var(--color-base-content);
-    }
-
-    & [class~="ring-[#1e1b4b]"] {
-      --tw-ring-color: var(--color-base-content);
-    }
-
     /* Load level: green, yellow, red */
     & [class~="bg-[#d1fae5]"] {
       background-color: var(--color-emerald-100);

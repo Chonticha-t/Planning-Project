@@ -367,7 +367,7 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
     const peerColor = primaryPeer ? peerColorForUser(primaryPeer.username) : null;
     const isPeerDragging = primaryPeer?.action === "dragging";
     const isPeerFilled = Boolean(peerColor) && !isExactSelected && !isSameProduct;
-    const isDarkCard = isExactSelected || isSameProduct || isPeerFilled;
+    const isHighlighted = isExactSelected || isSameProduct;
     const peerReorders = peerIndex?.byReorderCardKey.get(presenceKey) ?? EMPTY_REORDERS;
 
     // Each card is a row of the board's table: one line under it and the shift colour on its left edge.
@@ -378,11 +378,9 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
       ? `border-b border-orange-100/90 ${shiftLeftBorder} bg-orange-50/25 text-base-content hover:bg-orange-50/70`
       : `border-b border-slate-100 ${shiftLeftBorder} bg-base-100 text-base-content hover:bg-slate-50`;
     if (isExactSelected) {
-      cardStyle =
-        "border-b border-[#1e1b4b] border-l-2 border-l-[#1e1b4b] bg-[#4f46e5] text-white ring-2 ring-inset ring-[#1e1b4b]";
+      cardStyle = "border-b border-indigo-300 border-l-2 border-l-[#4f46e5] bg-indigo-200 text-slate-900";
     } else if (isSameProduct) {
-      cardStyle =
-        "border-b border-slate-100 border-l-2 border-l-[#1e1b4b] bg-[#4f46e5] text-white";
+      cardStyle = `border-b border-indigo-200 ${passed ? "border-l-2 border-l-transparent" : shiftLeftBorder} bg-indigo-100 text-slate-900`;
     } else if (isPeerFilled) {
       cardStyle = isPeerDragging
         ? "border-b border-l-2 text-white opacity-90"
@@ -651,7 +649,7 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
           {isNeedCard ? (
             <>
               <div className="flex items-center gap-2 min-w-0 flex-1">
-                {renderSelectSlot(isDarkCard ? "text-white/80" : "text-orange-600/60")}
+                {renderSelectSlot(isPeerFilled ? "text-white/80" : isHighlighted ? "text-slate-600" : "text-orange-600/60")}
                 {moved && (
                   <span
                     aria-label={isLate ? "Moved (Late)" : isEarly ? "Moved (Early · Coming)" : "Moved (On time)"}
@@ -660,14 +658,14 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
                     }`}
                     className={`h-2 w-2 rounded-full shrink-0 ${
                       isLate ? "bg-rose-500" : isEarly ? "bg-amber-400" : "bg-emerald-500"
-                    } ${isDarkCard ? "ring-1 ring-white/85" : ""}`}
+                    } ${isPeerFilled ? "ring-1 ring-white/85" : ""}`}
                   />
                 )}
                 {isNew && (
                   <span
                     style={isPeerFilled && peerColor ? { color: peerColor.solid } : undefined}
                     className={`inline-flex shrink-0 items-center rounded px-1.5 py-0.5 text-[9.5px] font-extrabold uppercase tracking-wide leading-none ${
-                      isDarkCard
+                      isPeerFilled
                         ? "bg-white text-[#4f46e5]"
                         : "bg-[#4f46e5] text-white"
                     }`}
@@ -704,7 +702,7 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
                   }}
                   onDoubleClick={(e) => e.stopPropagation()}
                   className={`inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-md transition-colors cursor-pointer ${
-                    isDarkCard
+                    isPeerFilled
                       ? "text-white/80 hover:bg-white/20 hover:text-white"
                       : needMenu?.lot.id === lot.id
                       ? "bg-orange-200/80 text-orange-900"
@@ -718,7 +716,7 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
           ) : (
             <>
               <div className="flex items-center gap-2 min-w-0">
-                {!passed && renderSelectSlot(isDarkCard ? "text-white/80" : "text-base-content/40")}
+                {!passed && renderSelectSlot(isPeerFilled ? "text-white/80" : isHighlighted ? "text-slate-600" : "text-base-content/40")}
                 {passed && (
                   <svg
                     width="13"
@@ -728,11 +726,11 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
                     aria-label={passedText ?? undefined}
                     className="shrink-0 mx-[1.5px]"
                   >
-                    <circle cx="12" cy="12" r="11" fill={isDarkCard ? "#ffffff" : "#059669"} />
+                    <circle cx="12" cy="12" r="11" fill={isPeerFilled ? "#ffffff" : "#059669"} />
                     <path
                       d="m7.5 12.5 3 3 6-6"
                       fill="none"
-                      stroke={isDarkCard ? "#059669" : "#ffffff"}
+                      stroke={isPeerFilled ? "#059669" : "#ffffff"}
                       strokeWidth="2.6"
                       strokeLinecap="round"
                       strokeLinejoin="round"
@@ -747,14 +745,14 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
                     }`}
                     className={`h-2 w-2 rounded-full shrink-0 ${
                       isLate ? "bg-rose-500" : isEarly ? "bg-amber-400" : "bg-emerald-500"
-                    } ${isDarkCard ? "ring-1 ring-white/85" : ""}`}
+                    } ${isPeerFilled ? "ring-1 ring-white/85" : ""}`}
                   />
                 )}
                 {isNew && (
                   <span
                     style={isPeerFilled && peerColor ? { color: peerColor.solid } : undefined}
                     className={`inline-flex shrink-0 items-center rounded px-1.5 py-0.5 text-[9.5px] font-extrabold uppercase tracking-wide leading-none ${
-                      isDarkCard
+                      isPeerFilled
                         ? "bg-white text-[#4f46e5]"
                         : "bg-[#4f46e5] text-white"
                     }`}
@@ -776,21 +774,21 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
                     <svg width="12" height="13" viewBox="0 0 14 16" fill="none" aria-hidden="true">
                       <path
                         d="M2.5 1.5H8.8L12.5 5.2V13.5C12.5 14.05 12.05 14.5 11.5 14.5H2.5C1.95 14.5 1.5 14.05 1.5 13.5V2.5C1.5 1.95 1.95 1.5 2.5 1.5Z"
-                        fill={isDarkCard ? "#dbeafe" : "#2563eb"}
-                        stroke={isDarkCard ? "#1e3a8a" : "#1d4ed8"}
+                        fill={isPeerFilled ? "#dbeafe" : "#2563eb"}
+                        stroke={isPeerFilled ? "#1e3a8a" : "#1d4ed8"}
                         strokeWidth="1.2"
                         strokeLinejoin="round"
                       />
                       <path
                         d="M8.8 1.5V5.2H12.5"
                         fill="#93c5fd"
-                        stroke={isDarkCard ? "#1e3a8a" : "#1d4ed8"}
+                        stroke={isPeerFilled ? "#1e3a8a" : "#1d4ed8"}
                         strokeWidth="1.1"
                         strokeLinejoin="round"
                       />
                       <path
                         d="M4 7.8H10M4 10.2H10M4 12.4H7.6"
-                        stroke={isDarkCard ? "#1d4ed8" : "#ffffff"}
+                        stroke={isPeerFilled ? "#1d4ed8" : "#ffffff"}
                         strokeWidth="1.15"
                         strokeLinecap="round"
                       />
@@ -799,10 +797,12 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
                 )}
                 <span
                   className={`text-[10.5px] font-mono tabular-nums ${
-                    isExactSelected || isPeerFilled
+                    isPeerFilled
                       ? "text-white font-semibold"
+                      : isExactSelected
+                      ? "text-slate-900 font-bold"
                       : isSameProduct
-                      ? "text-white/85"
+                      ? "text-slate-700 font-medium"
                       : variant === "other"
                       ? "text-base-content/75 font-medium"
                       : passed
