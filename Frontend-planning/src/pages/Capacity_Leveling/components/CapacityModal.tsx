@@ -40,9 +40,10 @@ import type {
   ShiftConfig,
   SpecialDay,
 } from "../types";
-import { CapacityAdjustments, type AdjustmentsSource } from "./CapacityAdjustments";
+import { AdjustmentDialogs, AdjustmentList } from "./CapacityAdjustments";
 import { Dropdown } from "./Dropdown";
 import { fetchCapacity, fetchCapacityMachines, fetchFactoryCalendar, saveCapacity, toApiFailure } from "../hooks/api";
+import { useAdjustments, type AdjustmentsSource } from "../hooks/useAdjustments";
 import {
   fitMcNos,
   fitMcNosByType,
@@ -58,7 +59,7 @@ import {
 import { calendarShiftOpen, monthRange, shiftRuns, type FactoryCalendar } from "../utils/capacityCalendar";
 import { SHIFT_FIXED_MIN, GATE_SHIFT_MIN, MANPOWER_GATES, MANPOWER_ONLY_GATES, LINE_MP_GATES, formatMinutes, shiftCapacityMin } from "../utils/levelingCalculations";
 import { mcTypesLabel, mcTypesOf, sameMcTypes, sumMcTypes, withMcType, type McTypes } from "../utils/mcTypes";
-import { changesOnDate } from "../utils/capacityChanges";
+import { changesOnDate, peopleGateReason } from "../utils/capacityChanges";
 import { dailyMcText, dateStatus, gatesOnDate, gatesOnDateText, SPECIAL_LABEL, withSpecialDay, type GatesOnDate } from "../utils/specialDays";
 import { hasStandard, resetGateToStandard, standardChanges, standardLabel } from "../utils/capacityStandard";
 import { capacityBasis, capacityFieldLabels, capacityFormula, formatHours, formulaLineMinutes, gatePeople, lineLimitText, mcText } from "../utils/capacityFormula";
@@ -66,7 +67,6 @@ import { customMcError, hasShiftErrors, shiftErrors, type ShiftErrors, type Shif
 import { BTN_PRIMARY, BTN_SECONDARY } from "../utils/dialogStyles";
 import type { EditingScope } from "../utils/editingPresence";
 import { fpcLineOf, gateInCategory, SMT_GATES } from "../../Planning_Summary_Gate/utils/gateUnits";
-import { factoryWorkDate } from "../../Planning_In_Gate/utils/todayRollover";
 import "./capacityModal.css";
 
 interface CapacityModalProps {
@@ -79,7 +79,7 @@ interface CapacityModalProps {
   initialCategory?: ProcessCategory;
   initialTab?: "standard" | "special" | "table";
   initialDate?: string | null;
-  /** Machines added or stopped on one date, shared with Planning In Gate (the Adjustments tab). */
+  /** Machines added or stopped on one date, shared with Planning In Gate (By date, Some hours). */
   adjustments: AdjustmentsSource;
 }
 
@@ -102,7 +102,7 @@ type SpecialAction = SpecialDay | "mc" | "clear";
 type GateScope = "gate" | CapacityResourceGroup | "all";
 type GateEntry = { resourceGroup: CapacityResourceGroup; gate: string };
 type ConfigsByGroup = Record<CapacityResourceGroup, Record<string, GateShiftConfig>>;
-type TabId = "standard" | "special" | "table" | "adjust";
+type TabId = "standard" | "special" | "table";
 type BreakFlag = "break1" | "break2" | "lunch";
 type BreakMinKey = "break1Min" | "break2Min" | "lunchMin";
 const BREAKS: readonly { label: string; flag: BreakFlag; minKey: BreakMinKey }[] = [
@@ -110,6 +110,9 @@ const BREAKS: readonly { label: string; flag: BreakFlag; minKey: BreakMinKey }[]
   { label: "Break 2", flag: "break2", minKey: "break2Min" },
   { label: "Lunch", flag: "lunch", minKey: "lunchMin" },
 ];
+
+/** How many days ahead a machine can be added or stopped (the backend refuses later dates). */
+const HOURS_DAYS_AHEAD = 90;
 
 /** Length of the close animation in capacityModal.css (cap-dialog-out / cap-backdrop-out). */
 const CLOSE_ANIMATION_MS = 220;
@@ -127,7 +130,7 @@ const STATUS_STYLE = {
 } as const;
 
 /**
- * Each action of the Special Days tab: its icon, its card when chosen (also the line above the
+ * Each whole-shift action of the By date tab: its icon, its card when chosen (also the line above the
  * calendar), the icon's square when chosen and not, and the ring on the date under the pointer.
  */
 const ACTION_STYLE: Record<SpecialAction, { Icon: typeof Gauge; card: string; solid: string; soft: string; text: string; hover: string }> = {
@@ -287,12 +290,15 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
   const [gateScope, setGateScope] = useState<GateScope>("gate");
   const [overrideTarget, setOverrideTarget] = useState<OverrideTarget>("day");
   const [specialAction, setSpecialAction] = useState<SpecialAction>("mc");
+  // Some hours is chosen instead of a whole-shift action: a click on a date then opens the Adjust capacity dialog.
+  const [someHours, setSomeHours] = useState(false);
+  const adjust = useAdjustments(adjustments, isOpen);
   // Custom MC, as one count and per machine type (AT-FVAC: Q, P); null until edited: the shift's own MC is then used.
   const [customMcInput, setCustomMcInput] = useState<number | null>(null);
   const [customMcTypes, setCustomMcTypes] = useState<McTypes | null>(null);
   const [customMcWithOt, setCustomMcWithOt] = useState<boolean>(false);
   const [monthOffset, setMonthOffset] = useState(0);
-  const [summaryMode, setSummaryMode] = useState<"standard" | "overrides">("standard");
+  const [summaryMode, setSummaryMode] = useState<"standard" | "overrides" | "hours">("standard");
   /** Special dates list: the gate it is filtered to ("" = every gate), and the months opened or folded by hand. */
   const [listGate, setListGate] = useState("");
   const [monthsOpen, setMonthsOpen] = useState<Record<string, boolean>>({});
@@ -406,6 +412,7 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
     setCustomMcInput(null);
     setCustomMcTypes(null);
     setCustomMcWithOt(false);
+    setSomeHours(false);
     setGatesCard(null);
     setListGate("");
     setMonthsOpen({});
@@ -695,7 +702,10 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
   const firstDayDow = currentMonth.day();
   const leadingEmptySlots = firstDayDow === 0 ? 6 : firstDayDow - 1;
 
-  const targetShifts: Shift[] = overrideTarget === "both" ? ["day", "night"] : [overrideTarget];
+  // Some hours has its own From and Until, so its calendar shows both shifts.
+  const shownTarget: OverrideTarget = someHours ? "both" : overrideTarget;
+  const shiftsOf = (target: OverrideTarget): Shift[] => (target === "both" ? ["day", "night"] : [target]);
+  const targetShifts = shiftsOf(shownTarget);
   const scopeEntries: GateEntry[] =
     gateScope === "gate"
       ? [{ resourceGroup, gate: activeGate }]
@@ -704,7 +714,7 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
       : allEntries.filter((entry) => entry.resourceGroup === gateScope);
   // One count for several gates cannot say how many machines of each type (AT-FVAC: Q, P) run, so such a gate is left out.
   const unsplitGates =
-    gateScope !== "gate" && specialAction === "mc" ? scopeEntries.filter((entry) => mcTypesOf(entry.gate)).map((entry) => entry.gate) : [];
+    gateScope !== "gate" && !someHours && specialAction === "mc" ? scopeEntries.filter((entry) => mcTypesOf(entry.gate)).map((entry) => entry.gate) : [];
   const targetEntries = scopeEntries.filter((entry) => !unsplitGates.includes(entry.gate));
   const isMultiGate = targetEntries.length > 1;
   const scopeLabel =
@@ -715,13 +725,13 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
       : `All ${RESOURCE_GROUP_LABEL[gateScope]} (${targetEntries.length})`;
 
   const overrideCapMin = (otOn: boolean, mcOverride?: number): number | null => {
-    const values = targetShifts.map((s) => shiftCapacityMin({ ...gateCfg.shifts[s], enabled: true }, s, activeGate, otOn, mcOverride));
+    const values = shiftsOf(overrideTarget).map((s) => shiftCapacityMin({ ...gateCfg.shifts[s], enabled: true }, s, activeGate, otOn, mcOverride));
     return values.some((v) => v === null) ? null : values.reduce<number>((sum, v) => sum + (v ?? 0), 0);
   };
   /** What a date would run with, next to each action: AT-FIN's limits, minutes on every other gate. */
   const overrideText = (otOn: boolean, mcOverride?: number): string =>
     capacityBasis(activeGate) === "lineMp"
-      ? lineLimitText(activeGate, targetShifts.map((s) => gateCfg.shifts[s]), otOn, mcOverride)
+      ? lineLimitText(activeGate, shiftsOf(overrideTarget).map((s) => gateCfg.shifts[s]), otOn, mcOverride)
       : formatMinutes(overrideCapMin(otOn, mcOverride));
 
   const overrideFor= (date: string): SpecialDay | undefined | "mix" => {
@@ -739,9 +749,16 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
     return values.every((v) => v === values[0]) ? values[0] : "mix";
   };
 
-  /** The machines added or stopped on a date (Adjustments tab), from today on. The calendar shows them, it does not change them. */
+  /** Why Some hours cannot be used for the gate chosen. */
+  const hoursBlocked = isMultiGate ? "Choose one gate" : peopleGateReason(activeGate) ?? adjust.blocked;
+  /** Why no machine can be added or stopped on a date. */
+  const hoursBlockedOn = (date: string): string | null =>
+    date < adjust.today ? "This date has passed"
+      : date > dayjs(adjust.today).add(HOURS_DAYS_AHEAD, "day").format("YYYY-MM-DD") ? `At most ${HOURS_DAYS_AHEAD} days ahead` : null;
+
+  /** The machines added or stopped on a date, from today on. */
   const machineChangesOn = (date: string) =>
-    changesOnDate(adjustments.store.machines, targetEntries.map((entry) => entry.gate), targetShifts, date);
+    changesOnDate(adjust.changes, targetEntries.map((entry) => entry.gate), targetShifts, date);
 
   /** Several gates that differ on a date: what each one has. Null when they are all the same. */
   const gatesMixOn = (date: string): GatesOnDate | null =>
@@ -806,20 +823,9 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
     if (paintModeRef.current) writeOverride(date, paintModeRef.current);
   };
 
-  const totalOverrideCount = (() => {
-    let total = 0;
-    for (const { resourceGroup: rg, gate } of allEntries) {
-      for (const s of SHIFTS) {
-        const sh = configsByGroup[rg][gate].shifts[s];
-        total += new Set([...Object.keys(sh.specialDays || {}), ...Object.keys(sh.specialMc || {})]).size;
-      }
-    }
-    return total;
-  })();
-
-  const monthOverrideCount = Array.from({ length: daysInMonth }, (_, i) => {
+  const monthChangedCount = Array.from({ length: daysInMonth }, (_, i) => {
     const d = currentMonth.date(i + 1).format("YYYY-MM-DD");
-    return Boolean(overrideFor(d) || mcOverrideFor(d) !== undefined);
+    return Boolean(overrideFor(d) || mcOverrideFor(d) !== undefined || machineChangesOn(d));
   }).filter(Boolean).length;
 
   const offTargets = targetEntries.flatMap(({ resourceGroup: rg, gate: g }) =>
@@ -870,15 +876,14 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
 
   keysRef.current = { save: () => void handleSave(), close: () => void requestClose(), resetOpen };
 
-  const tabs: { id: TabId; label: string; Icon: typeof Gauge; count?: number }[] = [
-    { id: "standard", label: "Standard Capacity", Icon: Gauge },
-    { id: "special", label: "Special Days & Daily MC", Icon: CalendarDays, count: totalOverrideCount },
-    { id: "adjust", label: "Adjustments", Icon: Power, count: adjustments.store.machines.filter((change) => change.date >= factoryWorkDate()).length },
+  const tabs: { id: TabId; label: string; Icon: typeof Gauge }[] = [
+    { id: "standard", label: "Every day", Icon: Gauge },
+    { id: "special", label: "By date", Icon: CalendarDays },
     { id: "table", label: "All Gates", Icon: Table2 },
   ];
 
   /* ---------------------------------------------------------------------------------------------
-     Standard tab: one row per setting, Day and Night side by side.
+     Every day tab: one row per setting, Day and Night side by side.
      --------------------------------------------------------------------------------------------- */
   const settingRow = (
     label: string,
@@ -1350,7 +1355,8 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
   );
 
   /* ---------------------------------------------------------------------------------------------
-     Special Days & Daily MC tab: choose what to apply on the left, click or drag dates on the right.
+     By date tab: choose what to do on the left, then the dates on the right. A whole-shift action (special
+     day, Daily MC) paints the dates and waits for Save; Some hours opens the Adjust capacity dialog.
      --------------------------------------------------------------------------------------------- */
   const actionItems: { id: SpecialAction; label: string; sub: string }[] = [
     { id: "mc", label: "Custom MC", sub: isMultiGate ? `${targetEntries.length} gates` : overrideText(customMcWithOt, customMcCount) },
@@ -1368,12 +1374,13 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
     off: <>set a <b className="font-semibold text-slate-900">day off</b></>,
     clear: <>go <b className="font-semibold text-slate-900">back to standard</b></>,
   };
-  const brushBlocked = specialAction === "mc" && customMcInvalid;
+  const brushBlocked = !someHours && specialAction === "mc" && customMcInvalid;
 
   const renderSpecial = () => (
-    <div className="flex min-h-0 flex-1 flex-col overflow-hidden tabular-nums md:flex-row">
-      {/* Controls */}
-      <aside className="w-full shrink-0 space-y-4 overflow-y-auto border-b border-slate-200 bg-white px-5 py-4 md:w-[300px] md:border-b-0 md:border-r">
+    // A phone scrolls the controls and the calendar as one page; a wider screen scrolls each on its own.
+    <div className="flex min-h-0 flex-1 flex-col overflow-y-auto tabular-nums md:flex-row md:overflow-hidden">
+      {/* Controls. On a short screen the rows are lower and Some hours stays at the bottom while the rest scrolls. */}
+      <aside className="w-full shrink-0 space-y-4 border-b border-slate-200 bg-white px-5 pt-4 md:w-[300px] md:overflow-y-auto md:border-b-0 md:border-r [@media(max-height:760px)]:space-y-3 [@media(max-height:760px)]:pt-3">
         <div className="space-y-2">
           <div className="text-[13px] font-semibold text-slate-900">Apply to</div>
           <Dropdown
@@ -1418,7 +1425,7 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
           )}
         </div>
 
-        <div className="space-y-2">
+        {!someHours && <div className="space-y-2">
           <div className="text-[13px] font-semibold text-slate-900">Shift</div>
           <div role="group" aria-label="Override target shift" className="grid grid-cols-3 gap-1.5">
             {(
@@ -1441,13 +1448,13 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
           {offTargets.length > 0 && specialAction !== "off" && specialAction !== "clear" && (
             <p className="text-[12px] leading-snug text-slate-600">Opens {offTargets.join(", ")} (normally off)</p>
           )}
-        </div>
+        </div>}
 
         <fieldset>
-          <legend className="mb-2 text-[13px] font-semibold text-slate-900">Set dates to</legend>
+          <legend className="mb-2 text-[13px] font-semibold text-slate-900">Whole shift</legend>
           <div className="space-y-1">
             {actionItems.map((item) => {
-              const active = specialAction === item.id;
+              const active = !someHours && specialAction === item.id;
               const style = ACTION_STYLE[item.id];
               return (
                 <div
@@ -1456,7 +1463,7 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
                     active ? style.card : "border-transparent hover:bg-slate-50"
                   }`}
                 >
-                  <label className="relative flex cursor-pointer items-center gap-2.5 px-2.5 py-2">
+                  <label className="relative flex cursor-pointer items-center gap-2.5 px-2.5 py-2 [@media(max-height:760px)]:py-0.5">
                     <input
                       type="radio"
                       name="cap-special-action"
@@ -1467,6 +1474,7 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
                           setCustomMcTypes(null);
                         }
                         setSpecialAction(item.id);
+                        setSomeHours(false);
                       }}
                       className="sr-only"
                     />
@@ -1511,10 +1519,36 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
             })}
           </div>
         </fieldset>
+
+        <fieldset className={`-mx-5 border-t border-slate-200 bg-white px-5 pb-4 pt-3 [@media(max-height:760px)]:pb-2 [@media(max-height:760px)]:pt-2 ${hoursBlocked ? "" : "md:sticky md:bottom-0"}`}>
+          <legend className="sr-only">Some hours</legend>
+          <div aria-hidden className="mb-2 text-[13px] font-semibold text-slate-900 [@media(max-height:760px)]:mb-1">Some hours</div>
+          <label
+            className={`relative flex items-center gap-2.5 rounded-lg border px-2.5 py-2 transition-colors has-[input:focus-visible]:ring-2 has-[input:focus-visible]:ring-indigo-500 ${
+              someHours ? ACTION_STYLE.mc.card : "border-transparent"
+            } ${hoursBlocked ? "cursor-not-allowed" : `cursor-pointer ${someHours ? "" : "hover:bg-slate-50"}`}`}
+          >
+            <input
+              type="radio"
+              name="cap-special-action"
+              checked={someHours}
+              disabled={Boolean(hoursBlocked)}
+              onChange={() => setSomeHours(true)}
+              className="sr-only"
+            />
+            <span className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-md ${hoursBlocked ? "bg-slate-100 text-slate-400" : someHours ? ACTION_STYLE.mc.solid : ACTION_STYLE.mc.soft}`}>
+              <Power size={15} />
+            </span>
+            <span className="min-w-0">
+              <span className={`block text-[13px] leading-tight ${hoursBlocked ? "font-medium text-slate-500" : someHours ? "font-semibold text-slate-900" : "font-medium text-slate-700"}`}>Add or stop a machine</span>
+              <span className="mt-0.5 block text-[12px] leading-snug text-slate-500">{hoursBlocked ?? "Saved at once"}</span>
+            </span>
+          </label>
+        </fieldset>
       </aside>
 
       {/* Calendar */}
-      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto bg-white px-6 py-4" onScroll={() => setGatesCard(null)}>
+      <div className="flex shrink-0 flex-col bg-white px-4 py-4 md:min-h-0 md:flex-1 md:shrink md:overflow-y-auto md:px-6" onScroll={() => setGatesCard(null)}>
         <div className="mb-2 flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
           <div className="flex items-center gap-2.5">
             <div className="flex items-center overflow-hidden rounded-lg border border-slate-300 bg-white shadow-xs">
@@ -1549,7 +1583,7 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
             )}
           </div>
           <span className="text-[12.5px] text-slate-600">
-            {monthOverrideCount} special date{monthOverrideCount === 1 ? "" : "s"}
+            {monthChangedCount} date{monthChangedCount === 1 ? "" : "s"} changed
           </span>
         </div>
 
@@ -1563,17 +1597,22 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
           </div>
         )}
 
-        {adjustments.store.error && !adjustments.store.ready && (
+        {adjust.store.error && !adjust.store.ready && (
           <div className="mb-3 flex items-center gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[12px] text-amber-800">
             <AlertTriangle size={13} />
             Machines added or stopped could not be loaded, so the dates do not show them.
+            <button type="button" className="font-semibold underline cursor-pointer" onClick={adjust.store.reload}>Retry</button>
           </div>
         )}
 
         {/* What a click on a date does now. */}
         <div className="mb-5 flex items-center gap-2 text-[13px]">
-          <brush.Icon size={15} className={`shrink-0 ${brush.text}`} />
-          {brushBlocked ? (
+          {someHours ? <Power size={15} className="shrink-0 text-indigo-600" /> : <brush.Icon size={15} className={`shrink-0 ${brush.text}`} />}
+          {someHours ? (
+            <span className="min-w-0 text-slate-600">
+              {hoursBlocked ?? <>Click a date to <b className="font-semibold text-slate-900">add or stop a machine</b> at {activeGate}</>}
+            </span>
+          ) : brushBlocked ? (
             <span className={`font-medium ${ERROR_TEXT}`}>Enter a valid MC count before choosing dates.</span>
           ) : (
             <span className="min-w-0 text-slate-600" title={specialAction === "clear" ? undefined : "Click a date that already has it to remove it."}>
@@ -1622,7 +1661,7 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
 
             // One gate in Both mode whose shifts differ: the exact Day and Night values, a line each.
             const sides = ((): Record<Shift, string> | null => {
-              if (isMultiGate || overrideTarget !== "both") return null;
+              if (isMultiGate || shownTarget !== "both") return null;
               if (status === "mix") {
                 const fmtSide = (sh: ShiftConfig, s: Shift, dType: SpecialDay | undefined, mcVal: string | undefined) => {
                   if (!shiftRuns(sh.enabled, calOpen[s], dType)) return "Off";
@@ -1648,18 +1687,21 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
             const baseSubText = (() => {
               if (badgeText || isMultiGate) return null;
               if (sidesText) return sidesText;
-              const s = overrideTarget === "night" ? "night" : "day";
+              const s = shownTarget === "night" ? "night" : "day";
               const sh = gateCfg.shifts[s];
               if (!shiftRuns(sh.enabled, calOpen[s])) return "Off";
               return `${mcText(activeGate, sh)} MC${sh.otEnabled ? " · OT" : ""}`;
             })();
 
             const StatusIcon = status && status !== "mix" ? ACTION_STYLE[status].Icon : null;
+            const noHours = someHours ? hoursBlocked ?? hoursBlockedOn(date) : null;
+            const dateBlocked = brushBlocked || Boolean(noHours);
 
             return (
               <button
                 key={d}
                 type="button"
+                aria-disabled={dateBlocked || undefined}
                 aria-label={`${date}${badgeText ? ` · ${badgeText}` : baseSubText ? ` · standard ${baseSubText}` : ""}${isHoliday ? " · holiday" : ""}`}
                 aria-description={[gatesMix && gatesOnDateText(gatesMix), ...(machineChanges?.details ?? [])].filter(Boolean).join(". ") || undefined}
                 title={
@@ -1670,7 +1712,7 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
                     : [`${dateObj.format("ddd DD/MM")} · Calendar: ${holidayLabel} · Day: ${dayMc !== undefined ? `${dayMc} ` : ""}${dayOv ? SPECIAL_LABEL[dayOv] : "standard"} · Night: ${nightMc !== undefined ? `${nightMc} ` : ""}${nightOv ? SPECIAL_LABEL[nightOv] : "standard"}`, ...(machineChanges?.details ?? [])].join("\n")
                 }
                 onMouseDown={(e) => {
-                  if (e.button !== 0) return;
+                  if (e.button !== 0 || someHours) return;
                   e.preventDefault();
                   setGatesCard(null);
                   startPaint(date);
@@ -1685,11 +1727,13 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
                 }}
                 onBlur={() => setGatesCard(null)}
                 onClick={(e) => {
-                  if (e.detail === 0) startPaint(date);
+                  if (someHours) {
+                    if (!noHours) void requirePlanner(() => adjust.open(activeGate, date));
+                  } else if (e.detail === 0) startPaint(date);
                 }}
                 className={`flex min-w-0 flex-col justify-between gap-1 rounded-lg border px-2 py-1.5 text-left transition-colors focus-visible:outline-2 focus-visible:outline-indigo-500 ${
                   status ? STATUS_STYLE[status].tile : isHoliday ? "border-transparent bg-rose-50" : "border-slate-200 bg-white"
-                } ${brushBlocked ? "cursor-not-allowed" : `cursor-pointer hover:ring-2 ${brush.hover}`}`}
+                } ${noHours ? "cursor-not-allowed opacity-60" : brushBlocked ? "cursor-not-allowed" : `cursor-pointer hover:ring-2 ${someHours ? ACTION_STYLE.mc.hover : brush.hover}`}`}
               >
                 <span className="flex w-full items-center justify-between gap-1">
                   <span
@@ -1818,6 +1862,7 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
       selectGate(it.resourceGroup, it.gate);
       setGateScope("gate");
       setOverrideTarget(it.shift);
+      setSomeHours(false);
       setMonthOffset(dayjs(it.date).startOf("month").diff(dayjs().startOf("month"), "month"));
       setActiveTab("special");
     };
@@ -1849,6 +1894,10 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
               Special dates
               <span className="font-normal">{allOverrides.length}</span>
             </button>
+            <button type="button" aria-pressed={summaryMode === "hours"} onClick={() => setSummaryMode("hours")} className={segBtn(summaryMode === "hours")}>
+              Added / stopped
+              <span className="font-normal">{adjust.changes.length}</span>
+            </button>
             {summaryMode === "overrides" && rowsPerGate.size > 1 && (
               <div className="ml-2 w-[210px]">
                 <Dropdown
@@ -1870,14 +1919,14 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
               </div>
             )}
           </div>
-          <div className="flex items-center gap-5 text-[13px] text-slate-700">
+          {summaryMode !== "hours" && <div className="flex items-center gap-5 text-[13px] text-slate-700">
             <span className="inline-flex items-center gap-1.5">
               <Sun size={14} className="text-amber-500" /> Day <strong className="font-semibold text-slate-900">{baseMc("day")} MC</strong>
             </span>
             <span className="inline-flex items-center gap-1.5">
               <Moon size={14} className="text-indigo-500" /> Night <strong className="font-semibold text-slate-900">{baseMc("night")} MC</strong>
             </span>
-          </div>
+          </div>}
         </div>
 
         {summaryMode === "standard" && (
@@ -1939,7 +1988,7 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
                               selectGate(opt.id, gateName);
                               setActiveTab("standard");
                             }}
-                            title="Open in Standard Capacity"
+                            title="Open in Every day"
                             className="group cursor-pointer border-b border-slate-200 transition-colors hover:bg-indigo-50"
                           >
                             <td className="whitespace-nowrap py-[7px] pl-4 pr-3 font-semibold text-slate-900 group-hover:text-indigo-700">
@@ -2013,6 +2062,18 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
           </div>
         )}
 
+        {summaryMode === "hours" && (
+          <AdjustmentList
+            model={adjust}
+            onAdd={() => {
+              setGateScope("gate");
+              setSomeHours(true);
+              setMonthOffset(0);
+              setActiveTab("special");
+            }}
+          />
+        )}
+
         {summaryMode === "overrides" &&
           (allOverrides.length === 0 ? (
             <div className="flex flex-1 flex-col items-center justify-center rounded-lg border border-dashed border-slate-300 py-12 text-center">
@@ -2021,7 +2082,7 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
               <div className="mt-1 text-[12.5px] text-slate-500">Every date uses each gate&apos;s standard capacity.</div>
               <button type="button" onClick={() => setActiveTab("special")} className={`${BTN_PRIMARY} mt-4`}>
                 <CalendarDays size={14} />
-                Set Special Days & Daily MC
+                Set dates
               </button>
             </div>
           ) : (
@@ -2147,7 +2208,7 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
             </button>
           </div>
           <div role="tablist" aria-label="Capacity sections" className="mt-3 flex gap-5 px-5">
-            {tabs.map(({ id, label, Icon, count }) => {
+            {tabs.map(({ id, label, Icon }) => {
               const active = activeTab === id;
               return (
                 <button
@@ -2162,9 +2223,6 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
                 >
                   <Icon size={14} className={active ? "text-indigo-600" : ""} />
                   {label}
-                  {count !== undefined && count > 0 && (
-                    <span className="rounded-full bg-slate-100 px-1.5 py-px text-[11px] font-medium text-slate-600 tabular-nums">{count}</span>
-                  )}
                 </button>
               );
             })}
@@ -2185,13 +2243,12 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
 
         {activeTab === "standard" && renderStandard()}
         {activeTab === "special" && renderSpecial()}
-        {activeTab === "adjust" && <CapacityAdjustments source={adjustments} gate={activeGate} unsaved={isDirty} />}
         {activeTab === "table" && renderTable()}
 
         {/* Footer */}
         <footer className="flex shrink-0 items-center justify-between gap-3 border-t border-slate-200 bg-slate-50/70 px-5 py-3">
           <div className="flex items-center gap-3">
-            {/* Resets the gate chosen in the Standard tab, so it shows there only. */}
+            {/* Resets the gate chosen in the Every day tab, so it shows there only. */}
             {activeTab === "standard" && (
               <button
                 type="button"
@@ -2238,6 +2295,8 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
           holidays={SHIFTS.filter((s) => !calendarShiftOpen(factoryCalendar, gatesCard.date, s))}
         />
       )}
+
+      <AdjustmentDialogs model={adjust} unsaved={isDirty} />
 
       {resetOpen && activeStandard && (
         <div
@@ -2303,7 +2362,7 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
             )}
 
             <div className="text-[12px] text-slate-500">
-              Special Days & Daily MC stay as they are. Nothing is stored until you press Save; Cancel discards it.
+              What is set by date stays as it is. Nothing is stored until you press Save; Cancel discards it.
             </div>
 
             <div className="flex flex-wrap items-center justify-end gap-2">

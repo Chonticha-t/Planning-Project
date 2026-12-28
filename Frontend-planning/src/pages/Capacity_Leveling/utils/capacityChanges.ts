@@ -76,7 +76,7 @@ export function changeMinutes(day: CapacityDay | undefined, changes: readonly Ex
 
 /** Why no machine is added or stopped at a gate, whatever the date: its capacity counts people. Null at every other gate. */
 export const peopleGateReason = (gate: string): string | null => MANPOWER_ONLY_GATES.has(gate) ? `${gate} counts people, not machines`
-  : isMpGate(gate) ? `${gate} lines follow its MP groups. Change max lines or people in Capacity Configuration.` : null;
+  : isMpGate(gate) ? `${gate} lines follow its MP groups. Set max lines or people in Capacity Configuration > Every day.` : null;
 
 export const changeKey = (gate: string, date: string) => `${gate}|${date}`;
 
@@ -89,7 +89,7 @@ export function changesByDay(changes: readonly ExtraMachine[]): Map<string, Extr
   return days;
 }
 
-/** What a tile of the Special Days & Daily MC calendar says about a date's changes, and the full lines behind it. */
+/** What a tile of the By date calendar says about a date's changes, and the full lines behind it. */
 export interface DateChanges { marks: { text: string; action: ExtraMachine["action"] | null }[]; details: string[] }
 
 /** The changes on a date that run in the chosen shifts. A tile names up to two of one gate; more, or several gates, are counted. */

@@ -53,6 +53,6 @@ export const shiftErrors = (shift: ShiftConfig, code: Shift): ShiftErrors => {
 
 export const hasShiftErrors = (errors: ShiftErrors) => Object.keys(errors).length > 0;
 
-/** Error of the Custom MC count on the Special Days & Daily MC tab. */
+/** Error of the Custom MC count on the By date tab. */
 export const customMcError = (value: number): string | null =>
   Number.isInteger(value) && value >= 0 ? null : "Enter a whole number, 0 or more.";

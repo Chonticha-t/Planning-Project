@@ -6,12 +6,13 @@ D/S or N/S; or it stops a running machine the same way. The pages always say **a
 table and the API keep the values `open` / `close`. The changes are stored in `planning.in_gate_extra_machine` (`inGateExtraMachine.js`) as one list that two pages share:
 
 - **Planning In Gate**, Lines: the button above the board and "Stop" or "Undo" in a line's head, for the date shown.
-- **Planning Leveling**, Capacity Configuration > Adjustments: any gate and any date of the board, and the list from
-  today on. A change is stored at once; the dialog's Save changes button has nothing to do with it.
+- **Planning Leveling**, Capacity Configuration > By date > Some hours: choose the gate, then click a date. The list of
+  every gate from today on is under All Gates > Added / stopped. A change is stored at once; the dialog's Save changes
+  button has nothing to do with it.
 
-A date's capacity is built in three steps: Standard Capacity (every day), Special
-Days & Daily MC (a whole date), Adjustments (some hours of a date). Planning Leveling then counts the load % with it and
-Planning In Gate shows the lines.
+A date's capacity is built in three steps: Every day (the standard), By date > Whole shift (Custom MC, OT, day off) and
+By date > Some hours (these changes). Planning Leveling then counts the load % with it and Planning In Gate shows the
+lines.
 
 Both pages read the list again every 30 seconds and when the window gets the focus. The capacity settings
 (`capacity_setting`, `capacity_special_day`) and saved revisions do not change.
@@ -41,18 +42,24 @@ the gate's machines:
 - One list holds what can be added and what can be stopped, each under its heading; the times and the summary appear once
   something is chosen. Nothing is chosen for the planner, so when someone else has just added Line 7 the dialog asks
   again instead of moving on to Line 8.
-- Another gate or date clears the machine and the times. Times after midnight carry their calendar date.
+- What is already changed on the date is listed on top. In Capacity Configuration each row there has Undo, which asks first
+  and then goes back to the date; in Planning In Gate, Undo is in the line's head.
+- The gate and the date are chosen on the page behind it, not in the dialog. Times after midnight carry their calendar
+  date.
 - It warns when no line is left running and, in Capacity Configuration, when that page has unsaved edits.
-- From 00:00 to 08:00 the running night still belongs to the day before, which `/load` no longer returns: the
-  Adjustments tab reads that one day on its own.
+- `/load` does not return every date's capacity, for example the running night's (which from 00:00 to 08:00 belongs to
+  the day before). Capacity Configuration reads such a date on its own (`useAdjustments.ts`) and the dialog says
+  "Loading this date…" until it is there.
+- Some hours is off, with the reason under it, for several gates at once and for the gates that count people. Dates that
+  have passed or are more than 90 days ahead are dimmed.
 
 ## Where the changes show
 
 - Planning In Gate: the line's column and the banner above the board.
 - Planning Leveling: the date's capacity and load %, the load grid's tooltip and the board's day header.
-- Capacity Configuration: the Adjustments tab lists and changes them. The Special Days & Daily MC calendar only names them
-  on their date, from today on ("Line 7 added", "3 changes"), for the gates and shifts chosen there; the MC on the tile
-  stays the setting, because a change covers only some hours.
+- Capacity Configuration: the By date calendar names them on their date, from today on ("Line 7 added", "3 changes"), for
+  the gates chosen there and, under Whole shift, the shift chosen there. The MC on the tile stays the setting, because a
+  change covers only some hours. All Gates > Added / stopped lists them with Undo.
 
 ## Table
 

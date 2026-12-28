@@ -162,7 +162,7 @@ function WhatChanges({ info, hours, before, after, effect, note }: {
         <div className="shrink-0 space-y-1 whitespace-nowrap text-right">
           {gain !== null && <p className="text-sm font-bold leading-tight">{gain ? `${gain > 0 ? "+" : "−"}${minutes(Math.abs(gain))} min` : "Same capacity"}</p>}
           <p className={`text-xs ${effect?.loadAlert ? "font-semibold text-rose-600" : "text-base-content/70"}`}>
-            {will === null ? "No capacity set" : effect?.load ? `Load ${effect.load}` : `Capacity ${minutes(will)} min`}
+            {will === null ? (day ? "No capacity set" : "Capacity not loaded") : effect?.load ? `Load ${effect.load}` : `Capacity ${minutes(will)} min`}
           </p>
         </div>
       </div>
@@ -181,8 +181,8 @@ interface AdjustProps {
   stopping?: string;
   /** False until the database can store a stop. */
   closeReady: boolean;
-  /** The gate and date fields, where the page has not chosen them already. */
-  picker?: ReactNode;
+  /** Asks to undo a change already on this date, where the page has no other Undo beside it. */
+  onUndo?: (change: ExtraMachine) => void;
   /** Why nothing can be changed at this gate on this date. */
   blocked?: string | null;
   /** Something about the page that the numbers leave out. */
@@ -205,7 +205,7 @@ interface Form {
  * Adds one more machine, or stops a running one, on one date to the end of a shift. One list holds both,
  * under their own headings; the times and what changes follow once something is chosen.
  */
-export function AdjustCapacityDialog({ info, stopping, closeReady, picker, blocked: blockedBy, note, effectOf, busy, onCancel, onConfirm }: AdjustProps) {
+export function AdjustCapacityDialog({ info, stopping, closeReady, onUndo, blocked: blockedBy, note, effectOf, busy, onCancel, onConfirm }: AdjustProps) {
   const { gate, date, day, changes, machines, now } = info;
   const { open, close, runs, named } = useMemo(() => dayAdjustment(day, changes, machines), [day, changes, machines]);
   // Another gate or date starts afresh: a machine or time chosen for the last one never comes along.
@@ -243,11 +243,14 @@ export function AdjustCapacityDialog({ info, stopping, closeReady, picker, block
     confirmText={draft ? `${stops ? "Stop" : "Add"} ${draft.mcNo}` : "Save"}
     busy={busy} disabled={!draft} onCancel={onCancel} onConfirm={() => { if (draft) onConfirm(draft); }}
   >
-    {picker}
     {changes.length > 0 && <section className="space-y-1.5">
       <h3 className={DIALOG_LABEL}>Already on this date</h3>
       <ul className="max-h-24 space-y-1 overflow-y-auto text-xs text-base-content/75">
-        {changes.map((change) => <li key={change.id}><span className="font-semibold text-base-content">{changeText(change)}</span> by {change.openedBy}</li>)}
+        {changes.map((change) => <li key={change.id} className="flex items-baseline justify-between gap-3">
+          <span><span className="font-semibold text-base-content">{changeText(change)}</span> by {change.openedBy}</span>
+          {onUndo && <button type="button" disabled={busy} onClick={() => onUndo(change)} aria-label={`Undo ${change.mcNo}`}
+            className="shrink-0 cursor-pointer rounded px-1.5 font-semibold text-indigo-700 hover:underline">Undo</button>}
+        </li>)}
       </ul>
     </section>}
     {blocked ? <p className={NOTICE}>{blocked}</p> : <>
