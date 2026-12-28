@@ -73,7 +73,10 @@ export const DatePickerPopover: React.FC<DatePickerPopoverProps> = ({
       }
     };
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
+      if (e.key !== "Escape") return;
+      // The drawer listens on window: without this, one Esc would close the drawer too.
+      e.stopPropagation();
+      onClose();
     };
     document.addEventListener("mousedown", handleMouseDown);
     document.addEventListener("keydown", handleKeyDown);

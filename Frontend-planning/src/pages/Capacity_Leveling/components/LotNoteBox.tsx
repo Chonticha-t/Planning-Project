@@ -112,7 +112,7 @@ export const LotNoteBox: React.FC<LotNoteBoxProps> = ({ lotNo, readOnly = false,
   return (
     <div className={flat ? "flex flex-col gap-2" : "rounded-xl border border-slate-200/90 p-3.5 bg-base-100 shadow-2xs flex flex-col gap-2"}>
       <div className="flex items-center justify-between">
-        <span className={flat ? "text-[11px] font-semibold uppercase tracking-wider text-slate-500" : "font-bold text-base-content text-[12px]"}>
+        <span className={flat ? "text-[13.5px] font-semibold text-slate-900" : "font-bold text-base-content text-[12px]"}>
           Note
         </span>
         {lotNo && <span className="text-slate-500 text-[12px] font-normal">Shared across all gates</span>}

@@ -5,10 +5,22 @@ import dayjs from "dayjs";
 import {
   ArrowUpToLine,
   Calendar as CalendarIcon,
+  ChevronDown,
+  CircleCheck,
+  CirclePause,
+  CircuitBoard,
+  Clock,
   Layers,
+  ListOrdered,
+  LogOut,
+  MapPin,
+  Package,
+  Pin,
   Settings,
+  TriangleAlert,
   X,
   ArrowRight,
+  type LucideIcon,
 } from "lucide-react";
 import type { CapacityDay, LotItem, LotNoteEntry, DayGateLoad, MoveHistoryEntry, LevelingData, ProcessCategory, Shift } from "../types";
 import { countsPeople } from "../utils/mpLines";
@@ -54,6 +66,62 @@ interface LotDetailSidePanelProps {
 const formatDate = (value: string | null) => (value ? dayjs(value).format("DD/MM/YYYY") : "-");
 const INITIAL_VISIBLE_HISTORY = 5;
 
+type DetailTab = "overview" | "dues" | "history";
+type ChipTone = "plain" | "good" | "warn" | "bad";
+
+const BTN_OUTLINE =
+  "inline-flex items-center justify-center gap-1.5 border border-slate-200 bg-white text-[12.5px] font-medium text-slate-800 transition-colors hover:bg-slate-50 disabled:text-slate-400 disabled:hover:bg-white cursor-pointer disabled:cursor-default";
+const STAT_STRIP = "grid divide-x divide-slate-200 rounded-xl border border-slate-200";
+
+const TONE_CLASS: Record<ChipTone, string> = {
+  plain: "bg-slate-100 text-slate-700",
+  good: "bg-emerald-50 text-emerald-700",
+  warn: "bg-amber-50 text-amber-800",
+  bad: "bg-rose-50 text-rose-700",
+};
+
+const Chip = ({ icon: Icon, tone = "plain", children }: { icon: LucideIcon; tone?: ChipTone; children: React.ReactNode }) => (
+  <span className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[12px] font-medium ${TONE_CLASS[tone]}`}>
+    <Icon size={13} className="shrink-0 opacity-80" />
+    <span>{children}</span>
+  </span>
+);
+
+const Callout = ({ tone, children }: { tone: Exclude<ChipTone, "plain">; children: React.ReactNode }) => {
+  const Icon = tone === "good" ? CircleCheck : TriangleAlert;
+  return (
+    <div className={`flex items-start gap-2 rounded-lg px-3 py-2 text-[12.5px] leading-snug ${TONE_CLASS[tone]}`}>
+      <Icon size={14} className="mt-px shrink-0" />
+      <span>{children}</span>
+    </div>
+  );
+};
+
+const SectionTitle = ({ aside, children }: { aside?: React.ReactNode; children: React.ReactNode }) => (
+  <div className="flex items-baseline justify-between gap-3">
+    <h5 className="text-[13.5px] font-semibold text-slate-900">{children}</h5>
+    {aside && <div className="shrink-0 text-[12px] text-slate-500">{aside}</div>}
+  </div>
+);
+
+const InfoRow = ({ icon: Icon, label, children }: { icon: LucideIcon; label: string; children: React.ReactNode }) => (
+  <div className="grid min-h-8.5 grid-cols-[132px_minmax(0,1fr)] items-center">
+    <span className="inline-flex items-center gap-2 text-slate-500">
+      <Icon size={15} className="shrink-0 text-slate-400" />
+      {label}
+    </span>
+    <div className="flex flex-wrap items-center gap-2">{children}</div>
+  </div>
+);
+
+const Stat = ({ label, sub, children }: { label: string; sub?: string; children: React.ReactNode }) => (
+  <div className="min-w-0 px-3.5 py-2.5">
+    <div className="text-[11.5px] text-slate-500">{label}</div>
+    <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[13px] font-semibold text-slate-900">{children}</div>
+    {sub && <div className="mt-0.5 text-[11.5px] text-slate-500">{sub}</div>}
+  </div>
+);
+
 const LotDetailSidePanelView: React.FC<LotDetailSidePanelProps> = ({
   data,
   allLots,
@@ -74,11 +142,12 @@ const LotDetailSidePanelView: React.FC<LotDetailSidePanelProps> = ({
   onLotNoteChange,
 }) => {
   const panelRef = useRef<HTMLElement>(null);
-  const releaseBoxRef = useRef<HTMLDivElement>(null);
+  const releaseBoxRef = useRef<HTMLButtonElement>(null);
+  const [activeTab, setActiveTab] = useState<DetailTab>("overview");
   const [popoverOpen, setPopoverOpen] = useState(false);
   const [wipRoutingOpen, setWipRoutingOpen] = useState(false);
   const [posDraft, setPosDraft] = useState<{ key: string; value: string } | null>(null);
-  const [expandedDueState, setExpandedDueState] = useState<{ lotId: string; dueDate: string } | null>(null);
+  const [selectedDueState, setSelectedDueState] = useState<{ lotId: string; dueDate: string } | null>(null);
   const [historyFilterState, setHistoryFilterState] = useState<{ lotId: string; filter: MoveHistoryFilter }>({
     lotId: "",
     filter: "all",
@@ -93,17 +162,18 @@ const LotDetailSidePanelView: React.FC<LotDetailSidePanelProps> = ({
     }
   }, [lot]);
 
+  // Keep the tab while the planner goes from card to card; a newly opened drawer starts on Overview.
+  const hasLot = Boolean(lot);
+  useEffect(() => {
+    if (hasLot) setActiveTab("overview");
+  }, [hasLot]);
+
   const activeLot = lot || renderedLot;
   const posKey = `${activeLot?.id ?? ""}|${queuePosition?.position ?? ""}`;
   const posInput = posDraft && posDraft.key === posKey ? posDraft.value : (queuePosition ? String(queuePosition.position) : "");
-  const expandedDue = expandedDueState && activeLot && expandedDueState.lotId === activeLot.id ? expandedDueState.dueDate : null;
-  const setExpandedDue = (dueDate: string | null) => {
-    if (!activeLot || !dueDate) {
-      setExpandedDueState(null);
-    } else {
-      setExpandedDueState({ lotId: activeLot.id, dueDate });
-    }
-  };
+  const nextPosition = Number(posInput);
+  const canSubmitPosition = Boolean(queuePosition) && Number.isInteger(nextPosition) && nextPosition >= 1 &&
+    nextPosition <= queuePosition!.total && nextPosition !== queuePosition!.position;
 
   const isOpen = Boolean(lot) && !isDraggingCard;
 
@@ -258,9 +328,9 @@ const LotDetailSidePanelView: React.FC<LotDetailSidePanelProps> = ({
       }));
   }, [activeLot, allLots, data.arrivalRows]);
 
-  const expandedDueGroup = expandedDue
-    ? sameProductDues.find((group) => group.dueDate === expandedDue) ?? null
-    : null;
+  // The due the planner picked for this card, else the card's own due.
+  const selectedDue = selectedDueState && selectedDueState.lotId === activeLot?.id ? selectedDueState.dueDate : activeLot?.dueDate;
+  const selectedDueGroup = sameProductDues.find((group) => group.dueDate === selectedDue) ?? sameProductDues[0] ?? null;
   const totalProductLots = sameProductDues.reduce((sum, group) => sum + group.lotCount, 0);
 
   if (!activeLot || typeof document === "undefined") {
@@ -331,6 +401,32 @@ const LotDetailSidePanelView: React.FC<LotDetailSidePanelProps> = ({
     : filteredHistoryEntries.slice(0, INITIAL_VISIBLE_HISTORY);
   const hiddenHistoryCount = Math.max(0, filteredHistoryEntries.length - visibleHistoryEntries.length);
 
+  const mcTypes = mcTypesOf(activeLot.gate);
+  const mcTypeLabel = mcTypes ? mcTypes.find((type) => type.key === activeLot.mcType)?.label ?? "No type" : null;
+  const stateText = activeLot.passedGate
+    ? [`Output ${activeLot.gate}`, activeLot.currentGate ? `now at ${activeLot.currentGate}` : null, activeLot.currentProc]
+    : [activeLot.gateState === "in_gate" ? "In gate" : activeLot.gateState === "need_wip" ? "Input WIP" : "Coming", activeLot.currentProc];
+  const planStatus: { tone: ChipTone; text: string } =
+    diffDays === null ? { tone: isLate ? "bad" : "warn", text: "Check dates" }
+      : warning === "order" ? { tone: "bad", text: "Gate order" }
+        : isLate ? { tone: "bad", text: `Late ${Math.abs(diffDays)}d` }
+          : warning === "early" ? { tone: "warn", text: "Early" }
+            : { tone: "good", text: diffDays > 0 ? `On time · +${diffDays}d` : "On time" };
+  const fixedStatus = cell ? checkFixedMachineStatus(activeLot.fixedMcNos, dayCapacity) : null;
+  const fixedExplicit = Boolean(fixedStatus && (fixedStatus.shifts.day.explicit || fixedStatus.shifts.night.explicit));
+  const fixedClosed = fixedStatus?.status === "closed" || fixedStatus?.status === "shift_closed";
+  const tabs: { id: DetailTab; label: string; count: number }[] = [
+    { id: "overview", label: "Overview", count: 0 },
+    { id: "dues", label: "SO dues", count: sameProductDues.length },
+    { id: "history", label: "Move history", count: historyEntries.length },
+  ];
+  const tabPanelProps = (id: DetailTab) => ({
+    role: "tabpanel",
+    id: `lot-detail-panel-${id}`,
+    "aria-labelledby": `lot-detail-tab-${id}`,
+    className: activeTab === id ? "flex-1 min-h-0 overflow-y-auto thin-scrollbar px-5 py-5 flex flex-col gap-6" : "hidden",
+  });
+
   return createPortal(
     <>
       {/* Non-blocking right drawer with the details of one card */}
@@ -338,156 +434,149 @@ const LotDetailSidePanelView: React.FC<LotDetailSidePanelProps> = ({
         ref={panelRef}
         role="dialog"
         aria-label="Card detail drawer"
-        className={`planning-summary-gate leveling-theme fixed inset-y-0 right-0 z-[115] w-[440px] max-w-[94vw] h-dvh bg-base-100 border-l border-base-300 shadow-2xl flex flex-col text-base-content transition-transform duration-300 ease-out ${
+        className={`planning-summary-gate leveling-theme fixed inset-y-0 right-0 z-[115] w-[460px] max-w-[94vw] h-dvh overflow-hidden rounded-l-2xl border-l border-slate-200 bg-white shadow-2xl flex flex-col text-[13px] text-slate-800 tabular-nums transition-transform duration-300 ease-out ${
           isOpen ? "translate-x-0" : "translate-x-full pointer-events-none"
         }`}
       >
-        {/* 1. Header */}
-        <div className="px-5 pt-4 pb-3 bg-white shrink-0">
-          {/* Top row: Gate & Status badges left, Close button right */}
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-1.5 flex-wrap">
-              <span className="px-2 py-0.5 rounded text-[10.5px] font-bold bg-indigo-600 text-white">
+        <header className="shrink-0">
+          {/* Toolbar */}
+          <div className="flex h-13 items-center justify-between gap-3 border-b border-slate-200 pl-5 pr-3.5">
+            <div className="flex min-w-0 items-center gap-2.5">
+              <h3 className="text-[14px] font-semibold text-slate-900">Lot details</h3>
+              <span className="rounded-md bg-[#eef2ff] px-2 py-0.5 text-[11.5px] font-semibold text-[#4f46e5]">
                 {activeLot.gate}
               </span>
-              {activeLot.passedGate ? (
-                <span className="px-2 py-0.5 rounded text-[10.5px] font-semibold bg-emerald-600 text-white">
-                  Output {activeLot.gate}
-                  {activeLot.currentGate ? ` · now at ${activeLot.currentGate}` : ""}
-                  {activeLot.currentProc ? ` · ${activeLot.currentProc}` : ""}
-                </span>
-              ) : (
-                <span className="px-2 py-0.5 rounded text-[10.5px] font-semibold bg-slate-700 text-white">
-                  {activeLot.gateState === "in_gate" ? "In gate" : activeLot.gateState === "need_wip" ? "Input WIP" : "Coming"}
-                  {activeLot.currentProc ? ` · ${activeLot.currentProc}` : ""}
-                </span>
-              )}
-              {activeLot.isHold && (
-                <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-rose-600 text-white">HOLD</span>
-              )}
-              {activeLot.overdue && (
-                <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-rose-600 text-white">Overdue</span>
-              )}
-              {(() => {
-                const types = mcTypesOf(activeLot.gate);
-                if (!types) return null;
-                const matched = types.find((t) => t.key === activeLot.mcType);
-                return (
-                  <span className="px-2 py-0.5 rounded text-[10.5px] font-semibold bg-slate-200/80 text-slate-700">
-                    {matched ? matched.label : "No type"}
-                  </span>
-                );
-              })()}
             </div>
             <button
               type="button"
               onClick={onCancel}
-              className="btn btn-xs btn-ghost btn-square h-7 w-7 shrink-0 text-base-content/50 hover:text-base-content hover:bg-base-200 cursor-pointer"
+              aria-label="Close"
               title="Close (Esc)"
+              className="inline-flex h-7.5 w-7.5 shrink-0 items-center justify-center rounded-full border border-slate-200 text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-900 cursor-pointer"
             >
-              <X size={16} />
+              <X size={15} />
             </button>
           </div>
 
-          {/* Main row: Product & Lot left, Pcs & Sheets right */}
-          <div className="mt-2.5 flex items-end justify-between gap-3">
-            <div className="min-w-0">
-              <h4 className="text-[17px] font-extrabold text-slate-900 leading-tight break-all">
-                {activeLot.product}
-              </h4>
-              <div className="mt-1 flex items-center gap-2 flex-wrap">
-                <span className="font-mono text-[14px] font-semibold tracking-wide text-slate-700 select-all tabular-nums">
-                  {activeLot.label}
-                </span>
+          {/* Product and lot */}
+          <div className="flex items-center gap-3 px-5 pt-4">
+            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#eef2ff] text-[#4f46e5]">
+              <CircuitBoard size={21} strokeWidth={1.75} />
+            </div>
+            <div className="min-w-0 flex-1">
+              <h4 className="text-[16.5px] font-semibold leading-tight text-slate-900 break-all">{activeLot.product}</h4>
+              <div className="mt-0.5 font-mono text-[13px] font-medium tracking-wide text-slate-500 select-all">
+                {activeLot.label}
+              </div>
+            </div>
+            <button
+              type="button"
+              onMouseEnter={() => prefetchProductWipRouting(activeLot.product, noteLotNo)}
+              onClick={() => setWipRoutingOpen(true)}
+              title={`View full routing and WIP lot count per process for ${activeLot.product}`}
+              className="inline-flex h-8.5 shrink-0 items-center gap-1.5 rounded-full bg-[#4f46e5] px-3.5 text-[12.5px] font-medium text-white shadow-xs transition-colors hover:bg-[#4338ca] active:bg-[#3730a3] cursor-pointer"
+            >
+              <Layers size={14} />
+              Routing WIP
+            </button>
+          </div>
+
+          {/* What the lot is and where it stands */}
+          <div className="flex flex-wrap gap-1.5 px-5 pt-3.5">
+            {!activeLot.passedGate && (
+              <Chip tone={planStatus.tone} icon={planStatus.tone === "good" ? CircleCheck : TriangleAlert}>{planStatus.text}</Chip>
+            )}
+            <Chip tone={activeLot.passedGate ? "good" : "plain"} icon={activeLot.passedGate ? CircleCheck : MapPin}>
+              {stateText.filter(Boolean).join(" · ")}
+            </Chip>
+            <Chip icon={Package}>
+              {formatGateQuantity(activeLot.qty, "piece")} pcs
+              {activeLot.sheets !== null && ` · ${formatGateQuantity(activeLot.sheets, "sheet")} sheets`}
+            </Chip>
+            {mcTypeLabel && <Chip icon={Settings}>{mcTypeLabel}</Chip>}
+            {activeLot.isHold && <Chip tone="bad" icon={CirclePause}>HOLD</Chip>}
+            {activeLot.overdue && <Chip tone="bad" icon={Clock}>Overdue</Chip>}
+          </div>
+
+          {/* The dates everything else is planned against */}
+          <div className={`${STAT_STRIP} mx-5 mt-3.5 grid-cols-3`}>
+            <Stat label="Source arrival">{formatDate(activeLot.arriveBy)}</Stat>
+            <Stat label="Must out">
+              <span className={isLate && !activeLot.passedGate ? "text-rose-600" : ""}>{formatDate(activeLot.mustOut)}</span>
+            </Stat>
+            <Stat label="SO due">
+              {formatDate(activeLot.dueDate)}
+              {combinedDues.length > 1 && (
                 <button
                   type="button"
-                  onMouseEnter={() => prefetchProductWipRouting(activeLot.product, noteLotNo)}
-                  onClick={() => setWipRoutingOpen(true)}
-                  title={`View full routing and WIP lot count per process for ${activeLot.product}`}
-                  className="inline-flex items-center gap-1.5 rounded-md bg-[#4f46e5] px-2.5 py-1 text-[11px] font-semibold text-white shadow-xs hover:bg-[#4338ca] active:bg-[#3730a3] transition-colors cursor-pointer"
+                  onClick={() => setActiveTab("dues")}
+                  title={`${combinedDues.length} SO dues are combined in this lot`}
+                  className="rounded-md bg-[#eef2ff] px-1.5 py-0.5 text-[11px] font-semibold leading-none text-[#4f46e5] hover:bg-[#e0e7ff] cursor-pointer"
                 >
-                  <Layers size={11} />
-                  <span>Routing WIP</span>
+                  +{combinedDues.length - 1}
                 </button>
-              </div>
-            </div>
-            <div className="text-right shrink-0 tabular-nums leading-tight">
-              <div className="text-[14px] font-semibold text-slate-900">
-                {formatGateQuantity(activeLot.qty, "piece")}{" "}
-                <span className="text-[12px] font-normal text-slate-500">pcs</span>
-              </div>
-              {activeLot.sheets !== null && (
-                <div className="mt-0.5 text-[12.5px] font-medium text-slate-700">
-                  {formatGateQuantity(activeLot.sheets, "sheet")}{" "}
-                  <span className="text-[11.5px] font-normal text-slate-500">sheets</span>
-                </div>
               )}
-            </div>
+            </Stat>
           </div>
-        </div>
 
-        {/* 2. Scrollable Body — Borderless soft-surface blocks (zero divider lines) */}
-        <div className="flex-1 overflow-y-auto bg-white px-4 pb-5 pt-1 space-y-3 text-[13px] tabular-nums">
+          <div role="tablist" aria-label="Lot detail sections" className="mt-3 flex gap-6 border-b border-slate-200 px-5">
+            {tabs.map(({ id, label, count }) => {
+              const active = activeTab === id;
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  role="tab"
+                  id={`lot-detail-tab-${id}`}
+                  aria-selected={active}
+                  aria-controls={`lot-detail-panel-${id}`}
+                  onClick={() => setActiveTab(id)}
+                  className={`-mb-px inline-flex items-center gap-1.5 border-b-2 pb-2.5 pt-1.5 text-[13px] font-medium transition-colors cursor-pointer ${
+                    active ? "border-current text-[#4f46e5]" : "border-transparent text-slate-500 hover:text-slate-900"
+                  }`}
+                >
+                  {label}
+                  {count > 0 && (
+                    <span className={`rounded-full px-1.5 py-px text-[11px] font-medium ${active ? "bg-[#eef2ff] text-[#4f46e5]" : "bg-slate-100 text-slate-600"}`}>
+                      {count}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        </header>
 
-          {/* Section 1: Plan Controls */}
-          <div className="rounded-xl bg-[#f8fafc] px-4 py-3 flex flex-col gap-2.5">
-            <span className="text-[10.5px] font-bold uppercase tracking-wider text-slate-500">
-              Plan · {activeLot.gate}
-            </span>
+        {/* Overview stays mounted on the other tabs, so an unsaved note is not lost. */}
+        <div {...tabPanelProps("overview")}>
+          <section className="flex flex-col gap-2.5">
+            <SectionTitle>Plan</SectionTitle>
 
-            {/* Arrival Date row */}
-            <div className="flex items-center justify-between gap-3">
-              <span className="text-slate-600 font-normal shrink-0">Arrival date</span>
-              <div
+            <InfoRow icon={CalendarIcon} label="Arrival date">
+              <button
                 ref={releaseBoxRef}
-                onClick={() => { if (canMove) setPopoverOpen((prev) => !prev); }}
-                className={`inline-flex items-center gap-2 h-8.5 rounded-lg px-2.5 bg-white shadow-2xs transition-colors select-none ${
-                  canMove ? "cursor-pointer hover:ring-1 hover:ring-[#4f46e5]/40" : "cursor-default"
-                }`}
+                type="button"
+                disabled={!canMove}
+                onClick={() => setPopoverOpen((prev) => !prev)}
+                title={canMove ? "Change the arrival date" : undefined}
+                className={canMove
+                  ? `${BTN_OUTLINE} h-8.5 rounded-lg px-3 text-[13px]! font-semibold!`
+                  : "font-semibold text-slate-900"}
               >
-                <CalendarIcon size={14} className="text-primary shrink-0" />
-                <span className="font-bold text-slate-900 text-[13px]">
-                  {formatDate(activeLot.plannedDate)}
-                </span>
-                {activeLot.passedGate ? (
-                  <span className="px-2 py-0.5 rounded text-[11px] font-semibold text-white bg-emerald-600">
-                    passed
-                  </span>
-                ) : (
-                  <span
-                    className={`px-2 py-0.5 rounded text-[11px] font-semibold text-white ${
-                      isLate
-                        ? "bg-rose-600"
-                        : warning === "early"
-                        ? "bg-amber-600"
-                        : "bg-emerald-600"
-                    }`}
-                  >
-                    {diffDays === null ? "Check" : warning === "order" ? "gate order" : isLate ? `late ${diffDays}d` : warning === "early" ? "early" : `on time · +${diffDays}d`}
-                  </span>
-                )}
-              </div>
-            </div>
-            {activeLot.passedGate && (
-              <div className="text-[12px] font-medium leading-snug text-emerald-700">
-                This lot already passed {activeLot.gate}. It stays on the board for reference; it takes no capacity and cannot be moved.
-              </div>
-            )}
+                {formatDate(activeLot.plannedDate)}
+                {canMove && <ChevronDown size={14} className="text-slate-400" />}
+              </button>
+            </InfoRow>
 
-            {/* Queue Position row */}
             {!readOnly && queuePosition && queuePosition.total > 1 && onReorderToPosition && (
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  const next = Number(posInput);
-                  if (Number.isInteger(next) && next >= 1 && next <= queuePosition.total && next !== queuePosition.position) {
-                    onReorderToPosition(activeLot, next);
-                  }
-                }}
-                className="flex items-center justify-between gap-3"
-              >
-                <span className="text-slate-600 font-normal shrink-0">Queue position</span>
-                <div className="flex items-center gap-1.5">
+              <InfoRow icon={ListOrdered} label="Queue position">
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    if (canSubmitPosition) onReorderToPosition(activeLot, Number(posInput));
+                  }}
+                  className="flex items-center gap-1.5"
+                >
                   <input
                     type="number"
                     min={1}
@@ -495,19 +584,13 @@ const LotDetailSidePanelView: React.FC<LotDetailSidePanelProps> = ({
                     value={posInput}
                     onChange={(e) => setPosDraft({ key: posKey, value: e.target.value })}
                     aria-label="Queue position"
-                    className="w-12 h-7.5 px-1.5 rounded-lg bg-white shadow-2xs text-center text-[13px] font-bold text-slate-900 focus:outline-none focus:ring-1 focus:ring-[#4f46e5]"
+                    className="h-8.5 w-14 rounded-lg border border-slate-200 bg-white px-1.5 text-center text-[13px] font-semibold text-slate-900 focus:border-[#4f46e5] focus:outline-none"
                   />
-                  <span className="text-[12px] text-slate-500 font-normal mr-1">/ {queuePosition.total}</span>
+                  <span className="mr-1.5 text-slate-500">of {queuePosition.total}</span>
                   <button
                     type="submit"
-                    disabled={
-                      !posInput.trim() ||
-                      !Number.isInteger(Number(posInput)) ||
-                      Number(posInput) < 1 ||
-                      Number(posInput) > queuePosition.total ||
-                      Number(posInput) === queuePosition.position
-                    }
-                    className="btn btn-xs h-7.5 min-h-0 px-2.5 rounded-lg bg-[#4f46e5] hover:bg-[#4338ca] disabled:bg-slate-200 disabled:text-slate-400 text-white border-none text-[11.5px] font-semibold cursor-pointer"
+                    disabled={!canSubmitPosition}
+                    className="inline-flex h-8.5 items-center rounded-lg bg-[#4f46e5] px-3 text-[12.5px] font-medium text-white transition-colors hover:bg-[#4338ca] disabled:bg-slate-100 disabled:text-slate-400 cursor-pointer disabled:cursor-default"
                   >
                     Move
                   </button>
@@ -516,24 +599,32 @@ const LotDetailSidePanelView: React.FC<LotDetailSidePanelProps> = ({
                     disabled={queuePosition.position === 1}
                     onClick={() => onReorderToPosition(activeLot, 1)}
                     title="Move to top (#1)"
-                    className="btn btn-xs h-7.5 min-h-0 px-2 rounded-lg bg-white hover:bg-slate-100 disabled:opacity-40 border-none shadow-2xs text-slate-700 text-[11.5px] font-medium inline-flex items-center gap-1 cursor-pointer"
+                    className={`${BTN_OUTLINE} h-8.5 rounded-lg px-2.5`}
                   >
-                    <ArrowUpToLine size={11} />
-                    <span>Top</span>
+                    <ArrowUpToLine size={13} />
+                    Top
                   </button>
-                </div>
-              </form>
+                </form>
+              </InfoRow>
             )}
 
+            {activeLot.nextGate && (
+              <InfoRow icon={LogOut} label="Next gate">
+                <span className="font-semibold text-slate-900">{activeLot.nextGate}</span>
+                <span className="text-slate-500">{formatDate(nextPlanned)}</span>
+              </InfoRow>
+            )}
+
+            {activeLot.passedGate && (
+              <Callout tone="good">
+                This lot already passed {activeLot.gate}. It stays on the board for reference; it takes no capacity and cannot be moved.
+              </Callout>
+            )}
             {warning !== "none" && !activeLot.passedGate && (
-              <div className={`text-[12px] font-medium leading-snug ${isLate ? "text-rose-600" : "text-amber-700"}`}>
-                {WARNING_TEXT[warning]}.
-              </div>
+              <Callout tone={isLate ? "bad" : "warn"}>{WARNING_TEXT[warning]}.</Callout>
             )}
             {activeLot.sourceChanged && (
-              <div className="text-[12px] font-medium leading-snug text-amber-700">
-                Source arrival changed in Summary Gate after this move was saved.
-              </div>
+              <Callout tone="warn">Source arrival changed in Summary Gate after this move was saved.</Callout>
             )}
 
             {popoverOpen && (
@@ -552,289 +643,121 @@ const LotDetailSidePanelView: React.FC<LotDetailSidePanelProps> = ({
                 onClose={() => setPopoverOpen(false)}
               />
             )}
-          </div>
+          </section>
 
-          {/* Section 2: Schedule & Same-Product SO Dues */}
-          <div className="rounded-xl bg-[#f8fafc] px-4 py-3 flex flex-col gap-1.5">
-            <span className="text-[10.5px] font-bold uppercase tracking-wider text-slate-500 mb-0.5">
-              Schedule
-            </span>
-            <div className="flex items-center justify-between py-0.5">
-              <span className="text-slate-600 font-normal">Source arrival</span>
-              <span className="font-bold text-slate-900">{formatDate(activeLot.arriveBy)}</span>
-            </div>
-            <div className="flex items-center justify-between py-0.5">
-              <span className="font-medium text-rose-600">Must out</span>
-              <span className="font-bold text-rose-600">{formatDate(activeLot.mustOut)}</span>
-            </div>
-            {activeLot.nextGate && (
-              <div className="flex items-center justify-between py-0.5">
-                <span className="text-slate-600 font-normal">Next gate · {activeLot.nextGate}</span>
-                <span className="font-bold text-slate-900">{formatDate(nextPlanned)}</span>
-              </div>
-            )}
-            <div className="flex items-center justify-between py-0.5">
-              <span className="font-medium text-blue-600">SO Due</span>
-              <span className="font-bold text-blue-600 inline-flex items-center gap-1.5">
-                <span>{formatDate(activeLot.dueDate)}</span>
-                {combinedDues.length > 1 && (
-                  <span className="rounded bg-blue-600 px-1.5 py-0.5 text-[10.5px] font-semibold leading-none text-white">
-                    +{combinedDues.length - 1} due
-                  </span>
-                )}
-              </span>
-            </div>
-
-            {combinedDues.length > 1 && (
-              <div className="mt-1 pt-1.5 flex flex-col gap-1.5">
-                <div className="flex items-center justify-between text-[11.5px]">
-                  <span className="font-medium text-slate-600">Combined SO dues in this lot</span>
-                  <span className="text-slate-500 font-normal">{combinedDues.length} dues</span>
-                </div>
-                <div className="flex flex-col gap-1">
-                  {combinedDues.map((entry, idx) => (
-                    <div
-                      key={entry.dueDate}
-                      className="rounded-lg bg-white px-2.5 py-1.5 flex items-center justify-between gap-2 text-[12px]"
-                    >
-                      <div className="flex items-center gap-1.5 min-w-0">
-                        <span className="font-semibold text-slate-900 tabular-nums">
-                          {formatDate(entry.dueDate)}
-                        </span>
-                        {idx === 0 && (
-                          <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] font-semibold leading-none text-white">
-                            Primary
-                          </span>
-                        )}
-                      </div>
-                      <span className="text-[11.5px] text-slate-600 tabular-nums shrink-0">
-                        Arrive {entry.arriveBy ? dayjs(entry.arriveBy).format("DD/MM") : "—"}
-                        {entry.mustOut ? ` · Out ${dayjs(entry.mustOut).format("DD/MM")}` : ""}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            {/* Same-Product SO Dues */}
-            {sameProductDues.length > 0 && (
-              <div className="mt-1.5 pt-2 flex flex-col gap-2">
-                <div className="flex items-center justify-between text-[12px]">
-                  <span className="font-medium text-slate-600">Same PRD dues</span>
-                  <span className="text-slate-500 font-normal">
-                    {sameProductDues.length} dues · {totalProductLots} lots
-                  </span>
-                </div>
-                <div className="flex flex-wrap gap-1.5">
-                  {sameProductDues.map((group) => {
-                    const isSelectedDue = expandedDue === group.dueDate;
-                    const shortDue = dayjs(group.dueDate).format("DD/MM");
-                    return (
-                      <button
-                        key={group.dueDate}
-                        type="button"
-                        onClick={() => setExpandedDue(expandedDue === group.dueDate ? null : group.dueDate)}
-                        title={`${formatDate(group.dueDate)} · ${group.lotCount} lot(s)${group.isCurrentLotDue ? " (This lot)" : ""} — click to view lots`}
-                        className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-[12px] font-semibold transition-colors cursor-pointer ${
-                          isSelectedDue
-                            ? "bg-slate-800 text-white"
-                            : group.isCurrentLotDue
-                            ? "bg-blue-600 text-white hover:bg-blue-700"
-                            : "bg-white text-slate-800 shadow-2xs hover:bg-slate-50"
-                        }`}
-                      >
-                        <span>{shortDue}</span>
-                        <span className={isSelectedDue || group.isCurrentLotDue ? "text-white/90 text-[11px] font-medium" : "text-slate-500 text-[11px] font-normal"}>
-                          ({group.lotCount})
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-
-                {expandedDueGroup && expandedDueGroup.lots.length > 0 && (
-                  <div className="mt-0.5 rounded-lg bg-white px-3 py-2 shadow-2xs flex flex-col gap-1.5">
-                    <div className="flex items-center justify-between text-[11.5px] font-medium text-slate-500 pb-1">
-                      <span>Due {formatDate(expandedDueGroup.dueDate)}</span>
-                      <span>{expandedDueGroup.lotCount} lot(s) · Plan</span>
-                    </div>
-                    <div className="flex flex-col gap-1 max-h-[160px] overflow-y-auto pr-0.5 thin-scrollbar">
-                      {expandedDueGroup.lots.map((item) => (
-                        <div
-                          key={item.lotNo}
-                          className={`shrink-0 flex items-center justify-between px-2 py-1 rounded-md ${
-                            item.isCurrentLot
-                              ? "bg-blue-600 text-white font-semibold"
-                              : "bg-[#f8fafc] text-slate-900"
-                          }`}
-                        >
-                          <span className="font-mono text-[13px] font-semibold tracking-wide">{item.lotNo}</span>
-                          <span className={`text-[12.5px] font-medium ${item.isCurrentLot ? "text-white/95" : "text-slate-600"}`}>
-                            {item.plannedDate ? dayjs(item.plannedDate).format("DD/MM") : "—"}
-                          </span>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                )}
-              </div>
-            )}
-          </div>
-
-          {/* Section 3: Capacity & Load */}
-          <div className="rounded-xl bg-[#f8fafc] px-4 py-3 flex flex-col gap-1.5">
-            <div className="flex items-center justify-between mb-0.5">
-              <span className="text-[10.5px] font-bold uppercase tracking-wider text-slate-500">
-                {activeLot.gate} Load · {arrivalDate ? dayjs(arrivalDate).format("DD/MM") : "-"}
-              </span>
-              <button
-                type="button"
-                disabled={readOnly}
-                onClick={onOpenCapacityModal}
-                className="text-primary hover:underline font-medium text-[12px] inline-flex items-center gap-1 cursor-pointer"
-              >
-                <Settings size={12} />
-                <span>Edit capacity</span>
-              </button>
-            </div>
+          <section className="flex flex-col gap-2.5">
+            <SectionTitle
+              aside={
+                <button
+                  type="button"
+                  disabled={readOnly}
+                  onClick={onOpenCapacityModal}
+                  className="font-medium text-[#4f46e5] hover:underline disabled:text-slate-400 disabled:no-underline cursor-pointer disabled:cursor-default"
+                >
+                  Edit capacity
+                </button>
+              }
+            >
+              {activeLot.gate} load on {arrivalDate ? dayjs(arrivalDate).format("DD/MM") : "-"}
+            </SectionTitle>
 
             {!cell ? (
-              <div className="text-slate-500 py-0.5">This date is outside the period shown.</div>
+              <div className="text-slate-500">This date is outside the period shown.</div>
             ) : (
               <>
-                <div className="flex items-center justify-between py-0.5">
-                  <span className="text-slate-600 font-normal">This lot</span>
-                  <div className="flex items-center gap-1.5">
-                    <span className="font-bold text-slate-900">
-                      {isNeed
-                        ? "0 min (not counted)"
-                        : noLoad
-                          ? `0 min (${ZERO_LOAD_TEXT[noLoad].short})`
-                          : lotMinutes
-                            ? `${lotMinutes < 1 ? lotMinutes.toFixed(2) : Math.round(lotMinutes).toLocaleString()} min`
-                            : "-"}
-                      {!isNeed && !noLoad && lotMinutes && lotMinutes >= 6 ? (
-                        <span className="ml-1.5 font-normal text-slate-500 text-[12px]">
-                          ({(lotMinutes / 60).toFixed(1)} hr)
-                        </span>
-                      ) : null}
-                    </span>
+                <div className={`${STAT_STRIP} ${dayCapacity ? "grid-cols-3" : "grid-cols-1"}`}>
+                  <Stat
+                    label="This lot"
+                    sub={isNeed
+                      ? "Not counted"
+                      : noLoad
+                        ? ZERO_LOAD_TEXT[noLoad].short
+                        : lotMinutes && lotMinutes >= 6 ? `${(lotMinutes / 60).toFixed(1)} hr` : undefined}
+                  >
+                    {isNeed || noLoad
+                      ? "0 min"
+                      : lotMinutes
+                        ? `${lotMinutes < 1 ? lotMinutes.toFixed(2) : Math.round(lotMinutes).toLocaleString()} min`
+                        : "-"}
                     {lotPct !== null && (
-                      <span className="px-1.5 py-0.5 rounded bg-white text-slate-800 shadow-2xs text-[11px] font-semibold leading-none tabular-nums">
+                      <span className="rounded-md bg-slate-100 px-1.5 py-0.5 text-[11px] font-semibold leading-none text-slate-700">
                         +{lotPct}%
                       </span>
                     )}
-                  </div>
+                  </Stat>
+                  {dayCapacity && (["day", "night"] as const).map((shift) => (
+                    <Stat key={shift} label={shift === "day" ? "Day shift" : "Night shift"}>
+                      <span className={dayCapacity.shifts[shift].open ? "" : "text-slate-400"}>{shiftCapacityText(shift)}</span>
+                      {dayCapacity.shifts[shift].open && dayCapacity.shifts[shift].otOn && (
+                        <span className="rounded-md bg-amber-100 px-1.5 py-0.5 text-[10.5px] font-semibold leading-none text-amber-800">OT</span>
+                      )}
+                    </Stat>
+                  ))}
                 </div>
 
-                {dayCapacity && (
-                  <div className="flex items-center justify-between py-0.5">
-                    <span className="text-slate-600 font-normal">Shift capacity</span>
-                    <div className="flex items-center gap-1.5 font-semibold text-slate-800 text-[12px] tabular-nums">
-                      <span>
-                        Day {shiftCapacityText("day")}
-                      </span>
-                      {dayCapacity.shifts.day.open && dayCapacity.shifts.day.otOn && (
-                        <span className="px-1 py-0.5 rounded bg-amber-100 text-amber-800 text-[10px] font-semibold leading-none">OT</span>
-                      )}
-                      <span className="text-slate-300">·</span>
-                      <span>
-                        Night {shiftCapacityText("night")}
-                      </span>
-                      {dayCapacity.shifts.night.open && dayCapacity.shifts.night.otOn && (
-                        <span className="px-1 py-0.5 rounded bg-amber-100 text-amber-800 text-[10px] font-semibold leading-none">OT</span>
-                      )}
-                    </div>
-                  </div>
-                )}
-
-                {(() => {
-                  const types = mcTypesOf(activeLot.gate);
-                  const breakdown = cell?.mcTypeBreakdown;
-                  if (!types || !breakdown) return null;
-                  return types.map(({ key, label }) => {
-                    const info = breakdown[key];
-                    if (!info) return null;
-                    const isThisType = activeLot.mcType === key;
-                    const noCapOver = info.capacityMin === 0 && info.loadMin > 0;
-                    const st = noCapOver ? "red" : info.pct !== null ? loadStatus(info.pct) : null;
-                    const pctCls =
-                      st === "red"
-                        ? "text-rose-600"
-                        : st === "yellow"
-                        ? "text-amber-600"
-                        : "text-slate-900";
-                    return (
-                      <div key={key} className="flex items-center justify-between gap-3 py-0.5">
-                        <span
-                          className={`inline-flex items-center gap-1.5 shrink-0 ${
-                            isThisType ? "font-semibold text-slate-900" : "font-normal text-slate-500"
-                          }`}
-                        >
-                          {isThisType && (
-                            <span
-                              aria-label="This lot's machine type"
-                              className="h-1.5 w-1.5 rounded-full bg-[#4f46e5] shrink-0"
-                            />
-                          )}
-                          <span>{label}</span>
+                {mcTypes?.map(({ key, label }) => {
+                  const info = cell.mcTypeBreakdown?.[key];
+                  if (!info) return null;
+                  const isThisType = activeLot.mcType === key;
+                  const noCapOver = info.capacityMin === 0 && info.loadMin > 0;
+                  const level = noCapOver ? "red" : info.pct !== null ? loadStatus(info.pct) : null;
+                  return (
+                    <div key={key} className="flex flex-col gap-1.5 px-0.5 pt-1">
+                      <div className="flex items-baseline justify-between gap-3">
+                        <span className={isThisType ? "font-semibold text-slate-900" : "text-slate-500"}>
+                          {label}
+                          {isThisType && <span className="ml-1.5 text-[11.5px] font-medium text-[#4f46e5]">This lot</span>}
                         </span>
-                        <div className="flex items-baseline gap-2 tabular-nums">
-                          <span className="text-[12px] text-slate-500 font-normal">
-                            {Math.round(info.loadMin).toLocaleString()} /{" "}
-                            {info.capacityMin !== null ? Math.round(info.capacityMin).toLocaleString() : "—"} min · {info.lotCount} lots
-                          </span>
-                          <span className={`font-bold text-[12.5px] min-w-[38px] text-right ${pctCls}`}>
+                        <span className="text-[12px] text-slate-500">
+                          {Math.round(info.loadMin).toLocaleString()} /{" "}
+                          {info.capacityMin !== null ? Math.round(info.capacityMin).toLocaleString() : "—"} min · {info.lotCount} lots
+                          <span
+                            className={`ml-2 inline-block min-w-[38px] text-right text-[13px] font-semibold ${
+                              level === "red" ? "text-rose-600" : level === "yellow" ? "text-amber-600" : "text-slate-900"
+                            }`}
+                          >
                             {noCapOver ? "No cap" : info.pct !== null ? `${info.pct}%` : "—"}
                           </span>
-                        </div>
+                        </span>
                       </div>
-                    );
-                  });
-                })()}
-
-                {(() => {
-                  const fixedStatus = checkFixedMachineStatus(activeLot.fixedMcNos, dayCapacity);
-                  if (!fixedStatus) return null;
-                  const isClosed = fixedStatus.status === "closed" || fixedStatus.status === "shift_closed";
-                  const isPartial = fixedStatus.status === "partial";
-                  const anyExplicit = fixedStatus.shifts.day.explicit || fixedStatus.shifts.night.explicit;
-                  return (
-                    <>
-                      <div className="flex items-baseline justify-between gap-3 py-0.5">
-                        <span className="text-slate-600 font-normal shrink-0">Fixed M/C</span>
-                        <div className="flex flex-wrap justify-end gap-x-1.5 gap-y-0.5 font-mono text-[12px] font-semibold">
-                          {fixedStatus.fixedMcNos.map((mcNo, idx) => {
-                            const closedMc = anyExplicit && !fixedStatus.openMcNos.includes(mcNo);
-                            return (
-                              <React.Fragment key={mcNo}>
-                                {idx > 0 && <span className="text-slate-300 font-sans">·</span>}
-                                <span
-                                  className={closedMc ? "text-rose-600 line-through" : "text-slate-900"}
-                                  title={closedMc ? `${mcNo} is not open on this date` : undefined}
-                                >
-                                  {mcNo}
-                                </span>
-                              </React.Fragment>
-                            );
-                          })}
-                        </div>
+                      <div className="h-1.5 overflow-hidden rounded-full bg-slate-100">
+                        <div
+                          className={`h-full rounded-full ${level === "red" ? "bg-rose-500" : level === "yellow" ? "bg-amber-500" : "bg-emerald-500"}`}
+                          style={{ width: `${noCapOver ? 100 : Math.min(100, info.pct ?? 0)}%` }}
+                        />
                       </div>
-                      {(isClosed || isPartial) && (
-                        <div className={`text-[12px] font-medium leading-snug ${isClosed ? "text-rose-600" : "text-amber-700"}`}>
-                          {fixedStatus.detail}
-                        </div>
-                      )}
-                    </>
+                    </div>
                   );
-                })()}
+                })}
+
+                {fixedStatus && (
+                  <>
+                    <InfoRow icon={Pin} label="Fixed M/C">
+                      {fixedStatus.fixedMcNos.map((mcNo) => {
+                        const closedMc = fixedExplicit && !fixedStatus.openMcNos.includes(mcNo);
+                        return (
+                          <span
+                            key={mcNo}
+                            title={closedMc ? `${mcNo} is not open on this date` : undefined}
+                            className={`rounded-full px-2.5 py-1 font-mono text-[12px] font-medium leading-none ${
+                              closedMc ? "bg-rose-50 text-rose-700 line-through" : "bg-slate-100 text-slate-800"
+                            }`}
+                          >
+                            {mcNo}
+                          </span>
+                        );
+                      })}
+                    </InfoRow>
+                    {(fixedClosed || fixedStatus.status === "partial") && (
+                      <Callout tone={fixedClosed ? "bad" : "warn"}>{fixedStatus.detail}</Callout>
+                    )}
+                  </>
+                )}
               </>
             )}
-          </div>
+          </section>
 
-          {/* Section 4: Lot Note */}
-          <div className="rounded-xl bg-[#f8fafc] px-4 py-3">
+          <section>
             <LotNoteBox
               key={noteLotNo ?? activeLot.id}
               lotNo={noteLotNo}
@@ -843,169 +766,218 @@ const LotDetailSidePanelView: React.FC<LotDetailSidePanelProps> = ({
               onNoteChange={onLotNoteChange}
               flat
             />
-          </div>
+          </section>
+        </div>
 
-          {/* Section 5: Move History */}
-          <div className="rounded-xl bg-[#f8fafc] px-4 py-3 flex flex-col gap-2">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-[10.5px] font-bold uppercase tracking-wider text-slate-500">
-                Move History
-              </span>
-              <span className="text-slate-500 font-normal text-[12px] tabular-nums">
-                {historyEntries.length} {historyEntries.length === 1 ? "change" : "changes"}
-              </span>
-            </div>
-
-            {historyEntries.length === 0 ? (
-              <div className="text-slate-500 text-[12.5px]">
-                {gateRevision && minShownRevision !== null
-                  ? minShownRevision < gateRevision.revision
-                    ? `No changes in Version ${minShownRevision}–${gateRevision.revision} (Base: ${formatDate(activeLot.baseDate)})`
-                    : `No changes in Version ${gateRevision.revision} (Base: ${formatDate(activeLot.baseDate)})`
-                  : `No changes recorded (Base: ${formatDate(activeLot.baseDate)})`}
+        <div {...tabPanelProps("dues")}>
+          {combinedDues.length > 1 && (
+            <section className="flex flex-col gap-2.5">
+              <SectionTitle aside={`${combinedDues.length} dues`}>Combined in this lot</SectionTitle>
+              <div className="divide-y divide-slate-200 rounded-xl border border-slate-200">
+                {combinedDues.map((entry, idx) => (
+                  <div key={entry.dueDate} className="flex items-center justify-between gap-3 px-3.5 py-2.5">
+                    <span className="inline-flex items-center gap-2 font-semibold text-slate-900">
+                      {formatDate(entry.dueDate)}
+                      {idx === 0 && (
+                        <span className="rounded-md bg-slate-100 px-1.5 py-0.5 text-[11px] font-medium leading-none text-slate-600">Primary</span>
+                      )}
+                    </span>
+                    <span className="text-[12px] text-slate-500">
+                      Arrive {entry.arriveBy ? dayjs(entry.arriveBy).format("DD/MM") : "—"}
+                      {entry.mustOut ? ` · Out ${dayjs(entry.mustOut).format("DD/MM")}` : ""}
+                    </span>
+                  </div>
+                ))}
               </div>
+            </section>
+          )}
+
+          <section className="flex flex-col gap-2.5">
+            <SectionTitle aside={selectedDueGroup ? `${sameProductDues.length} dues · ${totalProductLots} lots` : undefined}>
+              All dues of this product at {activeLot.gate}
+            </SectionTitle>
+            {!selectedDueGroup ? (
+              <div className="text-slate-500">No SO dues for this product at {activeLot.gate}.</div>
             ) : (
               <>
-                {showHistoryFilter && (
-                  <div className="inline-flex items-center gap-0.5 p-0.5 rounded-lg bg-slate-100 border border-slate-200/80 self-start">
-                    {(
-                      [
-                        { key: "all", label: "All", count: historyCounts.all },
-                        { key: "date", label: "Date", count: historyCounts.date },
-                        { key: "reorder", label: "Reorder", count: historyCounts.reorder },
-                      ] as const
-                    ).map((tab) => {
-                      const active = historyFilter === tab.key;
-                      return (
-                        <button
-                          key={tab.key}
-                          type="button"
-                          onClick={() => {
-                            setHistoryFilterState({ lotId: activeLot.id, filter: tab.key });
-                            setHistoryExpandedLotId(null);
-                          }}
-                          className={`px-2 py-0.5 rounded-md text-[11px] font-medium transition-colors cursor-pointer tabular-nums ${
-                            active
-                              ? "bg-white text-slate-900 shadow-xs font-semibold"
-                              : "text-slate-600 hover:text-slate-900"
-                          }`}
-                        >
-                          {tab.label} {tab.count}
-                        </button>
-                      );
-                    })}
+                <div className="flex flex-wrap gap-1.5">
+                  {sameProductDues.map((group) => {
+                    const selected = group.dueDate === selectedDueGroup.dueDate;
+                    return (
+                      <button
+                        key={group.dueDate}
+                        type="button"
+                        aria-pressed={selected}
+                        onClick={() => setSelectedDueState({ lotId: activeLot.id, dueDate: group.dueDate })}
+                        title={`${formatDate(group.dueDate)} · ${group.lotCount} lot(s)${group.isCurrentLotDue ? " (This lot)" : ""}`}
+                        className={`inline-flex h-8 items-center gap-1.5 rounded-full px-3 text-[12.5px] font-medium transition-colors cursor-pointer ${
+                          selected ? "bg-[#4f46e5] text-white" : "bg-slate-100 text-slate-800 hover:bg-slate-200"
+                        }`}
+                      >
+                        {group.isCurrentLotDue && (
+                          <span aria-hidden="true" className={`h-1.5 w-1.5 rounded-full ${selected ? "bg-current" : "bg-[#4f46e5]"}`} />
+                        )}
+                        {dayjs(group.dueDate).format("DD/MM")}
+                        <span className={selected ? "opacity-80" : "text-slate-500"}>{group.lotCount}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+                <div className="rounded-xl border border-slate-200">
+                  <div className="flex items-center justify-between gap-3 border-b border-slate-200 px-3.5 py-2.5 text-[12px] text-slate-500">
+                    <span>Lots due {formatDate(selectedDueGroup.dueDate)}</span>
+                    <span>Planned arrival</span>
                   </div>
-                )}
-
-                {visibleHistoryEntries.length === 0 ? (
-                  <div className="text-slate-500 text-[12px] py-1">
-                    {historyFilter === "date" ? "No date changes recorded" : "No same-day reorders recorded"}
-                  </div>
-                ) : (
-                  <div className="flex flex-col gap-1.5">
-                    {visibleHistoryEntries.map((entry) => {
-                      const delta = dayjs(entry.toDate).diff(dayjs(entry.fromDate), "day");
-                      const isReorder = isReorderHistoryEntry(entry);
-                      const actor = formatHistoryActor(entry);
-                      const customNote = meaningfulHistoryNote(entry.note);
-                      const formattedTime =
-                        entry.changedAt && dayjs(entry.changedAt).isValid()
-                          ? dayjs(entry.changedAt).format("DD/MM/YY HH:mm")
-                          : "";
-                      return (
+                  {selectedDueGroup.lots.length === 0 ? (
+                    <div className="px-3.5 py-3 text-slate-500">No lot at this due yet.</div>
+                  ) : (
+                    <div className="p-1.5">
+                      {selectedDueGroup.lots.map((item) => (
                         <div
-                          key={entry.id}
-                          className="px-3 py-2 rounded-lg bg-white shadow-2xs flex flex-col gap-1 text-[12px]"
+                          key={item.lotNo}
+                          className={`flex items-center justify-between gap-3 rounded-lg px-2 py-1.5 ${item.isCurrentLot ? "bg-[#eef2ff]" : ""}`}
                         >
-                          <div className="flex items-center justify-between gap-2 font-medium">
-                            <div
-                              className="flex items-center gap-1 text-slate-900 min-w-0 flex-wrap"
-                              title={isReorder ? "Queue position within the same arrival day" : undefined}
-                            >
-                              {isReorder ? (
-                                <>
-                                  {typeof entry.fromPosition === "number" && (
-                                    <>
-                                      <span className="tabular-nums">#{entry.fromPosition}</span>
-                                      <ArrowRight size={11} className="text-slate-400 shrink-0" />
-                                    </>
-                                  )}
-                                  <span className="text-primary font-semibold tabular-nums">
-                                    #{entry.toPosition ?? "-"}
-                                  </span>
-                                  {entry.toDate && dayjs(entry.toDate).isValid() && (
-                                    <span className="text-[11px] font-normal text-slate-500 ml-0.5 tabular-nums">
-                                      · {dayjs(entry.toDate).format("DD/MM/YY")}
-                                    </span>
-                                  )}
-                                </>
-                              ) : (
-                                <>
-                                  <span className="tabular-nums">{formatDate(entry.fromDate)}</span>
-                                  <ArrowRight size={11} className="text-slate-400 shrink-0" />
-                                  <span className="text-primary font-semibold tabular-nums">
-                                    {formatDate(entry.toDate)}
-                                  </span>
-                                </>
-                              )}
-                            </div>
-                            <span
-                              className={`px-1.5 py-0.5 rounded text-[10.5px] font-semibold shrink-0 leading-none ${
-                                isReorder
-                                  ? "bg-indigo-50 text-indigo-700 border border-indigo-200/80"
-                                  : delta < 0
-                                    ? "bg-indigo-600 text-white"
-                                    : "bg-amber-600 text-white"
-                              }`}
-                            >
-                              {isReorder ? "Reorder" : delta < 0 ? `${delta}d` : `+${delta}d`}
-                            </span>
-                          </div>
-
-                          <div className="flex items-center justify-between gap-2 text-[11.5px] text-slate-500">
-                            <div className="flex items-center gap-1.5 min-w-0">
-                              <span className="truncate">{actor.name}</span>
-                              {actor.badge && (
-                                <span
-                                  className={`px-1.5 py-0.5 rounded text-[10px] font-semibold leading-none shrink-0 tabular-nums ${
-                                    actor.isDraft
-                                      ? "bg-amber-100 text-amber-800"
-                                      : "bg-slate-200/80 text-slate-700"
-                                  }`}
-                                >
-                                  {actor.badge}
-                                </span>
-                              )}
-                            </div>
-                            <span className="shrink-0 tabular-nums">{formattedTime}</span>
-                          </div>
-
-                          {customNote && (
-                            <div className="text-[11px] text-slate-600 pt-1 border-t border-slate-200/60 break-words">
-                              {customNote}
-                            </div>
-                          )}
+                          <span className="inline-flex items-center gap-2 font-mono text-[13px] font-medium text-slate-900">
+                            {item.lotNo}
+                            {item.isCurrentLot && <span className="font-Inter text-[11.5px] text-[#4f46e5]">This lot</span>}
+                          </span>
+                          <span className="text-slate-600">{item.plannedDate ? dayjs(item.plannedDate).format("DD/MM") : "—"}</span>
                         </div>
-                      );
-                    })}
-                  </div>
-                )}
-
-                {(hiddenHistoryCount > 0 || (historyExpanded && filteredHistoryEntries.length > INITIAL_VISIBLE_HISTORY)) && (
-                  <button
-                    type="button"
-                    onClick={() => setHistoryExpandedLotId(historyExpanded ? null : activeLot.id)}
-                    className="w-full py-1.5 rounded-lg bg-white hover:bg-slate-50 shadow-2xs text-[11.5px] font-medium text-slate-600 hover:text-slate-900 transition-colors cursor-pointer"
-                  >
-                    {historyExpanded
-                      ? "Show less"
-                      : `Show ${hiddenHistoryCount} more ${hiddenHistoryCount === 1 ? "change" : "changes"}`}
-                  </button>
-                )}
+                      ))}
+                    </div>
+                  )}
+                </div>
               </>
             )}
-          </div>
+          </section>
+        </div>
 
+        <div {...tabPanelProps("history")}>
+          {historyEntries.length === 0 ? (
+            <div className="text-slate-500">
+              {gateRevision && minShownRevision !== null
+                ? minShownRevision < gateRevision.revision
+                  ? `No changes in Version ${minShownRevision}–${gateRevision.revision} (Base: ${formatDate(activeLot.baseDate)})`
+                  : `No changes in Version ${gateRevision.revision} (Base: ${formatDate(activeLot.baseDate)})`
+                : `No changes recorded (Base: ${formatDate(activeLot.baseDate)})`}
+            </div>
+          ) : (
+            <section className="flex flex-col gap-2.5">
+              {showHistoryFilter && (
+                <div className="mb-0.5 flex gap-1.5">
+                  {(
+                    [
+                      { key: "all", label: "All", count: historyCounts.all },
+                      { key: "date", label: "Date", count: historyCounts.date },
+                      { key: "reorder", label: "Reorder", count: historyCounts.reorder },
+                    ] as const
+                  ).map((option) => {
+                    const active = historyFilter === option.key;
+                    return (
+                      <button
+                        key={option.key}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => {
+                          setHistoryFilterState({ lotId: activeLot.id, filter: option.key });
+                          setHistoryExpandedLotId(null);
+                        }}
+                        className={`inline-flex h-8 items-center gap-1.5 rounded-full px-3 text-[12.5px] font-medium transition-colors cursor-pointer ${
+                          active ? "bg-[#4f46e5] text-white" : "bg-slate-100 text-slate-800 hover:bg-slate-200"
+                        }`}
+                      >
+                        {option.label}
+                        <span className={active ? "opacity-80" : "text-slate-500"}>{option.count}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
+              {visibleHistoryEntries.map((entry) => {
+                const delta = dayjs(entry.toDate).diff(dayjs(entry.fromDate), "day");
+                const isReorder = isReorderHistoryEntry(entry);
+                const actor = formatHistoryActor(entry);
+                const customNote = meaningfulHistoryNote(entry.note);
+                const formattedTime =
+                  entry.changedAt && dayjs(entry.changedAt).isValid()
+                    ? dayjs(entry.changedAt).format("DD/MM/YY HH:mm")
+                    : "";
+                return (
+                  <article key={entry.id} className="rounded-xl border border-slate-200 px-3.5 py-3">
+                    <div className="flex items-center gap-2">
+                      <span
+                        aria-hidden="true"
+                        className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[#eef2ff] text-[11px] font-semibold text-[#4f46e5]"
+                      >
+                        {[...actor.name][0]?.toUpperCase()}
+                      </span>
+                      <span className="truncate font-semibold text-slate-900">{actor.name}</span>
+                      {actor.badge && (
+                        <span
+                          className={`shrink-0 rounded-md px-1.5 py-0.5 text-[11px] font-medium leading-none ${
+                            actor.isDraft ? "bg-amber-100 text-amber-800" : "bg-slate-100 text-slate-600"
+                          }`}
+                        >
+                          {actor.badge}
+                        </span>
+                      )}
+                      <span className="ml-auto shrink-0 text-[12px] text-slate-500">{formattedTime}</span>
+                    </div>
+                    <div
+                      className="mt-2 flex items-center gap-1.5 text-slate-600"
+                      title={isReorder ? "Queue position within the same arrival day" : undefined}
+                    >
+                      {isReorder ? (
+                        <>
+                          {typeof entry.fromPosition === "number" && (
+                            <>
+                              <span>#{entry.fromPosition}</span>
+                              <ArrowRight size={12} className="shrink-0 text-slate-400" />
+                            </>
+                          )}
+                          <span className="font-semibold text-slate-900">#{entry.toPosition ?? "-"}</span>
+                          {entry.toDate && dayjs(entry.toDate).isValid() && (
+                            <span className="text-slate-500">on {dayjs(entry.toDate).format("DD/MM/YY")}</span>
+                          )}
+                        </>
+                      ) : (
+                        <>
+                          <span>{formatDate(entry.fromDate)}</span>
+                          <ArrowRight size={12} className="shrink-0 text-slate-400" />
+                          <span className="font-semibold text-slate-900">{formatDate(entry.toDate)}</span>
+                        </>
+                      )}
+                      <span
+                        className={`ml-auto shrink-0 rounded-md px-1.5 py-1 text-[11.5px] font-semibold leading-none ${
+                          isReorder
+                            ? "bg-slate-100 text-slate-700"
+                            : delta < 0
+                              ? "bg-indigo-50 text-indigo-700"
+                              : "bg-amber-50 text-amber-700"
+                        }`}
+                      >
+                        {isReorder ? "Reorder" : delta < 0 ? `${delta}d` : `+${delta}d`}
+                      </span>
+                    </div>
+                    {customNote && <p className="mt-1.5 text-[12.5px] leading-relaxed text-slate-600 break-words">{customNote}</p>}
+                  </article>
+                );
+              })}
+
+              {(hiddenHistoryCount > 0 || (historyExpanded && filteredHistoryEntries.length > INITIAL_VISIBLE_HISTORY)) && (
+                <button
+                  type="button"
+                  onClick={() => setHistoryExpandedLotId(historyExpanded ? null : activeLot.id)}
+                  className={`${BTN_OUTLINE} h-8.5 rounded-lg px-3`}
+                >
+                  {historyExpanded
+                    ? "Show less"
+                    : `Show ${hiddenHistoryCount} more ${hiddenHistoryCount === 1 ? "change" : "changes"}`}
+                </button>
+              )}
+            </section>
+          )}
         </div>
       </aside>
       <ProductWipRoutingModal
