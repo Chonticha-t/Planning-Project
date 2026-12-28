@@ -172,6 +172,22 @@ const normalizeMcTypeKey = (gate, rawMcType) => {
   return keys.find((key) => upper.startsWith(key.toUpperCase())) ?? null;
 };
 
+// Why a Daily MC asks for more machines than the gate has in machines_classify, or null. Each type of
+// a gate in MC_TYPE_GATES is checked on its own; a machine of no type counts for each. A gate with no
+// machine listed cannot be checked. Frontend utils/mcNos.ts mcLimit applies the same rule.
+const dailyMcOverMachines = (gate, mc, mcTypes, machines) => {
+  const own = machines.filter((machine) => machine.gate === gate);
+  if (!own.length || mc === undefined || mc === null) return null;
+  const only = (count, type, asked) =>
+    `only ${count} ${type ? `${type} ` : ""}${count === 1 ? "machine" : "machines"}, but the Daily MC is ${asked}`;
+  if (!MC_TYPE_GATES[gate]) return mc > own.length ? only(own.length, null, mc) : null;
+  for (const key of MC_TYPE_GATES[gate]) {
+    const count = own.filter((machine) => [key, null].includes(normalizeMcTypeKey(gate, machine.mc_type))).length;
+    if ((mcTypes?.[key] ?? 0) > count) return only(count, key, mcTypes[key]);
+  }
+  return null;
+};
+
 // Attach per-product machine type (from planning.prd_process_resource, for gates in MC_TYPE_GATES)
 // and fixed machine numbers (from planning.prd_process_machine) onto arrival rows.
 const attachProductMachineMeta = (rows, resourceRows = [], fixedMachineRows = []) => {
@@ -1161,5 +1177,5 @@ module.exports = {
   workKey, occupancyCalendarRange, parsePlanPayload, parseGateSavePayload, arrivalWorkKey, buildArrivalCards, arrivalEndDate, resolveBoardCardOrder,
   carryMovesToNewCards, renameMoveHistory, consolidateLotArrivals, consolidateLotMoves,
   mergeLiveStatusIntoLockedRows, firstDayOfPreviousMonth, keepPassedLockedRows,
-  ROUTE_GATE_ALIASES, attachRouteRuntimes, normalizeMcTypeKey, attachProductMachineMeta, routeRuntimeBasis, dropUnroutedFromSnapshot,
+  ROUTE_GATE_ALIASES, attachRouteRuntimes, normalizeMcTypeKey, dailyMcOverMachines, attachProductMachineMeta, routeRuntimeBasis, dropUnroutedFromSnapshot,
 };

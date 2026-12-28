@@ -65,3 +65,12 @@ test("custom MC must be a whole number of zero or more", () => {
   assert.ok(customMcError(-1));
   assert.ok(customMcError(1.2));
 });
+
+test("custom MC may not be above the machines the gate has", () => {
+  const limit = { gate: "AT-FVAC", count: 4, type: "Q-Cure" };
+  assert.equal(customMcError(4, limit), null);
+  assert.equal(customMcError(0, limit), null);
+  assert.equal(customMcError(5, limit), "AT-FVAC has only 4 Q-Cure machines.");
+  assert.equal(customMcError(1.5, limit), "Enter a whole number, 0 or more.");
+  assert.equal(customMcError(50, null), null);
+});

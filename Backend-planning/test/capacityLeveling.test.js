@@ -1014,6 +1014,43 @@ test("AT-FVAC MC is entered per machine type (Q and P) and saved as their sum", 
   assert.equal(dayCapacity(config.find((item) => item.gate === "AT-FVAC"), "2026-12-14", { day: true, night: false }).capacityMin, 13 * 465);
 });
 
+test("a new Daily MC is at most the machines the gate really has; one stored earlier blocks nothing", async () => {
+  const machine = (gate, count, mc_type = null) => Array.from({ length: count }, (_, i) => ({ mc_no: `${gate}-${mc_type}-${i}`, mc_type, gate }));
+  const typed = { gate_name: "AT-FVAC", mc: 6, mc_types: { Q: 2, P: 4 } };
+  const rules = [
+    [/FROM planning\.capacity_setting/, ["day", "night"].flatMap((shift_code) =>
+      [row({ ...typed, shift_code }), ...["AT-FADL", "FVAC"].map((gate_name) => row({ gate_name, shift_code, mc: 2 }))])],
+    [/FROM planning\.capacity_special_day/, [special("2026-12-29", { gate_name: "AT-FVAC", mc: 12, mc_types: { Q: 6, P: 6 } })]],
+  ];
+  const machines = [...machine("AT-FVAC", 4, "Q-CURE"), ...machine("AT-FVAC", 9, "P-TYPE"), ...machine("AT-FADL", 5)];
+  const save = (api, gate, day) => api("/capacity", { method: "PUT", body: { gates: [{ gate, shifts: {
+    day: { ...shiftInput, ...day }, night: { ...shiftInput, ...(gate === "AT-FVAC" ? { mcTypes: typed.mc_types } : {}) } } }] } });
+  const typedDay = (types) => ({ mcTypes: typed.mc_types, specialDays: {},
+    specialMc: Object.fromEntries(Object.keys(types).map((date) => [date, 1])), specialMcTypes: types });
+  const written = (pool) => pool.log.filter((entry) => entry.sql.startsWith("INSERT INTO planning.capacity_special_day")).map((entry) => [entry.params[0], entry.params[2]]);
+
+  const pool = fakePool([...rules, [/FROM planning\.machines_classify/, machines]]);
+  await withApi(pool, async (api) => {
+    // Q is checked on its own: 4 Q + 9 P is every machine, 5 Q + 1 P is not possible.
+    const overQ = await save(api, "AT-FVAC", typedDay({ "2026-12-29": { Q: 6, P: 6 }, "2026-12-30": { Q: 5, P: 1 } }));
+    assert.equal(overQ.status, 400);
+    assert.equal((await overQ.json()).message, "AT-FVAC day 2026-12-30: only 4 Q machines, but the Daily MC is 5.");
+    assert.equal((await save(api, "AT-FADL", { specialDays: {}, specialMc: { "2026-12-30": 6 } })).status, 400);
+    assert.deepEqual(written(pool), []);
+    // The 29th was stored with Q 6 before the rule: another date still saves, and changing it obeys the rule.
+    assert.equal((await save(api, "AT-FVAC", typedDay({ "2026-12-29": { Q: 6, P: 6 }, "2026-12-30": { Q: 4, P: 9 } }))).status, 200);
+    assert.equal((await save(api, "AT-FVAC", typedDay({ "2026-12-29": { Q: 5, P: 6 } }))).status, 400);
+    assert.equal((await save(api, "AT-FADL", { specialDays: {}, specialMc: { "2026-12-30": 5 } })).status, 200);
+    // FVAC has no machine listed, so its count cannot be checked.
+    assert.equal((await save(api, "FVAC", { specialDays: {}, specialMc: { "2026-12-30": 20 } })).status, 200);
+    assert.deepEqual(written(pool), [["AT-FVAC", ["2026-12-30"]], ["AT-FADL", ["2026-12-30"]], ["FVAC", ["2026-12-30"]]]);
+  });
+
+  // A database without machines_classify checks nothing.
+  const bare = fakePool([...rules, [/FROM planning\.machines_classify/, Object.assign(new Error("missing"), { code: "42P01" })]]);
+  await withApi(bare, async (api) => assert.equal((await save(api, "AT-FADL", { specialDays: {}, specialMc: { "2026-12-30": 6 } })).status, 200));
+});
+
 test("a shift saves the machines chosen for it: at most one per MC, each a machine of that gate", async () => {
   const pool = fakePool([
     [/FROM planning\.capacity_setting/, [

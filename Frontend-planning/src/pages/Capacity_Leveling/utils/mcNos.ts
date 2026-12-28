@@ -1,3 +1,5 @@
+import { mcTypesOf } from "./mcTypes.ts";
+
 /**
  * The machines chosen for a gate and shift (capacity_setting.mc_nos): at most one per MC, from the
  * gate's machines in planning.machines_classify. For information only; capacity still counts MC.
@@ -27,6 +29,39 @@ export const sameMcNos = (a: readonly string[] | null | undefined, b: readonly s
 
 export const machinesOfGate = (machines: readonly CapacityMachine[], gate: string) =>
   machines.filter((machine) => machine.gate === gate);
+
+/** The machines a gate really has (one MC type's when `type` is set): the most a Custom MC may ask for. */
+export interface McLimit {
+  gate: string;
+  count: number;
+  type?: string;
+}
+
+/**
+ * The lowest limit among the gates a Custom MC is written to, or null when none of them has machines
+ * in machines_classify (their count cannot be checked). With `type`, only that type's machines count,
+ * plus those whose mc_type names no type of the gate. The backend (capacityLeveling.js
+ * dailyMcOverMachines) applies the same rule on save.
+ */
+export const mcLimit = (
+  machines: readonly CapacityMachine[],
+  gates: readonly string[],
+  type?: { key: string; label: string }
+): McLimit | null => {
+  let lowest: McLimit | null = null;
+  for (const gate of gates) {
+    const own = machinesOfGate(machines, gate);
+    if (!own.length) continue;
+    const keys = mcTypesOf(gate)?.map((item) => item.key) ?? [];
+    const count = type ? own.filter((machine) => [type.key, null].includes(machineTypeKey(machine.mcType, keys))).length : own.length;
+    if (!lowest || count < lowest.count) lowest = { gate, count, ...(type ? { type: type.label } : {}) };
+  }
+  return lowest;
+};
+
+/** "AT-FVAC has only 4 Q-Cure machines." */
+export const mcLimitText = ({ gate, count, type }: McLimit) =>
+  `${gate} has only ${count} ${type ? `${type} ` : ""}${count === 1 ? "machine" : "machines"}.`;
 
 /*
  * Gates with machine types (mcTypes.ts, e.g. AT-FVAC Q / P) choose machines per type: a type's

@@ -48,6 +48,9 @@ import {
   fitMcNos,
   fitMcNosByType,
   machinesOfGate,
+  mcLimit,
+  mcLimitText,
+  type McLimit,
   machineTypeKey,
   mcSlotCount,
   sameMcNos,
@@ -766,17 +769,22 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
       ? gatesOnDate(targetEntries.map(({ resourceGroup: rg, gate: g }) => ({ gate: g, shifts: configsByGroup[rg][g].shifts })), targetShifts, date)
       : null;
 
-  // What Custom MC sets: a count, or on a gate with machine types a count per type.
+  // What Custom MC sets: a count, or on a gate with machine types a count per type. Never more than
+  // the machines the gate really has; a gate with no machine listed has no limit.
   const { mcTypes: standardMcTypes, mcLines: standardMc } = gateCfg.shifts[overrideTarget === "night" ? "night" : "day"];
-  const customMcValue = customMcInput ?? standardMc ?? 1;
+  const customMcLimit = mcLimit(machines, targetEntries.map((entry) => entry.gate));
+  const customTypeLimit = (key: string) => mcLimit(machines, [activeGate], activeMcTypes?.find((type) => type.key === key));
+  const customMcValue = customMcInput ?? Math.min(standardMc ?? 1, customMcLimit?.count ?? Infinity);
   const customTypes: McTypes | null =
     gateScope === "gate" && activeMcTypes
-      ? customMcTypes ?? Object.fromEntries(typeKeys.map((key) => [key, standardMcTypes?.[key] ?? 0]))
+      ? customMcTypes ?? Object.fromEntries(typeKeys.map((key) => [key, Math.min(standardMcTypes?.[key] ?? 0, customTypeLimit(key)?.count ?? Infinity)]))
       : null;
   const customMc = customTypes ?? customMcValue;
   const customMcCount = customTypes ? sumMcTypes(customTypes) ?? 0 : customMcValue;
   const customMcText = mcTypesLabel(activeGate, customTypes) ?? `${customMcValue} MC`;
-  const customMcInvalid = (customTypes ? Object.values(customTypes) : [customMcValue]).some((count) => customMcError(count ?? 0));
+  const customMcInvalid = customTypes
+    ? Object.entries(customTypes).some(([key, count]) => customMcError(count ?? 0, customTypeLimit(key)))
+    : Boolean(customMcError(customMcValue, customMcLimit));
 
   const writeOverride = (date: string, mode: "set" | "clear") => {
     setConfigsByGroup((prev) => {
@@ -1497,11 +1505,12 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
                             label={type.label}
                             ariaLabel={`Custom MC ${type.label}`}
                             value={customTypes[type.key] ?? 0}
+                            limit={customTypeLimit(type.key)}
                             onChange={(n) => setCustomMcTypes({ ...customTypes, [type.key]: n })}
                           />
                         ))
                       ) : (
-                        <McStepper label="Machines" ariaLabel="Custom MC count" value={customMcValue} onChange={setCustomMcInput} />
+                        <McStepper label="Machines" ariaLabel="Custom MC count" value={customMcValue} limit={customMcLimit} onChange={setCustomMcInput} />
                       )}
                       <label className="flex h-7 cursor-pointer items-center justify-between text-[12.5px] font-medium text-slate-700">
                         With OT
@@ -1613,7 +1622,7 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
               {hoursBlocked ?? <>Click a date to <b className="font-semibold text-slate-900">add or stop a machine</b> at {activeGate}</>}
             </span>
           ) : brushBlocked ? (
-            <span className={`font-medium ${ERROR_TEXT}`}>Enter a valid MC count before choosing dates.</span>
+            <span className={`font-medium ${ERROR_TEXT}`}>Correct the MC count before choosing dates.</span>
           ) : (
             <span className="min-w-0 text-slate-600" title={specialAction === "clear" ? undefined : "Click a date that already has it to remove it."}>
               Click or drag dates to {brushText[specialAction]} for {scopeLabel}, {overrideTarget === "both" ? "both shifts" : `${SHIFT_NAME[overrideTarget]} shift`}
@@ -2522,15 +2531,19 @@ const GatesCard: React.FC<{ anchor: DOMRect; date: string; info: GatesOnDate; ch
 };
 
 /** One Custom MC count: a label, and the number between − and + buttons. Its error shows under the row. */
-const McStepper: React.FC<{ label: string; ariaLabel: string; value: number; onChange: (value: number) => void }> = ({ label, ariaLabel, value, onChange }) => {
+const McStepper: React.FC<{ label: string; ariaLabel: string; value: number; limit: McLimit | null; onChange: (value: number) => void }> = ({ label, ariaLabel, value, limit, onChange }) => {
   const errorId = useId();
-  const error = customMcError(value);
+  const error = customMcError(value, limit);
+  const atLimit = limit !== null && value >= limit.count;
   const stepBtn =
     "inline-flex h-full w-8 shrink-0 items-center justify-center text-slate-600 transition-colors hover:bg-indigo-50 hover:text-indigo-700 disabled:cursor-not-allowed disabled:opacity-40 cursor-pointer";
   return (
     <div>
       <div className="flex items-center justify-between gap-2">
-        <span className="text-[12.5px] font-medium text-slate-700">{label}</span>
+        <span className="text-[12.5px] font-medium text-slate-700">
+          {label}
+          {limit && <span className="font-normal text-slate-500"> (max {limit.count})</span>}
+        </span>
         <span
           className={`inline-flex h-8 w-[128px] items-center overflow-hidden rounded-lg border bg-white focus-within:ring-2 ${
             error ? "border-red-600 focus-within:ring-red-600/20" : "border-slate-300 focus-within:border-indigo-500 focus-within:ring-indigo-500/20"
@@ -2542,6 +2555,7 @@ const McStepper: React.FC<{ label: string; ariaLabel: string; value: number; onC
           <input
             type="number"
             min={0}
+            max={limit?.count}
             aria-label={ariaLabel}
             aria-invalid={error ? true : undefined}
             aria-describedby={error ? errorId : undefined}
@@ -2552,7 +2566,7 @@ const McStepper: React.FC<{ label: string; ariaLabel: string; value: number; onC
             }}
             className="h-full w-full min-w-0 border-x border-slate-200 bg-transparent text-center text-[14px] font-semibold text-slate-900 outline-none [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
           />
-          <button type="button" aria-label={`${ariaLabel}: one more`} onClick={() => onChange(Math.max(0, Math.floor(value) + 1))} className={stepBtn}>
+          <button type="button" aria-label={`${ariaLabel}: one more`} disabled={atLimit} title={atLimit ? mcLimitText(limit) : undefined} onClick={() => onChange(Math.max(0, Math.floor(value) + 1))} className={stepBtn}>
             <Plus size={14} />
           </button>
         </span>

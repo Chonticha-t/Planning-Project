@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { fitMcNos, fitMcNosByType, machineTypeKey, machinesOfGate, mcSlotCount, sameMcNos, toggleMcNoInGroup, pickMcNo, machineFieldLabel } from "./mcNos.ts";
+import { fitMcNos, fitMcNosByType, machineTypeKey, machinesOfGate, mcLimit, mcLimitText, mcSlotCount, sameMcNos, toggleMcNoInGroup, pickMcNo, machineFieldLabel } from "./mcNos.ts";
 
 test("a shift shows one machine slot per MC, and none without MC", () => {
   assert.equal(mcSlotCount(3), 3);
@@ -18,6 +18,27 @@ test("machine lists compare in order, with null and empty the same", () => {
   assert.ok(sameMcNos(null, []));
   assert.ok(sameMcNos(["V-01", "V-02"], ["V-01", "V-02"]));
   assert.ok(!sameMcNos(["V-01", "V-02"], ["V-02", "V-01"]));
+});
+
+test("a Custom MC is at most the machines the gate really has", () => {
+  const machine = (mcNo: string, gate: string, mcType: string | null = null) => ({ mcNo, mcType, gate });
+  const machines = [
+    machine("D-1", "AT-FVAC", "Q-CURE"), machine("D-2", "AT-FVAC", "Q-CURE"), machine("F-1", "AT-FVAC", "P-TYPE"),
+    machine("L-1", "AT-FADL"), machine("L-2", "AT-FADL"), machine("N-1", "NON-FADL"),
+  ];
+  const [q, p] = [{ key: "Q", label: "Q-Cure" }, { key: "P", label: "P Type" }];
+  assert.deepEqual(mcLimit(machines, ["AT-FVAC"], q), { gate: "AT-FVAC", count: 2, type: "Q-Cure" });
+  assert.equal(mcLimit(machines, ["AT-FVAC"], p)?.count, 1);
+  // A machine of no known type may run either.
+  assert.equal(mcLimit([...machines, machine("X-1", "AT-FVAC")], ["AT-FVAC"], p)?.count, 2);
+  assert.deepEqual(mcLimit(machines, ["AT-FADL"]), { gate: "AT-FADL", count: 2 });
+  // One count for several gates follows the gate with the fewest; a gate with no machine listed has no limit.
+  assert.deepEqual(mcLimit(machines, ["FVAC", "AT-FADL", "NON-FADL"]), { gate: "NON-FADL", count: 1 });
+  assert.equal(mcLimit(machines, ["FVAC", "FIN"]), null);
+  assert.equal(mcLimit([], ["AT-FVAC"], q), null);
+
+  assert.equal(mcLimitText({ gate: "AT-FVAC", count: 4, type: "Q-Cure" }), "AT-FVAC has only 4 Q-Cure machines.");
+  assert.equal(mcLimitText({ gate: "NON-FADL", count: 1 }), "NON-FADL has only 1 machine.");
 });
 
 test("each gate offers only its own machines", () => {

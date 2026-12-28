@@ -7,6 +7,7 @@
  *  - shift length plus OT minutes may not exceed one day (checked whether OT is on or not, as the backend does).
  */
 import { SHIFT_FIXED_MIN } from "./levelingCalculations.ts";
+import { mcLimitText, type McLimit } from "./mcNos.ts";
 import type { Shift, ShiftConfig } from "../types.ts";
 
 export type MinutesField = "minPerShift" | "break1Min" | "break2Min" | "lunchMin" | "otMinutes";
@@ -53,6 +54,8 @@ export const shiftErrors = (shift: ShiftConfig, code: Shift): ShiftErrors => {
 
 export const hasShiftErrors = (errors: ShiftErrors) => Object.keys(errors).length > 0;
 
-/** Error of the Custom MC count on the By date tab. */
-export const customMcError = (value: number): string | null =>
-  Number.isInteger(value) && value >= 0 ? null : "Enter a whole number, 0 or more.";
+/** Error of the Custom MC count on the By date tab; `limit` is the machines the gate really has (null = not listed). */
+export const customMcError = (value: number, limit: McLimit | null = null): string | null => {
+  if (!Number.isInteger(value) || value < 0) return "Enter a whole number, 0 or more.";
+  return limit && value > limit.count ? mcLimitText(limit) : null;
+};

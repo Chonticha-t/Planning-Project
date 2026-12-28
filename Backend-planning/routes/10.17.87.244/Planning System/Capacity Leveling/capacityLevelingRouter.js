@@ -24,7 +24,7 @@ const {
 } = require("./capacityLevelingPlanMerge");
 const {
   LEVELING_GATES, SHIFTS, MC_TYPE_GATES, LINE_MP_GATES, ValidationError,
-  isDate, dayCapacity, buildCapacityConfig, parseSettingsPayload, sameShift, sameMcTypes, fitMcNos,
+  isDate, dayCapacity, buildCapacityConfig, parseSettingsPayload, sameShift, sameMcTypes, fitMcNos, dailyMcOverMachines,
   arrivalWorkKey, buildArrivalCards, arrivalEndDate, parseGateSavePayload, resolveBoardCardOrder,
   mergeLiveStatusIntoLockedRows, keepPassedLockedRows, firstDayOfPreviousMonth, attachRouteRuntimes, attachProductMachineMeta, dropUnroutedFromSnapshot,
   consolidateLotArrivals, consolidateLotMoves, carryMovesToNewCards, renameMoveHistory,
@@ -897,6 +897,19 @@ const createCapacityLevelingRouter = ({ pool, verifyPlanner, loadCalendar, cache
     }
   });
 
+  // The machines of the gates whose save sets a Daily MC, to check it. A database without
+  // machines_classify checks nothing, as for a gate with no machine listed.
+  const readDailyMcMachines = async (gates) => {
+    const names = gates.filter((gate) => SHIFTS.some((code) => Object.keys(gate.shifts[code].specialMc ?? {}).length)).map((gate) => gate.gate);
+    if (!names.length) return [];
+    try {
+      return (await pool.query(MACHINES_SQL, [names])).rows;
+    } catch (error) {
+      if (error?.code === "42P01") return [];
+      throw error;
+    }
+  };
+
   // Each gate and shift is one capacity_setting row, changed in place when it differs. Special days
   // are one capacity_special_day row per date: changed dates are written, cleared dates deleted;
   // dates the client did not send (older than the editable window) are left as they are.
@@ -906,6 +919,7 @@ const createCapacityLevelingRouter = ({ pool, verifyPlanner, loadCalendar, cache
       const gates = parseSettingsPayload(req.body);
       const actor = actorOf(req);
       const actorName = nameOf(req);
+      const machines = await readDailyMcMachines(gates);
       const config = await inTransaction(async (client) => {
         const current = await readConfig(client);
         if (req.body.baseRevision !== undefined && req.body.baseRevision !== capacityRevision(current)) {
@@ -964,6 +978,12 @@ const createCapacityLevelingRouter = ({ pool, verifyPlanner, loadCalendar, cache
               written.find((date) => nextMc[date] !== undefined && !nextTypes[date]);
             if (unsplit) {
               throw new ValidationError(`${gate.gate} ${code} ${unsplit}: enter the Daily MC as ${MC_TYPE_GATES[gate.gate].join(" and ")}.`);
+            }
+            // A Daily MC stored before this rule stays until it is changed, so it never blocks another save.
+            for (const date of written) {
+              if (beforeMc[date] === nextMc[date] && sameMcTypes(beforeTypes[date], nextTypes[date])) continue;
+              const over = dailyMcOverMachines(gate.gate, nextMc[date], nextTypes[date], machines);
+              if (over) throw new ValidationError(`${gate.gate} ${code} ${date}: ${over}.`);
             }
             if (cleared.length) await client.query(DELETE_SPECIAL_DAYS_SQL, [gate.gate, code, cleared]);
             if (written.length) {
