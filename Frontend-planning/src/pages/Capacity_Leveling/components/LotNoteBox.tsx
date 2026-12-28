@@ -7,6 +7,8 @@ import type { LotNoteEntry } from "../types";
 
 // Matches the server limit and the CHECK on planning.capacity_leveling_lot_note.note.
 const NOTE_MAX_LENGTH = 1000;
+// The counter shows only when the note is close to the limit.
+const NOTE_COUNTER_FROM = 900;
 
 interface LotNoteBoxProps {
   /** Trimmed lot number; null for Need WIP / unidentified cards, which have no lot to note. */
@@ -111,12 +113,9 @@ export const LotNoteBox: React.FC<LotNoteBoxProps> = ({ lotNo, readOnly = false,
 
   return (
     <div className={flat ? "flex flex-col gap-2" : "rounded-xl border border-slate-200/90 p-3.5 bg-base-100 shadow-2xs flex flex-col gap-2"}>
-      <div className="flex items-center justify-between">
-        <span className={flat ? "text-[13.5px] font-semibold text-slate-900" : "font-bold text-base-content text-[12px]"}>
-          Note
-        </span>
-        {lotNo && <span className="text-slate-500 text-[12px] font-normal">Shared across all gates</span>}
-      </div>
+      <span className={flat ? "text-[13.5px] font-semibold text-slate-900" : "font-bold text-base-content text-[12px]"}>
+        Note
+      </span>
 
       {!lotNo ? (
         <div className="text-slate-500 text-[12px] py-1">Notes are available for lot cards only.</div>
@@ -156,7 +155,7 @@ export const LotNoteBox: React.FC<LotNoteBoxProps> = ({ lotNo, readOnly = false,
               ) : null}
             </span>
             <div className="flex items-center gap-2 shrink-0">
-              <span>{draft.length}/{NOTE_MAX_LENGTH}</span>
+              {draft.length >= NOTE_COUNTER_FROM && <span>{draft.length}/{NOTE_MAX_LENGTH}</span>}
               {!readOnly && (
                 <button
                   type="button"

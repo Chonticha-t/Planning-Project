@@ -2,14 +2,16 @@ import { formatGateQuantity } from "../../Planning_Summary_Gate/utils/gateUnits"
 import React, { useMemo, useRef, useState, useEffect } from "react";
 import { createPortal } from "react-dom";
 import dayjs from "dayjs";
+import toast from "react-hot-toast";
+import { copyText } from "@/utils/copyText";
 import {
   ArrowUpToLine,
   Calendar as CalendarIcon,
+  Check,
   ChevronDown,
   CircleCheck,
   CirclePause,
-  CircuitBoard,
-  Clock,
+  Copy,
   Layers,
   ListOrdered,
   LogOut,
@@ -81,11 +83,37 @@ const TONE_CLASS: Record<ChipTone, string> = {
 };
 
 const Chip = ({ icon: Icon, tone = "plain", children }: { icon: LucideIcon; tone?: ChipTone; children: React.ReactNode }) => (
-  <span className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[12px] font-medium ${TONE_CLASS[tone]}`}>
+  <span className={`inline-flex items-center gap-1.5 rounded-full px-2 py-1 text-[12px] font-medium ${TONE_CLASS[tone]}`}>
     <Icon size={13} className="shrink-0 opacity-80" />
     <span>{children}</span>
   </span>
 );
+
+const CopyButton = ({ text, what }: { text: string; what: string }) => {
+  const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    if (!copied) return;
+    const timer = window.setTimeout(() => setCopied(false), 1500);
+    return () => window.clearTimeout(timer);
+  }, [copied]);
+  const label = copied ? "Copied" : `Copy ${what}`;
+  return (
+    <button
+      type="button"
+      aria-label={label}
+      title={label}
+      onClick={async () => {
+        if (await copyText(text)) setCopied(true);
+        else toast.error(`Unable to copy the ${what}`);
+      }}
+      className={`inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md transition-colors hover:bg-slate-100 cursor-pointer ${
+        copied ? "text-emerald-600" : "text-slate-400 hover:text-slate-800"
+      }`}
+    >
+      {copied ? <Check size={14} /> : <Copy size={13} />}
+    </button>
+  );
+};
 
 const Callout = ({ tone, children }: { tone: Exclude<ChipTone, "plain">; children: React.ReactNode }) => {
   const Icon = tone === "good" ? CircleCheck : TriangleAlert;
@@ -402,7 +430,10 @@ const LotDetailSidePanelView: React.FC<LotDetailSidePanelProps> = ({
   const hiddenHistoryCount = Math.max(0, filteredHistoryEntries.length - visibleHistoryEntries.length);
 
   const mcTypes = mcTypesOf(activeLot.gate);
-  const mcTypeLabel = mcTypes ? mcTypes.find((type) => type.key === activeLot.mcType)?.label ?? "No type" : null;
+  const ownMcType = mcTypes?.find((type) => type.key === activeLot.mcType) ?? null;
+  const mcTypeLabel = mcTypes ? ownMcType?.label ?? "No type" : null;
+  // The lot runs only on its own machine type; without a type, show them all.
+  const shownMcTypes = ownMcType ? [ownMcType] : mcTypes;
   const stateText = activeLot.passedGate
     ? [`Output ${activeLot.gate}`, activeLot.currentGate ? `now at ${activeLot.currentGate}` : null, activeLot.currentProc]
     : [activeLot.gateState === "in_gate" ? "In gate" : activeLot.gateState === "need_wip" ? "Input WIP" : "Coming", activeLot.currentProc];
@@ -434,7 +465,7 @@ const LotDetailSidePanelView: React.FC<LotDetailSidePanelProps> = ({
         ref={panelRef}
         role="dialog"
         aria-label="Card detail drawer"
-        className={`planning-summary-gate leveling-theme fixed inset-y-0 right-0 z-[115] w-[460px] max-w-[94vw] h-dvh overflow-hidden rounded-l-2xl border-l border-slate-200 bg-white shadow-2xl flex flex-col text-[13px] text-slate-800 tabular-nums transition-transform duration-300 ease-out ${
+        className={`planning-summary-gate leveling-theme fixed inset-y-0 right-0 z-[115] w-[570px] max-w-[94vw] h-dvh overflow-hidden rounded-l-2xl border-l border-slate-200 bg-white shadow-2xl flex flex-col text-[13px] text-slate-800 tabular-nums transition-transform duration-300 ease-out ${
           isOpen ? "translate-x-0" : "translate-x-full pointer-events-none"
         }`}
       >
@@ -460,13 +491,16 @@ const LotDetailSidePanelView: React.FC<LotDetailSidePanelProps> = ({
 
           {/* Product and lot */}
           <div className="flex items-center gap-3 px-5 pt-4">
-            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#eef2ff] text-[#4f46e5]">
-              <CircuitBoard size={21} strokeWidth={1.75} />
-            </div>
             <div className="min-w-0 flex-1">
-              <h4 className="text-[16.5px] font-semibold leading-tight text-slate-900 break-all">{activeLot.product}</h4>
-              <div className="mt-0.5 font-mono text-[13px] font-medium tracking-wide text-slate-500 select-all">
-                {activeLot.label}
+              <div className="flex items-center gap-1">
+                <h4 className="text-[16.5px] font-semibold leading-tight text-slate-900 break-all">{activeLot.product}</h4>
+                <CopyButton key={activeLot.product} text={activeLot.product} what="product" />
+              </div>
+              <div className="flex items-center gap-1">
+                <span className={noteLotNo ? "font-mono text-[16px] font-bold leading-tight tracking-wide text-slate-900 select-all" : "text-slate-500"}>
+                  {activeLot.label}
+                </span>
+                {noteLotNo && <CopyButton key={noteLotNo} text={noteLotNo} what="lot number" />}
               </div>
             </div>
             <button
@@ -495,7 +529,6 @@ const LotDetailSidePanelView: React.FC<LotDetailSidePanelProps> = ({
             </Chip>
             {mcTypeLabel && <Chip icon={Settings}>{mcTypeLabel}</Chip>}
             {activeLot.isHold && <Chip tone="bad" icon={CirclePause}>HOLD</Chip>}
-            {activeLot.overdue && <Chip tone="bad" icon={Clock}>Overdue</Chip>}
           </div>
 
           {/* The dates everything else is planned against */}
@@ -620,7 +653,8 @@ const LotDetailSidePanelView: React.FC<LotDetailSidePanelProps> = ({
                 This lot already passed {activeLot.gate}. It stays on the board for reference; it takes no capacity and cannot be moved.
               </Callout>
             )}
-            {warning !== "none" && !activeLot.passedGate && (
+            {/* "late" needs no sentence: the header already shows the days late and a red must out. */}
+            {(warning === "order" || warning === "early") && !activeLot.passedGate && (
               <Callout tone={isLate ? "bad" : "warn"}>{WARNING_TEXT[warning]}.</Callout>
             )}
             {activeLot.sourceChanged && (
@@ -645,128 +679,125 @@ const LotDetailSidePanelView: React.FC<LotDetailSidePanelProps> = ({
             )}
           </section>
 
-          <section className="flex flex-col gap-2.5">
-            <SectionTitle
-              aside={
-                <button
-                  type="button"
-                  disabled={readOnly}
-                  onClick={onOpenCapacityModal}
-                  className="font-medium text-[#4f46e5] hover:underline disabled:text-slate-400 disabled:no-underline cursor-pointer disabled:cursor-default"
-                >
-                  Edit capacity
-                </button>
-              }
-            >
-              {activeLot.gate} load on {arrivalDate ? dayjs(arrivalDate).format("DD/MM") : "-"}
-            </SectionTitle>
-
-            {!cell ? (
-              <div className="text-slate-500">This date is outside the period shown.</div>
-            ) : (
-              <>
-                <div className={`${STAT_STRIP} ${dayCapacity ? "grid-cols-3" : "grid-cols-1"}`}>
-                  <Stat
-                    label="This lot"
-                    sub={isNeed
-                      ? "Not counted"
-                      : noLoad
-                        ? ZERO_LOAD_TEXT[noLoad].short
-                        : lotMinutes && lotMinutes >= 6 ? `${(lotMinutes / 60).toFixed(1)} hr` : undefined}
+          {/* A lot that passed the gate takes no capacity there, so its load says nothing. */}
+          {!activeLot.passedGate && (
+            <section className="flex flex-col gap-2.5">
+              <SectionTitle
+                aside={
+                  <button
+                    type="button"
+                    disabled={readOnly}
+                    onClick={onOpenCapacityModal}
+                    className="font-medium text-[#4f46e5] hover:underline disabled:text-slate-400 disabled:no-underline cursor-pointer disabled:cursor-default"
                   >
-                    {isNeed || noLoad
-                      ? "0 min"
-                      : lotMinutes
-                        ? `${lotMinutes < 1 ? lotMinutes.toFixed(2) : Math.round(lotMinutes).toLocaleString()} min`
-                        : "-"}
-                    {lotPct !== null && (
-                      <span className="rounded-md bg-slate-100 px-1.5 py-0.5 text-[11px] font-semibold leading-none text-slate-700">
-                        +{lotPct}%
-                      </span>
-                    )}
-                  </Stat>
-                  {dayCapacity && (["day", "night"] as const).map((shift) => (
-                    <Stat key={shift} label={shift === "day" ? "Day shift" : "Night shift"}>
-                      <span className={dayCapacity.shifts[shift].open ? "" : "text-slate-400"}>{shiftCapacityText(shift)}</span>
-                      {dayCapacity.shifts[shift].open && dayCapacity.shifts[shift].otOn && (
-                        <span className="rounded-md bg-amber-100 px-1.5 py-0.5 text-[10.5px] font-semibold leading-none text-amber-800">OT</span>
+                    Edit capacity
+                  </button>
+                }
+              >
+                {activeLot.gate} load on {arrivalDate ? dayjs(arrivalDate).format("DD/MM") : "-"}
+              </SectionTitle>
+
+              {!cell ? (
+                <div className="text-slate-500">This date is outside the period shown.</div>
+              ) : (
+                <>
+                  <div className={`${STAT_STRIP} ${dayCapacity ? "grid-cols-3" : "grid-cols-1"}`}>
+                    <Stat
+                      label="This lot"
+                      sub={isNeed ? "Not counted" : noLoad ? ZERO_LOAD_TEXT[noLoad].short : undefined}
+                    >
+                      {isNeed || noLoad
+                        ? "0 min"
+                        : lotMinutes
+                          ? `${lotMinutes < 1 ? lotMinutes.toFixed(2) : Math.round(lotMinutes).toLocaleString()} min`
+                          : "-"}
+                      {lotPct !== null && (
+                        <span className="rounded-md bg-slate-100 px-1.5 py-0.5 text-[11px] font-semibold leading-none text-slate-700">
+                          +{lotPct}%
+                        </span>
                       )}
                     </Stat>
-                  ))}
-                </div>
+                    {dayCapacity && (["day", "night"] as const).map((shift) => (
+                      <Stat key={shift} label={shift === "day" ? "Day shift" : "Night shift"}>
+                        <span className={dayCapacity.shifts[shift].open ? "" : "text-slate-400"}>{shiftCapacityText(shift)}</span>
+                        {dayCapacity.shifts[shift].open && dayCapacity.shifts[shift].otOn && (
+                          <span className="rounded-md bg-amber-100 px-1.5 py-0.5 text-[10.5px] font-semibold leading-none text-amber-800">OT</span>
+                        )}
+                      </Stat>
+                    ))}
+                  </div>
 
-                {mcTypes?.map(({ key, label }) => {
-                  const info = cell.mcTypeBreakdown?.[key];
-                  if (!info) return null;
-                  const isThisType = activeLot.mcType === key;
-                  const noCapOver = info.capacityMin === 0 && info.loadMin > 0;
-                  const level = noCapOver ? "red" : info.pct !== null ? loadStatus(info.pct) : null;
-                  return (
-                    <div key={key} className="flex flex-col gap-1.5 px-0.5 pt-1">
-                      <div className="flex items-baseline justify-between gap-3">
-                        <span className={isThisType ? "font-semibold text-slate-900" : "text-slate-500"}>
-                          {label}
-                          {isThisType && <span className="ml-1.5 text-[11.5px] font-medium text-[#4f46e5]">This lot</span>}
-                        </span>
-                        <span className="text-[12px] text-slate-500">
-                          {Math.round(info.loadMin).toLocaleString()} /{" "}
-                          {info.capacityMin !== null ? Math.round(info.capacityMin).toLocaleString() : "—"} min · {info.lotCount} lots
-                          <span
-                            className={`ml-2 inline-block min-w-[38px] text-right text-[13px] font-semibold ${
-                              level === "red" ? "text-rose-600" : level === "yellow" ? "text-amber-600" : "text-slate-900"
-                            }`}
-                          >
-                            {noCapOver ? "No cap" : info.pct !== null ? `${info.pct}%` : "—"}
+                  {shownMcTypes?.map(({ key, label }) => {
+                    const info = cell.mcTypeBreakdown?.[key];
+                    if (!info) return null;
+                    const noCapOver = info.capacityMin === 0 && info.loadMin > 0;
+                    const level = noCapOver ? "red" : info.pct !== null ? loadStatus(info.pct) : null;
+                    return (
+                      <div key={key} className="flex flex-col gap-1.5 px-0.5 pt-1">
+                        <div className="flex items-baseline justify-between gap-3">
+                          <span className={ownMcType ? "font-semibold text-slate-900" : "text-slate-500"}>{label}</span>
+                          <span className="text-[12px] text-slate-500">
+                            {Math.round(info.loadMin).toLocaleString()} /{" "}
+                            {info.capacityMin !== null ? Math.round(info.capacityMin).toLocaleString() : "—"} min · {info.lotCount} lots
+                            <span
+                              className={`ml-2 inline-block min-w-[38px] text-right text-[13px] font-semibold ${
+                                level === "red" ? "text-rose-600" : level === "yellow" ? "text-amber-600" : "text-slate-900"
+                              }`}
+                            >
+                              {noCapOver ? "No cap" : info.pct !== null ? `${info.pct}%` : "—"}
+                            </span>
                           </span>
-                        </span>
+                        </div>
+                        <div className="h-1.5 overflow-hidden rounded-full bg-slate-100">
+                          <div
+                            className={`h-full rounded-full ${level === "red" ? "bg-rose-500" : level === "yellow" ? "bg-amber-500" : "bg-emerald-500"}`}
+                            style={{ width: `${noCapOver ? 100 : Math.min(100, info.pct ?? 0)}%` }}
+                          />
+                        </div>
                       </div>
-                      <div className="h-1.5 overflow-hidden rounded-full bg-slate-100">
-                        <div
-                          className={`h-full rounded-full ${level === "red" ? "bg-rose-500" : level === "yellow" ? "bg-amber-500" : "bg-emerald-500"}`}
-                          style={{ width: `${noCapOver ? 100 : Math.min(100, info.pct ?? 0)}%` }}
-                        />
-                      </div>
-                    </div>
-                  );
-                })}
+                    );
+                  })}
 
-                {fixedStatus && (
-                  <>
-                    <InfoRow icon={Pin} label="Fixed M/C">
-                      {fixedStatus.fixedMcNos.map((mcNo) => {
-                        const closedMc = fixedExplicit && !fixedStatus.openMcNos.includes(mcNo);
-                        return (
-                          <span
-                            key={mcNo}
-                            title={closedMc ? `${mcNo} is not open on this date` : undefined}
-                            className={`rounded-full px-2.5 py-1 font-mono text-[12px] font-medium leading-none ${
-                              closedMc ? "bg-rose-50 text-rose-700 line-through" : "bg-slate-100 text-slate-800"
-                            }`}
-                          >
-                            {mcNo}
-                          </span>
-                        );
-                      })}
-                    </InfoRow>
-                    {(fixedClosed || fixedStatus.status === "partial") && (
-                      <Callout tone={fixedClosed ? "bad" : "warn"}>{fixedStatus.detail}</Callout>
-                    )}
-                  </>
-                )}
-              </>
-            )}
-          </section>
+                  {fixedStatus && (
+                    <>
+                      <InfoRow icon={Pin} label="Fixed M/C">
+                        {fixedStatus.fixedMcNos.map((mcNo) => {
+                          const closedMc = fixedExplicit && !fixedStatus.openMcNos.includes(mcNo);
+                          return (
+                            <span
+                              key={mcNo}
+                              title={closedMc ? `${mcNo} is not open on this date` : undefined}
+                              className={`rounded-full px-2.5 py-1 font-mono text-[12px] font-medium leading-none ${
+                                closedMc ? "bg-rose-50 text-rose-700 line-through" : "bg-slate-100 text-slate-800"
+                              }`}
+                            >
+                              {mcNo}
+                            </span>
+                          );
+                        })}
+                      </InfoRow>
+                      {(fixedClosed || fixedStatus.status === "partial") && (
+                        <Callout tone={fixedClosed ? "bad" : "warn"}>{fixedStatus.detail}</Callout>
+                      )}
+                    </>
+                  )}
+                </>
+              )}
+            </section>
+          )}
 
-          <section>
-            <LotNoteBox
-              key={noteLotNo ?? activeLot.id}
-              lotNo={noteLotNo}
-              readOnly={readOnly}
-              externalEntry={noteLotNo && lotNotes ? (lotNotes[noteLotNo] ?? null) : undefined}
-              onNoteChange={onLotNoteChange}
-              flat
-            />
-          </section>
+          {noteLotNo && (
+            <section>
+              <LotNoteBox
+                key={noteLotNo}
+                lotNo={noteLotNo}
+                readOnly={readOnly}
+                externalEntry={lotNotes ? (lotNotes[noteLotNo] ?? null) : undefined}
+                onNoteChange={onLotNoteChange}
+                flat
+              />
+            </section>
+          )}
         </div>
 
         <div {...tabPanelProps("dues")}>
