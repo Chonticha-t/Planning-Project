@@ -1,8 +1,9 @@
 import type { CapacityDay, GateCell, LevelingData, LotItem } from "../types";
 import { buildGrid, MANPOWER_ONLY_GATES } from "./levelingCalculations.ts";
+import { machineTypeKey } from "./mcNos.ts";
 import { isMpGate } from "./mpLines.ts";
 import {
-  CHANGE_DONE, changeText, endOn, extraLine, lineMinutes, machineChoices, otOf, SHIFT_START, shiftClockOf, shiftMinutesLeft, stopTakes, workMinute,
+  CHANGE_DONE, changeText, clockText, endOn, extraLine, lineMinutes, machineChoices, otOf, SHIFT_START, shiftClockOf, shiftMinutesLeft, startChoices, stopTakes, workMinute,
   type ExtraDraft, type ExtraMachine, type MachineChoice, type ShiftClockOptions,
 } from "../../Planning_In_Gate/utils/extraLines.ts";
 import { activeLines, lineOptions, type GateMachine } from "../../Planning_In_Gate/utils/lineBoard.ts";
@@ -23,8 +24,97 @@ const round2 = (value: number) => Math.round(value * 100) / 100;
 
 const takes = (change: Change, shift: Shift, clock?: ShiftClockOptions) => stopTakes(change, shift, { schedule: clock?.schedule, otOn: otOf(clock)[shift] });
 
+/**
+ * The changes as they count: a gate never runs more machines than it has in machines_classify (on AT-FVAC,
+ * of one type). A Custom MC keeps only a count, so a machine added on such a date may be one that already
+ * runs. An added machine therefore counts only in the hours when a machine is free: its hours are cut to
+ * those, and it is left out when there are none, whichever of the two was set first. Added machines take
+ * the free ones in the order given. A gate with no machine listed has no limit.
+ */
+export function countedChanges<T extends Change>(
+  day: CapacityDay | undefined, changes: readonly T[], machines: readonly GateMachine[], clock?: ShiftClockOptions,
+): T[] {
+  if (!day || day.off || !machines.length || changes.every((change) => change.action === "close")) return [...changes];
+  const lines = activeLines(lineOptions(day, machines).options, null);
+  const typeOf = (mcNo: string) => machines.find((machine) => machine.mcNo === mcNo)?.mcType;
+  const isRunning = (mcNo: string) => lines.some((line) => line.label === mcNo);
+  const stops = changes.filter((change) => change.action === "close" && isRunning(change.mcNo));
+  const counted: T[] = [];
+
+  /** From when to the end of a shift a machine is free for the change; null when none is. */
+  const freeFrom = (change: T, shift: Shift, begin: number): number | null => {
+    const { capacityMin, mcTypeCapacityMin } = day.shifts[shift];
+    const setting = lines.filter((line) => line.shifts[shift]);
+    const limits: { most: number; set: number; applies: (mcNo: string) => boolean }[] = [{ most: machines.length, set: setting.length, applies: () => true }];
+    const keys = Object.keys(mcTypeCapacityMin ?? {});
+    const key = machineTypeKey(typeOf(change.mcNo), keys);
+    if (key && capacityMin) {
+      limits.push({
+        most: machines.filter((machine) => [key, null].includes(machineTypeKey(machine.mcType, keys))).length,
+        // Every line works the same minutes, so a type's share of them is its share of the lines.
+        set: Math.round(setting.length * (mcTypeCapacityMin?.[key] ?? 0) / capacityMin),
+        applies: (mcNo) => machineTypeKey(typeOf(mcNo), keys) === key,
+      });
+    }
+    const runsAt = (list: readonly T[], minute: number, applies: (mcNo: string) => boolean) => list.filter((item) =>
+      applies(item.mcNo) && workMinute(item.startTime) <= minute && minute < endOn(item.runUntil, clock)).length;
+    const own = stops.filter((stop) => setting.some((line) => line.label === stop.mcNo));
+    const isFree = (minute: number) => limits.every(({ most, set, applies }) =>
+      set - runsAt(own, minute, applies) + runsAt(counted, minute, applies) < most);
+    // The lines change only when another change starts, and an added machine runs to the end of the shift.
+    const moments = [begin, ...[...own, ...counted].map((item) => workMinute(item.startTime))
+      .filter((minute) => minute > begin && minute < endOn(shift, clock))].sort((a, b) => b - a);
+    let from: number | null = null;
+    for (const minute of moments) {
+      if (!isFree(minute)) break;
+      from = minute;
+    }
+    return from;
+  };
+
+  const cutToFree = (change: T): T | null => {
+    const start = workMinute(change.startTime);
+    const parts = SHIFTS
+      .filter((shift) => lines.some((line) => line.shifts[shift]) && start < endOn(shift, clock) && (shift === "day" || change.runUntil === "night"))
+      .map((shift) => {
+        const begin = Math.max(start, SHIFT_START[shift]);
+        return { shift, begin, from: freeFrom(change, shift, begin) };
+      });
+    if (parts.every((part) => part.from === part.begin)) return change;
+    const first = parts.find((part) => part.from !== null);
+    if (!first) return null;
+    // One change is one stretch of hours: N/S follows only when a machine is free from its start.
+    const night = parts.find((part) => part.shift === "night" && (part === first || part.from === part.begin));
+    return { ...change, startTime: clockText(first.from!), runUntil: night ? "night" : "day" };
+  };
+
+  return changes.flatMap((change) => {
+    if (change.action === "close" || isRunning(change.mcNo)) return [change];
+    const cut = cutToFree(change);
+    if (!cut) return [];
+    counted.push(cut);
+    return [cut];
+  });
+}
+
+/** Whether a machine is free in all of an added machine's hours, on top of the date's other changes. */
+export const isFreeFor = (
+  draft: Change, day: CapacityDay | undefined, changes: readonly Change[], machines: readonly GateMachine[], clock?: ShiftClockOptions,
+): boolean => countedChanges(day, [...changes, draft], machines, clock).includes(draft);
+
+/** "All 4 Q-CURE machines" on a gate whose capacity is per type (AT-FVAC), else "All 5 machines". */
+export function allMachinesText(day: CapacityDay | undefined, machines: readonly GateMachine[], mcType: string | null): string {
+  const typed = mcType !== null && SHIFTS.some((shift) => day?.shifts[shift].mcTypeCapacityMin);
+  const count = typed ? machines.filter((machine) => machine.mcType === mcType).length : machines.length;
+  return `All ${count} ${typed ? `${mcType} ` : ""}machines`;
+}
+
 /** A date's capacity with its changes. A change of a line the setting no longer runs (or already runs) counts nothing. */
-export function adjustDay(day: CapacityDay, changes: readonly Change[], machines: readonly GateMachine[], clock?: ShiftClockOptions): CapacityDay {
+export const adjustDay = (day: CapacityDay, changes: readonly Change[], machines: readonly GateMachine[], clock?: ShiftClockOptions): CapacityDay =>
+  withCounted(day, countedChanges(day, changes, machines, clock), machines, clock);
+
+/** adjustDay for changes that countedChanges has already cut. */
+function withCounted(day: CapacityDay, changes: readonly Change[], machines: readonly GateMachine[], clock?: ShiftClockOptions): CapacityDay {
   if (day.off || !changes.length) return day;
   const lines = activeLines(lineOptions(day, machines).options, null);
   const full = lineMinutes(lines);
@@ -76,8 +166,10 @@ export function changeMinutes(
   day: CapacityDay | undefined, changes: readonly ExtraMachine[], change: ExtraMachine, machines: readonly GateMachine[], clock?: ShiftClockOptions,
 ): number | null {
   if (!day || day.off) return day ? 0 : null;
-  const all = adjustDay(day, changes, machines, clock).capacityMin;
-  const without = adjustDay(day, changes.filter((item) => item.id !== change.id), machines, clock).capacityMin;
+  const counted = countedChanges(day, changes, machines, clock);
+  const all = withCounted(day, counted, machines, clock).capacityMin;
+  // The others stay as they count now, so a stop and the machine added in its place each show their own minutes.
+  const without = withCounted(day, counted.filter((item) => item.id !== change.id), machines, clock).capacityMin;
   return all === null || without === null ? null : round2(all - without);
 }
 
@@ -162,11 +254,13 @@ export interface DayAdjustment {
   runs: Record<Shift, boolean>;
   /** False when a running line has no machine name, so an added machine might already be running. */
   named: boolean;
+  /** Why machines are missing from `open`: all of them (or of a type) already run. */
+  full: string | null;
 }
 
-/** What can be added and stopped on a date. `day` is the capacity setting's day, without changes. */
+/** What can be added and stopped on a date. `day` is the capacity setting's day, without changes; `now` is the factory minute today. */
 export function dayAdjustment(
-  day: CapacityDay | undefined, changes: readonly ExtraMachine[], machines: readonly GateMachine[], clock?: ShiftClockOptions,
+  day: CapacityDay | undefined, changes: readonly ExtraMachine[], machines: readonly GateMachine[], clock?: ShiftClockOptions, now: number | null = null,
 ): DayAdjustment {
   const options = lineOptions(day, machines).options;
   const base = activeLines(options, null);
@@ -174,10 +268,20 @@ export function dayAdjustment(
   const opened = changes.filter((change) => change.action === "open" && !base.some((line) => line.label === change.mcNo))
     .map((change) => extraLine(change, full, SHIFT_START.day, machines.find((machine) => machine.mcNo === change.mcNo)?.mcType ?? null, clock));
   const running = base.map((line) => ({ ...line, stop: changes.find((change) => change.action === "close" && change.mcNo === line.label) }));
+  const runs = { day: full.day > 0, night: full.night > 0 };
+  const choices = machineChoices(options, [...running, ...opened], machines.length > 0);
+  // Only a machine that is free at some time still to come can be added.
+  const startTime = startChoices(now, runs, { schedule: clock?.schedule, otOn: otOf(clock) })[0]?.value ?? clockText(SHIFT_START.day);
+  const open = choices.open.filter(({ mcNo }) =>
+    countedChanges(day, [...changes, { mcNo, action: "open", startTime, runUntil: "night" } as Change], machines, clock).some((change) => change.action === "open" && change.mcNo === mcNo));
+  const gone = [...new Set(choices.open.filter((choice) => !open.includes(choice)).map((choice) => choice.mcType))];
+  const reasons = !base.length || !machines.length ? []
+    : !open.length && (gone.length || !running.some((line) => line.stop)) ? [allMachinesText(day, machines, null)]
+    : gone.map((mcType) => allMachinesText(day, machines, mcType));
   return {
-    ...machineChoices(options, [...running, ...opened], machines.length > 0),
-    runs: { day: full.day > 0, night: full.night > 0 },
+    open, close: choices.close, runs,
     named: base.every((line) => line.mcNo),
+    full: reasons.length ? `${reasons.join(" and ")} already run on this date.` : null,
   };
 }
 
@@ -189,6 +293,7 @@ export function lineCounts(
   before: readonly Change[], after: readonly Change[], machines: readonly GateMachine[], clock?: ShiftClockOptions,
 ): LineCount[] {
   if (!day || day.off) return [];
+  const [was, will] = [before, after].map((changes) => countedChanges(day, changes, machines, clock));
   const lines = activeLines(lineOptions(day, machines).options, null);
   const start = workMinute(hours.startTime);
   const runsAt = (change: Change, minute: number) => workMinute(change.startTime) <= minute && minute < endOn(change.runUntil, clock);
@@ -201,7 +306,7 @@ export function lineCounts(
     .filter((shift) => lines.some((line) => line.shifts[shift]) && start < endOn(shift, clock) && (shift === "day" || hours.runUntil === "night"))
     .map((shift) => {
       const minute = Math.max(start, SHIFT_START[shift]);
-      return { shift, before: count(shift, minute, before), after: count(shift, minute, after) };
+      return { shift, before: count(shift, minute, was), after: count(shift, minute, will) };
     });
 }
 

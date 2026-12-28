@@ -103,7 +103,7 @@ export const AdjustmentList: React.FC<{ model: Adjustments; onAdd: () => void }>
                     </td>
                     <td className="px-4 py-2.5 text-slate-700">{changeHours(change, clock)}</td>
                     <td className="px-4 py-2.5 text-right text-slate-700"
-                      title={added === 0 ? "The capacity setting already has this machine that way, or the date is closed" : undefined}>
+                      title={added === 0 ? "The capacity setting already has this machine that way or runs every machine, or the date is closed" : undefined}>
                       {added === null ? "—" : added === 0 ? "Not counted" : `${added > 0 ? "+" : "−"}${minutes(Math.abs(added))} min`}
                     </td>
                     <td className="px-4 py-2.5 text-slate-600">{change.openedBy} · {dayjs(change.openedAt).format("DD/MM HH:mm")}</td>

@@ -5,7 +5,7 @@ import type { CapacityDay, GateArrivalRow, LevelingData, LotItem, ShiftCapacity 
 import { extraLine, shiftClockOf, type ExtraMachine } from "../../Planning_In_Gate/utils/extraLines.ts";
 import { buildGrid } from "./levelingCalculations.ts";
 import {
-  adjustDay, cellWithChanges, changeMinutes, changesOnDate, dayAdjustment, lineCounts, lineCountText, peopleGateReason, withCapacityChanges,
+  adjustDay, allMachinesText, cellWithChanges, countedChanges, isFreeFor, changeMinutes, changesOnDate, dayAdjustment, lineCounts, lineCountText, peopleGateReason, withCapacityChanges,
 } from "./capacityChanges.ts";
 
 const DATE = "2026-12-29";
@@ -95,6 +95,71 @@ test("what can be opened and closed on a date follows the setting and the change
   const named = dayAdjustment(day(names, names), [change({ action: "close", mcNo: "M2" })], machines);
   assert.deepEqual([named.open.map((choice) => choice.mcNo), named.close.map((choice) => choice.mcNo), named.named], [["M3"], ["M1"], true]);
   assert.deepEqual(dayAdjustment(undefined, [], []).runs, { day: false, night: false });
+});
+
+// AT-FADL has 5 machines. A Custom MC keeps only the count, so its lines have no names.
+const five = ["M1", "M2", "M3", "M4", "M5"].map((mcNo) => ({ mcNo, mcType: "Hot roller" }));
+const custom = (mc: number) => ({ mc, capacityMin: mc * 445, dailyMc: true });
+const hoursOf = (value: CapacityDay, changes: ExtraMachine[], machines = five) =>
+  countedChanges(value, changes, machines).map((item) => `${item.mcNo} ${item.startTime}-${item.runUntil}`);
+
+test("no machine can be added while the Custom MC already runs every machine", () => {
+  const all = day(custom(5), custom(5));
+  const none = dayAdjustment(all, [], five);
+  assert.deepEqual([none.open, none.close.length, none.full], [[], 5, "All 5 machines already run on this date."]);
+  // Added before the Custom MC was set, or by another planner at the same time: it counts nothing.
+  const added = change({ gate: "AT-FADL", mcNo: "M5" });
+  assert.deepEqual(minutesOf(adjustDay(all, [added], five)), [2225, 2225, 4450]);
+  assert.equal(changeMinutes(all, [added], added, five), 0);
+  assert.equal(lineCountText(lineCounts(all, added, [], [added], five)), "5 lines");
+  // One machine is free: one can be added, and the next has none left.
+  const four = day(custom(4), custom(4));
+  assert.deepEqual([dayAdjustment(four, [], five).open.length, dayAdjustment(four, [], five).full], [5, null]);
+  const next = dayAdjustment(four, [change({ mcNo: "M5", startTime: "08:00", runUntil: "night" })], five);
+  assert.deepEqual([next.open, next.full], [[], "All 5 machines already run on this date."]);
+  assert.deepEqual(hoursOf(four, [added, change({ id: "2", mcNo: "M4" })]), ["M5 12:00-day"]);
+  // A gate with no machine listed has no limit.
+  assert.deepEqual(dayAdjustment(day(custom(20), custom(20)), [], []).open.map((choice) => choice.mcNo), ["Line 21"]);
+});
+
+test("an added machine counts only in the hours when one is free", () => {
+  const both = change({ mcNo: "M5", startTime: "08:00", runUntil: "night" });
+  // Every machine runs in one shift only.
+  assert.deepEqual(hoursOf(day(custom(5), custom(3)), [both]), ["M5 20:00-night"]);
+  assert.deepEqual(hoursOf(day(custom(3), custom(5)), [both]), ["M5 08:00-day"]);
+  assert.deepEqual(minutesOf(adjustDay(day(custom(5), custom(3)), [both], five)), [2225, 1780, 4005]);
+  assert.equal(dayAdjustment(day(custom(5), custom(3)), [], five).open.length, 5);
+  // At 21:00 only N/S is left, and it is full.
+  assert.deepEqual(dayAdjustment(day(custom(3), custom(5)), [], five, undefined, 21 * 60).open, []);
+  // Stopping a line frees a machine from then on, whichever change came first.
+  const stop = change({ id: "2", mcNo: "Line 3", action: "close", startTime: "14:00", runUntil: "day" });
+  const fullDay = day(custom(5), custom(5));
+  assert.deepEqual(hoursOf(fullDay, [both, stop]), ["M5 14:00-day", "Line 3 14:00-day"]);
+  const draft = (startTime: string, runUntil: "day" | "night" = "day") => change({ id: "3", mcNo: "M4", startTime, runUntil });
+  assert.deepEqual([["13:30"], ["14:00"], ["14:00", "night"]].map(([start, until]) => isFreeFor(draft(start, until as "day" | "night"), fullDay, [stop], five)), [false, true, false]);
+  // Each shows its own minutes: 445 × 6/12 off for the stop, and as much back for the machine added in its place.
+  const replaced = change({ id: "3", mcNo: "M4", startTime: "14:00" });
+  assert.deepEqual([stop, replaced].map((item) => changeMinutes(fullDay, [stop, replaced], item, five)), [-222.5, 222.5]);
+  // Two machines added for one free place: the first counts.
+  assert.deepEqual([change({ mcNo: "M4" }), change({ id: "2", mcNo: "M5" })].map((item, _, list) => changeMinutes(day(custom(4), custom(4)), list, item, five)), [296.67, 0]);
+  // A machine that another planner adds later in the shift is not free before that either.
+  assert.equal(isFreeFor(draft("08:00"), day(custom(4), custom(4)), [change({ mcNo: "M5", startTime: "16:00" })], five), false);
+  // Nothing changes on a gate that has a machine to spare, or for a shift that does not run.
+  const spare = [both];
+  assert.equal(countedChanges(day(custom(2), custom(2)), spare, five)[0], both);
+  assert.equal(countedChanges(day(custom(2), { open: false, capacityMin: 0, mc: undefined }), spare, five)[0], both);
+});
+
+test("AT-FVAC: a free P machine does not make room for a Q machine", () => {
+  const machines = [["Q1", "Q-CURE"], ["Q2", "Q-CURE"], ["P1", "P-TYPE"], ["P2", "P-TYPE"], ["P3", "P-TYPE"]].map(([mcNo, mcType]) => ({ mcNo, mcType }));
+  const typed = (q: number, p: number) => ({ mc: q + p, capacityMin: (q + p) * 445, dailyMc: true, mcTypeCapacityMin: { Q: q * 445, P: p * 445 } });
+  const value = day(typed(2, 2), typed(2, 2), { mcTypeCapacityMin: { Q: 4 * 445, P: 4 * 445 } });
+  const found = dayAdjustment(value, [], machines);
+  assert.deepEqual([found.open.map((choice) => choice.mcNo), found.full], [["P1", "P2", "P3"], "All 2 Q-CURE machines already run on this date."]);
+  assert.deepEqual(adjustDay(value, [change({ mcNo: "Q2", startTime: "08:00" })], machines).mcTypeCapacityMin, value.mcTypeCapacityMin);
+  assert.deepEqual(hoursOf(value, [change({ mcNo: "P1" }), change({ id: "2", mcNo: "P2" })], machines as typeof five), ["P1 12:00-day"]);
+  assert.equal(dayAdjustment(day(typed(2, 3), typed(2, 3)), [], machines).full, "All 5 machines already run on this date.");
+  assert.deepEqual([allMachinesText(value, machines, "Q-CURE"), allMachinesText(day(), five, "Hot roller")], ["All 2 Q-CURE machines", "All 5 machines"]);
 });
 
 test("the summary counts the lines running when a change starts, per shift when they differ", () => {

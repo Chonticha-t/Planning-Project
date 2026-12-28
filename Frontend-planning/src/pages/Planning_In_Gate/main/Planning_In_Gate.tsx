@@ -70,7 +70,7 @@ const Planning_In_Gate = () => {
     : !timeLeft ? "Today's shifts have ended" : null);
   const canChange = date >= today;
   const canClose = canChange && !gateBlocked && extraMachines.closeReady;
-  const choices = useMemo(() => dayAdjustment(dialogDay.day, dialogDay.changes, dialogDay.machines, dialogDay.clock), [dialogDay]);
+  const choices = useMemo(() => dayAdjustment(dialogDay.day, dialogDay.changes, dialogDay.machines, dialogDay.clock, dialogDay.now), [dialogDay]);
   const adjustBlocked = gateBlocked ?? (choices.open.length || (canClose && choices.close.length) ? null
     : lineBoard.stopped.length ? "No other machine to add. Undo a stop on its line instead."
     : `All ${lineBoard.lines.length} machines already run`);

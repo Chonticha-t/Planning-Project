@@ -42,7 +42,10 @@ the gate's machines:
 - One list holds what can be added and what can be stopped, each under its heading; the times and the summary appear once
   something is chosen. Nothing is chosen for the planner, so when someone else has just added Line 7 the dialog asks
   again instead of moving on to Line 8.
-- What is already changed on the date is listed on top. In Capacity Configuration each row there has Undo, which asks first
+- A machine that is not free at any hour left on the date is not offered, and the dialog says why ("All 5 machines already
+  run on this date."). One that is free for some hours gets only those. The API does not check this, so two planners who
+  add at the same moment can both be stored; only the first counts.
+- What is already changed on the date is listed on top, with "not counted" when it changes nothing. In Capacity Configuration each row there has Undo, which asks first
   and then goes back to the date; in Planning In Gate, Undo is in the line's head.
 - The gate and the date are chosen on the page behind it, not in the dialog. Times after midnight carry their calendar
   date.
@@ -109,6 +112,10 @@ smartfactory owns the schema: change it in `capacity_leveling_v2`. `planning_db_
   the 165 min of OT. Both pages take these hours from `shiftClockOf`, so they show the same times and minutes. The table
   still stores only `day` or `night`; the API does not know these hours and checks 20:00 and 08:00.
 - The whole shift counts, also today: the date's % does not shrink as the day goes on.
+- A gate with machines in `machines_classify` never counts more of them than it has (on AT-FVAC, of each type). A Custom MC
+  keeps only the count, not which machines run, so an added machine counts only in the hours when fewer lines run than
+  the gate has machines: its hours are cut to those, or it counts nothing (`countedChanges`). The order does not matter:
+  the same holds when the Custom MC is set after the machine was added. Stopping a line makes one free from then on.
 - A change counts nothing when the setting already runs (or no longer runs) that machine, or the date or shift is closed.
 - The Required view and saved versions keep the capacity without changes.
 - `/load` and `/current` never include the changes. Planning In Gate lays them on its lines itself, so adding them on

@@ -1,5 +1,6 @@
 import { useCallback, useMemo } from "react";
 import type { BoardShiftAllocation, CapacityDay, LotItem } from "../../Capacity_Leveling/types";
+import { countedChanges } from "../../Capacity_Leveling/utils/capacityChanges";
 import type { CapacityMachine } from "../../Capacity_Leveling/utils/mcNos";
 import {
   allocateOnLines, closeLines, extraLine, lineMinutes, movedBetween, movedLots, openExtraLines,
@@ -64,7 +65,8 @@ export function useLineBoard({ gate, date, lots, capacity, fullCapacity, require
     [lots, baseLines, baseShifts, groupByProduct],
   );
 
-  const withChanges = useCallback((changes: readonly (ExtraDraft & Partial<ExtraMachine>)[]) => {
+  const withChanges = useCallback((made: readonly (ExtraDraft & Partial<ExtraMachine>)[]) => {
+    const changes = countedChanges(fullCapacity, made, gateMachines, clock);
     // Closed first: the queue shares the time that is left again, then the opened lines take what waits.
     const stops = now === null ? [] : changes.filter((change) =>
       change.action === "close" && now < shiftEndMinute(change.runUntil, otOn[change.runUntil], schedule));
@@ -85,7 +87,7 @@ export function useLineBoard({ gate, date, lots, capacity, fullCapacity, require
     const placed = opened.length ? openExtraLines(settled, running, opened, keepNight, { groupByProduct, ...clock }) : settled;
     const lines: BoardLineOption[] = [...running, ...opened];
     return { opened, lines, placed, over: placed.filter((item) => item.shift === "over").length };
-  }, [baseLines, full, now, share, baseShifts, gateMachines, nightCardIds, placements, groupByProduct, otOn, schedule, clock]);
+  }, [baseLines, full, fullCapacity, now, share, baseShifts, gateMachines, nightCardIds, placements, groupByProduct, otOn, schedule, clock]);
 
   const gateExtras = useMemo(() => extras.filter((extra) => extra.gate === gate), [extras, gate]);
   const board = useMemo(() => withChanges(gateExtras), [withChanges, gateExtras]);

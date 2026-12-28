@@ -5,7 +5,7 @@ import { Minus, SlidersHorizontal, Undo2, X } from "lucide-react";
 import type { CapacityDay } from "../../Capacity_Leveling/types";
 import { Dropdown } from "../../Capacity_Leveling/components/Dropdown";
 import "../../Capacity_Leveling/darkTheme.css";
-import { adjustDay, dayAdjustment, lineCounts, lineCountText } from "../../Capacity_Leveling/utils/capacityChanges";
+import { adjustDay, allMachinesText, changeMinutes, dayAdjustment, isFreeFor, lineCounts, lineCountText } from "../../Capacity_Leveling/utils/capacityChanges";
 import { DIALOG_LABEL } from "../../Capacity_Leveling/utils/dialogStyles";
 import type { GateMachine } from "../utils/lineBoard";
 import { dayText, type ChangeEffect } from "../utils/changeEffect";
@@ -209,7 +209,7 @@ interface Form {
  */
 export function AdjustCapacityDialog({ info, stopping, closeReady, onUndo, blocked: blockedBy, note, effectOf, busy, onCancel, onConfirm }: AdjustProps) {
   const { gate, date, day, changes, machines, now, clock } = info;
-  const { open, close, runs, named } = useMemo(() => dayAdjustment(day, changes, machines, clock), [day, changes, machines, clock]);
+  const { open, close, runs, named, full } = useMemo(() => dayAdjustment(day, changes, machines, clock, now), [day, changes, machines, clock, now]);
   // Another gate or date starts afresh: a machine or time chosen for the last one never comes along.
   const scope = `${gate}|${date}`;
   const fresh: Form = { scope, picked: "", start: null, until: null };
@@ -222,20 +222,35 @@ export function AdjustCapacityDialog({ info, stopping, closeReady, onUndo, block
     ...open.map((choice) => ({ ...choice, action: "open" as const })),
     ...(closeReady ? close.map((choice) => ({ ...choice, action: "close" as const })) : []),
   ].map((choice) => ({ ...choice, value: `${choice.action}|${choice.mcNo}` }));
-  const chosen = stopping ? { mcNo: stopping, action: "close" as const } : choices.find((choice) => choice.value === form.picked);
+  const chosen = stopping ? { mcNo: stopping, action: "close" as const, mcType: null } : choices.find((choice) => choice.value === form.picked);
   const gone = Boolean(form.picked) && !chosen;
   const stops = chosen?.action === "close";
 
-  const starts = useMemo(() => startChoices(now, runs, { date, schedule: clock.schedule, otOn: otOf(clock) }), [now, runs, date, clock]);
+  const allStarts = useMemo(() => startChoices(now, runs, { date, schedule: clock.schedule, otOn: otOf(clock) }), [now, runs, date, clock]);
+  // An added machine gets only the hours when one is free: with a Custom MC in D/S every machine may already run there.
+  const adding = chosen?.action === "open" ? chosen.mcNo : null;
+  const { starts, endsOf, cut } = useMemo(() => {
+    const isFree = (startTime: string, runUntil: ExtraDraft["runUntil"]) => !adding || isFreeFor({ mcNo: adding, action: "open", startTime, runUntil }, day, changes, machines, clock);
+    const everyEnd = (start: string) => [
+      ...(runs.day && workMinute(start) < endOn("day", clock) ? ["day" as const] : []),
+      ...(runs.night ? ["night" as const] : []),
+    ];
+    const free = new Map(allStarts.map(({ value }) => [value, everyEnd(value).filter((end) => isFree(value, end))]));
+    return {
+      starts: allStarts.filter(({ value }) => free.get(value)!.length > 0),
+      endsOf: (start: string) => free.get(start) ?? [],
+      cut: allStarts.some(({ value }) => free.get(value)!.length < everyEnd(value).length),
+    };
+  }, [allStarts, adding, day, changes, machines, clock, runs]);
   const startTime = starts.some((item) => item.value === form.start) ? form.start! : starts[0]?.value ?? "";
-  const ends = [
-    ...(runs.day && startTime !== "" && workMinute(startTime) < endOn("day", clock) ? [{ value: "day" as const, label: `${clockText(endOn("day", clock))}, end of D/S` }] : []),
-    ...(runs.night ? [{ value: "night" as const, label: `${clockText(endOn("night", clock))} (${nextDay(date)}), end of N/S` }] : []),
-  ];
+  const ends = endsOf(startTime).map((end) => ({
+    value: end,
+    label: end === "day" ? `${clockText(endOn("day", clock))}, end of D/S` : `${clockText(endOn("night", clock))} (${nextDay(date)}), end of N/S`,
+  }));
   const runUntil = ends.find((end) => end.value === form.until)?.value ?? ends[0]?.value;
 
-  const blocked = blockedBy ?? (!starts.length ? "No time is left on this date."
-    : !stopping && !choices.length ? "No machine can be added or stopped on this date." : null);
+  const blocked = blockedBy ?? (!allStarts.length ? "No time is left on this date."
+    : !stopping && !choices.length ? full ?? "No machine can be added or stopped on this date." : null);
   const draft: ExtraDraft | null = !blocked && chosen && startTime && runUntil ? { mcNo: chosen.mcNo, action: chosen.action, startTime, runUntil } : null;
 
   return <MachineDialog
@@ -249,7 +264,8 @@ export function AdjustCapacityDialog({ info, stopping, closeReady, onUndo, block
       <h3 className={DIALOG_LABEL}>Already on this date</h3>
       <ul className="max-h-24 space-y-1 overflow-y-auto text-xs text-base-content/75">
         {changes.map((change) => <li key={change.id} className="flex items-baseline justify-between gap-3">
-          <span><span className="font-semibold text-base-content">{changeText(change, clock)}</span> by {change.openedBy}</span>
+          <span><span className="font-semibold text-base-content">{changeText(change, clock)}</span> by {change.openedBy}
+            {changeMinutes(day, changes, change, machines, clock) === 0 && ", not counted"}</span>
           {onUndo && <button type="button" disabled={busy} onClick={() => onUndo(change)} aria-label={`Undo ${change.mcNo}`}
             className="shrink-0 cursor-pointer rounded px-1.5 font-semibold text-indigo-700 hover:underline">Undo</button>}
         </li>)}
@@ -263,6 +279,7 @@ export function AdjustCapacityDialog({ info, stopping, closeReady, onUndo, block
             value, label: mcNo, hint: mcType ?? undefined, group: action === "open" ? "Add a machine" : "Stop a machine",
             chosen: `${action === "open" ? "Add" : "Stop"} ${mcNo}${mcType ? ` · ${mcType}` : ""}`,
           }))} />
+        {full && <p className="text-xs text-base-content/70">{full}</p>}
       </section>}
       {gone && <p role="alert" className={NOTICE}>{form.picked.split("|")[1]} can no longer be chosen: it was just added or stopped. Choose again.</p>}
       {draft && <div className="grid gap-x-3 gap-y-4 sm:grid-cols-2">
@@ -276,6 +293,7 @@ export function AdjustCapacityDialog({ info, stopping, closeReady, onUndo, block
           <Dropdown ariaLabel="Until" value={draft.runUntil} onChange={(value) => update({ until: value as ExtraDraft["runUntil"] })} options={ends} />
         </section>
       </div>}
+      {draft && cut && <p className={NOTICE}>{allMachinesText(day, machines, chosen?.mcType ?? null)} already run for part of this date, so only the free hours are listed.</p>}
       {draft && !stops && !named && !/^Line \d+$/.test(draft.mcNo) && (
         <p className={NOTICE}>The running lines have no machine names on this date. Check that {draft.mcNo} is not already running.</p>
       )}
