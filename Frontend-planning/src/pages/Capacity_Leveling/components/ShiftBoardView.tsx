@@ -934,21 +934,12 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
         );
         const dayUse = minutesIn("day", dayLots);
         const nightUse = minutesIn("night", nightLots);
+        // Shown only in the header's tooltip: D/S fills first, so a full shift is normal and says nothing about Overflow.
         const dayPct = !isDayOpen ? null : byPeople ? peoplePct("day", dayLots) : dayUse.pct;
         const nightPct = !isNightOpen ? null : byPeople ? peoplePct("night", nightLots) : nightUse.pct;
         // " · Q-Cure 1,188 / 1,780 · P Type 0 / 4,005": why the % is not the whole shift's minutes.
         const typeText = ({ pools }: ReturnType<typeof shiftUse>) => pools.filter((pool) => pool.type !== null).map((pool) =>
           ` · ${mcTypesOf(boardGate)?.find((type) => type.key === pool.type)?.label ?? pool.type} ${Math.round(pool.usedMin).toLocaleString()} / ${Math.round(pool.capMin).toLocaleString()}`).join("");
-        const shiftPctClass = (pct: number | null, usedMin: number) => {
-          if (pct === null) return "text-base-content/40";
-          if (usedMin <= 0) return "text-base-content/45";
-          const st = loadStatus(pct);
-          return st === "red"
-            ? "text-rose-600"
-            : st === "yellow"
-            ? "text-amber-600"
-            : "text-emerald-600";
-        };
         const isSameDayActiveDrag =
           !readOnly &&
           Boolean(draggedLot) &&
@@ -1280,16 +1271,8 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
                     <span className="truncate">Day Shift</span>
                     {dayOff && <ShiftOffBadge off={dayOff} />}
                   </span>
-                  <span className="inline-flex items-center gap-1 font-semibold tabular-nums text-base-content/55 shrink-0">
-                    <span>{dayLots.length} lot</span>
-                    {dayPct !== null && (
-                      <>
-                        <span className="text-base-content/30">·</span>
-                        <span className={`font-bold ${shiftPctClass(dayPct, dayUsedMin)}`}>
-                          {dayPct}%
-                        </span>
-                      </>
-                    )}
+                  <span className="font-semibold tabular-nums text-base-content/55 shrink-0">
+                    {dayLots.length} lot
                   </span>
                 </div>
                 {dayLots.map((lot) => renderLotRow(lot, "day"))}
@@ -1390,16 +1373,8 @@ const ShiftBoardViewComponent: React.FC<ShiftBoardViewProps> = ({
                     <span className="truncate">Night Shift</span>
                     {nightOff && <ShiftOffBadge off={nightOff} />}
                   </span>
-                  <span className="inline-flex items-center gap-1 font-semibold tabular-nums text-base-content/55 shrink-0">
-                    <span>{nightLots.length} lot</span>
-                    {nightPct !== null && (
-                      <>
-                        <span className="text-base-content/30">·</span>
-                        <span className={`font-bold ${shiftPctClass(nightPct, nightUsedMin)}`}>
-                          {nightPct}%
-                        </span>
-                      </>
-                    )}
+                  <span className="font-semibold tabular-nums text-base-content/55 shrink-0">
+                    {nightLots.length} lot
                   </span>
                 </div>
                 {nightLots.map((lot) => renderLotRow(lot, "night"))}
