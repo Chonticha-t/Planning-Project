@@ -312,6 +312,13 @@ export const formatPlanLabel = (savedAt?: string | null, fallbackVersion?: numbe
 };
 
 export const lotKind = (lot: LotItem) => lot.kind ?? (lot.gateState === "need_wip" || isNeedWipLabel(lot.label) ? "need" : "lot");
+
+/** MES names some gate processes differently: NON-FADL runs process FADL, MMOT runs MMOT1, MBLK runs MBLK1. */
+const gateProcessName = (name: string | null) => (name ?? "").trim().replace(/^(AT|NON)-/, "").replace(/^(MMOT|MBLK)1$/, "$1");
+/** The lot sits at the gate's own process; `in_gate` alone also covers the processes leading up to it. */
+export const isAtGateProcess = (lot: LotItem) =>
+  lot.gateState === "in_gate" && !lot.passedGate && gateProcessName(lot.currentProc) === gateProcessName(lot.gate);
+
 export const boardCounts = (lots: LotItem[]) => ({
   lots: lots.filter((lot) => lotKind(lot) === "lot").length,
   need: lots.filter((lot) => lotKind(lot) === "need").length,

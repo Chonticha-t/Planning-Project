@@ -42,6 +42,7 @@ import {
   cellPct,
   computeMovePreview,
   INPUT_WIP_LABEL,
+  isAtGateProcess,
   isNeedWipLabel,
   loadStatus,
   lotKind,
@@ -84,6 +85,20 @@ test("gate load uses the gate process runtime (pcs_lot / uph * 60); missing UPH,
 
   const lots = source.cards.map(toLotItem);
   assert.deepEqual(lots.map(zeroLoadReason), [null, "missing_uph", "not_in_routing", null]);
+});
+
+test("isAtGateProcess keeps only in-gate lots whose current process is the gate's own", () => {
+  const at = (gate: string, currentProc: string | null, overrides: Partial<ApiCard> = {}) =>
+    isAtGateProcess(toLotItem(card({ gate, currentProc, ...overrides })));
+
+  for (const [gate, proc] of [["FIN", "FIN"], ["AT-FIN", "AT-FIN"], ["NON-FADL", "FADL"], ["MMOT", "MMOT1"], ["MBLK", "MBLK1"], ["FIN", " FIN "]]) {
+    assert.equal(at(gate, proc), true, `${proc} at ${gate}`);
+  }
+  for (const [gate, proc] of [["FIN", "FINA"], ["FIN", "FPIC2"], ["FADL", "FADL2"], ["MBLK", "MMOT2"], ["AT-FADL", "QTKP2"], ["FIN", null]] as const) {
+    assert.equal(at(gate, proc), false, `${proc} at ${gate}`);
+  }
+  assert.equal(at("FIN", "FIN", { gateState: "coming" }), false);
+  assert.equal(at("FIN", "FIN", { passedGate: true }), false);
 });
 
 const open = (capacityMin: number | null, hasOt = false): CapacityDay => ({

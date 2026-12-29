@@ -29,7 +29,7 @@ import type {
   LevelingData,
   BoardGateStateFilter,
 } from "../types";
-import { boardCountLabel, isNeedWipLabel, lotKind, moveWarning } from "../utils/levelingCalculations";
+import { boardCountLabel, isAtGateProcess, isNeedWipLabel, lotKind, moveWarning } from "../utils/levelingCalculations";
 import { mcTypesOf } from "../utils/mcTypes";
 import { exportGateBoardExcel } from "../utils/exportGateBoardExcel";
 import { shiftNoteKey } from "../hooks/api";
@@ -420,6 +420,9 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
       if (gateStateFilter === "in_gate" && lot.gateState !== "in_gate") {
         return false;
       }
+      if (gateStateFilter === "at_process" && !isAtGateProcess(lot)) {
+        return false;
+      }
       if (gateStateFilter === "coming" && lot.gateState !== "coming") {
         return false;
       }
@@ -488,6 +491,7 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
       }
       if (gateStateFilter === "passed") return false;
       if (gateStateFilter === "in_gate" && lot.gateState !== "in_gate") return false;
+      if (gateStateFilter === "at_process" && !isAtGateProcess(lot)) return false;
       if (gateStateFilter === "coming" && lot.gateState !== "coming") return false;
       if (gateStateFilter === "need_wip") {
         const isNeed =
@@ -1236,7 +1240,7 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
         aria-label="Filter by status"
         value={gateStateFilter}
         onChange={(e) => setGateStateFilter(e.target.value as BoardGateStateFilter)}
-        className={`select select-xs h-7 min-h-0 w-28 shrink-0 pl-2.5 pr-6 text-xs font-semibold rounded-lg border focus:outline-none cursor-pointer ${
+        className={`select select-xs h-7 min-h-0 w-30 shrink-0 pl-2.5 pr-6 text-xs font-semibold rounded-lg border focus:outline-none cursor-pointer ${
           gateStateFilter !== "ALL"
             ? "bg-[#eef2ff] border-primary text-primary"
             : "bg-base-200/40 border-base-content/9 text-base-content/75"
@@ -1244,6 +1248,7 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
       >
         <option value="ALL">All Status</option>
         <option value="in_gate">In Gate</option>
+        <option value="at_process">At {boardGate}</option>
         <option value="coming">Coming</option>
         <option value="need_wip">Input WIP</option>
         <option value="passed">Passed Gate</option>

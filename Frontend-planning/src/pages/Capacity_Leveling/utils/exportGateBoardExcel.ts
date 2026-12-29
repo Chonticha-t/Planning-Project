@@ -162,14 +162,14 @@ const formatExportLotLabel = (lot: LotItem): string => {
   return lot.label?.trim() || INPUT_WIP_LABEL;
 };
 
-export const formatFilterSummary = (filters?: ExportGateBoardFilters): string => {
+export const formatFilterSummary = (filters?: ExportGateBoardFilters, boardGate = "gate"): string => {
   if (!filters) return "";
   const parts: string[] = [];
   if (filters.searchQuery?.trim()) {
     parts.push(`Search: "${filters.searchQuery.trim()}"`);
   }
   if (filters.gateStateFilter && filters.gateStateFilter !== "ALL") {
-    parts.push(`Status: ${formatGateStateLabel(filters.gateStateFilter)}`);
+    parts.push(`Status: ${filters.gateStateFilter === "at_process" ? `At ${boardGate}` : formatGateStateLabel(filters.gateStateFilter)}`);
   }
   if (filters.shiftFilter && filters.shiftFilter !== "ALL") {
     parts.push(
@@ -394,7 +394,7 @@ export const buildGateBoardExportDataset = (
     dailyColumns,
     detailRows,
     planLabel,
-    filterSummary: formatFilterSummary(filters),
+    filterSummary: formatFilterSummary(filters, boardGate),
     categoryLabel: formatCategoryLabel(category),
   };
 };
