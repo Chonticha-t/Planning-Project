@@ -40,6 +40,7 @@ import {
   type LivePeerActivity,
 } from "../utils/editingPresence";
 import { MoveToMenu } from "./MoveToMenu";
+import { OverflowButtons } from "./OverflowButtons";
 import { ShiftBoardView } from "./ShiftBoardView";
 import { ExcludedNeedWipPopover } from "./ExcludedNeedWipPopover";
 import type { ExcludedNeedWipItem } from "../types";
@@ -1082,8 +1083,9 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
     handleCardDragEnd();
   };
 
+  // Takes the rest of its line; the toggles that do not fit go under "…" (OverflowButtons).
   const filterControls = (
-    <div className="flex items-center gap-2 min-w-0 flex-wrap sm:flex-nowrap">
+    <div className="flex basis-full items-center gap-2 min-w-0 flex-wrap">
       {/* Search Input with Product & Lot Dropdown */}
       <div
         ref={searchDropdownRef}
@@ -1278,68 +1280,7 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
         </select>
       )}
 
-      {/* Fixed Machine Filter Toggle (shown when this gate has fixed-machine products) */}
-      {fixedMcInGateCount > 0 && (
-        <button
-          type="button"
-          aria-pressed={fixedMcOnlyFilter}
-          onClick={() => setFixedMcOnlyFilter((prev) => !prev)}
-          title={
-            fixedMcOnlyFilter
-              ? "Showing only Fixed M/C products (click to show all)"
-              : `Filter board to Fixed M/C products at ${boardGate} (${fixedMcInGateCount})`
-          }
-          className={`inline-flex h-7 shrink-0 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-semibold transition-colors cursor-pointer tabular-nums ${
-            fixedMcOnlyFilter
-              ? "bg-teal-600 border-teal-600 text-white"
-              : "bg-base-200/40 border-base-content/9 text-base-content/75 hover:bg-base-200"
-          }`}
-        >
-          <span>Fix M/C</span>
-          <span
-            className={`inline-flex items-center rounded px-1.5 py-0.5 text-[10px] font-bold leading-none ${
-              fixedMcOnlyFilter
-                ? "bg-white/20 text-white"
-                : "bg-teal-100 text-teal-800"
-            }`}
-          >
-            {fixedMcInGateCount}
-          </span>
-        </button>
-      )}
-
-      {/* Notes Filter Toggle (shows days with Shift Notes or pinned Lot Notes) */}
-      <button
-        type="button"
-        aria-pressed={notesOnlyFilter}
-        onClick={() => setNotesOnlyFilter((prev) => !prev)}
-        title={
-          notesOnlyFilter
-            ? "Showing only shift notes & pinned lot notes (click to show all)"
-            : `Filter board to items with notes at ${boardGate} (${noteItemsCount})`
-        }
-        className={`inline-flex h-7 shrink-0 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-semibold transition-colors cursor-pointer tabular-nums ${
-          notesOnlyFilter
-            ? "bg-slate-900 border-slate-900 text-white"
-            : "bg-base-200/40 border-base-content/9 text-base-content/75 hover:bg-base-200"
-        }`}
-      >
-        <FileText size={12} className="shrink-0" />
-        <span>Notes</span>
-        {noteItemsCount > 0 && (
-          <span
-            className={`inline-flex items-center rounded px-1.5 py-0.5 text-[10px] font-bold leading-none ${
-              notesOnlyFilter
-                ? "bg-white/20 text-white"
-                : "bg-slate-200 text-slate-700"
-            }`}
-          >
-            {noteItemsCount}
-          </span>
-        )}
-      </button>
-
-      {/* Excluded Input WIP Restore Popover (only shown when this gate has excluded items) */}
+      {/* Excluded Input WIP Restore Popover (only shown when this gate has excluded items; its own list, so never under "…") */}
       {excludedForGate.length > 0 && onRestoreExcludedNeedWip && onRestoreAllExcludedNeedWips && (
         <ExcludedNeedWipPopover
           gate={boardGate}
@@ -1351,173 +1292,235 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
         />
       )}
 
-      {/* TF-2 Filter Toggle */}
-      {showTf2Filter && (
+      <OverflowButtons label="More filters">
+        {/* Fixed Machine Filter Toggle (shown when this gate has fixed-machine products) */}
+        {fixedMcInGateCount > 0 && (
+          <button
+            type="button"
+            aria-pressed={fixedMcOnlyFilter}
+            onClick={() => setFixedMcOnlyFilter((prev) => !prev)}
+            title={
+              fixedMcOnlyFilter
+                ? "Showing only Fixed M/C products (click to show all)"
+                : `Filter board to Fixed M/C products at ${boardGate} (${fixedMcInGateCount})`
+            }
+            className={`inline-flex h-7 shrink-0 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-semibold transition-colors cursor-pointer tabular-nums ${
+              fixedMcOnlyFilter
+                ? "bg-teal-600 border-teal-600 text-white"
+                : "bg-base-200/40 border-base-content/9 text-base-content/75 hover:bg-base-200"
+            }`}
+          >
+            <span>Fix M/C</span>
+            <span
+              className={`inline-flex items-center rounded px-1.5 py-0.5 text-[10px] font-bold leading-none ${
+                fixedMcOnlyFilter
+                  ? "bg-white/20 text-white"
+                  : "bg-teal-100 text-teal-800"
+              }`}
+            >
+              {fixedMcInGateCount}
+            </span>
+          </button>
+        )}
+
+        {/* Notes Filter Toggle (shows days with Shift Notes or pinned Lot Notes) */}
         <button
           type="button"
-          aria-pressed={effectiveTf2OnlyFilter}
-          onClick={() => setTf2OnlyFilter((prev) => !prev)}
+          aria-pressed={notesOnlyFilter}
+          onClick={() => setNotesOnlyFilter((prev) => !prev)}
           title={
-            effectiveTf2OnlyFilter
-              ? "Showing only TF-2 routed products (click to show all)"
-              : `Filter board to TF-2 routed products at ${boardGate} (${tf2InGateCount})`
+            notesOnlyFilter
+              ? "Showing only shift notes & pinned lot notes (click to show all)"
+              : `Filter board to items with notes at ${boardGate} (${noteItemsCount})`
           }
           className={`inline-flex h-7 shrink-0 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-semibold transition-colors cursor-pointer tabular-nums ${
-            effectiveTf2OnlyFilter
-              ? "bg-[#0284c7] border-[#0284c7] text-white"
+            notesOnlyFilter
+              ? "bg-slate-900 border-slate-900 text-white"
               : "bg-base-200/40 border-base-content/9 text-base-content/75 hover:bg-base-200"
           }`}
         >
-          <span>TF-2</span>
-          {tf2InGateCount > 0 && (
+          <FileText size={12} className="shrink-0" />
+          <span>Notes</span>
+          {noteItemsCount > 0 && (
             <span
               className={`inline-flex items-center rounded px-1.5 py-0.5 text-[10px] font-bold leading-none ${
-                effectiveTf2OnlyFilter
+                notesOnlyFilter
                   ? "bg-white/20 text-white"
                   : "bg-slate-200 text-slate-700"
               }`}
             >
-              {tf2InGateCount}
+              {noteItemsCount}
             </span>
           )}
         </button>
-      )}
 
-      {/* AT-TF-2 Filter Toggle */}
-      {showAtTf2Filter && (
+        {/* TF-2 Filter Toggle */}
+        {showTf2Filter && (
+          <button
+            type="button"
+            aria-pressed={effectiveTf2OnlyFilter}
+            onClick={() => setTf2OnlyFilter((prev) => !prev)}
+            title={
+              effectiveTf2OnlyFilter
+                ? "Showing only TF-2 routed products (click to show all)"
+                : `Filter board to TF-2 routed products at ${boardGate} (${tf2InGateCount})`
+            }
+            className={`inline-flex h-7 shrink-0 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-semibold transition-colors cursor-pointer tabular-nums ${
+              effectiveTf2OnlyFilter
+                ? "bg-[#0284c7] border-[#0284c7] text-white"
+                : "bg-base-200/40 border-base-content/9 text-base-content/75 hover:bg-base-200"
+            }`}
+          >
+            <span>TF-2</span>
+            {tf2InGateCount > 0 && (
+              <span
+                className={`inline-flex items-center rounded px-1.5 py-0.5 text-[10px] font-bold leading-none ${
+                  effectiveTf2OnlyFilter
+                    ? "bg-white/20 text-white"
+                    : "bg-slate-200 text-slate-700"
+                }`}
+              >
+                {tf2InGateCount}
+              </span>
+            )}
+          </button>
+        )}
+
+        {/* AT-TF-2 Filter Toggle */}
+        {showAtTf2Filter && (
+          <button
+            type="button"
+            aria-pressed={effectiveAtTf2OnlyFilter}
+            onClick={() => setAtTf2OnlyFilter((prev) => !prev)}
+            title={
+              effectiveAtTf2OnlyFilter
+                ? "Showing only AT-TF-2 routed products (click to show all)"
+                : `Filter board to AT-TF-2 routed products at ${boardGate} (${atTf2InGateCount})`
+            }
+            className={`inline-flex h-7 shrink-0 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-semibold transition-colors cursor-pointer tabular-nums ${
+              effectiveAtTf2OnlyFilter
+                ? "bg-[#0284c7] border-[#0284c7] text-white"
+                : "bg-base-200/40 border-base-content/9 text-base-content/75 hover:bg-base-200"
+            }`}
+          >
+            <span>AT-TF-2</span>
+            {atTf2InGateCount > 0 && (
+              <span
+                className={`inline-flex items-center rounded px-1.5 py-0.5 text-[10px] font-bold leading-none ${
+                  effectiveAtTf2OnlyFilter
+                    ? "bg-white/20 text-white"
+                    : "bg-slate-200 text-slate-700"
+                }`}
+              >
+                {atTf2InGateCount}
+              </span>
+            )}
+          </button>
+        )}
+
+        {/* Pending Filter Toggle */}
         <button
           type="button"
-          aria-pressed={effectiveAtTf2OnlyFilter}
-          onClick={() => setAtTf2OnlyFilter((prev) => !prev)}
+          aria-pressed={pendingOnlyFilter}
+          onClick={() => setPendingOnlyFilter((prev) => !prev)}
           title={
-            effectiveAtTf2OnlyFilter
-              ? "Showing only AT-TF-2 routed products (click to show all)"
-              : `Filter board to AT-TF-2 routed products at ${boardGate} (${atTf2InGateCount})`
+            pendingOnlyFilter
+              ? "Showing only Pending lots (click to show all)"
+              : `Filter board to Pending lots at ${boardGate} (${pendingInGateCount})`
           }
           className={`inline-flex h-7 shrink-0 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-semibold transition-colors cursor-pointer tabular-nums ${
-            effectiveAtTf2OnlyFilter
-              ? "bg-[#0284c7] border-[#0284c7] text-white"
+            pendingOnlyFilter
+              ? "bg-[#d97706] border-[#d97706] text-white"
               : "bg-base-200/40 border-base-content/9 text-base-content/75 hover:bg-base-200"
           }`}
         >
-          <span>AT-TF-2</span>
-          {atTf2InGateCount > 0 && (
+          <span>Pending</span>
+          {pendingInGateCount > 0 && (
             <span
               className={`inline-flex items-center rounded px-1.5 py-0.5 text-[10px] font-bold leading-none ${
-                effectiveAtTf2OnlyFilter
+                pendingOnlyFilter
                   ? "bg-white/20 text-white"
-                  : "bg-slate-200 text-slate-700"
+                  : "bg-amber-100 text-amber-800"
               }`}
             >
-              {atTf2InGateCount}
+              {pendingInGateCount}
             </span>
           )}
         </button>
-      )}
 
-      {/* Pending Filter Toggle */}
-      <button
-        type="button"
-        aria-pressed={pendingOnlyFilter}
-        onClick={() => setPendingOnlyFilter((prev) => !prev)}
-        title={
-          pendingOnlyFilter
-            ? "Showing only Pending lots (click to show all)"
-            : `Filter board to Pending lots at ${boardGate} (${pendingInGateCount})`
-        }
-        className={`inline-flex h-7 shrink-0 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-semibold transition-colors cursor-pointer tabular-nums ${
-          pendingOnlyFilter
-            ? "bg-[#d97706] border-[#d97706] text-white"
-            : "bg-base-200/40 border-base-content/9 text-base-content/75 hover:bg-base-200"
-        }`}
-      >
-        <span>Pending</span>
-        {pendingInGateCount > 0 && (
-          <span
-            className={`inline-flex items-center rounded px-1.5 py-0.5 text-[10px] font-bold leading-none ${
-              pendingOnlyFilter
-                ? "bg-white/20 text-white"
-                : "bg-amber-100 text-amber-800"
-            }`}
-          >
-            {pendingInGateCount}
-          </span>
-        )}
-      </button>
-
-      {/* Removed from WIP Filter Toggle */}
-      <button
-        type="button"
-        aria-pressed={removedOnlyFilter}
-        onClick={() => setRemovedOnlyFilter((prev) => !prev)}
-        title={
-          removedOnlyFilter
-            ? "Showing only Removed from WIP lots (click to show all)"
-            : `Filter board to Removed from WIP lots at ${boardGate} (${removedInGateCount})`
-        }
-        className={`inline-flex h-7 shrink-0 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-semibold transition-colors cursor-pointer tabular-nums ${
-          removedOnlyFilter
-            ? "bg-rose-600 border-rose-600 text-white"
-            : "bg-base-200/40 border-base-content/9 text-base-content/75 hover:bg-base-200"
-        }`}
-      >
-        <span>Removed</span>
-        {removedInGateCount > 0 && (
-          <span
-            className={`inline-flex items-center rounded px-1.5 py-0.5 text-[10px] font-bold leading-none ${
-              removedOnlyFilter
-                ? "bg-white/20 text-white"
-                : "bg-rose-100 text-rose-700"
-            }`}
-          >
-            {removedInGateCount}
-          </span>
-        )}
-      </button>
-
-      {/* Solid New Only Filter Toggle (only visible right after Update Lots until Save/Discard) */}
-      {hasNewLots && (
+        {/* Removed from WIP Filter Toggle */}
         <button
           type="button"
-          aria-pressed={newOnlyFilter}
-          onClick={() => setNewOnlyFilter((prev) => !prev)}
+          aria-pressed={removedOnlyFilter}
+          onClick={() => setRemovedOnlyFilter((prev) => !prev)}
           title={
-            newOnlyFilter
-              ? "Showing only newly pulled lots (click to show all)"
-              : `Filter board to ${newLotsInGateCount} newly pulled lot(s) at ${boardGate}`
+            removedOnlyFilter
+              ? "Showing only Removed from WIP lots (click to show all)"
+              : `Filter board to Removed from WIP lots at ${boardGate} (${removedInGateCount})`
           }
-          className={`group/new inline-flex h-7 shrink-0 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-bold transition-colors cursor-pointer tabular-nums shadow-2xs ${
-            newOnlyFilter
-              ? "bg-[#4f46e5] hover:bg-[#4338ca] border-[#4338ca] text-white"
-              : "bg-base-100 border-[#4f46e5] text-[#4f46e5] hover:bg-[#4f46e5] hover:text-white"
+          className={`inline-flex h-7 shrink-0 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-semibold transition-colors cursor-pointer tabular-nums ${
+            removedOnlyFilter
+              ? "bg-rose-600 border-rose-600 text-white"
+              : "bg-base-200/40 border-base-content/9 text-base-content/75 hover:bg-base-200"
           }`}
         >
-          <PackagePlus size={13} className="shrink-0" />
-          <span>New Only</span>
-          <span
-            className={`inline-flex items-center rounded px-1.5 py-0.5 text-[10px] font-extrabold leading-none ${
+          <span>Removed</span>
+          {removedInGateCount > 0 && (
+            <span
+              className={`inline-flex items-center rounded px-1.5 py-0.5 text-[10px] font-bold leading-none ${
+                removedOnlyFilter
+                  ? "bg-white/20 text-white"
+                  : "bg-rose-100 text-rose-700"
+              }`}
+            >
+              {removedInGateCount}
+            </span>
+          )}
+        </button>
+
+        {/* Solid New Only Filter Toggle (only visible right after Update Lots until Save/Discard) */}
+        {hasNewLots && (
+          <button
+            type="button"
+            aria-pressed={newOnlyFilter}
+            onClick={() => setNewOnlyFilter((prev) => !prev)}
+            title={
               newOnlyFilter
-                ? "bg-white text-[#4f46e5]"
-                : "bg-[#4f46e5] text-white group-hover/new:bg-white group-hover/new:text-[#4f46e5]"
+                ? "Showing only newly pulled lots (click to show all)"
+                : `Filter board to ${newLotsInGateCount} newly pulled lot(s) at ${boardGate}`
+            }
+            className={`group/new inline-flex h-7 shrink-0 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-bold transition-colors cursor-pointer tabular-nums shadow-2xs ${
+              newOnlyFilter
+                ? "bg-[#4f46e5] hover:bg-[#4338ca] border-[#4338ca] text-white"
+                : "bg-base-100 border-[#4f46e5] text-[#4f46e5] hover:bg-[#4f46e5] hover:text-white"
             }`}
           >
-            +{newLotsInGateCount}
-          </span>
-        </button>
-      )}
+            <PackagePlus size={13} className="shrink-0" />
+            <span>New Only</span>
+            <span
+              className={`inline-flex items-center rounded px-1.5 py-0.5 text-[10px] font-extrabold leading-none ${
+                newOnlyFilter
+                  ? "bg-white text-[#4f46e5]"
+                  : "bg-[#4f46e5] text-white group-hover/new:bg-white group-hover/new:text-[#4f46e5]"
+              }`}
+            >
+              +{newLotsInGateCount}
+            </span>
+          </button>
+        )}
 
-      {isFiltered && (
-        <button
-          type="button"
-          onClick={clearAllFilters}
-          title="Clear all filters"
-          className="inline-flex h-7 shrink-0 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-semibold text-slate-600 hover:border-slate-300 hover:bg-slate-100 hover:text-slate-900 transition-colors cursor-pointer"
-        >
-          <X size={12} className="shrink-0" />
-          <span>Clear</span>
-        </button>
-      )}
-
+        {isFiltered && (
+          <button
+            type="button"
+            onClick={clearAllFilters}
+            title="Clear all filters"
+            className="inline-flex h-7 shrink-0 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-semibold text-slate-600 hover:border-slate-300 hover:bg-slate-100 hover:text-slate-900 transition-colors cursor-pointer"
+          >
+            <X size={12} className="shrink-0" />
+            <span>Clear</span>
+          </button>
+        )}
+      </OverflowButtons>
     </div>
   );
 
@@ -1556,7 +1559,7 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
       {/* ── ROW 1: Title, Gate Switcher, Total Badge (& Filters in Fullscreen when <=4 gates) & Primary Actions ── */}
       <div className={`flex items-center justify-between gap-2.5 pb-2.5 border-b border-base-content/9 ${mergeFullscreenToolbar ? "flex-wrap xl:flex-nowrap" : "flex-wrap"}`}>
         {/* Left: Title + Gate Switcher + Count Badge (+ Filters when single-row Fullscreen) */}
-        <div className={`flex items-center gap-2.5 min-w-0 flex-wrap ${mergeFullscreenToolbar ? "xl:flex-nowrap" : ""}`}>
+        <div className={`flex items-center gap-2.5 flex-wrap ${mergeFullscreenToolbar ? "flex-1 min-w-[min(100%,36rem)] xl:min-w-0 xl:flex-nowrap" : "min-w-0"}`}>
           {!isFullscreen && (
             <h3 className="font-bold text-sm tracking-wide text-base-content uppercase shrink-0">
               Gate Arrival Board
