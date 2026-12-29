@@ -8,7 +8,7 @@ import { adviseMpDay, lotMp, mpAdviceText, mpShiftGroups } from "../../Capacity_
 import type { ShiftOff } from "../../Capacity_Leveling/utils/shiftCalendar";
 import { ProductWipRoutingModal } from "../../Capacity_Leveling/components/ProductWipRoutingModal";
 import { prefetchProductWipRouting } from "../../Capacity_Leveling/hooks/api";
-import { lineGroups, type LineShiftPlan, type ShiftPlan, type ShiftSlice } from "../utils/lineBoard";
+import { lineGroups, shiftLoad, type LineShiftPlan, type ShiftPlan, type ShiftSlice } from "../utils/lineBoard";
 import {
   CHANGE_DONE, changeHours, isShiftEnded, otOf, shiftTimeNote, stopTakes, type ExtraMachine, type ShiftClockOptions,
 } from "../utils/extraLines";
@@ -51,6 +51,7 @@ type DropTarget = { lotId: string; position: "before" | "after" } | DropSpot;
 
 /** Putting lots on a line and shift by hand; without it a drag only reorders the queue. */
 export interface PlaceByHand {
+  /** The page asks before it puts the lot there. */
   onPlace: (lotId: string, spot: DropSpot, target?: DropPlace["target"]) => void;
   /** Lets the board place the lot again. */
   onGiveBack: (lotId: string) => void;
@@ -242,7 +243,6 @@ export function LineBoard({
       onDropEnd={handleDropEnd}
       placing={placing}
       blockedAt={blockedAt}
-      pinned={board.pinned}
       lost={board.lost}
       movedFrom={movedFrom}
       now={now}
@@ -359,7 +359,6 @@ function ShiftTable({
   onDropEnd,
   placing,
   blockedAt,
-  pinned,
   lost,
   movedFrom,
   now,
@@ -391,8 +390,6 @@ function ShiftTable({
   placing?: PlaceByHand;
   /** Why the lot being dragged cannot go there; null when it can, or nothing is dragged. */
   blockedAt: (spot: DropSpot) => string | null;
-  /** Lots standing where a person put them. */
-  pinned: ReadonlySet<string>;
   /** Lots a person placed that their line cannot take now, with why. */
   lost: ReadonlyMap<string, string>;
   movedFrom: ReadonlyMap<string, string>;
@@ -508,7 +505,6 @@ function ShiftTable({
                       tint={lineTint(columns[index])}
                       movedFrom={movedFrom.get(part.item.lot.id)}
                       dragHint={placing ? "Drag to any line and shift" : undefined}
-                      byHand={pinned.has(part.item.lot.id)}
                       byHandLost={lost.get(part.item.lot.id)}
                       onGiveBack={placing?.onGiveBack}
                     />
@@ -559,7 +555,6 @@ function LotCell({
   tint,
   movedFrom,
   dragHint = "Drag to reorder in queue",
-  byHand = false,
   byHandLost,
   onGiveBack,
 }: {
@@ -581,8 +576,6 @@ function LotCell({
   /** Where the lot was before a machine was added or stopped, when that moved it. */
   movedFrom?: string;
   dragHint?: string;
-  /** A person put the lot here. */
-  byHand?: boolean;
   /** Why the line a person chose cannot take the lot now. */
   byHandLost?: string;
   onGiveBack?: (lotId: string) => void;
@@ -647,9 +640,9 @@ function LotCell({
       <span className="shrink-0">{part.sheets !== null ? `${sheetNum(part.sheets)} sht` : "—"}</span>
       <span className="shrink-0">{part.min === null ? <span className="text-rose-600">No UPH</span> : `${num(part.min)} min`}</span>
     </div>
-    {(movedFrom || part.item.fixedNotOpen || byHand || byHandLost) && <div className="mt-1 flex flex-wrap gap-1 text-[11px] font-semibold leading-4">
-      {(byHand || byHandLost) && <span className={`inline-flex items-center gap-1 rounded px-1.5 ${byHand ? "bg-teal-700 text-white" : "border border-amber-300 bg-amber-50 text-amber-800"}`}>
-        {byHand ? "Moved by hand" : `Moved by hand, not used: ${byHandLost}`}
+    {(movedFrom || part.item.fixedNotOpen || byHandLost) && <div className="mt-1 flex flex-wrap gap-1 text-[11px] font-semibold leading-4">
+      {byHandLost && <span className="inline-flex items-center gap-1 rounded border border-amber-300 bg-amber-50 px-1.5 text-amber-800">
+        Moved by hand, not used: {byHandLost}
         {onGiveBack && canDrag && <button type="button" draggable={false} onClick={() => onGiveBack(lot.id)}
           aria-label={`Undo the move of ${lot.label}`} title="Undo this move: the board places the lot again"
           className="-mr-1 inline-flex h-4 w-4 shrink-0 cursor-pointer items-center justify-center rounded hover:bg-black/20">
@@ -679,13 +672,12 @@ function TotalCell({ plan, running, closed, ended, drop }: {
   const { className: dropClass, ...onDrag } = drop;
   if (running && ended) return <td {...onDrag} className={`border-r border-slate-300 px-3 py-1.5 text-base-content/45 last:border-r-0 ${dropClass}`}>Shift ended</td>;
   if (!running) return <td {...onDrag} className={`border-r border-slate-300 px-3 py-1.5 text-base-content/35 last:border-r-0 ${dropClass}`}>{closed ? "Stopped" : "Not running"}</td>;
-  const pct = plan.capacityMin ? Math.round((plan.usedMin / plan.capacityMin) * 100) : null;
+  const { pct } = shiftLoad(plan);
   const status = pct === null ? null : loadStatus(pct);
   const barClass = status === "red" ? "bg-rose-500" : status === "yellow" ? "bg-amber-500" : "bg-emerald-500";
   const textClass = status === "red" ? "text-rose-600" : status === "yellow" ? "text-amber-700" : "text-emerald-700";
   const lots = plan.slices.length;
   const sheets = sum(plan.slices, (slice) => (slice.sheets === null ? null : Math.ceil(slice.sheets)));
-  const overMin = plan.capacityMin === null ? 0 : Math.round(plan.usedMin - plan.capacityMin);
   return <td {...onDrag} className={`border-r border-slate-300 px-3 py-2 last:border-r-0 ${dropClass}`}
     title={`% MC run: minutes planned / minutes this line works in the shift\n${lots} lot${sheets ? ` · ${sheetNum(sheets)} sheets` : ""}`}>
     <div className="flex items-center gap-2">
@@ -697,6 +689,5 @@ function TotalCell({ plan, running, closed, ended, drop }: {
       </span>
       <span className="ml-auto text-[11px] text-base-content/60">{num(plan.usedMin)}{plan.capacityMin ? ` / ${num(plan.capacityMin)}` : ""} min</span>
     </div>
-    {overMin > 0 && <div className="mt-0.5 text-right text-[11px] font-bold text-rose-600">Over by {num(overMin)} min</div>}
   </td>;
 }

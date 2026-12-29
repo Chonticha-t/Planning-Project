@@ -7,7 +7,7 @@ import {
   minutesAfter, otOf, shiftClockOf, shiftEndMinute, shiftScheduleOf, stopLine, workMinute,
   type ExtraDraft, type ExtraLine, type ExtraMachine, type StoppableLine,
 } from "../utils/extraLines";
-import { applyPins, dropPin, pinBlocked, type DropPlace, type LotPin, type PinShift } from "../utils/lotPins";
+import { applyPins, describeMove, dropPin, pinBlocked, type DropPlace, type LotPin, type PinShift } from "../utils/lotPins";
 import { buildMpBoard } from "../utils/mpBoard";
 import {
   activeLines, boardColumns, boardShiftOf, lineOptions, placeLots,
@@ -162,13 +162,17 @@ export function useLineBoard({ gate, date, lots, capacity, fullCapacity, gateDay
   /** Why a lot cannot be put on a line and shift by hand; null when it can, however full the line is. */
   const placeBlocked = useCallback((lot: LotItem, lineKey: string, shift: PinShift) =>
     pinBlocked(lot, lineIndex(lineKey), shift, board.lines, { now, clock }), [lineIndex, board.lines, now, clock]);
-  /** The pins after a drop, or null when nothing changes. */
-  const pinsAfterDrop = useCallback((lotId: string, lineKey: string, shift: PinShift, target?: DropPlace["target"]) => {
+  /** What a drop does and the pins after it, or null when the lot cannot go there or already stands there. */
+  const previewDrop = useCallback((lotId: string, lineKey: string, shift: PinShift, target?: DropPlace["target"]) => {
     const line = lineIndex(lineKey);
     const lot = board.placed.find((item) => item.lot.id === lotId)?.lot;
     if (!lot || pinBlocked(lot, line, shift, board.lines, { now, clock })) return null;
-    return dropPin(pins, board, board.lines, lotId, { line, shift, target });
-  }, [lineIndex, board, pins, now, clock]);
+    const next = dropPin(pins, board, board.lines, lotId, { line, shift, target });
+    if (!next) return null;
+    const { placed: after } = applyPins(board.system, board.lines, next, dayIds, { now, clock });
+    const move = describeMove(columns, boardColumns(board.lines, after), lotId);
+    return move && { ...move, pins: next };
+  }, [lineIndex, board, columns, pins, dayIds, now, clock]);
   // Stopped lines of the capacity setting, and those of them that are stopped at this moment.
   const stopped = useMemo(() => lines.filter((line) => line.stop), [lines]);
   const stoppedNow = stopped.filter((line) => now !== null && workMinute(line.stop!.startTime) <= now).length;
@@ -179,7 +183,7 @@ export function useLineBoard({ gate, date, lots, capacity, fullCapacity, gateDay
       moved: new Map() as typeof moved, named, preview, previewUndo, now, closed: [] as typeof closed,
       lineTotal: baseLines.length, opened: [] as typeof board.opened, stopped: [] as typeof stopped, running: mp.columns.length,
       baseLines, over: mp.over.length, overBefore: mp.over.length, runs: { day: full.day > 0, night: full.night > 0 },
-      schedule, otOn, clock, pinned: new Set() as typeof board.pinned, lost: new Map() as typeof board.lost, placeBlocked, pinsAfterDrop,
+      schedule, otOn, clock, pinned: new Set() as typeof board.pinned, lost: new Map() as typeof board.lost, placeBlocked, previewDrop,
     };
   }
   return {
@@ -199,7 +203,7 @@ export function useLineBoard({ gate, date, lots, capacity, fullCapacity, gateDay
     pinned: board.pinned,
     lost: board.lost,
     placeBlocked,
-    pinsAfterDrop,
+    previewDrop,
   };
 }
 

@@ -1,5 +1,6 @@
-import { Fragment, useMemo, useState, useTransition } from "react";
+import { Fragment, useEffect, useMemo, useState, useTransition } from "react";
 import dayjs from "dayjs";
+import toast from "react-hot-toast";
 import { History, RotateCcw } from "lucide-react";
 import "../../Planning_Summary_Gate/gateTheme.css";
 import { useAuth } from "@/context/AuthContext";
@@ -22,9 +23,13 @@ import { useLineBoard } from "../hooks/useLineBoard";
 import { shiftOff } from "../../Capacity_Leveling/utils/shiftCalendar";
 import { LineSummary } from "../components/LineSummary";
 import { AdjustCapacityDialog, UndoChangeDialog, type DialogDay } from "../components/AdjustCapacityDialog";
-import { boardChangeEffect, boardUndoEffect } from "../utils/changeEffect";
+import { ConfirmMoveDialog } from "../components/ConfirmMoveDialog";
+import { boardChangeEffect, boardUndoEffect, dayText } from "../utils/changeEffect";
 import { SHIFT_START, startChoices } from "../utils/extraLines";
 import { removePin } from "../utils/lotPins";
+
+type DropArgs = Parameters<PlaceByHand["onPlace"]>;
+interface Drop { lotId: DropArgs[0]; spot: DropArgs[1]; target: DropArgs[2] }
 
 const Planning_In_Gate = () => {
   const { requirePlanner } = useAuth();
@@ -38,11 +43,13 @@ const Planning_In_Gate = () => {
     hasUnsavedChanges, saving, currentOrder, hasSavedCurrentOrder, isCurrentScopeReset, canResetOrder,
     pendingDiff, historyRefreshToken,
     stageReorderById, confirmReorder, undoOrder, resetCurrentOrder, saveOrder,
-    pins, dayIds, pinReady, stagePins,
+    pins, dayIds, pinReady, stagePins, pinClashes,
   } = usePlanningInGate();
   const [historyOpen, setHistoryOpen] = useState(false);
   const [resetModalOpen, setResetModalOpen] = useState(false);
   const [pendingReorder, setPendingReorder] = useState<StagedReorder | null>(null);
+  // A lot dropped on a line, asked before it moves.
+  const [pendingDrop, setPendingDrop] = useState<Drop | null>(null);
   // The Adjust capacity dialog: { stopping: "F-49-35" } stops that line, {} adds or stops any.
   const [machineChange, setMachineChange] = useState<{ stopping?: string } | null>(null);
   // The stored change to undo, asked first.
@@ -65,10 +72,18 @@ const Planning_In_Gate = () => {
     machines: gateMachines, allocations, extras: extraMachines.machines, now: boardNow, nightCardIds: planNightCardIds,
     pins, dayIds,
   });
+  const previewDrop = (drop: Drop) => lineBoard.previewDrop(drop.lotId, drop.spot.lineKey, drop.spot.shift, drop.target);
+  // Worked out on the board shown now, which can change while the dialog is open.
+  const move = pendingDrop && previewDrop(pendingDrop);
+  const dropGone = Boolean(pendingDrop && !move);
+  useEffect(() => {
+    if (!dropGone) return;
+    setPendingDrop(null);
+    toast.error("The board changed, so this move no longer fits. Check the lot and drag it again.");
+  }, [dropGone]);
   const placeByHand: PlaceByHand | undefined = pinReady ? {
     onPlace: (lotId, spot, target) => void requirePlanner(() => {
-      const next = lineBoard.pinsAfterDrop(lotId, spot.lineKey, spot.shift, target);
-      if (next) stagePins(next);
+      if (previewDrop({ lotId, spot, target })) setPendingDrop({ lotId, spot, target });
     }),
     onGiveBack: (lotId) => void requirePlanner(() => stagePins(removePin(pins, lotId))),
   } : undefined;
@@ -255,6 +270,11 @@ const Planning_In_Gate = () => {
                   Reset to {planLabel} · Draft not saved. Queue order for <strong>{gate}</strong> ({date}) was restored to Planning Leveling order. Click <strong>Save order</strong> to apply or <strong>Undo</strong> to cancel.
                 </div>
               )}
+              {pinClashes.length > 0 && (
+                <div role="status" className="rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs font-medium text-amber-950">
+                  Another planner also moved <strong>{pinClashes.join(", ")}</strong> and saved. <strong>Save order</strong> puts {pinClashes.length === 1 ? "it" : "them"} where you see {pinClashes.length === 1 ? "it" : "them"} now; <strong>Undo</strong> takes the other planner's place.
+                </div>
+              )}
               {(saved.snapshot.undatedArrivalCount > 0 || saved.snapshot.orphanMoves.length > 0) && <p className="text-xs text-warning">Some arrivals have missing dates or unmatched overrides. Review this plan in Planning Leveling.</p>}
               {finished.error && <div role="alert" className="text-xs text-amber-700">
                 {finished.error}{" "}
@@ -326,6 +346,11 @@ const Planning_In_Gate = () => {
               setResetModalOpen(false);
             }}
           />
+        )}
+        {move && (
+          <ConfirmMoveDialog move={move} gate={gate} day={dayText(date, today)}
+            onCancel={() => setPendingDrop(null)}
+            onConfirm={() => { stagePins(move.pins); setPendingDrop(null); }} />
         )}
         {pendingReorder && (
           <ConfirmReorderModal

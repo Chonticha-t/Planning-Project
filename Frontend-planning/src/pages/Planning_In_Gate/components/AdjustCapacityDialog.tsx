@@ -40,8 +40,8 @@ export interface DialogDay {
   now: number | null;
 }
 
-/** The frame of the machine dialogs: the same shell, labels and buttons as the Planning Leveling dialogs (Save Plan). */
-function MachineDialog({ title, note, icon: Icon, takesTime, confirmText, busy, disabled = false, onCancel, onConfirm, children }: {
+/** The frame of the machine dialogs and ConfirmMoveDialog: the same shell, labels and buttons as the Planning Leveling dialogs (Save Plan). */
+export function MachineDialog({ title, note, icon: Icon, takesTime, confirmText, busy, disabled = false, onCancel, onConfirm, children }: {
   title: string;
   note: string;
   icon: typeof Minus;

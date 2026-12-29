@@ -256,6 +256,8 @@ export interface GateRevisionDetail {
 
 /** Every gate's current plan on one live board (Planning In Gate). */
 export interface CurrentPlanDetail {
+  /** Names this plan and its capacity (GET /current/version); missing from an older backend. */
+  version?: string;
   revisions: GateRevisionInfo[];
   snapshot: LevelingData;
   moves: OrphanMove[];

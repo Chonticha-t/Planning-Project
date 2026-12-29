@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import toast from "react-hot-toast";
 import { exportToExcel } from "@/utils/excel/exportToExcel";
@@ -28,7 +28,7 @@ import {
   mergeInGateOrders,
   orderScopeKey,
 } from "../utils/inGateOrder";
-import { pinChanges, pinsOnDay, samePins, type LotPin } from "../utils/lotPins";
+import { mergePins, pinChanges, pinPlaceText, pinsOnDay, samePins, type LotPin, type PinDraft } from "../utils/lotPins";
 import { saveInGateOrder } from "./inGateOrderApi";
 import { useInGateOrders } from "./useInGateOrders";
 import { useSavedPlan } from "./useSavedPlan";
@@ -40,6 +40,7 @@ const DEFAULT_FPC_GATES = ["FVAC", "AT-FVAC", "FADL", "AT-FADL", "NON-FADL", "NO
 const DEFAULT_SMT_GATES = ["MMOT", "MBLK", "MFIN"];
 const TODAY_CHECK_MS = 60000;
 const NO_PINS: readonly LotPin[] = [];
+const NO_IDS: readonly string[] = [];
 
 export interface StagedReorder {
   scopeKey: string;
@@ -96,18 +97,13 @@ export default function usePlanningInGate() {
 
   const [draftCardOrder, setDraftCardOrder] = useState<BoardCardOrder>(new Map());
   const [resetScopes, setResetScopes] = useState<ReadonlySet<string>>(new Set());
-  // Lots placed by hand and not saved yet, the whole list of a gate and day.
-  const [draftPins, setDraftPins] = useState<ReadonlyMap<string, readonly LotPin[]>>(new Map());
+  // Lots placed by hand and not saved yet, per gate and day, with the saved list they were made on.
+  const [draftPins, setDraftPins] = useState<ReadonlyMap<string, PinDraft>>(new Map());
+  // The order revision a queue reorder or a reset was made on: it replaces the whole queue, so the backend must
+  // refuse it (409) when someone saved since, also after this page has read their save.
+  const orderBase = useRef(new Map<string, number>());
   const [saving, setSaving] = useState(false);
   const [historyRefreshToken, setHistoryRefreshToken] = useState(0);
-
-  // Any gate saved again in Capacity Leveling replaces the plan the drafts were made on.
-  const revisionFingerprint = saved?.revisions.map((item) => `${item.gate}:${item.revision}`).join(",") ?? "";
-  useEffect(() => {
-    setDraftCardOrder(new Map());
-    setResetScopes(new Set());
-    setDraftPins(new Map());
-  }, [revisionFingerprint]);
 
   const planCardOrder = useMemo(() => readBoardCardOrder(saved?.snapshot.boardCardOrder), [saved]);
   const planNightCardIds = useMemo(
@@ -234,38 +230,73 @@ export default function usePlanningInGate() {
     () => new Map(inGateOrders.orders.map((order) => [orderScopeKey(order.gate, order.date), order.pins ?? NO_PINS])),
     [inGateOrders.orders],
   );
-  /** The lots placed by hand on a gate and day as the board shows them: the draft, else what is saved. */
-  const pinsOf = (key: string): readonly LotPin[] =>
-    draftPins.get(key) ?? (resetScopes.has(key) ? NO_PINS : savedPins.get(key) ?? NO_PINS);
+  // Each day's whole queue, whatever the category shows, so a lot placed by hand keeps its place between the others.
+  const dayIdsByScope = useMemo(() => {
+    const days = new Map<string, string[]>();
+    for (const lot of savedPlanLots) {
+      const key = orderScopeKey(lot.gate, lot.plannedDate);
+      const ids = days.get(key);
+      if (ids) ids.push(lot.id);
+      else days.set(key, [lot.id]);
+    }
+    return days;
+  }, [savedPlanLots]);
+  /**
+   * The lots placed by hand on a gate and day: `stored` as saved now, `pins` as the board shows them, which is the
+   * draft laid over that. Another planner's save, or a new plan, can come in while a draft is open.
+   */
+  const pinViewOf = useCallback((key: string) => {
+    const ids = dayIdsByScope.get(key) ?? NO_IDS;
+    const stored = pinsOnDay(savedPins.get(key) ?? NO_PINS, ids);
+    const draft = draftPins.get(key);
+    const reset = resetScopes.has(key);
+    if (!draft) return { stored, pins: reset ? NO_PINS : stored, clashes: [] };
+    const pins = pinsOnDay(draft.pins, ids);
+    // A reset gives every saved lot back, so its draft lies over nothing.
+    return reset ? { stored, pins, clashes: [] } : { stored, ...mergePins({ base: pinsOnDay(draft.base, ids), pins }, stored) };
+  }, [dayIdsByScope, savedPins, draftPins, resetScopes]);
+  const dirtyPinKeys = useMemo(() => [...draftPins.keys()].filter((key) => {
+    const view = pinViewOf(key);
+    return !samePins(view.pins, view.stored);
+  }), [draftPins, pinViewOf]);
   // A saved draft stays until the saved list has come back, so the lots do not jump back in between.
   useEffect(() => {
     setDraftPins((prev) => {
-      const open = [...prev].filter(([key, draft]) => !samePins(draft, savedPins.get(key) ?? NO_PINS));
+      const open = [...prev].filter(([key]) => resetScopes.has(key) || dirtyPinKeys.includes(key));
       return open.length === prev.size ? prev : new Map(open);
     });
-  }, [savedPins]);
-  const dirtyPinKeys = [...draftPins].filter(([key, pins]) => !samePins(pins, savedPins.get(key) ?? NO_PINS)).map(([key]) => key);
-  const pins = pinsOf(orderScopeKey(gate, date));
-  // The day's whole queue, whatever the category shows, so a lot placed by hand keeps its place between the others.
-  const dayIds = useMemo(
-    () => savedPlanLots.filter((lot) => lot.gate === gate && lot.plannedDate === date).map((lot) => lot.id),
-    [savedPlanLots, gate, date],
-  );
+  }, [dirtyPinKeys, resetScopes]);
+  const currentScopeKey = orderScopeKey(gate, date);
+  const { stored: storedPins, pins, clashes } = useMemo(() => pinViewOf(currentScopeKey), [pinViewOf, currentScopeKey]);
+  const dayIds = dayIdsByScope.get(currentScopeKey) ?? NO_IDS;
 
   const hasUnsavedChanges = dirtyScopes.length > 0 || resetScopes.size > 0 || dirtyPinKeys.length > 0;
+
+  // A new plan leaves the drafts: they are laid over it, as the saved moves are. The planner is told why the board changed.
+  const revisionFingerprint = saved?.revisions.map((item) => `${item.gate}:${item.revision}`).join(",") ?? "";
+  const shownRevisions = useRef(revisionFingerprint);
+  useEffect(() => {
+    if (shownRevisions.current && shownRevisions.current !== revisionFingerprint && hasUnsavedChanges) {
+      toast("The board now shows a new plan from Planning Leveling. Your moves not saved yet are kept.");
+    }
+    shownRevisions.current = revisionFingerprint;
+  }, [revisionFingerprint, hasUnsavedChanges]);
 
   const pendingDiff = useMemo(() => {
     if (!saved || !hasUnsavedChanges) return null;
     const diff = computeOrderDiff({ capacity: boardCapacity }, savedDayPlanLots, dayPlanLots, excludedFromDayQueueIds, planNightCardIds);
-    const placed = pinChanges(pinsOnDay(savedPins.get(orderScopeKey(gate, date)) ?? NO_PINS, dayIds), pins, dayPlanLots);
+    const placed = pinChanges(storedPins, pins, dayPlanLots);
     return diff || placed.length ? { moves: [], pushedOut: [], nowFit: [], ...diff, pins: placed } : null;
-  }, [saved, boardCapacity, hasUnsavedChanges, savedDayPlanLots, dayPlanLots, excludedFromDayQueueIds, planNightCardIds, savedPins, pins, dayIds, gate, date]);
+  }, [saved, boardCapacity, hasUnsavedChanges, savedDayPlanLots, dayPlanLots, excludedFromDayQueueIds, planNightCardIds, storedPins, pins]);
+  /** Lots of the day this planner and another one both moved: "L003 (now on Line 2 D/S)". */
+  const pinClashes = useMemo(() => clashes.map(({ cardId, place }) =>
+    `${dayPlanLots.find((lot) => lot.id === cardId)?.label ?? "A lot"} (${place ? `now on ${pinPlaceText(place)}` : "given back to the board"})`),
+  [clashes, dayPlanLots]);
 
   const currentOrder = useMemo(
     () => inGateOrders.orders.find((order) => order.gate === gate && order.date === date) ?? null,
     [inGateOrders.orders, gate, date],
   );
-  const currentScopeKey = orderScopeKey(gate, date);
   const hasSavedCurrentOrder = hasActiveInGateOrder(currentOrder) || Boolean(currentOrder?.pins?.length);
   const isCurrentScopeReset = resetScopes.has(currentScopeKey);
   const canResetOrder = Boolean(
@@ -297,10 +328,16 @@ export default function usePlanningInGate() {
     };
   };
 
+  const savedRevisionOf = (key: string) => inGateOrders.orders.find((order) => orderScopeKey(order.gate, order.date) === key)?.revision ?? 0;
+  const startOrderDraft = (key: string) => {
+    if (!orderBase.current.has(key)) orderBase.current.set(key, savedRevisionOf(key));
+  };
+
   const confirmReorder = (nextOrder: BoardCardOrder, scopeKey?: string) => {
     if (scopeKey) {
       const ids = nextOrder.get(scopeKey);
       if (!ids) return;
+      startOrderDraft(scopeKey);
       setResetScopes((prev) => {
         if (!prev.has(scopeKey)) return prev;
         const next = new Set(prev);
@@ -317,19 +354,12 @@ export default function usePlanningInGate() {
     setDraftCardOrder(nextOrder);
   };
 
-  /** The day's lots placed by hand after one more was dropped or given back; back to what is saved is no draft. */
-  const stagePins = (changed: readonly LotPin[]) => {
-    const next = pinsOnDay(changed, dayIds);
-    const stored = isCurrentScopeReset ? NO_PINS : savedPins.get(currentScopeKey) ?? NO_PINS;
-    setDraftPins((prev) => {
-      const drafts = new Map(prev);
-      if (samePins(next, stored)) drafts.delete(currentScopeKey);
-      else drafts.set(currentScopeKey, next);
-      return drafts;
-    });
-  };
+  /** The day's lots placed by hand after one more was dropped or given back. */
+  const stagePins = (changed: readonly LotPin[]) =>
+    setDraftPins((prev) => new Map(prev).set(currentScopeKey, { base: storedPins, pins: changed }));
 
   const undoOrder = () => {
+    orderBase.current.clear();
     setDraftCardOrder(new Map());
     setResetScopes(new Set());
     setDraftPins(new Map());
@@ -346,6 +376,7 @@ export default function usePlanningInGate() {
     });
     setDraftPins((prev) => new Map([...prev].filter(([key]) => key !== scopeKey)));
     if (hasSavedCurrentOrder) {
+      startOrderDraft(scopeKey);
       setResetScopes((prev) => {
         const next = new Set(prev);
         next.add(scopeKey);
@@ -353,6 +384,7 @@ export default function usePlanningInGate() {
       });
       toast.success(`Reset to ${gateRevisionLabel(saved, gate)}. Review the draft and click Save order to apply.`);
     } else {
+      orderBase.current.delete(scopeKey);
       toast.success(`Draft changes reverted to ${gateRevisionLabel(saved, gate)}.`);
     }
   };
@@ -360,7 +392,6 @@ export default function usePlanningInGate() {
   const saveOrder = async (reason?: string) => {
     if (!saved || !hasUnsavedChanges || saving) return;
     setSaving(true);
-    const ordersByScope = new Map(inGateOrders.orders.map((order) => [orderScopeKey(order.gate, order.date), order]));
     const scopesToSave = dirtyScopes.map((scope) => ({
       ...scope,
       isReset: resetScopes.has(scope.key),
@@ -397,7 +428,6 @@ export default function usePlanningInGate() {
     let lastWasReset = false;
     try {
       for (const scope of scopesToSave) {
-        const existing = ordersByScope.get(scope.key);
         const inactiveSet = new Set(
           scope.afterLots
             .filter((lot) => lot.passedGate || (scope.key === currentScopeKey && !activeQueueIdSet.has(lot.id)))
@@ -412,7 +442,7 @@ export default function usePlanningInGate() {
           gate: scope.gate,
           date: scope.date,
           planRevision,
-          baseRevision: existing?.revision ?? 0,
+          baseRevision: orderBase.current.get(scope.key) ?? savedRevisionOf(scope.key),
           cardIdsBefore: scope.beforeIds,
           cardIds: scope.afterIds,
           inactiveCardIds: [...inactiveSet],
@@ -421,9 +451,10 @@ export default function usePlanningInGate() {
           nowFitLots: diff?.nowFit ?? [],
           reason: reason ?? (scope.isReset ? `Reset to ${scope.gate} Version ${planRevision}` : undefined),
           resetToPlan: scope.isReset,
-          ...(inGateOrders.pinReady ? { pins: pinsOnDay(pinsOf(scope.key), scope.afterIds) } : {}),
+          ...(inGateOrders.pinReady ? { pins: [...pinViewOf(scope.key).pins] } : {}),
         });
         savedKeys.push(scope.key);
+        orderBase.current.delete(scope.key);
         lastRevision = result.order.revision;
         lastWasReset = scope.isReset;
       }
@@ -437,6 +468,8 @@ export default function usePlanningInGate() {
     } catch (err: unknown) {
       const responseData = (err as { response?: { data?: { code?: string; message?: string } } })?.response?.data;
       if (responseData?.code === "ORDER_VERSION_CONFLICT") {
+        // The planner has been told; saving again is meant for the order that comes back now.
+        orderBase.current.clear();
         inGateOrders.reload();
       }
       const message = responseData?.message || (err instanceof Error ? err.message : "Failed to save queue order");
@@ -550,6 +583,6 @@ export default function usePlanningInGate() {
     hasUnsavedChanges, saving, currentOrder, hasSavedCurrentOrder, isCurrentScopeReset, canResetOrder,
     pendingDiff, historyRefreshToken,
     stageReorderById, confirmReorder, undoOrder, resetCurrentOrder, saveOrder,
-    pins, dayIds, pinReady: inGateOrders.pinReady, stagePins,
+    pins, dayIds, pinReady: inGateOrders.pinReady, stagePins, pinClashes,
   };
 }

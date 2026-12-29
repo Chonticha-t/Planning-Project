@@ -300,6 +300,12 @@ export const fetchCurrentPlan = async (signal?: AbortSignal, refresh = false, co
   };
 };
 
+/** The `version` fetchCurrentPlan would answer now, without loading the plan; null before any gate is saved. */
+export const fetchCurrentPlanVersion = async () => {
+  const { data } = await axios.get<{ data: { version: string | null } }>(`${BASE}/current/version`, { timeout: 15000 });
+  return data.data.version;
+};
+
 export const fetchAllLotNotes = async (signal?: AbortSignal) => {
   const { data } = await axios.get<{ data: Record<string, LotNoteEntry> }>(`${BASE}/lot-notes`, { signal });
   return data.data ?? {};

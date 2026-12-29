@@ -229,6 +229,12 @@ export interface ShiftPlan {
   usedMin: number;
 }
 
+/** A shift's % MC run (null when its minutes are unknown or 0) and the minutes planned past what it works. */
+export const shiftLoad = ({ usedMin, capacityMin }: Pick<ShiftPlan, "usedMin" | "capacityMin">) => ({
+  pct: capacityMin ? Math.round((usedMin / capacityMin) * 100) : null,
+  overMin: capacityMin === null ? 0 : Math.max(0, Math.round(usedMin - capacityMin)),
+});
+
 export interface LineShiftPlan {
   day: ShiftPlan;
   night: ShiftPlan;

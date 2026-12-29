@@ -1,5 +1,5 @@
 import type { LotItem } from "../../Capacity_Leveling/types";
-import type { LotPlacement } from "./lineBoard.ts";
+import { shiftLoad, type BoardColumn, type BoardShift, type LineOption, type LotPlacement } from "./lineBoard.ts";
 import { isShiftEnded, otOf, stopTakes, type ShiftClockOptions, type StoppableLine } from "./extraLines.ts";
 
 /*
@@ -111,7 +111,9 @@ export function applyPins(
     if (!found) return { ...item, order };
     const { pin, index } = found;
     const line = lines.findIndex((option) => option.label === pin.line);
-    const blocked = line < 0 ? `${pin.line} does not run on this date.` : pinBlocked(item.lot, line, pin.shift, lines, day);
+    // The line is an order to the shop floor: a lot not finished when D/S ends goes on there in N/S.
+    const shift = isShiftEnded(pin.shift, day.now, otOf(day.clock)[pin.shift], day.clock?.schedule) ? "night" : pin.shift;
+    const blocked = line < 0 ? `${pin.line} does not run on this date.` : pinBlocked(item.lot, line, shift, lines, day);
     if (blocked) {
       lost.set(item.lot.id, blocked);
       return { ...item, order };
@@ -121,7 +123,7 @@ export function applyPins(
     const mcNo = lines[line].mcNo;
     // A card that left the day's queue marks no place: the lot goes to the end of the line.
     const after = pin.after === null ? -1 : ranks.get(pin.after) ?? dayIds.length + placements.length;
-    return { ...item, line, shift: pin.shift, order: after + (index + 1) / (pins.length + 1),
+    return { ...item, line, shift, order: after + (index + 1) / (pins.length + 1),
       fixedNotOpen: Boolean(fixed.length && mcNo && !fixed.includes(mcNo)) };
   });
   return { placed, pinned, lost };
@@ -159,6 +161,45 @@ export function dropPin(pins: readonly LotPin[], board: PinnedBoard, lines: read
   return rest;
 }
 
+/** One end of a move: where the lot runs, and that line's shift before and after (null: over capacity or no load). */
+export interface MoveEnd {
+  label: string;
+  shift: BoardShift;
+  /** 1 for the first lot of the line's shift. */
+  place: number;
+  was: ReturnType<typeof shiftLoad> | null;
+  is: ReturnType<typeof shiftLoad> | null;
+}
+
+export interface LotMove {
+  lot: LotItem;
+  from: MoveEnd;
+  to: MoveEnd;
+}
+
+type Columns = readonly BoardColumn<LineOption>[];
+
+/** What a move does, for the dialog that asks before it: the board's columns without and with it. */
+export function describeMove(before: Columns, after: Columns, lotId: string): LotMove | null {
+  const find = (columns: Columns) => {
+    for (const [line, { plan }] of columns.entries()) {
+      for (const shift of ["day", "night", "over", "other"] as const) {
+        const slices = shift === "day" || shift === "night" ? plan[shift].slices : plan[shift];
+        const index = slices.findIndex((part) => part.item.lot.id === lotId);
+        if (index >= 0) return { line, shift, index, lot: slices[index].item.lot };
+      }
+    }
+    return null;
+  };
+  const [from, to] = [find(before), find(after)];
+  if (!from || !to) return null;
+  const end = ({ line, shift, index }: typeof from): MoveEnd => {
+    const load = (columns: Columns) => (shift === "day" || shift === "night" ? shiftLoad(columns[line].plan[shift]) : null);
+    return { label: before[line].label, shift, place: index + 1, was: load(before), is: load(after) };
+  };
+  return { lot: from.lot, from: end(from), to: end(to) };
+}
+
 export const removePin = (pins: readonly LotPin[], lotId: string): LotPin[] => pins.filter((pin) => pin.cardId !== lotId);
 
 /** The pins of cards still planned on the day; the others left with their card. */
@@ -172,6 +213,48 @@ export const samePins = (a: readonly LotPin[], b: readonly LotPin[]): boolean =>
   const key = (pin: LotPin) => JSON.stringify([pin.cardId, pin.line, pin.shift, pin.after]);
   return a.every((pin, index) => key(pin) === key(b[index]));
 };
+
+/** Moves not saved yet, with the saved list of the day they were made on. */
+export interface PinDraft {
+  base: readonly LotPin[];
+  pins: readonly LotPin[];
+}
+
+const samePlace = (a: LotPin | undefined, b: LotPin | undefined): boolean =>
+  a === b || Boolean(a && b && a.line === b.line && a.shift === b.shift && a.after === b.after);
+
+const pinOf = (pins: readonly LotPin[], cardId: string) => pins.find((pin) => pin.cardId === cardId);
+
+/** The cards a draft placed, moved or gave back, or put before another pin of the same place. */
+function changedCards({ base, pins }: PinDraft): Set<string> {
+  const changed = new Set([...base, ...pins].map((pin) => pin.cardId).filter((id) => !samePlace(pinOf(base, id), pinOf(pins, id))));
+  const [was, is] = [base, pins].map((list) => list.map((pin) => pin.cardId).filter((id) => !changed.has(id)));
+  is.forEach((id, index) => { if (is[index - 1] !== was[was.indexOf(id) - 1]) changed.add(id); });
+  return changed;
+}
+
+/**
+ * A draft laid over what another planner saved meanwhile: the lots this planner changed stand where the draft
+ * has them, every other lot where the saved list has it. `clashes` are the lots both changed, with the saved
+ * place that saving the draft would replace (null: given back to the board).
+ */
+export function mergePins(draft: PinDraft, saved: readonly LotPin[]): { pins: readonly LotPin[]; clashes: { cardId: string; place: PinPlace | null }[] } {
+  if (samePins(draft.base, saved)) return { pins: draft.pins, clashes: [] };
+  const changed = changedCards(draft);
+  const pins = saved.filter((pin) => !changed.has(pin.cardId));
+  draft.pins.forEach((pin, index) => {
+    if (!changed.has(pin.cardId)) return;
+    // Behind the pin it follows in the draft, so lots put one after the other keep that order.
+    const leader = draft.pins.slice(0, index).reverse().find((other) => pinOf(pins, other.cardId));
+    pins.splice(leader ? pins.findIndex((other) => other.cardId === leader.cardId) + 1 : 0, 0, pin);
+  });
+  const clashes = [...changed].flatMap((cardId) => {
+    const theirs = pinOf(saved, cardId);
+    if (samePlace(theirs, pinOf(draft.base, cardId)) || samePlace(theirs, pinOf(draft.pins, cardId))) return [];
+    return [{ cardId, place: theirs ? { line: theirs.line, shift: theirs.shift } : null }];
+  });
+  return { pins, clashes };
+}
 
 /** What changed between two lists of pins, for the Not saved yet part of the history. */
 export function pinChanges(before: readonly LotPin[], after: readonly LotPin[], lots: readonly LotItem[]): PinChange[] {

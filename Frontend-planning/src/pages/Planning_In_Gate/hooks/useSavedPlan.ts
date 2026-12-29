@@ -1,6 +1,8 @@
+import { useCallback } from "react";
 import axios from "axios";
-import { fetchCurrentPlan } from "../../Capacity_Leveling/hooks/api";
+import { fetchCurrentPlan, fetchCurrentPlanVersion } from "../../Capacity_Leveling/hooks/api";
 import { readLatestSavedPlan } from "../utils/savedPlan";
+import { useAutoRefresh } from "./useAutoRefresh";
 import { useInGateRead } from "./useInGateRead";
 
 const read = (signal: AbortSignal, refresh: boolean) => readLatestSavedPlan({
@@ -13,5 +15,13 @@ const errorMessage = (failure: unknown) => axios.isAxiosError(failure)
 
 export function useSavedPlan() {
   const { data, ...state } = useInGateRead("active-plan", true, read, errorMessage);
+  const { revalidate } = state;
+  const shown = data?.version;
+  // The plan takes seconds to load, so only its version is asked until that changes: a new save in Planning
+  // Leveling, or new capacity. A failed question waits for the next one; the page keeps the plan it has.
+  const check = useCallback(() => {
+    fetchCurrentPlanVersion().then((version) => { if (version && version !== shown) revalidate(); }, () => {});
+  }, [shown, revalidate]);
+  useAutoRefresh(Boolean(shown), check);
   return { saved: data ?? null, ...state };
 }

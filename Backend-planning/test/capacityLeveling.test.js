@@ -2036,6 +2036,41 @@ test("GET /current?compact=true returns every gate's current plan in one call, s
   });
 });
 
+test("GET /current/version names the plan /current gives: it changes with a new revision or new capacity, and reads no board", async () => {
+  const settings = [row({ gate_name: "FVAC", mc: 2 })];
+  const first = work({ gate_name: "FVAC", lot_no: "LOT-A", arrive_by: "2026-11-14" });
+  const pool = fakePool([
+    [/CURRENT_DATE::text/, () => [{ today: "2026-11-12" }]],
+    [/FROM planning\.capacity_setting/, () => settings],
+    [/planning_summary_gate/, () => [first]],
+  ]);
+  await withApi(pool, async (api) => {
+    const version = async () => (await (await api("/current/version")).json()).data.version;
+    const current = async () => (await (await api("/current?compact=true")).json()).data;
+    assert.equal(await version(), null); // No gate saved yet: /current has no plan either.
+
+    const save = (body) => api("/save", { method: "POST", body: saveBody(body) });
+    assert.equal((await save({ gates: ["FVAC"] })).status, 200);
+    const one = await version();
+    assert.match(one, /^[0-9a-f]{64}$/);
+    assert.equal((await current()).version, one);
+    assert.equal(await version(), one);
+
+    const before = pool.log.length;
+    await version();
+    assert.ok(!pool.log.slice(before).some((entry) => /planning_summary_gate|plan-store:fetch(View|Cards|BaselineRows|Changes)/.test(entry.sql)));
+
+    const move = { workKey: arrivalWorkKey(first), gate: "FVAC", plannedDate: "2026-11-17" };
+    assert.equal((await save({ gates: ["FVAC"], moves: [move], base: { FVAC: 1 } })).status, 200);
+    const two = await version();
+    assert.notEqual(two, one);
+    settings[0] = row({ gate_name: "FVAC", mc: 3 });
+    const three = await version();
+    assert.notEqual(three, two);
+    assert.equal((await current()).version, three);
+  });
+});
+
 test("saving multiple moved cards writes one new revision for the changed gate with every change audited", async () => {
   const rowA = work({ lot_no: "L001", arrive_by: "2026-11-16" });
   const rowB = work({ lot_no: "L002", arrive_by: "2026-11-16" });

@@ -786,27 +786,44 @@ const createCapacityLevelingRouter = ({ pool, verifyPlanner, loadCalendar, cache
     }
   });
 
+  // What /current is made of, and `version`, which names it: two answers of one version differ only in live lot status.
+  const readCurrentInputs = async () => {
+    const [todayResult, current, config, excludedNeedWips] = await Promise.all([
+      pool.query("SELECT CURRENT_DATE::text AS today"),
+      store.readCurrentRevisions(pool),
+      readConfig(pool),
+      excludedNeedWipStore.list(pool).catch(() => []),
+    ]);
+    const today = todayResult.rows[0].today;
+    // Need WIP the planner excluded on the board is left out here too, as in /load and /save.
+    const excludedNeedSet = new Set(
+      excludedNeedWips.map((item) => excludedNeedKey(item.gate, item.prdName, item.dueDate))
+    );
+    const version = current.length
+      ? capacityRevision([today, config, revisionFingerprint(current), [...excludedNeedSet].sort()]) : null;
+    return { today, current, config, excludedNeedSet, version };
+  };
+
+  // Screens left open ask this every 30 seconds and load /current again only when the version changed.
+  router.get("/current/version", async (_req, res) => {
+    res.set("Cache-Control", "no-store");
+    try {
+      const { version } = await readCurrentInputs();
+      return res.json({ status: "OK", data: { version } });
+    } catch (error) {
+      return historyFail(res, error);
+    }
+  });
+
   // The current plan of every gate on one board, for Planning In Gate: each gate's newest revision,
   // with live Summary Gate status and the current capacity settings.
   router.get("/current", async (req, res) => {
     res.set("Cache-Control", "no-store");
     try {
       const compact = req.query.compact === "true";
-      const [todayResult, current, config, excludedNeedWips] = await Promise.all([
-        pool.query("SELECT CURRENT_DATE::text AS today"),
-        store.readCurrentRevisions(pool),
-        readConfig(pool),
-        excludedNeedWipStore.list(pool).catch(() => []),
-      ]);
+      const { today, current, config, excludedNeedSet, version } = await readCurrentInputs();
       if (!current.length) return res.json({ status: "OK", data: null });
-      const today = todayResult.rows[0].today;
-      // Need WIP the planner excluded on the board is left out here too, as in /load and /save.
-      const excludedNeedSet = new Set(
-        excludedNeedWips.map((item) => excludedNeedKey(item.gate, item.prdName, item.dueDate))
-      );
-      const excludedFingerprint = [...excludedNeedSet].sort().join(",");
-      const key = JSON.stringify(["current", today, capacityRevision(config), revisionFingerprint(current), compact,
-        excludedFingerprint]);
+      const key = JSON.stringify(["current", version, compact]);
       const cached = await livePlanCache.read(key, async () => {
         const useLightLiveStatus = allLeveledGatesSaved(current);
         const worksPromise = pool.query(useLightLiveStatus ? LIVE_STATUS_SQL : WORKS_SQL, [LEVELING_GATES]);
@@ -864,7 +881,7 @@ const createCapacityLevelingRouter = ({ pool, verifyPlanner, loadCalendar, cache
           });
         }
         return encodeCachedJson({ status: "OK", data: {
-          revisions, moves: filteredMoves, boardCardOrder: filteredOrder,
+          version, revisions, moves: filteredMoves, boardCardOrder: filteredOrder,
           snapshot: compact ? compactLiveSnapshot(filteredView) : filteredView,
         } });
       }, { force: req.query.refresh === "true" });

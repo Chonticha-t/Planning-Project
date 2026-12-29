@@ -6,6 +6,8 @@ import { gateInCategory } from "../../Planning_Summary_Gate/utils/gateUnits.ts";
 
 /** Every gate's current Capacity Leveling plan (its newest revision) on one live board. */
 export interface SavedGatePlan {
+  /** Changes with every save in Planning Leveling and every capacity change; missing from an older backend. */
+  version?: string;
   revisions: GateRevisionInfo[];
   snapshot: LevelingData;
 }
@@ -90,7 +92,7 @@ export async function readLatestSavedPlan(reader: PlanReader, signal?: AbortSign
   }
   if (!detail.snapshot) throw new Error("The current Planning Leveling plan has no board. Please reload.");
   validateSnapshot(detail.snapshot);
-  return { revisions: detail.revisions, snapshot: detail.snapshot };
+  return { version: detail.version, revisions: detail.revisions, snapshot: detail.snapshot };
 }
 
 /** Reuse the board's allocation grouping, quantities, source priority and explicit order. */

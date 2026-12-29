@@ -3,9 +3,9 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import type { LotItem } from "../../Capacity_Leveling/types";
 import { boardColumns, type LineOption, type LotPlacement } from "./lineBoard.ts";
-import type { StoppableLine } from "./extraLines.ts";
+import { shiftClockOf, type StoppableLine } from "./extraLines.ts";
 import {
-  applyPins, dropPin, pinBlocked, pinChanges, pinChangeText, pinsOnDay, removePin, samePins,
+  applyPins, describeMove, dropPin, mergePins, pinBlocked, pinChanges, pinChangeText, pinsOnDay, removePin, samePins,
   type LotPin, type PinClock,
 } from "./lotPins.ts";
 
@@ -117,7 +117,101 @@ test("a pin whose line does not run now waits: the board places the lot, and say
   assert.deepEqual(place([line("M1", { shifts: { day: false, night: true } }), line("M2")]), ["M2", "night", false, "M1 does not run in D/S."]);
   const stop = { mcNo: "M1", action: "close", startTime: "14:00", runUntil: "day" } as const;
   assert.deepEqual(place([line("M1", { stop }), line("M2")], { now: 600 }), ["M2", "night", false, "M1 is stopped in D/S."]);
-  assert.deepEqual(place(lines, { now: 1205 }), ["M2", "night", false, "D/S has ended."]);
+});
+
+test("a lot not finished when D/S ends goes on in N/S on the same line, unless that line does not run then", () => {
+  const pins = drop([], "B", 2, "day")!; // B was put on M3 in D/S; the board itself has it on M1.
+  const place = (now: number, on = lines) => {
+    const { board, text } = show(pins, base, on, dayIds, { now });
+    return [text.map((column) => `${column.day}|${column.night}`), board.lost.get("B") ?? null];
+  };
+  assert.deepEqual(place(1199), [["A|", "C|D", "B|"], null]);
+  assert.deepEqual(place(1201), [["A|", "C|D", "|B"], null]);
+  const dayOnly = [lines[0], lines[1], line("M3", { shifts: { day: true, night: false } })];
+  assert.deepEqual(place(1201, dayOnly), [["AB|", "C|D", "|"], "M3 does not run in N/S."]);
+  // On an FPC-AUTO gate D/S ends at 16:45, or at 19:55 with OT.
+  const clock = shiftClockOf("AT-FVAC", undefined);
+  assert.equal(show(pins, base, lines, dayIds, { now: 16 * 60 + 40, clock }).text[2].day, "B");
+  assert.equal(show(pins, base, lines, dayIds, { now: 16 * 60 + 50, clock }).text[2].night, "B");
+});
+
+test("a lot dropped beside one that went on into N/S lands where it was dropped", () => {
+  const day = { now: 1201 };
+  const pins = drop([], "B", 1, "day")!; // Now in N/S of M2, before D of the board.
+  assert.equal(show(pins, base, lines, dayIds, day).text[1].night, "BD");
+  for (const [slot, expected] of [["B", "BED"], ["D", "BDE"]]) {
+    const next = dropPin(pins, show(pins, base, lines, dayIds, day).board, lines, "E", { line: 1, shift: "night", target: { lotId: slot, position: "after" } })!;
+    assert.equal(show(next, base, lines, dayIds, day).text[1].night, expected);
+  }
+});
+
+test("two planners on one day: each keeps the lots they moved, and a lot both moved is told", () => {
+  const pin = (cardId: string, lineName: string, shift: "day" | "night" = "day", after: string | null = null): LotPin => ({ cardId, line: lineName, shift, after });
+  const start = [pin("A", "M1"), pin("B", "M1", "day", "C")];
+  // This planner put D on M3 and gave A back. The other one moved B to M2 and put E there, and saved first.
+  const draft = { base: start, pins: [pin("D", "M3"), start[1]] };
+  const theirs = [start[0], pin("E", "M2"), pin("B", "M2", "night")];
+  const merged = mergePins(draft, theirs);
+  assert.deepEqual(new Map(merged.pins.map((item) => [item.cardId, item.line])), new Map([["D", "M3"], ["E", "M2"], ["B", "M2"]]));
+  assert.deepEqual(merged.clashes, []);
+  // Once saved, the draft says the same as the saved list, so nothing is left to save.
+  assert.equal(samePins(mergePins(draft, merged.pins).pins, merged.pins), true);
+
+  // Nobody else saved: the draft as it is. Nothing changed here: their list as it is.
+  assert.equal(mergePins(draft, start.map((item) => ({ ...item }))).pins, draft.pins);
+  assert.deepEqual(mergePins({ base: start, pins: start }, theirs).pins, theirs);
+
+  // Both moved B: this planner's place stays and theirs is named; also when they gave it back.
+  const both = { base: start, pins: [start[0], pin("B", "M3")] };
+  assert.deepEqual(mergePins(both, theirs).pins.find((item) => item.cardId === "B")?.line, "M3");
+  assert.deepEqual(mergePins(both, theirs).clashes, [{ cardId: "B", place: { line: "M2", shift: "night" } }]);
+  assert.deepEqual(mergePins(both, [start[0]]).clashes, [{ cardId: "B", place: null }]);
+  // Both moved it to the same place: nothing to tell.
+  assert.deepEqual(mergePins(both, both.pins).clashes, []);
+
+  // Two pins of one place swapped here stay swapped beside what the other planner added.
+  const pair = [pin("A", "M1"), pin("B", "M1")];
+  assert.deepEqual(mergePins({ base: pair, pins: [pair[1], pair[0]] }, [...pair, pin("E", "M2")]).pins
+    .filter((item) => item.line === "M1").map((item) => item.cardId), ["B", "A"]);
+});
+
+test("drops of two planners on different lots all stand where they were dropped", () => {
+  let checked = 0;
+  for (const mine of dayIds) for (const theirs of dayIds) for (const mineLine of [0, 1, 2]) for (const theirLine of [0, 1, 2]) {
+    if (mine === theirs) continue;
+    const draft = drop([], mine, mineLine, "day");
+    const saved = drop([], theirs, theirLine, "night");
+    if (!draft || !saved) continue;
+    const { board } = show(mergePins({ base: [], pins: draft }, saved).pins);
+    const placeOf = (id: string) => { const item = board.placed.find((entry) => entry.lot.id === id)!; return [item.line, item.shift]; };
+    assert.deepEqual([placeOf(mine), placeOf(theirs)], [[mineLine, "day"], [theirLine, "night"]]);
+    checked += 1;
+  }
+  assert.ok(checked > 100);
+});
+
+test("the detail shown before a move is confirmed: both places, their load before and after, and minutes over", () => {
+  const cols = (pins: readonly LotPin[]) => boardColumns(lines as LineOption[], show(pins).board.placed);
+  const detail = (pins: readonly LotPin[], next: readonly LotPin[] | null, id: string) => describeMove(cols(pins), cols(next!), id)!;
+
+  // D (400 min) from M2 N/S to between A and B on M1 D/S, which already runs 800 of its 445 minutes.
+  const move = detail([], drop([], "D", 0, "day", { lotId: "A", position: "after" }), "D");
+  assert.equal(move.lot.id, "D");
+  assert.deepEqual(move.from, { label: "M2", shift: "night", place: 1, was: { pct: 90, overMin: 0 }, is: { pct: 0, overMin: 0 } });
+  assert.deepEqual(move.to, { label: "M1", shift: "day", place: 2, was: { pct: 180, overMin: 355 }, is: { pct: 270, overMin: 755 } });
+
+  // A lot over capacity stands in no shift, so its old place has no load to tell.
+  const over = detail([], drop([], "E", 2, "night"), "E");
+  assert.deepEqual(over.from, { label: "M1", shift: "over", place: 1, was: null, is: null });
+  assert.deepEqual(over.to, { label: "M3", shift: "night", place: 1, was: { pct: 0, overMin: 0 }, is: { pct: 90, overMin: 0 } });
+
+  // Along its own line only the place changes, also for a lot placed by hand before.
+  const placed = drop([], "D", 0, "day")!; // A B D
+  const along = detail(placed, drop(placed, "D", 0, "day", { lotId: "A", position: "before" }), "D");
+  assert.deepEqual([along.from.place, along.to.place], [3, 1]);
+  assert.deepEqual(along.to.was, along.to.is);
+
+  assert.equal(describeMove(cols([]), cols([]), "missing"), null);
 });
 
 test("only what the machine cannot do is refused: type, fixed machine, closed shift; never a full line", () => {
