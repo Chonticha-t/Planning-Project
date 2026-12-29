@@ -2,7 +2,7 @@ import type { BoardShiftAllocation, CapacityDay, LotItem } from "../../Capacity_
 import { allocateBoardShifts } from "../../Capacity_Leveling/utils/boardShiftAllocation.ts";
 import { isMpGate, mpDays, type MpDay } from "../../Capacity_Leveling/utils/mpLines.ts";
 import {
-  boardColumns, boardShiftOf, lineProductKey, lotLoad, pickLine, shouldGroupLinesByProduct,
+  boardColumns, boardShiftOf, lineProductKey, lotLoad, pickLine,
   type BoardColumn, type LineOption, type LotPlacement, type ShiftSlice,
 } from "./lineBoard.ts";
 
@@ -31,14 +31,12 @@ const units = (value: number) => Math.round(value * 100);
  * Falls back to the original MP line numbers if sticky packing cannot fit every lot within `lineMin`.
  */
 function groupMpShiftLots(
-  gate: string,
   day: MpDay,
   queue: readonly LotItem[],
   baseAllocations: ReadonlyMap<string, BoardShiftAllocation>,
   mpGroups: readonly number[],
 ): Map<string, BoardShiftAllocation> {
   const allocations = new Map(baseAllocations);
-  if (!shouldGroupLinesByProduct(gate)) return allocations;
 
   for (const mp of mpGroups) {
     const dayTailByNo = new Map<number, string | null>();
@@ -181,7 +179,7 @@ export function buildMpBoard(
     for (const line of day.plan.shifts[code].lineList) groups.set(line.mp, Math.max(groups.get(line.mp) ?? 0, line.no));
   }
   const sortedMps = [...groups.keys()].sort((a, b) => a - b);
-  const allocations = groupMpShiftLots(gate, day, queue, baseAllocations, sortedMps);
+  const allocations = groupMpShiftLots(day, queue, baseAllocations, sortedMps);
   const lines = sortedMps.flatMap((mp) => Array.from({ length: groups.get(mp)! }, (_, index): LineOption => {
     const no = index + 1;
     const runs = (code: Shift) => day.plan.shifts[code].lineList.some((line) => line.mp === mp && line.no === no)

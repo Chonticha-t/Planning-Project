@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import type { CapacityDay, LotItem, ShiftCapacity } from "../../Capacity_Leveling/types";
 import {
   allocateOnLines, AUTO_SHIFT_SCHEDULE, capacityLeft, changeHours, changeText, clockText, closeLines, DEFAULT_SHIFT_SCHEDULE, endOn, extraLine,
-  factoryMinute, isShiftEnded, lineMinutes, movedBetween, movedLots, nextLineName, openExtraLines, shareLeft, shiftClockOf, shiftEndText,
+  factoryMinute, isShiftEnded, lineMinutes, minutesAfter, movedBetween, movedLots, nextLineName, openExtraLines, shareLeft, shiftClockOf, shiftEndText,
   shiftHoursText, shiftLineMeta, shiftMinutesLeft, shiftScheduleOf, shiftTimeNote, startChoices, stopLine, stopTakes,
   usesAutoShiftSchedule, workMinute, type ExtraDraft,
 } from "./extraLines.ts";
@@ -94,7 +94,8 @@ test("fixed, typed and hand-placed N/S lots follow their rule", () => {
   const fixed = run([[lot("x", 100), "night"], [lot("m3", 100, { fixedMcNos: ["M3"] }), "night"], [lot("m1", 100, { fixedMcNos: ["M1"] }), "night"]], [{ ...machine, startTime: "18:00" }]);
   assert.equal(fixed.before.find((item) => item.lot.id === "m3")!.fixedNotOpen, true);
   assert.equal(fixed.after.find((item) => item.lot.id === "m3")!.fixedNotOpen, false);
-  assert.deepEqual(where(fixed.after), { x: "0night", m3: "2day", m1: "0night" });
+  // "m1" can only use M1, so "x" takes the other line.
+  assert.deepEqual(where(fixed.after), { x: "1night", m3: "2day", m1: "0night" });
 
   const kept = run([[lot("hand", 100), "night"], [lot("next", 100), "night"]], [machine], { keepNight: ["hand"] });
   assert.deepEqual(where(kept.after), { hand: "0night", next: "2day" });
@@ -173,7 +174,7 @@ test("an over-capacity lot listed under another line is not a moved lot", () => 
 
 test("a lot longer than the D/S time left goes to N/S and does not empty D/S", () => {
   const { before, after } = close({ M1: "", M2: "" }, [lot("long", 550), lot("a", 200), lot("b", 90)], [stop]);
-  assert.deepEqual(where(before), { long: "0day", a: "0night", b: "1night" });
+  assert.deepEqual(where(before), { long: "0day", a: "1night", b: "0night" });
   assert.deepEqual(where(after), { long: "0night", a: "1day", b: "1day" });
 });
 
@@ -210,7 +211,7 @@ test("taking one of two opened lines away moves only its own lots", () => {
   assert.deepEqual([...movedBetween(before, lines, after, [lines[0], lines[2]]).keys()], ["b"]);
 });
 
-test("closeLines and openExtraLines keep same-product lots together when groupByProduct is enabled", () => {
+test("a stopped line's lots join the line that runs their product, not the one with the least work", () => {
   // 3 lines at 14:00 (300 min D/S left each). M1 has PRD-A(100), M2 has PRD-A(100), M3 has PRD-B(50).
   // Closing M1 moves PRD-A onto M2 (already running PRD-A, 100+100 <= 300) instead of least-loaded M3 (PRD-B).
   const whole = { mc: 3, mcNos: ["M1", "M2", "M3"], capacityMin: 1800 };
@@ -225,10 +226,19 @@ test("closeLines and openExtraLines keep same-product lots together when groupBy
     { lot: b1, order: 2, shift: "day", line: 2, fixedNotOpen: false },
   ];
   const stopped = [stopLine(lines[0], stop, FULL, AT_14), lines[1], lines[2]];
-  const grouped = closeLines(before, stopped, () => "day", { groupByProduct: true });
-  assert.equal(where(grouped).a1, "1day", "moved PRD-A joins M2 (PRD-A) rather than M3 (PRD-B)");
-  const balanced = closeLines(before, stopped, () => "day");
-  assert.equal(where(balanced).a1, "2day", "without groupByProduct it picks least-loaded M3");
+  const after = closeLines(before, stopped, () => "day");
+  assert.deepEqual(where(after), { a1: "1day", a2: "1day", b1: "2day" });
+  // A lot of a product no line runs goes to the line with the least work.
+  const other = closeLines(before.map((item) => (item.lot === a1 ? { ...item, lot: { ...a1, product: "PRD-C" } as LotItem } : item)), stopped, () => "day");
+  assert.equal(where(other).a1, "2day");
+});
+
+test("minutes until Must out: the line's shifts of the days after the date, unknown past the loaded days", () => {
+  const closed = day({ open: false, capacityMin: 0 }, { open: false, capacityMin: 0 });
+  const until = minutesAfter({ "2027-01-05": day(), "2027-01-06": day(), "2027-01-07": closed, "2027-01-08": day({}, { open: false }) }, "2027-01-05");
+  assert.deepEqual(["2027-01-04", "2027-01-05", "2027-01-06", "2027-01-07", "2027-01-08", "2027-01-09"].map(until), [0, 0, 1200, 1200, 1800, null]);
+  assert.equal(minutesAfter(undefined, "2027-01-05")("2027-01-06"), null);
+  assert.equal(minutesAfter({ "2027-01-06": day({ capacityMin: null }) }, "2027-01-05")("2027-01-06"), null);
 });
 
 test("usesAutoShiftSchedule and shiftScheduleOf apply AUTO_SHIFT_SCHEDULE to FPC-AUTO gates only", () => {

@@ -4,12 +4,12 @@ import { countedChanges } from "../../Capacity_Leveling/utils/capacityChanges";
 import type { CapacityMachine } from "../../Capacity_Leveling/utils/mcNos";
 import {
   allocateOnLines, closeLines, extraLine, lineMinutes, movedBetween, movedLots, openExtraLines,
-  otOf, shiftClockOf, shiftEndMinute, shiftScheduleOf, stopLine, workMinute,
+  minutesAfter, otOf, shiftClockOf, shiftEndMinute, shiftScheduleOf, stopLine, workMinute,
   type ExtraDraft, type ExtraLine, type ExtraMachine, type StoppableLine,
 } from "../utils/extraLines";
 import { buildMpBoard } from "../utils/mpBoard";
 import {
-  activeLines, boardColumns, boardShiftOf, lineOptions, placeLots, shouldGroupLinesByProduct,
+  activeLines, boardColumns, boardShiftOf, lineOptions, placeLots,
   type LineOption,
 } from "../utils/lineBoard";
 
@@ -22,6 +22,8 @@ interface Options {
   capacity?: CapacityDay;
   /** The same day with full shifts, for the minutes one line works. */
   fullCapacity?: CapacityDay;
+  /** Every loaded day of the gate, for the minutes a line has until a lot's Must out. */
+  gateDays?: Readonly<Record<string, CapacityDay>>;
   /** The same day without OT (requiredCapacity), used as fallback to split Normal vs OT when needed. */
   requiredCapacity?: CapacityDay;
   machines: readonly CapacityMachine[];
@@ -46,8 +48,7 @@ const minutesOf = (line: LineOption) => (line.shiftMin.day ?? 0) + (line.shiftMi
  * machines added or stopped during the shift. Shared by the summary card and the Lines table below it,
  * so both show the same numbers.
  */
-export function useLineBoard({ gate, date, lots, capacity, fullCapacity, requiredCapacity, machines, allocations, extras, now, nightCardIds }: Options) {
-  const groupByProduct = shouldGroupLinesByProduct(gate);
+export function useLineBoard({ gate, date, lots, capacity, fullCapacity, gateDays, requiredCapacity, machines, allocations, extras, now, nightCardIds }: Options) {
   const schedule = shiftScheduleOf(gate);
   const clock = useMemo(() => shiftClockOf(gate, fullCapacity, requiredCapacity), [gate, fullCapacity, requiredCapacity]);
   const otOn = useMemo(() => otOf(clock), [clock]);
@@ -55,14 +56,15 @@ export function useLineBoard({ gate, date, lots, capacity, fullCapacity, require
   const setup = useMemo(() => lineOptions(capacity, gateMachines), [capacity, gateMachines]);
   const baseLines = useMemo(() => activeLines(setup.options, null), [setup.options]);
   const full = useMemo(() => lineMinutes(lineOptions(fullCapacity).options), [fullCapacity]);
+  const untilMustOut = useMemo(() => minutesAfter(gateDays, date), [gateDays, date]);
   // Today the lots share the time the given lines have left; another day keeps the plan's allocation.
   const share = useCallback((lines: readonly LineOption[]): ReadonlyMap<string, BoardShiftAllocation> => (now === null || !capacity || !lines.length ? allocations
     : new Map([...allocations, ...allocateOnLines(lots, lines, capacity, gate, date, nightCardIds)])),
   [now, capacity, allocations, lots, gate, date, nightCardIds]);
   const baseShifts = useMemo(() => share(baseLines), [share, baseLines]);
   const placements = useMemo(
-    () => placeLots(lots, baseLines, (lot) => boardShiftOf(baseShifts.get(lot.id)), { groupByProduct }),
-    [lots, baseLines, baseShifts, groupByProduct],
+    () => placeLots(lots, baseLines, (lot) => boardShiftOf(baseShifts.get(lot.id)), { minutesAfter: untilMustOut }),
+    [lots, baseLines, baseShifts, untilMustOut],
   );
 
   const withChanges = useCallback((made: readonly (ExtraDraft & Partial<ExtraMachine>)[]) => {
@@ -76,7 +78,7 @@ export function useLineBoard({ gate, date, lots, capacity, fullCapacity, require
     });
     const closing = running.some((line) => line.stop);
     const shifts = closing ? share(running) : baseShifts;
-    const settled = closing ? closeLines(placements, running, (lot) => boardShiftOf(shifts.get(lot.id)), { groupByProduct, ...clock }) : placements;
+    const settled = closing ? closeLines(placements, running, (lot) => boardShiftOf(shifts.get(lot.id)), { minutesAfter: untilMustOut, ...clock }) : placements;
     const opened = changes
       .filter((change) => change.action !== "close")
       // The capacity setting may have opened the same machine since.
@@ -84,10 +86,10 @@ export function useLineBoard({ gate, date, lots, capacity, fullCapacity, require
       .map((draft) => extraLine(draft, full, now, gateMachines.find((machine) => machine.mcNo === draft.mcNo)?.mcType ?? null, clock))
       .filter((line) => line.shifts.day || line.shifts.night);
     const keepNight = (lot: LotItem) => nightCardIds.has(lot.id) || (lot.sourceIds ?? []).some((id) => nightCardIds.has(id));
-    const placed = opened.length ? openExtraLines(settled, running, opened, keepNight, { groupByProduct, ...clock }) : settled;
+    const placed = opened.length ? openExtraLines(settled, running, opened, keepNight, clock) : settled;
     const lines: BoardLineOption[] = [...running, ...opened];
     return { opened, lines, placed, over: placed.filter((item) => item.shift === "over").length };
-  }, [baseLines, full, fullCapacity, now, share, baseShifts, gateMachines, nightCardIds, placements, groupByProduct, otOn, schedule, clock]);
+  }, [baseLines, full, fullCapacity, now, share, baseShifts, gateMachines, nightCardIds, placements, untilMustOut, otOn, schedule, clock]);
 
   const gateExtras = useMemo(() => extras.filter((extra) => extra.gate === gate), [extras, gate]);
   const board = useMemo(() => withChanges(gateExtras), [withChanges, gateExtras]);

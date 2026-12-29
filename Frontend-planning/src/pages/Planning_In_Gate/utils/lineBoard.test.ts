@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import type { CapacityDay, LotItem, ShiftCapacity } from "../../Capacity_Leveling/types";
 import {
   activeLines, boardShiftOf, buildLineBoard, lineGroups, lineOptions, lineSetup, lotPriority,
-  shouldGroupLinesByProduct, soPairKey, soPairs, type BoardShift, type SoPriority,
+  soPairKey, soPairs, type BoardShift, type SoPriority,
 } from "./lineBoard.ts";
 
 const lot = (id: string, dueDate: string, loadMin: number | null = 100, extra: Partial<LotItem> = {}) =>
@@ -98,12 +98,13 @@ test("shifts follow the allocation: a lot stays in its D/S, N/S or over-capacity
     ["a", "b", "urgent", "c", "over", "zero"].map((id) => lot(id, "2027-01-10", id === "zero" ? null : 100, { sheets: 200 })),
     lines, (item) => shift[item.id], (item) => (item.id === "urgent" ? "Urgent" : null),
   );
-  assert.deepEqual(columns.map((column) => ids(column.plan.day.slices)), [["a"], ["c"]]);
+  // "b" and "urgent" can only use line 1, so "a" gets line 2 and "c" shares the D/S that is free on line 1.
+  assert.deepEqual(columns.map((column) => ids(column.plan.day.slices)), [["c"], ["a"]]);
   // Line 2 does not run N/S, so both N/S lots go to line 1, in queue order even though one is Urgent.
   assert.deepEqual(columns.map((column) => ids(column.plan.night.slices)), [["b", "urgent"], []]);
   assert.deepEqual(columns.flatMap((column) => ids(column.plan.over)), ["over"]);
   assert.deepEqual(columns.flatMap((column) => ids(column.plan.other)), ["zero"]);
-  assert.deepEqual([columns[0].plan.day.slices[0].sheets, columns[0].plan.day.slices[0].min, columns[0].plan.day.slices[0].secPerSheet], [200, 100, 30]);
+  assert.deepEqual([columns[1].plan.day.slices[0].sheets, columns[1].plan.day.slices[0].min, columns[1].plan.day.slices[0].secPerSheet], [200, 100, 30]);
   assert.equal(boardShiftOf({ status: "night" }), "night");
   assert.equal(boardShiftOf({ status: "no_load" }), "other");
   assert.equal(boardShiftOf(undefined), "other");
@@ -116,8 +117,8 @@ test("fixed machines win when open, and are flagged when none is open", () => {
     lot("b", "2027-01-10", 100, { fixedMcNos: ["M1"] }),
     lot("c", "2027-01-10", 100, { fixedMcNos: ["M9"] }),
   ], lines, allDay);
-  assert.deepEqual(columns.map((column) => column.lots.map((placed) => placed.lot.id)), [["a", "b"], ["c"]]);
-  assert.equal(columns[1].lots[0].fixedNotOpen, true);
+  assert.deepEqual(columns.map((column) => column.lots.map((placed) => placed.lot.id)), [["b", "c"], ["a"]]);
+  assert.equal(columns[0].lots[1].fixedNotOpen, true);
 });
 
 test("machine types: a typed lot goes only to lines of its type; lines split into one group per type", () => {
@@ -147,82 +148,63 @@ test("per-line shift minutes: shift capacity / its MC, 0 where the line does not
   assert.deepEqual(options.map((option) => option.shiftMin), [{ day: 500, night: 450 }, { day: 500, night: 0 }]);
 });
 
-test("product grouping is enabled only for FPC-AUTO gates", () => {
-  for (const gate of ["AT-FVAC", "AT-FADL", "AT-FIN"]) assert.equal(shouldGroupLinesByProduct(gate), true, gate);
-  for (const gate of ["FVAC", "FADL", "FIN", "NON-FADL", "NON-FBLK", "NON-FIN", "MMOT", "MBLK", "MFIN"]) {
-    assert.equal(shouldGroupLinesByProduct(gate), false, gate);
-  }
+/** Four lines, 445 min in each shift, as AT-FVAC Q on 05/01. */
+const four = () => linesOf(day({ mc: 4, capacityMin: 1780 }, { mc: 4, capacityMin: 1780 }));
+const row = (columns: ReturnType<typeof buildLineBoard>) => columns.map((column) => ids(column.plan.day.slices));
+const queueOf = (names: string[], minutes: Record<string, number>, mustOut = "2027-01-07") => {
+  const seen: Record<string, number> = {};
+  return names.map((product) => {
+    seen[product] = (seen[product] ?? 0) + 1;
+    return lot(`${product}${seen[product]}`, mustOut, minutes[product], { product });
+  });
+};
+/** 890 min a day after the board's date, 05/01. */
+const minutesAfter = (mustOut: string) => Math.max(0, Number(mustOut.slice(8)) - 5) * 890;
+
+test("the planners' layout: a line per product, and the lines left over to the product with the most work", () => {
+  const minutes = { K363: 1188, K116: 505, K117: 505 };
+  const board = (names: string[]) => row(buildLineBoard(queueOf(names, minutes), four(), allDay, () => null, { minutesAfter }));
+  assert.deepEqual(board(["K363", "K363", "K363", "K363", "K116", "K117"]), [["K3631", "K3633"], ["K3632", "K3634"], ["K1161"], ["K1171"]]);
+  // The queue decides which product comes first, not how the lines are shared.
+  assert.deepEqual(board(["K116", "K363", "K363", "K117", "K363", "K363"]), [["K1161"], ["K3631", "K3633"], ["K3632", "K3634"], ["K1171"]]);
 });
 
-test("groupByProduct keeps same-product lots on one line until shift cap, then spills to an empty line", () => {
-  const lines = linesOf(day({ mc: 3, capacityMin: 1395 }, { mc: 3, capacityMin: 1395 })); // 465 min/line
-  const queue = [
-    lot("A1", "2027-01-10", 150, { product: "PRD-A" }),
-    lot("B1", "2027-01-10", 200, { product: "PRD-B" }),
-    lot("A2", "2027-01-10", 150, { product: "PRD-A" }),
-    lot("A3", "2027-01-10", 150, { product: "PRD-A" }),
-    lot("A4", "2027-01-10", 150, { product: "PRD-A" }), // 450 + 150 > 465 -> spills to Line 3
-    lot("B2", "2027-01-10", 200, { product: "PRD-B" }),
-  ];
-  const grouped = buildLineBoard(queue, lines, allDay, () => null, { groupByProduct: true });
-  assert.deepEqual(grouped.map((col) => ids(col.plan.day.slices)), [
-    ["A1", "A2", "A3"],
-    ["B1", "B2"],
-    ["A4"],
-  ]);
-  // Non-FPC-AUTO (default) keeps least-loaded balancing across lines.
-  const balanced = buildLineBoard(queue, lines, allDay);
-  assert.deepEqual(balanced.map((col) => ids(col.plan.day.slices)), [
-    ["A1", "A3"],
-    ["B1", "B2"],
-    ["A2", "A4"],
-  ]);
+test("a product that fits in the shift stays on one line, though others are free", () => {
+  assert.deepEqual(row(buildLineBoard(queueOf(["A", "B", "A", "A"], { A: 100, B: 200 }), four(), allDay)), [["A1", "A2", "A3"], ["B1"], [], []]);
+  // 5 x 150 min: two lines would run to 450 of 445, so a third one joins.
+  assert.deepEqual(row(buildLineBoard(queueOf(["A", "A", "A", "A", "A"], { A: 150 }), four(), allDay)), [["A1", "A4"], ["A2", "A5"], ["A3"], []]);
 });
 
-test("groupByProduct lookahead avoids interrupting a product that still has lots queued in the same shift", () => {
-  const lines = linesOf(day({ mc: 2, capacityMin: 930 }, { mc: 2, capacityMin: 930 })); // 465 min/line
-  const queue = [
-    lot("A1", "2027-01-10", 100, { product: "PRD-A" }),
-    lot("B1", "2027-01-10", 100, { product: "PRD-B" }),
-    lot("C1", "2027-01-10", 100, { product: "PRD-C" }), // B is done, A still has A2 -> C1 goes behind B1
-    lot("A2", "2027-01-10", 100, { product: "PRD-A" }),
-  ];
-  const columns = buildLineBoard(queue, lines, allDay, () => null, { groupByProduct: true });
-  assert.deepEqual(columns.map((col) => ids(col.plan.day.slices)), [
-    ["A1", "A2"],
-    ["B1", "C1"],
-  ]);
+test("more products than lines: the next one shares the line with the least work, and no product is split", () => {
+  const names = ["A", "B", "C", "D", "E", "A", "E", "B"];
+  assert.deepEqual(row(buildLineBoard(queueOf(names, { A: 100, B: 100, C: 60, D: 90, E: 40 }), four(), allDay)),
+    [["A1", "A2"], ["B1", "B2"], ["C1", "E1", "E2"], ["D1"]]);
 });
 
-test("groupByProduct continues D/S -> N/S on the same line and preserves setups for queued N/S products", () => {
+test("a lot leaves its product's line only when it would miss its Must out", () => {
+  const lines = linesOf(day({ mc: 2, capacityMin: 890 }, { mc: 2, capacityMin: 890 }));
+  const names = ["A", "A", "A", "A", "B"];
+  const board = (mustOut: string) => row(buildLineBoard(queueOf(names, { A: 300, B: 100 }, mustOut), lines, allDay, () => null, { minutesAfter }));
+  // 1,200 min on line 1: past the shift, but done by the end of 06/01 (1,780 min).
+  assert.deepEqual(board("2027-01-06"), [["A1", "A2", "A3", "A4"], ["B1"]]);
+  // Due today (890 min): two lots fit there, the others go to line 2 and still make it.
+  assert.deepEqual(board("2027-01-05"), [["A1", "A2"], ["A3", "A4", "B1"]]);
+  // No line can finish them all in time, and moving more would only add setups.
+  const late = buildLineBoard(queueOf(["A", "A", "B"], { A: 900, B: 900 }, "2027-01-05"), lines, allDay, () => null, { minutesAfter });
+  assert.deepEqual(row(late), [["A1", "A2"], ["B1"]]);
+});
+
+test("a product keeps its line from D/S to N/S, and its over-capacity lots are listed there", () => {
   const lines = linesOf(day({ mc: 2, capacityMin: 930 }, { mc: 2, capacityMin: 930 }));
-  const shifts: Record<string, BoardShift> = { dA: "day", dB: "day", nC: "night", nA: "night", nB: "night" };
-  const queue = [
-    lot("dA", "2027-01-10", 200, { product: "PRD-A" }),
-    lot("dB", "2027-01-10", 200, { product: "PRD-B" }),
-    // N/S starts with PRD-A's machine (Line 1) and PRD-B's machine (Line 2) both carrying setups:
-    // nB goes straight to Line 2 (D/S tail = PRD-B), nA to Line 1 (D/S tail = PRD-A).
-    lot("nB", "2027-01-10", 200, { product: "PRD-B" }),
-    lot("nA", "2027-01-10", 200, { product: "PRD-A" }),
-    lot("nC", "2027-01-10", 100, { product: "PRD-C" }),
-  ];
-  const columns = buildLineBoard(queue, lines, (item) => shifts[item.id], () => null, { groupByProduct: true });
-  assert.deepEqual(columns.map((col) => ids(col.plan.day.slices)), [["dA"], ["dB"]]);
-  assert.deepEqual(columns.map((col) => ids(col.plan.night.slices)), [["nA", "nC"], ["nB"]]);
-
-  // Even when a brand-new product arrives FIRST in N/S, it avoids stealing an empty line whose D/S product is queued in N/S.
-  const queue2 = [
-    lot("dA", "2027-01-10", 200, { product: "PRD-A" }),
-    lot("dZ", "2027-01-10", 200, { product: "PRD-Z" }), // PRD-Z does not run in N/S
-    lot("nC", "2027-01-10", 200, { product: "PRD-C" }), // takes Line 2 (PRD-Z) instead of Line 1 (PRD-A)
-    lot("nA", "2027-01-10", 200, { product: "PRD-A" }), // keeps Line 1 seamlessly
-  ];
-  const shifts2: Record<string, BoardShift> = { dA: "day", dZ: "day", nC: "night", nA: "night" };
-  const cols2 = buildLineBoard(queue2, lines, (item) => shifts2[item.id], () => null, { groupByProduct: true });
-  assert.deepEqual(cols2.map((col) => ids(col.plan.night.slices)), [["nA"], ["nC"]]);
+  const shifts: Record<string, BoardShift> = { A1: "day", B1: "day", B2: "night", A2: "night", C1: "night", B3: "over" };
+  const columns = buildLineBoard(queueOf(["A", "B", "B", "A", "C", "B"], { A: 200, B: 200, C: 100 }), lines, (item) => shifts[item.id]);
+  assert.deepEqual(columns.map((column) => [column.plan.day.slices, column.plan.night.slices, column.plan.over].map(ids)), [
+    [["A1"], ["A2", "C1"], []],
+    [["B1"], ["B2"], ["B3"]],
+  ]);
 });
 
-test("groupByProduct still enforces fixed machines, AT-FVAC machine types, and ignores blank/mixed products", () => {
+test("fixed machines and AT-FVAC machine types bind a product's lots, and blank or mixed cards never group", () => {
   const lines = linesOf(
     day({ mc: 3, capacityMin: 1395, mcNos: ["Q1", "P1", "P2"] }, { mc: 3, capacityMin: 1395, mcNos: ["Q1", "P1", "P2"] }),
     [{ mcNo: "Q1", mcType: "Q-CURE" }, { mcNo: "P1", mcType: "P-TYPE" }, { mcNo: "P2", mcType: "P-TYPE" }],
@@ -232,13 +214,16 @@ test("groupByProduct still enforces fixed machines, AT-FVAC machine types, and i
     lot("pFix", "2027-01-10", 150, { product: "PRD-P", mcType: "P", fixedMcNos: ["P2"] }),
     lot("p2", "2027-01-10", 150, { product: "PRD-P", mcType: "P" }),
     lot("q1", "2027-01-10", 150, { product: "PRD-P", mcType: "Q" }), // Q lot never goes to P lines even with same product
-    lot("m1", "2027-01-10", 160, { product: "Multiple products", mcType: "P" }), // P2: 150 + 160 = 310 > P1(300)
-    lot("m2", "2027-01-10", 100, { product: "Multiple products", mcType: "P" }), // does not stick to P2; goes to least-loaded P1
+    lot("m1", "2027-01-10", 160, { product: "Multiple products", mcType: "P" }),
+    lot("m2", "2027-01-10", 100, { product: "Multiple products", mcType: "P" }),
   ];
-  const columns = buildLineBoard(queue, lines, allDay, () => null, { groupByProduct: true });
+  const columns = buildLineBoard(queue, lines, allDay);
   assert.deepEqual(columns.map((col) => ids(col.plan.day.slices)), [
     ["q1"],
-    ["p1", "p2", "m2"],
-    ["pFix", "m1"],
+    ["m1", "m2"],
+    ["p1", "pFix", "p2"], // The product follows its fixed lot, so it needs one setup.
   ]);
+  // Mixed cards share a name, not a product: each takes a line of its own.
+  const mixed = ["m1", "m2", "m3"].map((id, index) => lot(id, "2027-01-10", 50, { product: index === 2 ? " " : "Multiple products" }));
+  assert.deepEqual(row(buildLineBoard(mixed, four(), allDay)), [["m1"], ["m2"], ["m3"], []]);
 });

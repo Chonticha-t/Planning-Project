@@ -2,8 +2,8 @@ import type { BoardShiftAllocation, CapacityDay, LotItem } from "../../Capacity_
 import { allocateBoardShifts } from "../../Capacity_Leveling/utils/boardShiftAllocation.ts";
 import { FPC_AUTO_GATES } from "../../Planning_Summary_Gate/utils/gateUnits.ts";
 import {
-  lineProductKey, lotLoad, pickLine,
-  type BoardShift, type LineOption, type LotPlacement, type PlaceLotsOptions, type ProductLineContext,
+  lineOptions, lineProductKey, lotLoad, pickLine, settleLots,
+  type BoardShift, type LineOption, type LotPlacement, type LotToPlace, type PlaceLotsOptions, type ProductLineContext,
 } from "./lineBoard.ts";
 
 /*
@@ -279,6 +279,30 @@ export const lineMinutes = (lines: readonly LineOption[]): Record<Shift, number>
   night: lines.find((line) => line.shifts.night)?.shiftMin.night ?? 0,
 });
 
+/**
+ * Minutes one line of the gate works after `date`, up to the end of a Must out date (0 when that is not later).
+ * null when it lies past the days the plan has loaded, or a day on the way has no known capacity.
+ */
+export function minutesAfter(days: Readonly<Record<string, CapacityDay>> | undefined, date: string): (mustOut: string) => number | null {
+  let total: number | null = 0;
+  const upTo = Object.keys(days ?? {}).filter((day) => day > date).sort().map((day) => {
+    const line = lineOptions(days![day]).options.find((option) => option.open);
+    for (const code of SHIFTS) {
+      if (!line?.shifts[code]) continue;
+      const minutes = line.shiftMin[code];
+      total = total === null || minutes === null ? null : total + minutes;
+    }
+    return { day, total };
+  });
+  return (mustOut) => {
+    const until = mustOut.slice(0, 10);
+    if (until <= date) return 0;
+    const last = upTo[upTo.length - 1];
+    if (!last || until > last.day) return null;
+    return upTo.reduce<number | null>((found, item) => (item.day <= until ? item.total : found), 0);
+  };
+}
+
 const UNNAMED = /^Line (\d+)$/;
 
 /** The number the next unnamed line gets: after every line of the board. */
@@ -459,13 +483,11 @@ const accepting = (lines: readonly StoppableLine[], clock?: ShiftClockOptions): 
     : line));
 };
 
-const SHIFT_ORDER: Record<BoardShift, number> = { day: 0, night: 1, over: 2, other: 3 };
-
 /**
  * The lots after lines were closed. `shiftOf` is the lot's shift with the time that is left
  * (`allocateOnLines`), so the queue decides which lots no longer fit. A lot keeps its line when its
- * shift did not change and the line still has the time; the others go to the line of their type with
- * the least work (or one running the same product when `options.groupByProduct` is enabled).
+ * shift did not change and the line still has the time; the others are placed around them by the rules of
+ * the whole queue (`settleLots`): with their product first, else on the line with the least work.
  */
 export function closeLines(
   placements: readonly LotPlacement[],
@@ -476,98 +498,18 @@ export function closeLines(
   const open = accepting(lines, options);
   const runs = (line: number) => open[line].shifts.day || open[line].shifts.night;
   const used = { day: lines.map(() => 0), night: lines.map(() => 0) };
-  const groupByProduct = Boolean(options?.groupByProduct);
-  const products = { day: lines.map(() => new Set<string>()), night: lines.map(() => new Set<string>()) };
-  const lastProduct: Record<Shift, (string | null)[]> = { day: lines.map(() => null), night: lines.map(() => null) };
-  const hasLots = { day: lines.map(() => false), night: lines.map(() => false) };
-
-  const queue = placements.map((item) => ({ ...item, shift: shiftOf(item.lot), was: item.shift })).sort((a, b) => a.order - b.order);
-  const moving: typeof queue = [];
-  for (const item of queue) {
-    const { shift, line } = item;
-    if (shift !== "day" && shift !== "night") {
-      if (!runs(line)) moving.push(item);
-      continue;
-    }
-    const load = lotLoad(item.lot) ?? 0;
-    const stays = item.was === shift && lines[line].shifts[shift]
+  const items = [...placements].sort((a, b) => a.order - b.order).map((item): LotToPlace => {
+    const { lot, order, line, fixedNotOpen } = item;
+    const shift = shiftOf(lot);
+    if (shift !== "day" && shift !== "night") return runs(line) ? { ...item, shift } : { lot, order, shift, fixedNotOpen };
+    const load = lotLoad(lot) ?? 0;
+    const stays = item.shift === shift && lines[line].shifts[shift]
       && (open[line].shifts[shift] || used[shift][line] + load <= (lines[line].shiftMin[shift] ?? 0));
-    if (stays) {
-      used[shift][line] += load;
-      if (groupByProduct) {
-        hasLots[shift][line] = true;
-        const prod = lineProductKey(item.lot);
-        if (prod) {
-          products[shift][line].add(prod);
-          lastProduct[shift][line] = prod;
-        }
-      }
-    } else {
-      moving.push(item);
-    }
-  }
-
-  // Place D/S moving lots before N/S so D/S -> N/S product continuity sees the settled D/S lines.
-  moving.sort((a, b) => SHIFT_ORDER[a.shift] - SHIFT_ORDER[b.shift] || a.order - b.order);
-  const remainingCount: Record<Shift, Map<string, number>> = { day: new Map(), night: new Map() };
-  const upcomingSets: Record<Shift, Set<string>> = { day: new Set(), night: new Set() };
-  if (groupByProduct) {
-    for (const { lot, shift } of moving) {
-      if (shift !== "day" && shift !== "night") continue;
-      const prod = lineProductKey(lot);
-      if (!prod) continue;
-      remainingCount[shift].set(prod, (remainingCount[shift].get(prod) ?? 0) + 1);
-      upcomingSets[shift].add(prod);
-    }
-  }
-
-  for (const item of moving) {
-    const { lot, shift } = item;
-    if (shift === "day" || shift === "night") {
-      const prod = groupByProduct ? lineProductKey(lot) : "";
-      if (groupByProduct && prod) {
-        const left = (remainingCount[shift].get(prod) ?? 0) - 1;
-        if (left > 0) remainingCount[shift].set(prod, left);
-        else {
-          remainingCount[shift].delete(prod);
-          upcomingSets[shift].delete(prod);
-        }
-      }
-      const context: ProductLineContext | undefined = groupByProduct
-        ? {
-            products: products[shift],
-            lastProduct: lastProduct[shift],
-            hasLots: hasLots[shift],
-            dayLastProduct: shift === "night" ? lastProduct.day : undefined,
-            upcomingProducts: upcomingSets[shift],
-          }
-        : undefined;
-      const target = pickLine(lot, shift, open, (line) => used[shift][line], context);
-      item.line = target.line;
-      item.fixedNotOpen = target.fixedNotOpen;
-      used[shift][target.line] += lotLoad(lot) ?? 0;
-      if (groupByProduct) {
-        hasLots[shift][target.line] = true;
-        if (prod) {
-          products[shift][target.line].add(prod);
-          lastProduct[shift][target.line] = prod;
-        }
-      }
-      continue;
-    }
-    // A lot waiting outside a shift is listed under a line that still runs, when its type has one.
-    const work = (line: number) => used.day[line] + used.night[line];
-    const others = linesFor(lot, lines).filter(runs);
-    if (others.length) {
-      const prod = groupByProduct ? lineProductKey(lot) : "";
-      const sameProduct = prod
-        ? others.filter((line) => products.night[line].has(prod) || products.day[line].has(prod))
-        : [];
-      const pool = sameProduct.length ? sameProduct : others;
-      item.line = pool.reduce((best, line) => (work(line) < work(best) ? line : best));
-    }
-  }
-  return queue.map(({ lot, order, shift, line, fixedNotOpen }) => ({ lot, order, shift, line, fixedNotOpen }));
+    if (!stays) return { lot, order, shift };
+    used[shift][line] += load;
+    return item;
+  });
+  return settleLots(items, open, options).sort((a, b) => a.order - b.order);
 }
 
 /**
@@ -582,9 +524,8 @@ export function openExtraLines(
   lines: readonly StoppableLine[],
   extras: readonly ExtraLine[],
   keepNight: (lot: LotItem) => boolean = () => false,
-  options?: PlaceLotsOptions & ShiftClockOptions,
+  options?: ShiftClockOptions,
 ): LotPlacement[] {
-  const groupByProduct = Boolean(options?.groupByProduct);
   const next = placements.map((placement) => ({ ...placement }));
   const queue = [...next].sort((a, b) => a.order - b.order);
   const board: StoppableLine[] = [...lines];
@@ -623,21 +564,19 @@ export function openExtraLines(
       move(item, own, "day");
     }
     const waiting = new Set<string>(); // Machine types whose next lot does not fit: later lots of the type wait too.
-    const nightProducts = groupByProduct ? board.map(() => new Set<string>()) : [];
-    const nightLast: (string | null)[] = groupByProduct ? board.map(() => null) : [];
-    const nightHas = groupByProduct ? board.map(() => false) : [];
-    const dayLast: (string | null)[] = groupByProduct ? board.map(() => null) : [];
-    if (groupByProduct) {
-      for (const item of queue) {
-        const prod = lineProductKey(item.lot);
-        if (item.shift === "day") {
-          if (prod) dayLast[item.line] = prod;
-        } else if (item.shift === "night") {
-          nightHas[item.line] = true;
-          if (prod) {
-            nightProducts[item.line].add(prod);
-            nightLast[item.line] = prod;
-          }
+    const nightProducts = board.map(() => new Set<string>());
+    const nightLast: (string | null)[] = board.map(() => null);
+    const nightHas = board.map(() => false);
+    const dayLast: (string | null)[] = board.map(() => null);
+    for (const item of queue) {
+      const prod = lineProductKey(item.lot);
+      if (item.shift === "day") {
+        if (prod) dayLast[item.line] = prod;
+      } else if (item.shift === "night") {
+        nightHas[item.line] = true;
+        if (prod) {
+          nightProducts[item.line].add(prod);
+          nightLast[item.line] = prod;
         }
       }
     }
@@ -645,20 +584,16 @@ export function openExtraLines(
       const type = item.lot.mcType ?? "";
       if (item.shift !== "over" || waiting.has(type) || load(item) > capacity("night", item)) continue;
       if (!fits("night", item)) { waiting.add(type); continue; }
-      const context: ProductLineContext | undefined = groupByProduct
-        ? { products: nightProducts, lastProduct: nightLast, hasLots: nightHas, dayLastProduct: dayLast }
-        : undefined;
+      const context: ProductLineContext = { products: nightProducts, lastProduct: nightLast, hasLots: nightHas, dayLastProduct: dayLast };
       const target = pickLine(item.lot, "night", accepting(board, options), (line) => used("night", line), context);
       item.line = target.line;
       item.shift = "night";
       item.fixedNotOpen = target.fixedNotOpen;
-      if (groupByProduct) {
-        nightHas[target.line] = true;
-        const prod = lineProductKey(item.lot);
-        if (prod) {
-          nightProducts[target.line].add(prod);
-          nightLast[target.line] = prod;
-        }
+      nightHas[target.line] = true;
+      const prod = lineProductKey(item.lot);
+      if (prod) {
+        nightProducts[target.line].add(prod);
+        nightLast[target.line] = prod;
       }
     }
     // N/S has not started for a line opened now: share it with the busiest lines, last lots first.

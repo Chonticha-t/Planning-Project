@@ -58,7 +58,7 @@ const Planning_In_Gate = () => {
     return { day: offOf("day"), night: offOf("night") };
   }, [saved, fullCapacity, date]);
   const lineBoard = useLineBoard({
-    gate, date, lots: activeQueueLots, capacity: dayCapacity, fullCapacity,
+    gate, date, lots: activeQueueLots, capacity: dayCapacity, fullCapacity, gateDays: saved?.snapshot.capacity?.[gate],
     requiredCapacity: saved?.snapshot.requiredCapacity?.[gate]?.[date],
     machines: gateMachines, allocations, extras: extraMachines.machines, now: boardNow, nightCardIds: planNightCardIds,
   });
