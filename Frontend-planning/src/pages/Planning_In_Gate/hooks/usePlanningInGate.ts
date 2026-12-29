@@ -16,7 +16,7 @@ import { buildBoardLots, toLotItem } from "../../Capacity_Leveling/utils/levelin
 import type { LotItem } from "../../Capacity_Leveling/types";
 import type { CountUnit, InGateCategory, InGateView, MonthOutputScope, WorkMode } from "../types";
 import { gateRevisionLabel, gateRevisionOf, planStatus, savedPlanGates, savedViewRows } from "../utils/savedPlan";
-import { waitingLots } from "../utils/finishedPlan";
+import { gateOutput, waitingLots } from "../utils/finishedPlan";
 import { factoryWorkDate, followToday } from "../utils/todayRollover";
 import { capacityLeft, factoryMinute, shiftScheduleOf } from "../utils/extraLines";
 import { dayStepper } from "../utils/dayStep";
@@ -200,6 +200,7 @@ export default function usePlanningInGate() {
   }, [queue, search]);
 
   const activeQueueLots = useMemo(() => waitingLots(dayPlanLots, finishedRows), [dayPlanLots, finishedRows]);
+  const output = useMemo(() => (finished.ready ? gateOutput(gateRows, finishedRows, date) : null), [finished.ready, gateRows, finishedRows, date]);
   // Today's queue shares the time left without the lots already finished; every other row keeps its planned shift.
   const allocations = useMemo(
     () => (date === today
@@ -577,7 +578,7 @@ export default function usePlanningInGate() {
     workMode, setWorkMode, outputScope: effectiveOutputScope, setOutputScope, exporting,
     saved, loading, error, reload, finished, monthly,
     gates, gate, setSelectedGate, gateRows, dayPlanLots, scheduledDates, stepDate, visible,
-    allocations, monthAllocations, planNightCardIds, activeQueueLots,
+    allocations, monthAllocations, planNightCardIds, activeQueueLots, output,
     dayCapacity: boardCapacity[gate]?.[date], factoryNow: date === today ? factoryNow : null,
     changeCategory, changeView, countText, refresh, exportPlan,
     hasUnsavedChanges, saving, currentOrder, hasSavedCurrentOrder, isCurrentScopeReset, canResetOrder,

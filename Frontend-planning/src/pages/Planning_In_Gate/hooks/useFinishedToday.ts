@@ -1,6 +1,7 @@
-import { useCallback } from "react";
+import { useMemo } from "react";
 import axios from "axios";
 import { getApiBaseUrl } from "@/utils/apiConfig";
+import { keepSame, useAutoRefresh } from "./useAutoRefresh";
 import { useInGateRead } from "./useInGateRead";
 
 export interface FinishedEvidence {
@@ -9,13 +10,19 @@ export interface FinishedEvidence {
   workDate?: string; shift?: string;
   processGroup: string | null; sourceUpdatedAt: string | null;
 }
-interface FinishedState { rows: FinishedEvidence[]; loading: boolean; error?: string; reload: () => void }
+interface FinishedState {
+  rows: FinishedEvidence[];
+  /** False until the lots have loaded once, so that "none finished" is not shown for "not known yet". */
+  ready: boolean;
+  loading: boolean; error?: string; reload: () => void;
+}
 
 const errorMessage = () => "Unable to load finished lots, so some may still show in the queue.";
+const NONE: FinishedEvidence[] = [];
 
-/** Factory-day (08:00–07:59 work_date) evidence from gate_output_log, matching Monthly Summary. */
-export function useFinishedToday(date: string, enabled: boolean): FinishedState {
-  const read = useCallback(async (signal: AbortSignal, refresh: boolean) => {
+const dayReader = (date: string) => {
+  const same = keepSame<FinishedEvidence[]>();
+  return async (signal: AbortSignal, refresh: boolean) => {
     const response = await axios.get<{ data: { date: string; coverage: string; checkedAt: string; rows: FinishedEvidence[]; unresolved: number } }>(
       `${getApiBaseUrl()}/capacity_leveling/routing/finished`, { params: { date, refresh }, signal, timeout: 20000 });
     const value = response.data?.data;
@@ -32,8 +39,15 @@ export function useFinishedToday(date: string, enabled: boolean): FinishedState 
           && (row.processGroup === null || ["EFPC_GEN", "EFPC_AUTO", "EFPC_NON", "SMT"].includes(row.processGroup))
           && (row.sourceUpdatedAt === null || typeof row.sourceUpdatedAt === "string");
       })) throw new Error("Invalid finished response");
-    return value;
-  }, [date]);
-  const { data, loading, error, reload } = useInGateRead(date, enabled, read, errorMessage);
-  return { rows: data?.rows ?? [], loading, error, reload };
+    return same(value.rows);
+  };
+};
+
+/** Factory-day (08:00–07:59 work_date) evidence from gate_output_log, matching Monthly Summary. */
+export function useFinishedToday(date: string, enabled: boolean): FinishedState {
+  const read = useMemo(() => dayReader(date), [date]);
+  const { data, loading, error, reload, revalidate } = useInGateRead(date, enabled, read, errorMessage);
+  // A lot the next gate scans in leaves the queue of a screen left open, and shows under OUTPUT.
+  useAutoRefresh(enabled, revalidate);
+  return { rows: data ?? NONE, ready: Boolean(data), loading, error, reload };
 }

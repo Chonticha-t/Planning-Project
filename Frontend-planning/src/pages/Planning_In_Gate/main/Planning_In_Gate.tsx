@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useState, useTransition } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState, useTransition } from "react";
 import dayjs from "dayjs";
 import toast from "react-hot-toast";
 import { History, RotateCcw } from "lucide-react";
@@ -22,6 +22,7 @@ import { useGateMachines } from "../hooks/useGateMachines";
 import { useLineBoard } from "../hooks/useLineBoard";
 import { shiftOff } from "../../Capacity_Leveling/utils/shiftCalendar";
 import { LineSummary } from "../components/LineSummary";
+import { OutputSection } from "../components/OutputSection";
 import { AdjustCapacityDialog, UndoChangeDialog, type DialogDay } from "../components/AdjustCapacityDialog";
 import { ConfirmMoveDialog } from "../components/ConfirmMoveDialog";
 import { boardChangeEffect, boardUndoEffect, dayText } from "../utils/changeEffect";
@@ -38,7 +39,7 @@ const Planning_In_Gate = () => {
     workMode, setWorkMode, outputScope, setOutputScope, exporting,
     saved, loading, error, reload, finished, monthly,
     gates, gate, setSelectedGate, gateRows, dayPlanLots, scheduledDates, stepDate, visible,
-    allocations, monthAllocations, planNightCardIds, activeQueueLots, dayCapacity, factoryNow,
+    allocations, monthAllocations, planNightCardIds, activeQueueLots, output, dayCapacity, factoryNow,
     changeCategory, changeView, countText, refresh, exportPlan,
     hasUnsavedChanges, saving, currentOrder, hasSavedCurrentOrder, isCurrentScopeReset, canResetOrder,
     pendingDiff, historyRefreshToken,
@@ -55,6 +56,12 @@ const Planning_In_Gate = () => {
   // The stored change to undo, asked first.
   const [undoId, setUndoId] = useState<string | null>(null);
   const [justAdded, setJustAdded] = useState<{ mcNo: string } | null>(null);
+  const outputRef = useRef<HTMLDetailsElement>(null);
+  const showOutput = () => {
+    if (!outputRef.current) return;
+    outputRef.current.open = true;
+    outputRef.current.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  };
   const showLines = view === "day" && Boolean(saved && gate);
   const gateMachines = useGateMachines(showLines);
   const extraMachines = useExtraMachines(date, date, view === "day");
@@ -151,7 +158,7 @@ const Planning_In_Gate = () => {
     startGateSwitch(() => setSelectedGate(next));
   };
   return <div className="planning-summary-gate flex flex-col gap-2.5 w-full">
-    <InGateHeader snapshotOnly busy={loading || exporting || finished.loading || monthly.loading} exportDisabled={!saved || Boolean(error) || !visible.length}
+    <InGateHeader snapshotOnly busy={loading || exporting || (finished.loading && !finished.ready) || monthly.loading} exportDisabled={!saved || Boolean(error) || !visible.length}
       monthStatus={monthly.loading ? "Loading observed output…" : monthly.error ? (monthly.data ? "Showing last checked output" : "Observed output unavailable") : undefined}
       view={view} onViewChange={changeView} month={month} thisMonth={today.slice(0, 7)} onMonthChange={setMonth}
       unit={unit} onUnitChange={setUnit} category={category} onCategoryChange={changeCategory}
@@ -175,7 +182,7 @@ const Planning_In_Gate = () => {
           {error && <button type="button" className="btn btn-xs ml-2" onClick={reload}>Retry plan</button>}
         </div>}
         {/* The gate name only; the plan revision and order revision are on hover and in History. */}
-        {showLines && saved && <LineSummary board={lineBoard} gate={gate}
+        {showLines && saved && <LineSummary board={lineBoard} gate={gate} output={output} onShowOutput={showOutput}
           onAdjust={canChange ? () => void requirePlanner(() => setMachineChange({})) : undefined}
           adjustBlocked={adjustBlocked} title={[
           gateRevision
@@ -294,6 +301,7 @@ const Planning_In_Gate = () => {
                 saving={extraMachines.busy}
                 justOpened={justAdded}
               />
+              {output && <OutputSection key={JSON.stringify(["output", gate, date])} ref={outputRef} output={output} gate={gate} search={tableSearch} now={factoryNow} />}
             </div> : null}
         </div>
         {saved && (

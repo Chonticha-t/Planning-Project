@@ -1,6 +1,7 @@
 import type { ShiftCapacity } from "../../Capacity_Leveling/types";
-import { SlidersHorizontal } from "lucide-react";
+import { Check, SlidersHorizontal } from "lucide-react";
 import type { LineBoardData } from "../hooks/useLineBoard";
+import type { OutputRow } from "../utils/finishedPlan";
 import { MpQuota } from "../../Capacity_Leveling/components/MpQuota";
 import { shiftHoursText, stopTakes } from "../utils/extraLines";
 
@@ -9,13 +10,17 @@ const shiftText = (shift: ShiftCapacity | undefined, changes: string) =>
   shift?.open ? `MC ${shift.mc ?? "—"}${changes}${shift.manpower ? ` · ${shift.manpower} man` : ""}${shift.otOn ? " · OT" : ""}` : "OFF";
 
 /**
- * The gate's day at a glance, above the Lines table: lines open, each shift, and total lots.
+ * The gate's day at a glance, above the Lines table: lines open, each shift, the lots waiting and those finished.
  * `title` (on hover over the gate) tells which plan revision and In Gate order the queue follows.
  */
-export function LineSummary({ board, gate, title, onAdjust, adjustBlocked }: {
+export function LineSummary({ board, gate, title, output, onShowOutput, onAdjust, adjustBlocked }: {
   board: LineBoardData;
   gate: string;
   title: string;
+  /** The lots finished on the day; null until they are known. */
+  output: readonly OutputRow[] | null;
+  /** Goes to the OUTPUT list below the lines. */
+  onShowOutput: () => void;
   /** Opens the "Adjust capacity" dialog; absent on a past day. */
   onAdjust?: () => void;
   /** Why no machine can be added or stopped, shown beside the disabled button. */
@@ -54,7 +59,13 @@ export function LineSummary({ board, gate, title, onAdjust, adjustBlocked }: {
       {closed.length > 0 && <span className="text-base-content/45" title="Machines not running in the capacity setting">Off: {closed.map((option) => option.label).join(", ")}</span>}
     </div>
     <div className="flex flex-wrap items-center gap-3">
-      <span className="font-semibold text-base-content/60"><span className="font-extrabold text-base-content">{placed.length}</span> lots</span>
+      <span className="font-semibold text-base-content/60"><span className="font-extrabold text-base-content">{placed.length}</span> lots waiting</span>
+      {output && <button type="button" onClick={onShowOutput}
+        title={`${output.length} lot${output.length === 1 ? "" : "s"} finished at ${gate} on this date. Click to see the list.`}
+        className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-3 font-bold text-emerald-800 transition-colors hover:bg-emerald-100">
+        <Check size={13} aria-hidden />
+        OUTPUT {output.length}
+      </button>}
       {onAdjust && <span className="inline-flex flex-wrap items-center gap-2">
         {adjustBlocked && <span id="adjust-capacity-blocked" className="font-medium text-base-content/65">{adjustBlocked}</span>}
         <button type="button" aria-describedby={adjustBlocked ? "adjust-capacity-blocked" : undefined} disabled={Boolean(adjustBlocked)} onClick={onAdjust}

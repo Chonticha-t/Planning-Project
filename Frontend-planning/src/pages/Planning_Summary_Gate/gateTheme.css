@@ -57,6 +57,12 @@
       color: color-mix(in oklab, var(--color-success) 70%, var(--color-base-content));
     }
 
+    /* Planning In Gate's OUTPUT list: green for finished lots, orange for late ones. */
+    & .in-gate-output {
+      --done: color-mix(in oklab, var(--color-success) 70%, var(--color-base-content));
+      --late: color-mix(in oklab, var(--color-warning) 70%, var(--color-base-content));
+    }
+
     & .text-rose-500 {
       color: var(--color-error);
     }
