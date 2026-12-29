@@ -1,3 +1,5 @@
+import type { LotPin, PinChange } from "./utils/lotPins";
+
 export type GateGroup = "FPC" | "SMT";
 
 /** Same process-group switch as Planning Summary Gate / Capacity Leveling */
@@ -89,6 +91,8 @@ export interface InGateQueueOrder {
   planRevision: number;
   revision: number;
   cardIds: string[];
+  /** Lots a planner put on a line by hand (utils/lotPins.ts); missing from an older backend. */
+  pins?: LotPin[];
   note: string | null;
   updatedBy: string;
   updatedAt: string; // ISO
@@ -118,6 +122,7 @@ export interface OrderDiff {
   moves: OrderMove[];
   pushedOut: string[]; // fit today before → below the red line after
   nowFit: string[]; // below the red line before → fit today after
+  pins?: PinChange[]; // lots put on a line by hand, or given back
 }
 
 /** One "Save order" in the In Gate history */

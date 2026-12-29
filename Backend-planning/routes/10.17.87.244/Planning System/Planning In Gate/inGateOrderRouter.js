@@ -15,6 +15,8 @@ const MAX_ORDER_LIST_ROWS = 2000;
 const DEFAULT_HISTORY_LIMIT = 50;
 const MAX_HISTORY_LIMIT = 100;
 const ITEM_KINDS = new Set(["lot", "need", "unidentified"]);
+const PIN_SHIFTS = new Set(["day", "night"]);
+const MAX_LINE_LENGTH = 100;
 
 const hasControlChars = (value) => /[\x00-\x1f\x7f]/.test(value);
 
@@ -112,6 +114,42 @@ const parseItems = (rawItems) => {
   return map;
 };
 
+// Lots a planner put on a line by hand: { cardId, line, shift, after }. `after` is the card of the queue it
+// runs behind (null: first). Undefined when the page sent none, so an older page never clears them.
+const parsePins = (value, cardIds) => {
+  if (value === undefined || value === null) return undefined;
+  if (!Array.isArray(value) || value.length > MAX_CARDS_PER_ORDER) {
+    throw new ValidationError(`pins must be an array of up to ${MAX_CARDS_PER_ORDER} lots.`);
+  }
+  const cards = new Set(cardIds);
+  const seen = new Set();
+  return value.map((pin) => {
+    if (!pin || typeof pin !== "object" || Array.isArray(pin)) throw new ValidationError("Each pin must be an object.");
+    const cardId = typeof pin.cardId === "string" ? pin.cardId.trim() : "";
+    if (!cards.has(cardId)) throw new ValidationError("A lot placed by hand is not in this queue. Reload and try again.");
+    if (seen.has(cardId)) throw new ValidationError("A lot can be placed by hand only once.");
+    seen.add(cardId);
+    const line = cleanOptionalText(pin.line, MAX_LINE_LENGTH, "line");
+    if (!line) throw new ValidationError("Choose the line of each lot placed by hand.");
+    if (!PIN_SHIFTS.has(pin.shift)) throw new ValidationError("Choose D/S or N/S for each lot placed by hand.");
+    return { cardId, line, shift: pin.shift, after: cleanOptionalText(pin.after, MAX_CARD_ID_LENGTH, "after") };
+  });
+};
+
+/** What a save changed in the lots placed by hand: `from` null when the board had placed it, `to` null when given back. */
+const computePinChanges = (before, after, itemMetaMap) => {
+  const was = new Map(before.map((pin) => [pin.cardId, pin]));
+  const is = new Map(after.map((pin) => [pin.cardId, pin]));
+  const place = (pin) => (pin ? { line: pin.line, shift: pin.shift } : null);
+  return [...new Set([...is.keys(), ...was.keys()])].flatMap((cardId) => {
+    const from = was.get(cardId);
+    const to = is.get(cardId);
+    if (from && to && from.line === to.line && from.shift === to.shift && from.after === to.after) return [];
+    const meta = itemMetaMap.get(cardId) ?? inferItemMeta(cardId);
+    return [{ cardId, lotId: meta.lotNo || "No lot ID", product: meta.prdName || "", from: place(from), to: place(to) }];
+  });
+};
+
 const parseSaveOrderPayload = (body) => {
   if (!body || typeof body !== "object" || Array.isArray(body)) {
     throw new ValidationError("Order save payload is required.");
@@ -142,6 +180,7 @@ const parseSaveOrderPayload = (body) => {
   const nowFitLots = parseLabelList(body.nowFitLots, "nowFitLots");
   const reason = cleanOptionalText(body.reason ?? body.note, 500, "reason");
   const resetToPlan = body.resetToPlan === true;
+  const pins = parsePins(body.pins, cardIds);
   return {
     gate: body.gate,
     date: body.date,
@@ -155,6 +194,7 @@ const parseSaveOrderPayload = (body) => {
     nowFitLots,
     reason,
     resetToPlan,
+    pins,
   };
 };
 
@@ -221,6 +261,7 @@ const formatOrderRow = (row) => ({
   planRevision: row.plan_revision_no,
   revision: row.revision,
   cardIds: Array.isArray(row.card_ids) ? row.card_ids : [],
+  pins: Array.isArray(row.lot_pins) ? row.lot_pins : [],
   note: row.note ?? null,
   updatedBy: row.updated_by,
   updatedAt: toIso(row.updated_at),
@@ -244,17 +285,20 @@ const formatHistoryRow = (row, moves) => ({
   ...(row.reason ? { reason: row.reason } : {}),
   pushedOut: Array.isArray(row.pushed_out_lots) ? row.pushed_out_lots : [],
   nowFit: Array.isArray(row.now_fit_lots) ? row.now_fit_lots : [],
+  pins: Array.isArray(row.pin_changes) ? row.pin_changes : [],
   moves,
 });
 
 // v2 tables (python manage.py capacity_leveling_v2): card lists are rows, and each order points to
 // the Capacity Leveling revision of its own gate.
-const SELECT_ORDERS_SQL = `
+// The two jsonb columns for lots placed by hand (docs/in-gate-lot-pins.md) came after the tables. Without
+// them reads leave those lots out (pinReady: false) and only a save that places a lot by hand is refused.
+const selectOrdersSql = (hasPins) => `
   SELECT o.order_id, o.gate_name, to_char(o.planned_date, 'YYYY-MM-DD') AS planned_date,
          o.plan_revision_no, o.revision,
          COALESCE((SELECT json_agg(c.card_id ORDER BY c.queue_position)
                    FROM planning.in_gate_order_card c WHERE c.order_id = o.order_id), '[]'::json) AS card_ids,
-         o.note, o.updated_by, o.updated_at
+         o.note, o.updated_by, o.updated_at${hasPins ? ", o.lot_pins" : ""}
   FROM planning.in_gate_order o
   WHERE ($1::varchar IS NULL OR o.gate_name = $1)
     AND ($2::date IS NULL OR o.planned_date = $2)
@@ -268,12 +312,12 @@ const historyLotsSql = (effect) => `COALESCE((SELECT json_agg(l.lot_label ORDER 
                    FROM planning.in_gate_order_history_lot l
                    WHERE l.history_id = h.history_id AND l.capacity_effect = '${effect}'), '[]'::json)`;
 
-const SELECT_HISTORY_SQL = `
+const selectHistorySql = (hasPins) => `
   SELECT h.history_id, h.order_id, h.gate_name, to_char(h.planned_date, 'YYYY-MM-DD') AS planned_date,
          h.plan_revision_no, h.revision,
          ${historyLotsSql("pushed_out")} AS pushed_out_lots,
          ${historyLotsSql("now_fit")} AS now_fit_lots,
-         h.reason, h.saved_by, h.saved_at
+         h.reason, h.saved_by, h.saved_at${hasPins ? ", h.pin_changes" : ""}
   FROM planning.in_gate_order_history h
   WHERE h.gate_name = $1 AND h.planned_date = $2::date
   ORDER BY h.saved_at DESC, h.revision DESC
@@ -328,6 +372,13 @@ const cardColumns = (cardIds, itemMetaMap, inactiveCardIds = []) => {
 
 const isSchemaMissingError = (error) => error?.code === "42P01" || error?.code === "42703";
 
+const PIN_COLUMNS_SQL = `
+  SELECT COUNT(*)::int AS found
+  FROM information_schema.columns
+  WHERE table_schema = 'planning'
+    AND (table_name, column_name) IN (('in_gate_order', 'lot_pins'), ('in_gate_order_history', 'pin_changes'))`;
+const hasPinColumns = async (client) => (await client.query(PIN_COLUMNS_SQL)).rows[0]?.found === 2;
+
 function createInGateOrderRouter({ pool, verifyPlanner }) {
   const router = express.Router();
   const actorOf = (req) => {
@@ -374,16 +425,17 @@ function createInGateOrderRouter({ pool, verifyPlanner }) {
       await client.query("BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY");
       await client.query("SET LOCAL statement_timeout = '8s'");
       await client.query("SET LOCAL lock_timeout = '2s'");
-      const { rows } = await client.query(SELECT_ORDERS_SQL, [gate, date, from, to]);
+      const pinReady = await hasPinColumns(client);
+      const { rows } = await client.query(selectOrdersSql(pinReady), [gate, date, from, to]);
       await client.query("COMMIT");
       return res.json({
         status: "OK",
-        data: { orders: rows.map(formatOrderRow), schemaReady: true },
+        data: { orders: rows.map(formatOrderRow), schemaReady: true, pinReady },
       });
     } catch (error) {
       if (client) await client.query("ROLLBACK").catch(() => {});
       if (isSchemaMissingError(error)) {
-        return res.json({ status: "OK", data: { orders: [], schemaReady: false } });
+        return res.json({ status: "OK", data: { orders: [], schemaReady: false, pinReady: false } });
       }
       return res.status(503).json({
         status: "ERROR",
@@ -427,7 +479,7 @@ function createInGateOrderRouter({ pool, verifyPlanner }) {
       await client.query("BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY");
       await client.query("SET LOCAL statement_timeout = '8s'");
       await client.query("SET LOCAL lock_timeout = '2s'");
-      const historyRows = (await client.query(SELECT_HISTORY_SQL, [gate, date, limit])).rows;
+      const historyRows = (await client.query(selectHistorySql(await hasPinColumns(client)), [gate, date, limit])).rows;
       const historyIds = historyRows.map((row) => row.history_id);
       const movesByHistory = new Map();
       if (historyIds.length > 0) {
@@ -502,9 +554,19 @@ function createInGateOrderRouter({ pool, verifyPlanner }) {
       const planRevision = planRes.rows[0].revision_no;
       const planLabel = `${payload.gate} Version ${planRevision}`;
 
+      const pinReady = await hasPinColumns(client);
+      if (!pinReady && payload.pins?.length) {
+        await client.query("ROLLBACK");
+        return res.status(503).json({
+          status: "ERROR",
+          code: "SCHEMA_NOT_READY",
+          message: "Placing a lot on a line by hand is not set up yet: planning.in_gate_order has no lot_pins column. Nothing was changed.",
+        });
+      }
+
       // Read current active In Gate order for (gate_name, planned_date) under lock.
       const existingRes = await client.query(
-        `SELECT order_id, revision
+        `SELECT order_id, revision${pinReady ? ", lot_pins" : ""}
          FROM planning.in_gate_order
          WHERE gate_name = $1 AND planned_date = $2::date
          FOR UPDATE`,
@@ -529,7 +591,13 @@ function createInGateOrderRouter({ pool, verifyPlanner }) {
         });
       }
 
-      if (payload.resetToPlan && existingCardIds.length === 0) {
+      const existingPins = Array.isArray(existing?.lot_pins) ? existing.lot_pins : [];
+      const storedPins = payload.pins ?? (payload.resetToPlan ? [] : existingPins);
+      // A lot that left the queue since (another date, another plan) took its place with it: that is no change.
+      const queued = new Set(payload.cardIds);
+      const pinChanges = computePinChanges(existingPins.filter((pin) => queued.has(pin.cardId)), storedPins, payload.items);
+
+      if (payload.resetToPlan && existingCardIds.length === 0 && existingPins.length === 0) {
         await client.query("ROLLBACK");
         return res.status(400).json({
           status: "ERROR",
@@ -543,7 +611,7 @@ function createInGateOrderRouter({ pool, verifyPlanner }) {
       if (moves.length === 0 && payload.inactiveCardIds.length > 0) {
         moves = computePositionMoves(beforeOrder, payload.cardIds, payload.items);
       }
-      if (!payload.resetToPlan && moves.length === 0) {
+      if (!payload.resetToPlan && moves.length === 0 && pinChanges.length === 0) {
         await client.query("ROLLBACK");
         return res.status(400).json({
           status: "ERROR",
@@ -556,7 +624,8 @@ function createInGateOrderRouter({ pool, verifyPlanner }) {
       const nextRevision = currentRevision + 1;
       const orderId = existing ? existing.order_id : randomUUID();
       const historyId = randomUUID();
-      const storedCardIds = payload.resetToPlan ? [] : payload.cardIds;
+      // Placing lots by hand leaves the queue alone: one that followed the plan goes on following it.
+      const storedCardIds = payload.resetToPlan || (existingCardIds.length === 0 && moves.length === 0) ? [] : payload.cardIds;
       const storedReason = payload.reason || (payload.resetToPlan ? `Reset to ${planLabel}` : null);
       const actorName = String(req.user?.full_name || actor).trim().slice(0, 150) || actor;
       const ORDER_RETURNING = `order_id, gate_name, to_char(planned_date, 'YYYY-MM-DD') AS planned_date,
@@ -584,7 +653,11 @@ function createInGateOrderRouter({ pool, verifyPlanner }) {
         const cols = cardColumns(storedCardIds, payload.items);
         await client.query(INSERT_ORDER_CARDS_SQL, [orderId, cols.positions, storedCardIds, cols.kinds, cols.lotNos]);
       }
-      const savedOrderRow = { ...orderRow, card_ids: storedCardIds };
+      if (pinReady) {
+        await client.query("UPDATE planning.in_gate_order SET lot_pins = $2::jsonb WHERE order_id = $1",
+          [orderId, JSON.stringify(storedPins)]);
+      }
+      const savedOrderRow = { ...orderRow, card_ids: storedCardIds, lot_pins: storedPins };
 
       const historyHeader = (
         await client.query(
@@ -619,7 +692,11 @@ function createInGateOrderRouter({ pool, verifyPlanner }) {
         await client.query(INSERT_HISTORY_LOTS_SQL, [historyId, lots.map((lot) => lot[0]),
           lots.map((lot) => lot[1]), lots.map((lot) => lot[2])]);
       }
-      const historyRow = { ...historyHeader,
+      if (pinReady && pinChanges.length > 0) {
+        await client.query("UPDATE planning.in_gate_order_history SET pin_changes = $2::jsonb WHERE history_id = $1",
+          [historyId, JSON.stringify(pinChanges)]);
+      }
+      const historyRow = { ...historyHeader, pin_changes: pinChanges,
         pushed_out_lots: payload.pushedOutLots, now_fit_lots: payload.nowFitLots };
 
       await client.query("COMMIT");
@@ -671,6 +748,7 @@ module.exports = {
   parseSaveOrderPayload,
   reconcileBeforeOrder,
   computePositionMoves,
+  computePinChanges,
   inferItemMeta,
   IN_GATE_ORDER_LOCK_KEY,
 };

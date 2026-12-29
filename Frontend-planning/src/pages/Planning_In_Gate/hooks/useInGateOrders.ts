@@ -11,5 +11,6 @@ export function useInGateOrders(enabled = true) {
     ...state,
     orders: data?.orders ?? [],
     schemaReady: data?.schemaReady ?? true,
+    pinReady: data?.pinReady ?? false,
   };
 }

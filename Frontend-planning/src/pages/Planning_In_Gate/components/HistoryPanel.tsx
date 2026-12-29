@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 import dayjs from "dayjs";
 import { ArrowRight, History, Search, Send, X } from "lucide-react";
 import type { OrderDiff, OrderHistoryEntry, SavedPlanInfo } from "../types";
-import { CapacityEffect, MoveLine } from "./HistoryParts";
+import { CapacityEffect, MoveLine, PinLine } from "./HistoryParts";
 import { Skeleton } from "@/components/Skeleton";
 import type { LotItem } from "../../Capacity_Leveling/types";
 import type { ShiftClockOptions, UndoneChange } from "../utils/extraLines";
@@ -57,16 +57,22 @@ export const HistoryPanel: React.FC<HistoryPanelProps> = ({
       (!q || m.lotId.toLowerCase().includes(q)),
     [filter, q]
   );
+  // A lot put on a line by hand did not move up or down the queue.
+  const keepPin = useMemo(
+    () => (pin: { lotId: string }) => filter === "all" && (!q || pin.lotId.toLowerCase().includes(q)),
+    [filter, q]
+  );
   const filtering = filter !== "all" || Boolean(q);
 
   const visible = useMemo(
     () =>
       entries
-        .map((e) => ({ ...e, shown: e.moves.filter(keepMove) }))
-        .filter((e) => !filtering || e.shown.length > 0),
-    [entries, keepMove, filtering]
+        .map((e) => ({ ...e, shown: e.moves.filter(keepMove), shownPins: (e.pins ?? []).filter(keepPin) }))
+        .filter((e) => !filtering || e.shown.length + e.shownPins.length > 0),
+    [entries, keepMove, keepPin, filtering]
   );
   const pendingShown = pending ? pending.moves.filter(keepMove) : [];
+  const pendingPins = (pending?.pins ?? []).filter(keepPin);
 
   const savedMoveGroups = useMemo(() => {
     const seen = new Set<string>();
@@ -223,12 +229,13 @@ export const HistoryPanel: React.FC<HistoryPanelProps> = ({
           )}
           <ol className="relative space-y-5 border-l-2 border-base-200 ml-2.5 pl-5">
             {/* Pending (Unsaved) */}
-            {pending && pendingShown.length > 0 && (
+            {pending && pendingShown.length + pendingPins.length > 0 && (
               <li className="relative">
                 <span className="absolute -left-[27px] top-1.5 h-3.5 w-3.5 rounded-full border-2 border-base-100 bg-amber-500 shadow-xs" />
                 <div className="rounded-xl border border-amber-300/60 bg-amber-50/20 p-3 shadow-2xs">
                   <div className="text-xs font-bold text-amber-700">Not saved yet</div>
                   <ul className="mt-2 divide-y divide-base-200/50">
+                    {pendingPins.map((pin) => <PinLine key={`pin:${pin.cardId}`} change={pin} />)}
                     {pendingShown.map((m) => (
                       <MoveLine key={m.cardId ?? m.lotId} move={m} />
                     ))}
@@ -281,11 +288,12 @@ export const HistoryPanel: React.FC<HistoryPanelProps> = ({
                       )}
                     </div>
                     <span className="text-[11px] font-semibold text-base-content/50 tabular-nums">
-                      {e.shown.length} {e.shown.length === 1 ? "move" : "moves"}
+                      {e.shown.length + e.shownPins.length} {e.shown.length + e.shownPins.length === 1 ? "move" : "moves"}
                     </span>
                   </div>
-                  {e.shown.length > 0 ? (
+                  {e.shown.length + e.shownPins.length > 0 ? (
                     <ul className="divide-y divide-base-200/60 border-t border-base-200 pt-1">
+                      {e.shownPins.map((pin) => <PinLine key={`pin:${pin.cardId}`} change={pin} />)}
                       {e.shown.map((m) => (
                         <MoveLine key={m.cardId ?? m.lotId} move={m} />
                       ))}
@@ -410,7 +418,7 @@ export const HistoryPanel: React.FC<HistoryPanelProps> = ({
             )}
           </ol>
 
-          {filtering && visible.length === 0 && pendingShown.length === 0 && totalSavedMovesCount === 0 && (
+          {filtering && visible.length === 0 && pendingShown.length + pendingPins.length === 0 && totalSavedMovesCount === 0 && (
             <div className="py-12 text-center text-xs text-base-content/50">No moves match this filter.</div>
           )}
           {!firstLoad && !filtering && entries.length === 0 && !pending && totalSavedMovesCount === 0 && (

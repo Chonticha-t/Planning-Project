@@ -6,6 +6,7 @@ const {
   parseSaveOrderPayload,
   reconcileBeforeOrder,
   computePositionMoves,
+  computePinChanges,
   inferItemMeta,
 } = require("../routes/10.17.87.244/Planning System/Planning In Gate/inGateOrderRouter");
 
@@ -113,7 +114,7 @@ function viewMoves(state, historyId) {
 
 // In-memory stand-in for the v2 tables: in_gate_order (+ _card, _history, _history_card, _history_lot; moves come from the view)
 // and capacity_leveling_revision. Writes inside BEGIN are applied on COMMIT and discarded on ROLLBACK.
-function createFakeDb({ schemaMissing = false, failOnQuery = false } = {}) {
+function createFakeDb({ schemaMissing = false, failOnQuery = false, pinColumns = true } = {}) {
   const revisions = new Set([`FVAC|${PLAN_R10}`, `FVAC|${PLAN_R11}`]);
   const committed = { orders: new Map(), orderCards: new Map(), histories: [], historyCards: [], historyLots: [] };
   const log = [];
@@ -157,6 +158,10 @@ function createFakeDb({ schemaMissing = false, failOnQuery = false } = {}) {
           if (failOnQuery) {
             throw new Error("Sensitive host=10.17.87.244 password=secret");
           }
+          if (sql.includes("information_schema.columns")) return { rows: [{ found: pinColumns && !schemaMissing ? 2 : 0 }] };
+          if (!pinColumns && /lot_pins|pin_changes/.test(sql)) {
+            throw Object.assign(new Error('column "lot_pins" does not exist'), { code: "42703" });
+          }
           if (schemaMissing && /in_gate_order|capacity_leveling_revision/.test(sql)) {
             const err = new Error('relation "planning.in_gate_order" does not exist');
             err.code = "42P01";
@@ -185,7 +190,17 @@ function createFakeDb({ schemaMissing = false, failOnQuery = false } = {}) {
           }
           if (sql.includes("FROM planning.in_gate_order") && sql.includes("FOR UPDATE")) {
             const row = state.orders.get(`${params[0]}|${params[1]}`);
-            return { rows: row ? [{ order_id: row.order_id, revision: row.revision }] : [] };
+            return { rows: row ? [{ order_id: row.order_id, revision: row.revision, lot_pins: row.lot_pins }] : [] };
+          }
+          if (sql.includes("SET lot_pins")) {
+            const [key, row] = [...state.orders].find(([, value]) => value.order_id === params[0]);
+            state.orders.set(key, { ...row, lot_pins: JSON.parse(params[1]) });
+            return { rows: [] };
+          }
+          if (sql.includes("SET pin_changes")) {
+            const index = state.histories.findIndex((row) => row.history_id === params[0]);
+            state.histories[index] = { ...state.histories[index], pin_changes: JSON.parse(params[1]) };
+            return { rows: [] };
           }
           if (sql.includes("SELECT card_id FROM planning.in_gate_order_card")) {
             return { rows: (state.orderCards.get(params[0]) ?? []).map((cardId) => ({ card_id: cardId })) };
@@ -578,4 +593,106 @@ test("resetToPlan clears active card_ids while preserving revision lineage, hist
     assert.deepEqual(hist.data.entries.map((e) => e.revision), [3, 2, 1]);
     assert.equal(hist.data.entries[1].reason, "Reset to FVAC Version 10");
   });
+});
+
+const PIN_A = { cardId: CARD_A, line: "W-42-22", shift: "day", after: CARD_B };
+const PIN_B = { cardId: CARD_B, line: "Line 3", shift: "night", after: null };
+const ITEMS = [
+  { cardId: CARD_A, lotNo: "LOT-A", prdName: "PROD-A", itemKind: "lot" },
+  { cardId: CARD_B, lotNo: "LOT-B", prdName: "PROD-B", itemKind: "lot" },
+];
+const putOrder = (base, body) => fetch(`${base}/order`, {
+  method: "PUT",
+  headers: { "Content-Type": "application/json" },
+  body: JSON.stringify({ gate: "FVAC", date: "2026-11-23", planRevision: PLAN_R10, baseRevision: 0,
+    cardIdsBefore: [CARD_A, CARD_B], cardIds: [CARD_A, CARD_B], items: ITEMS, ...body }),
+});
+const readOrder = async (base) => (await (await fetch(`${base}/order`)).json()).data;
+const readHistory = async (base) => (await (await fetch(`${base}/order/history?gate=FVAC&date=2026-11-23`)).json()).data.entries;
+
+test("lots placed by hand are checked: known card, once, a line and a shift", () => {
+  const valid = { gate: "FVAC", date: "2026-11-23", planRevision: PLAN_R10, cardIds: [CARD_A, CARD_B] };
+  assert.equal(parseSaveOrderPayload(valid).pins, undefined);
+  assert.deepEqual(parseSaveOrderPayload({ ...valid, pins: [] }).pins, []);
+  assert.deepEqual(parseSaveOrderPayload({ ...valid, pins: [{ ...PIN_A, extra: 1 }, { ...PIN_B, after: undefined }] }).pins, [PIN_A, PIN_B]);
+  for (const pins of [
+    "x", [null], [[]], [{ ...PIN_A, cardId: CARD_D }], [PIN_A, PIN_A], [{ ...PIN_A, line: " " }], [{ ...PIN_A, line: "x".repeat(101) }],
+    [{ ...PIN_A, line: "a\nb" }], [{ ...PIN_A, shift: "over" }], [{ ...PIN_A, after: 4 }],
+  ]) assert.throws(() => parseSaveOrderPayload({ ...valid, pins }), JSON.stringify(pins));
+});
+
+test("a lot placed by hand is saved without changing the queue, and its history says where it went", async () => {
+  await withServer({ actor: "chonticha" }, async (base, db) => {
+    const saved = await putOrder(base, { pins: [PIN_A] });
+    assert.equal(saved.status, 200);
+    const { order, historyEntry } = (await saved.json()).data;
+    assert.deepEqual(order.pins, [PIN_A]);
+    assert.deepEqual(order.cardIds, []); // The queue still follows the plan.
+    assert.deepEqual(historyEntry.moves, []);
+    const placed = { cardId: CARD_A, lotId: "LOT-A", product: "PROD-A", from: null, to: { line: "W-42-22", shift: "day" } };
+    assert.deepEqual(historyEntry.pins, [placed]);
+
+    const read = await readOrder(base);
+    assert.equal(read.pinReady, true);
+    assert.deepEqual(read.orders[0].pins, [PIN_A]);
+
+    // The same again is not a change.
+    const same = await putOrder(base, { baseRevision: 1, pins: [PIN_A] });
+    assert.equal(same.status, 400);
+    assert.equal((await same.json()).code, "NO_CHANGES");
+
+    // A page that knows no pins reorders the queue: the lot stays where it was put.
+    assert.equal((await putOrder(base, { baseRevision: 1, cardIds: [CARD_B, CARD_A] })).status, 200);
+    assert.deepEqual((await readOrder(base)).orders[0].pins, [PIN_A]);
+    assert.deepEqual((await readOrder(base)).orders[0].cardIds, [CARD_B, CARD_A]);
+
+    // Given back, while another lot is placed: the reordered queue is kept.
+    const swap = await putOrder(base, { baseRevision: 2, cardIdsBefore: [CARD_B, CARD_A], cardIds: [CARD_B, CARD_A], pins: [PIN_B] });
+    assert.equal(swap.status, 200);
+    assert.deepEqual((await swap.json()).data.order.cardIds, [CARD_B, CARD_A]);
+    const history = await readHistory(base);
+    assert.deepEqual(history.map((entry) => entry.pins.length), [2, 0, 1]);
+    assert.deepEqual(history[0].pins.map((change) => [change.lotId, change.from, change.to]), [
+      ["LOT-B", null, { line: "Line 3", shift: "night" }], ["LOT-A", { line: "W-42-22", shift: "day" }, null],
+    ]);
+    assert.equal(db.histories.length, 3);
+  });
+});
+
+test("reset gives every lot back, also when only lots were placed by hand", async () => {
+  await withServer({}, async (base) => {
+    assert.equal((await putOrder(base, { pins: [PIN_A] })).status, 200);
+    const reset = await putOrder(base, { baseRevision: 1, resetToPlan: true });
+    assert.equal(reset.status, 200);
+    assert.deepEqual((await readOrder(base)).orders[0].pins, []);
+    assert.equal((await readHistory(base))[0].pins[0].to, null);
+    const again = await putOrder(base, { baseRevision: 2, resetToPlan: true });
+    assert.equal((await again.json()).code, "NO_CHANGES");
+  });
+});
+
+test("without the pin columns the queue works as before and only placing a lot by hand is refused", async () => {
+  await withServer({ pinColumns: false }, async (base, db) => {
+    const refused = await putOrder(base, { pins: [PIN_A] });
+    assert.equal(refused.status, 503);
+    const body = await refused.json();
+    assert.equal(body.code, "SCHEMA_NOT_READY");
+    assert.match(body.message, /lot_pins/);
+    assert.equal(db.histories.length, 0);
+
+    assert.equal((await putOrder(base, { cardIds: [CARD_B, CARD_A], pins: [] })).status, 200);
+    const read = await readOrder(base);
+    assert.equal(read.pinReady, false);
+    assert.equal(read.schemaReady, true);
+    assert.deepEqual(read.orders[0].cardIds, [CARD_B, CARD_A]);
+    assert.deepEqual(read.orders[0].pins, []);
+    assert.deepEqual((await readHistory(base))[0].pins, []);
+  });
+});
+
+test("a change of place on the same line counts as a change", () => {
+  const changes = computePinChanges([PIN_A], [{ ...PIN_A, after: null }], new Map());
+  assert.deepEqual(changes, [{ cardId: CARD_A, lotId: "LOT-A", product: "",
+    from: { line: "W-42-22", shift: "day" }, to: { line: "W-42-22", shift: "day" } }]);
+  assert.deepEqual(computePinChanges([PIN_A], [{ ...PIN_A }], new Map()), []);
 });

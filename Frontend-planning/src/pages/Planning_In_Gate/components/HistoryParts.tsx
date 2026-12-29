@@ -1,6 +1,19 @@
 import React from "react";
-import { ArrowDown, ArrowRight, ArrowUp, AlertTriangle, CheckCircle2 } from "lucide-react";
+import { ArrowRight, AlertTriangle, CheckCircle2, Hand } from "lucide-react";
 import type { OrderDiff, OrderMove } from "../types";
+import { pinChangeText, type PinChange } from "../utils/lotPins";
+
+/** One lot put on a line by hand, or given back to the board */
+export const PinLine: React.FC<{ change: PinChange }> = ({ change }) => (
+  <li className="flex items-center justify-between gap-3 rounded px-1 py-1.5 text-xs tabular-nums transition-colors hover:bg-base-200/40">
+    <div className="flex min-w-0 items-center gap-2">
+      <Hand size={12} aria-hidden className="shrink-0 text-teal-700" />
+      <span className="shrink-0 font-semibold text-base-content">{change.lotId}</span>
+      {change.product && <span className="truncate text-[11px] text-base-content/50">· {change.product}</span>}
+    </div>
+    <span className="shrink-0 font-semibold text-base-content/75">{pinChangeText(change)}</span>
+  </li>
+);
 
 /** One moved lot: ↑ / ↓  from → to */
 export const MoveLine: React.FC<{ move: OrderMove }> = ({ move }) => {

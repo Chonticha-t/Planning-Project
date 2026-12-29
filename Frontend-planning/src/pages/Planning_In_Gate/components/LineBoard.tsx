@@ -1,5 +1,6 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
-import { ChevronRight } from "lucide-react";
+import toast from "react-hot-toast";
+import { ChevronRight, X } from "lucide-react";
 import type { LotItem } from "../../Capacity_Leveling/types";
 import { smallToggleClass } from "../../Capacity_Leveling/utils/dialogStyles";
 import { loadStatus } from "../../Capacity_Leveling/utils/levelingCalculations";
@@ -11,6 +12,7 @@ import { lineGroups, type LineShiftPlan, type ShiftPlan, type ShiftSlice } from 
 import {
   CHANGE_DONE, changeHours, isShiftEnded, otOf, shiftTimeNote, stopTakes, type ExtraMachine, type ShiftClockOptions,
 } from "../utils/extraLines";
+import type { DropPlace, PinShift } from "../utils/lotPins";
 import type { LineBoardData } from "../hooks/useLineBoard";
 import { ROUTING_MESSAGES, useLotRouting, type LotRouting } from "../hooks/useLotRouting";
 import { routeBadge } from "../utils/routeBadge";
@@ -43,6 +45,17 @@ type StoredChange = Pick<ExtraMachine, "id" | "mcNo" | "action">;
 const lineTint = (column: Column, head = false) => (column.extra ? (head ? "bg-[#316be8]/15" : "bg-[#316be8]/8")
   : column.stop ? (head ? "bg-base-content/15" : "bg-base-content/6") : "");
 
+/** Where a dragged lot would land: beside a lot, or at the end of a line's shift. */
+type DropSpot = { lineKey: string; shift: PinShift };
+type DropTarget = { lotId: string; position: "before" | "after" } | DropSpot;
+
+/** Putting lots on a line and shift by hand; without it a drag only reorders the queue. */
+export interface PlaceByHand {
+  onPlace: (lotId: string, spot: DropSpot, target?: DropPlace["target"]) => void;
+  /** Lets the board place the lot again. */
+  onGiveBack: (lotId: string) => void;
+}
+
 interface Props {
   board: LineBoardData;
   shiftsOff: ShiftsOff;
@@ -50,6 +63,7 @@ interface Props {
   activeQueueLots?: readonly LotItem[];
   canEdit?: boolean;
   onDragReorder?: (movingLotId: string, targetLotId: string, position: "before" | "after") => void;
+  placeByHand?: PlaceByHand;
   /** Asks to stop a running line of the capacity setting; absent when that is not possible now. */
   onStopMachine?: (mcNo: string) => void;
   /** Asks to undo a change: an added machine leaves, a stopped one runs again. */
@@ -64,7 +78,8 @@ interface Props {
  * setting, and for each shift its lots in run order with sheets, minutes and the shift's % MC run.
  * Lots keep the plan's shift and the queue order.
  * A gate with machine types (AT-FVAC Q-CURE, P-TYPE) gets one table per type.
- * In Planning (edit) mode, lots can be reordered by drag-and-drop.
+ * In Planning (edit) mode, a lot can be dragged to any line and shift, an empty or a full one too, and stays there
+ * (utils/lotPins.ts); AT-FIN, and a database that cannot keep such lots yet, only reorder the queue.
  * A machine added during the shift is a blue column at the end and a stopped one a grey column; the lots
  * they moved say where they came from.
  * AT-FIN gets one table per MP group (people per line) and a list of the lots that fit on no line, with why.
@@ -76,12 +91,14 @@ export function LineBoard({
   activeQueueLots = [],
   canEdit = false,
   onDragReorder,
+  placeByHand,
   onStopMachine,
   onUndoChange,
   saving = false,
   justOpened = null,
 }: Props) {
-  const { mp, lines, columns, placed, moved, baseLines, now, opened, stopped, over, overBefore, clock } = board;
+  const { mp, lines, columns, placed, moved, baseLines, now, opened, stopped, over, overBefore, clock, placeBlocked } = board;
+  const placing = canEdit && !mp ? placeByHand : undefined;
   // Where each moved lot was before a machine was added or stopped: "Line 2 N/S" or "over capacity".
   const movedFrom = useMemo(() => new Map([...moved].map(([id, item]) => [id, item.shift === "over" ? "over capacity"
     : `${baseLines[item.line]?.label ?? "another line"} ${item.shift === "day" ? "D/S" : "N/S"}`])), [moved, baseLines]);
@@ -91,7 +108,9 @@ export function LineBoard({
   const routing = useLotRouting(boardLots);
   const [routingLot, setRoutingLot] = useState<LotItem | null>(null);
   const [draggedLotId, setDraggedLotId] = useState<string | null>(null);
-  const [dropTarget, setDropTarget] = useState<{ lotId: string; position: "before" | "after" } | null>(null);
+  const [dropTarget, setDropTarget] = useState<DropTarget | null>(null);
+  /** Why the line under the dragged lot cannot take it, told when it is let go there. */
+  const refused = useRef<string | null>(null);
   const activeQueueIds = useMemo(
     () => new Set(activeQueueLots.map((lot) => lot.id)),
     [activeQueueLots],
@@ -109,39 +128,73 @@ export function LineBoard({
   const query = search.trim().toLowerCase();
   const matches = (lot: LotItem) => !query || [lot.label, lot.product, lot.item].some((value) => value?.toLowerCase().includes(query));
 
+  const draggedLot = useMemo(() => boardLots.find((lot) => lot.id === draggedLotId) ?? null, [boardLots, draggedLotId]);
+  const blockedAt = (spot: DropSpot) => (placing && draggedLot ? placeBlocked(draggedLot, spot.lineKey, spot.shift) : null);
+
   const handleDragStart = (lot: LotItem, e: React.DragEvent) => {
     e.dataTransfer.setData("text/plain", lot.id);
     e.dataTransfer.effectAllowed = "move";
+    refused.current = null;
     setDraggedLotId(lot.id);
   };
 
   const handleDragEnd = () => {
+    if (refused.current) toast.error(refused.current);
+    refused.current = null;
     setDraggedLotId(null);
     setDropTarget(null);
   };
 
-  const handleDragOver = (targetLot: LotItem, e: React.DragEvent) => {
+  /** False over a place that cannot take the lot: the drop is then not offered. */
+  const accepts = (spot: DropSpot | undefined): boolean => {
+    if (!placing) return true;
+    refused.current = spot ? blockedAt(spot) : "Drop the lot on D/S or N/S of a line.";
+    if (!refused.current) return true;
+    if (dropTarget) setDropTarget(null);
+    return false;
+  };
+
+  const handleDragOver = (targetLot: LotItem, e: React.DragEvent, spot?: DropSpot) => {
     if (!draggedLotId || draggedLotId === targetLot.id) {
+      refused.current = null;
       if (dropTarget) setDropTarget(null);
       return;
     }
+    if (!accepts(spot)) return;
     e.preventDefault();
     e.stopPropagation();
     e.dataTransfer.dropEffect = "move";
     const bounds = e.currentTarget.getBoundingClientRect();
     const position = e.clientY < bounds.top + bounds.height / 2 ? "before" : "after";
-    setDropTarget((prev) => (prev?.lotId === targetLot.id && prev.position === position ? prev : { lotId: targetLot.id, position }));
+    setDropTarget((prev) => (prev && "lotId" in prev && prev.lotId === targetLot.id && prev.position === position ? prev : { lotId: targetLot.id, position }));
   };
 
-  const handleDrop = (targetLot: LotItem, e: React.DragEvent) => {
+  /** Over the free part of a line's shift: the lot goes behind its last lot. */
+  const handleDragOverEnd = (spot: DropSpot, e: React.DragEvent) => {
+    if (!placing || !draggedLotId || !accepts(spot)) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = "move";
+    setDropTarget((prev) => (prev && "lineKey" in prev && prev.lineKey === spot.lineKey && prev.shift === spot.shift ? prev : spot));
+  };
+
+  const handleDropEnd = (spot: DropSpot, e: React.DragEvent) => {
+    e.preventDefault();
+    const movingId = e.dataTransfer.getData("text/plain") || draggedLotId;
+    setDraggedLotId(null);
+    setDropTarget(null);
+    if (movingId) placing?.onPlace(movingId, spot);
+  };
+
+  const handleDrop = (targetLot: LotItem, e: React.DragEvent, spot?: DropSpot) => {
     e.preventDefault();
     e.stopPropagation();
     const movingId = e.dataTransfer.getData("text/plain") || draggedLotId;
     const currentTarget = dropTarget;
     setDraggedLotId(null);
     setDropTarget(null);
-    if (movingId && movingId !== targetLot.id && currentTarget?.lotId === targetLot.id) {
-      onDragReorder?.(movingId, targetLot.id, currentTarget.position);
+    if (movingId && movingId !== targetLot.id && currentTarget && "lotId" in currentTarget && currentTarget.lotId === targetLot.id) {
+      if (!placing) onDragReorder?.(movingId, targetLot.id, currentTarget.position);
+      else if (spot) placing.onPlace(movingId, spot, currentTarget);
     }
   };
 
@@ -152,7 +205,8 @@ export function LineBoard({
       cell={(part) => <LotCell part={part} dimmed={!matches(part.item.lot)} route={routing.routes.get(part.item.lot.id)} routeLoading={routing.loading}
         routeUnavailable={Boolean(routing.error)} onOpenRouting={setRoutingLot}
         canDrag={Boolean(canEdit && activeQueueIds.has(part.item.lot.id) && !part.item.lot.passedGate)}
-        isDragging={draggedLotId === part.item.lot.id} dropPosition={dropTarget?.lotId === part.item.lot.id ? dropTarget.position : null}
+        isDragging={draggedLotId === part.item.lot.id}
+        dropPosition={dropTarget && "lotId" in dropTarget && dropTarget.lotId === part.item.lot.id ? dropTarget.position : null}
         onDragStart={handleDragStart} onDragEnd={handleDragEnd} onDragOver={handleDragOver} onDrop={handleDrop} tint="" />} />
   );
 
@@ -184,6 +238,12 @@ export function LineBoard({
       onDragEnd={handleDragEnd}
       onDragOver={handleDragOver}
       onDrop={handleDrop}
+      onDragOverEnd={handleDragOverEnd}
+      onDropEnd={handleDropEnd}
+      placing={placing}
+      blockedAt={blockedAt}
+      pinned={board.pinned}
+      lost={board.lost}
       movedFrom={movedFrom}
       now={now}
       clock={clock}
@@ -208,7 +268,11 @@ export function LineBoard({
       </div>
     )}
     {mp && waitingTable("Over capacity", "over", mp.over)}
-    <div ref={boardRef}>{groups.length < 2 && !mp
+    <div ref={boardRef} onDragOverCapture={() => { refused.current = null; }}
+      onDragLeave={(e) => {
+        // Letting go also fires this, with no related target, just before the drag ends: the reason must stay for that.
+        if (e.relatedTarget && !e.currentTarget.contains(e.relatedTarget as Node)) refused.current = null;
+      }}>{groups.length < 2 && !mp
       ? renderTable(columns, plans, columns.map((_, index) => index + 1))
       : <div className="flex flex-col gap-4">
           {groups.map((group) => {
@@ -291,6 +355,12 @@ function ShiftTable({
   onDragEnd,
   onDragOver,
   onDrop,
+  onDragOverEnd,
+  onDropEnd,
+  placing,
+  blockedAt,
+  pinned,
+  lost,
   movedFrom,
   now,
   clock,
@@ -311,11 +381,20 @@ function ShiftTable({
   activeQueueIds: ReadonlySet<string>;
   canEdit: boolean;
   draggedLotId: string | null;
-  dropTarget: { lotId: string; position: "before" | "after" } | null;
+  dropTarget: DropTarget | null;
   onDragStart: (lot: LotItem, e: React.DragEvent) => void;
   onDragEnd: () => void;
-  onDragOver: (lot: LotItem, e: React.DragEvent) => void;
-  onDrop: (lot: LotItem, e: React.DragEvent) => void;
+  onDragOver: (lot: LotItem, e: React.DragEvent, spot?: DropSpot) => void;
+  onDrop: (lot: LotItem, e: React.DragEvent, spot?: DropSpot) => void;
+  onDragOverEnd: (spot: DropSpot, e: React.DragEvent) => void;
+  onDropEnd: (spot: DropSpot, e: React.DragEvent) => void;
+  placing?: PlaceByHand;
+  /** Why the lot being dragged cannot go there; null when it can, or nothing is dragged. */
+  blockedAt: (spot: DropSpot) => string | null;
+  /** Lots standing where a person put them. */
+  pinned: ReadonlySet<string>;
+  /** Lots a person placed that their line cannot take now, with why. */
+  lost: ReadonlyMap<string, string>;
   movedFrom: ReadonlyMap<string, string>;
   /** The factory minute now on today's board: its running shift counts only the time left. */
   now: number | null;
@@ -329,7 +408,8 @@ function ShiftTable({
   const otOn = otOf(clock);
   const timeNote = (key: SectionKey) => (key === "day" || key === "night" ? shiftTimeNote(key, now, otOn[key], schedule) : null);
   const sections = SECTIONS.filter((section) => section.key === "day" || section.key === "night" || plans.some((plan) => slicesOf(plan, section.key).length));
-  const empty = columns.every((column) => column.lots.length === 0);
+  // While lots can be placed by hand, lines without a lot keep their shifts, so that one can be dropped there.
+  const empty = !placing && columns.every((column) => column.lots.length === 0);
   return <div className="overflow-x-auto rounded-xl border border-base-300">
     <table className="w-full table-fixed text-sm tabular-nums" style={{ minWidth: 56 + columns.length * 220 }}>
       <colgroup>
@@ -367,6 +447,18 @@ function ShiftTable({
           const depth = Math.max(0, ...plans.map((plan) => slicesOf(plan, section.key).length));
           const shift = section.key === "day" || section.key === "night" ? section.key : null;
           const off = shift && shiftsOff[shift];
+          const spotOf = (column: Column): DropSpot | undefined => (placing && shift ? { lineKey: column.key, shift } : undefined);
+          /** The free part of a line's shift: takes a dropped lot, marked when one is held over the line. */
+          const freeCell = (column: Column, landing: boolean) => {
+            const spot = spotOf(column);
+            if (!spot) return { className: "" };
+            const held = landing && dropTarget && "lineKey" in dropTarget && dropTarget.lineKey === column.key && dropTarget.shift === shift;
+            return {
+              onDragOver: (e: React.DragEvent) => onDragOverEnd(spot, e),
+              onDrop: (e: React.DragEvent) => onDropEnd(spot, e),
+              className: held ? "bg-[#316be8]/10 shadow-[inset_0_0_0_2px_#316be8]" : draggedLotId && blockedAt(spot) ? "bg-base-content/10" : "",
+            };
+          };
           // A closed shift is one row that says so, instead of a dash and "Not running" under every line.
           if (shift && off && depth === 0 && !columns.some((column) => column.shifts[shift])) {
             return <Fragment key={section.key}>
@@ -394,6 +486,8 @@ function ShiftTable({
               <td className="border-r border-slate-300 bg-slate-50/60 px-2 text-center text-xs font-bold">{row + 1}</td>
               {plans.map((plan, index) => {
                 const part = slicesOf(plan, section.key)[row];
+                const spot = spotOf(columns[index]);
+                const free = part ? null : freeCell(columns[index], row === slicesOf(plan, section.key).length);
                 return part
                   ? <LotCell
                       key={columns[index].key}
@@ -403,28 +497,40 @@ function ShiftTable({
                       routeLoading={routeLoading}
                       routeUnavailable={routeUnavailable}
                       onOpenRouting={onOpenRouting}
-                      canDrag={Boolean(canEdit && activeQueueIds.has(part.item.lot.id) && !part.item.lot.passedGate)}
+                      canDrag={Boolean(canEdit && activeQueueIds.has(part.item.lot.id) && !part.item.lot.passedGate
+                        && (!placing || part.item.lot.kind === "lot"))}
                       isDragging={draggedLotId === part.item.lot.id}
-                      dropPosition={dropTarget?.lotId === part.item.lot.id ? dropTarget.position : null}
+                      dropPosition={dropTarget && "lotId" in dropTarget && dropTarget.lotId === part.item.lot.id ? dropTarget.position : null}
                       onDragStart={onDragStart}
                       onDragEnd={onDragEnd}
-                      onDragOver={onDragOver}
-                      onDrop={onDrop}
+                      onDragOver={(lot, e) => onDragOver(lot, e, spot)}
+                      onDrop={(lot, e) => onDrop(lot, e, spot)}
                       tint={lineTint(columns[index])}
                       movedFrom={movedFrom.get(part.item.lot.id)}
+                      dragHint={placing ? "Drag to any line and shift" : undefined}
+                      byHand={pinned.has(part.item.lot.id)}
+                      byHandLost={lost.get(part.item.lot.id)}
+                      onGiveBack={placing?.onGiveBack}
                     />
-                  : <td key={columns[index].key} className={`border-r border-slate-300 last:border-r-0 ${lineTint(columns[index])}`} />;
+                  : <td key={columns[index].key} onDragOver={free?.onDragOver} onDrop={free?.onDrop}
+                      className={`border-r border-slate-300 last:border-r-0 ${lineTint(columns[index])} ${free?.className ?? ""}`} />;
               })}
             </tr>)}
             {depth === 0 && <tr className="border-b border-base-200">
               <td className="border-r border-slate-300 bg-slate-50/60" />
-              {columns.map((column) => <td key={column.key} className={`border-r border-slate-300 px-3 py-2 text-xs text-base-content/35 last:border-r-0 ${lineTint(column)}`}>—</td>)}
+              {columns.map((column) => {
+                const free = freeCell(column, true);
+                return <td key={column.key} onDragOver={free.onDragOver} onDrop={free.onDrop}
+                  className={`border-r border-slate-300 px-3 text-xs text-base-content/35 last:border-r-0 ${placing ? "py-5" : "py-2"} ${lineTint(column)} ${free.className}`}>—</td>;
+              })}
             </tr>}
             {(section.key === "day" || section.key === "night") && <tr className="border-b border-base-300 bg-slate-50 text-xs">
               <td className="border-r border-slate-300 px-1 text-center text-[10px] font-extrabold uppercase tracking-wide text-slate-700">Total</td>
               {plans.map((plan, index) => {
                 const shiftCode = section.key as "day" | "night";
+                // The longest line of the shift has no free row above its total, so the total marks the place.
                 return <TotalCell key={columns[index].key} plan={plan[shiftCode]} running={columns[index].shifts[shiftCode]}
+                  drop={freeCell(columns[index], depth > 0 && plan[shiftCode].slices.length === depth)}
                   closed={stopTakes(columns[index].stop, shiftCode, { otOn: otOn[shiftCode], schedule })}
                   ended={isShiftEnded(shiftCode, now, otOn[shiftCode], schedule)} />;
               })}
@@ -452,6 +558,10 @@ function LotCell({
   onDrop,
   tint,
   movedFrom,
+  dragHint = "Drag to reorder in queue",
+  byHand = false,
+  byHandLost,
+  onGiveBack,
 }: {
   part: ShiftSlice;
   dimmed: boolean;
@@ -470,6 +580,12 @@ function LotCell({
   tint: string;
   /** Where the lot was before a machine was added or stopped, when that moved it. */
   movedFrom?: string;
+  dragHint?: string;
+  /** A person put the lot here. */
+  byHand?: boolean;
+  /** Why the line a person chose cannot take the lot now. */
+  byHandLost?: string;
+  onGiveBack?: (lotId: string) => void;
 }) {
   const { lot } = part.item;
   const badge = routeBadge(route, routeLoading, routeUnavailable);
@@ -498,7 +614,7 @@ function LotCell({
     title={`${lot.product} · ${lot.label}\nDue ${lot.dueDate || "—"} · Must out ${lot.mustOut || "—"}${
       part.secPerSheet !== null ? `\n${part.secPerSheet.toFixed(2)} sec/sheet` : ""}${
       part.item.fixedNotOpen ? `\nFixed machine not open: ${(lot.fixedMcNos ?? []).join(", ")}` : ""}${
-      canDrag ? "\nDrag to reorder in queue" : ""}`}
+      canDrag ? `\n${dragHint}` : ""}`}
     className={`border-r border-slate-300 px-3 py-1.5 align-top transition-colors last:border-r-0 ${tint} ${
       isDragging ? "opacity-35 bg-base-200/70" : canDrag ? "cursor-grab active:cursor-grabbing hover:bg-slate-50/80" : ""
     } ${dimmed ? "opacity-30" : ""}`}>
@@ -531,7 +647,15 @@ function LotCell({
       <span className="shrink-0">{part.sheets !== null ? `${sheetNum(part.sheets)} sht` : "—"}</span>
       <span className="shrink-0">{part.min === null ? <span className="text-rose-600">No UPH</span> : `${num(part.min)} min`}</span>
     </div>
-    {(movedFrom || part.item.fixedNotOpen) && <div className="mt-1 flex flex-wrap gap-1 text-[11px] font-semibold leading-4">
+    {(movedFrom || part.item.fixedNotOpen || byHand || byHandLost) && <div className="mt-1 flex flex-wrap gap-1 text-[11px] font-semibold leading-4">
+      {(byHand || byHandLost) && <span className={`inline-flex items-center gap-1 rounded px-1.5 ${byHand ? "bg-teal-700 text-white" : "border border-amber-300 bg-amber-50 text-amber-800"}`}>
+        {byHand ? "Moved by hand" : `Moved by hand, not used: ${byHandLost}`}
+        {onGiveBack && canDrag && <button type="button" draggable={false} onClick={() => onGiveBack(lot.id)}
+          aria-label={`Undo the move of ${lot.label}`} title="Undo this move: the board places the lot again"
+          className="-mr-1 inline-flex h-4 w-4 shrink-0 cursor-pointer items-center justify-center rounded hover:bg-black/20">
+          <X size={11} />
+        </button>}
+      </span>}
       {movedFrom && <span className="rounded bg-[#316be8] px-1.5 text-white">from {movedFrom}</span>}
       {part.item.fixedNotOpen && <span className="rounded border border-amber-300 bg-amber-50 px-1.5 text-amber-800">Fixed to {(lot.fixedMcNos ?? []).join(", ")}, not open</span>}
     </div>}
@@ -544,16 +668,25 @@ function LineAction({ label, disabled, onClick, children }: { label: string; dis
     className={`${smallToggleClass(false)} shrink-0`}>{children}</button>;
 }
 
-function TotalCell({ plan, running, closed, ended }: { plan: ShiftPlan; running: boolean; closed: boolean; ended: boolean }) {
-  if (running && ended) return <td className="border-r border-slate-300 px-3 py-1.5 text-base-content/45 last:border-r-0">Shift ended</td>;
-  if (!running) return <td className="border-r border-slate-300 px-3 py-1.5 text-base-content/35 last:border-r-0">{closed ? "Stopped" : "Not running"}</td>;
+function TotalCell({ plan, running, closed, ended, drop }: {
+  plan: ShiftPlan;
+  running: boolean;
+  closed: boolean;
+  ended: boolean;
+  /** Takes a lot dropped on the total, as the end of the line. */
+  drop: { className: string; onDragOver?: (e: React.DragEvent) => void; onDrop?: (e: React.DragEvent) => void };
+}) {
+  const { className: dropClass, ...onDrag } = drop;
+  if (running && ended) return <td {...onDrag} className={`border-r border-slate-300 px-3 py-1.5 text-base-content/45 last:border-r-0 ${dropClass}`}>Shift ended</td>;
+  if (!running) return <td {...onDrag} className={`border-r border-slate-300 px-3 py-1.5 text-base-content/35 last:border-r-0 ${dropClass}`}>{closed ? "Stopped" : "Not running"}</td>;
   const pct = plan.capacityMin ? Math.round((plan.usedMin / plan.capacityMin) * 100) : null;
   const status = pct === null ? null : loadStatus(pct);
   const barClass = status === "red" ? "bg-rose-500" : status === "yellow" ? "bg-amber-500" : "bg-emerald-500";
   const textClass = status === "red" ? "text-rose-600" : status === "yellow" ? "text-amber-700" : "text-emerald-700";
   const lots = plan.slices.length;
   const sheets = sum(plan.slices, (slice) => (slice.sheets === null ? null : Math.ceil(slice.sheets)));
-  return <td className="border-r border-slate-300 px-3 py-2 last:border-r-0"
+  const overMin = plan.capacityMin === null ? 0 : Math.round(plan.usedMin - plan.capacityMin);
+  return <td {...onDrag} className={`border-r border-slate-300 px-3 py-2 last:border-r-0 ${dropClass}`}
     title={`% MC run: minutes planned / minutes this line works in the shift\n${lots} lot${sheets ? ` · ${sheetNum(sheets)} sheets` : ""}`}>
     <div className="flex items-center gap-2">
       <div className="relative flex h-2 w-14 shrink-0 items-center rounded-full bg-slate-200/85">
@@ -564,5 +697,6 @@ function TotalCell({ plan, running, closed, ended }: { plan: ShiftPlan; running:
       </span>
       <span className="ml-auto text-[11px] text-base-content/60">{num(plan.usedMin)}{plan.capacityMin ? ` / ${num(plan.capacityMin)}` : ""} min</span>
     </div>
+    {overMin > 0 && <div className="mt-0.5 text-right text-[11px] font-bold text-rose-600">Over by {num(overMin)} min</div>}
   </td>;
 }

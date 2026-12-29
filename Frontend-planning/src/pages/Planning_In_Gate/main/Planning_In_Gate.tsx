@@ -15,7 +15,7 @@ import { ResetInGateOrderModal } from "../components/ResetInGateOrderModal";
 import { useDebouncedValue } from "../hooks/useDebouncedValue";
 import { gateRevisionLabel, gateRevisionOf } from "../utils/savedPlan";
 import { SavedPlanSkeleton } from "../components/SavedPlanSkeleton";
-import { LineBoard } from "../components/LineBoard";
+import { LineBoard, type PlaceByHand } from "../components/LineBoard";
 import { useExtraMachines } from "../hooks/useExtraMachines";
 import { useGateMachines } from "../hooks/useGateMachines";
 import { useLineBoard } from "../hooks/useLineBoard";
@@ -24,6 +24,7 @@ import { LineSummary } from "../components/LineSummary";
 import { AdjustCapacityDialog, UndoChangeDialog, type DialogDay } from "../components/AdjustCapacityDialog";
 import { boardChangeEffect, boardUndoEffect } from "../utils/changeEffect";
 import { SHIFT_START, startChoices } from "../utils/extraLines";
+import { removePin } from "../utils/lotPins";
 
 const Planning_In_Gate = () => {
   const { requirePlanner } = useAuth();
@@ -37,6 +38,7 @@ const Planning_In_Gate = () => {
     hasUnsavedChanges, saving, currentOrder, hasSavedCurrentOrder, isCurrentScopeReset, canResetOrder,
     pendingDiff, historyRefreshToken,
     stageReorderById, confirmReorder, undoOrder, resetCurrentOrder, saveOrder,
+    pins, dayIds, pinReady, stagePins,
   } = usePlanningInGate();
   const [historyOpen, setHistoryOpen] = useState(false);
   const [resetModalOpen, setResetModalOpen] = useState(false);
@@ -61,7 +63,15 @@ const Planning_In_Gate = () => {
     gate, date, lots: activeQueueLots, capacity: dayCapacity, fullCapacity, gateDays: saved?.snapshot.capacity?.[gate],
     requiredCapacity: saved?.snapshot.requiredCapacity?.[gate]?.[date],
     machines: gateMachines, allocations, extras: extraMachines.machines, now: boardNow, nightCardIds: planNightCardIds,
+    pins, dayIds,
   });
+  const placeByHand: PlaceByHand | undefined = pinReady ? {
+    onPlace: (lotId, spot, target) => void requirePlanner(() => {
+      const next = lineBoard.pinsAfterDrop(lotId, spot.lineKey, spot.shift, target);
+      if (next) stagePins(next);
+    }),
+    onGiveBack: (lotId) => void requirePlanner(() => stagePins(removePin(pins, lotId))),
+  } : undefined;
   const dialogDay: DialogDay = useMemo(() => ({
     gate, date, today, day: fullCapacity, clock: lineBoard.clock, now: factoryNow,
     changes: extraMachines.machines.filter((item) => item.gate === gate && item.date === date), machines: gateMachines.filter((machine) => machine.gate === gate),
@@ -212,7 +222,7 @@ const Planning_In_Gate = () => {
                     type="button"
                     disabled={!hasUnsavedChanges || saving}
                     onClick={() => void requirePlanner(() => undoOrder())}
-                    title={hasUnsavedChanges ? "Revert uncommitted reorders" : "No changes to undo"}
+                    title={hasUnsavedChanges ? "Undo every move not saved yet" : "No changes to undo"}
                     className="btn btn-xs h-8 rounded-lg border border-base-300 bg-base-100 px-3 text-xs font-bold text-base-content/80 hover:bg-base-200 transition-colors disabled:opacity-30 cursor-pointer"
                   >
                     Undo
@@ -221,7 +231,7 @@ const Planning_In_Gate = () => {
                     type="button"
                     disabled={!hasUnsavedChanges || saving}
                     onClick={() => void requirePlanner(() => void saveOrder())}
-                    title={hasUnsavedChanges ? "Save queue order for Planning In Gate (independent of Planning Leveling)" : "No changes to save"}
+                    title={hasUnsavedChanges ? "Save the moves for Planning In Gate. Planning Leveling does not change." : "No changes to save"}
                     className="btn btn-xs h-8 rounded-lg btn-primary px-4 text-xs font-bold shadow-xs hover:opacity-90 transition-opacity disabled:opacity-30 cursor-pointer flex items-center gap-1.5"
                   >
                     {saving && <span className="loading loading-spinner loading-xs" />}
@@ -258,6 +268,7 @@ const Planning_In_Gate = () => {
                 activeQueueLots={activeQueueLots}
                 canEdit={workMode === "edit"}
                 onDragReorder={handleDragReorder}
+                placeByHand={placeByHand}
                 onStopMachine={canClose ? (mcNo) => void requirePlanner(() => setMachineChange({ stopping: mcNo })) : undefined}
                 onUndoChange={canChange ? (change) => void requirePlanner(() => setUndoId(change.id)) : undefined}
                 saving={extraMachines.busy}

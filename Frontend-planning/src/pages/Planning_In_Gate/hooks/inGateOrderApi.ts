@@ -2,12 +2,15 @@ import axios from "axios";
 import { getApiBaseUrl } from "@/utils/apiConfig";
 import type { InGateQueueOrder, OrderHistoryEntry } from "../types";
 import type { SaveOrderItemInput } from "../utils/inGateOrder";
+import type { LotPin } from "../utils/lotPins";
 
 const BASE = () => `${getApiBaseUrl()}/in_gate`;
 
 export interface InGateOrdersResponse {
   orders: InGateQueueOrder[];
   schemaReady: boolean;
+  /** Whether the database can keep lots placed by hand; missing from an older backend. */
+  pinReady?: boolean;
 }
 
 export interface InGateOrderHistoryResponse {
@@ -31,6 +34,8 @@ export interface SaveInGateOrderPayload {
   nowFitLots?: string[];
   reason?: string;
   resetToPlan?: boolean;
+  /** Every lot placed by hand on the day; left out when the database cannot keep them. */
+  pins?: LotPin[];
 }
 
 export interface SaveInGateOrderResult {

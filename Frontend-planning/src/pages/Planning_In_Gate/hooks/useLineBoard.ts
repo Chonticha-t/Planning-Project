@@ -7,6 +7,7 @@ import {
   minutesAfter, otOf, shiftClockOf, shiftEndMinute, shiftScheduleOf, stopLine, workMinute,
   type ExtraDraft, type ExtraLine, type ExtraMachine, type StoppableLine,
 } from "../utils/extraLines";
+import { applyPins, dropPin, pinBlocked, type DropPlace, type LotPin, type PinShift } from "../utils/lotPins";
 import { buildMpBoard } from "../utils/mpBoard";
 import {
   activeLines, boardColumns, boardShiftOf, lineOptions, placeLots,
@@ -35,6 +36,10 @@ interface Options {
   now: number | null;
   /** Cards the plan puts in N/S by hand; they never move to D/S. */
   nightCardIds: ReadonlySet<string>;
+  /** Lots a planner put on a line by hand. */
+  pins: readonly LotPin[];
+  /** Every card planned on the day in queue order, finished ones too. */
+  dayIds: readonly string[];
 }
 
 /** A line of the board; `extra` when it was added during the shift, `stop` when it was stopped. */
@@ -48,7 +53,7 @@ const minutesOf = (line: LineOption) => (line.shiftMin.day ?? 0) + (line.shiftMi
  * machines added or stopped during the shift. Shared by the summary card and the Lines table below it,
  * so both show the same numbers.
  */
-export function useLineBoard({ gate, date, lots, capacity, fullCapacity, gateDays, requiredCapacity, machines, allocations, extras, now, nightCardIds }: Options) {
+export function useLineBoard({ gate, date, lots, capacity, fullCapacity, gateDays, requiredCapacity, machines, allocations, extras, now, nightCardIds, pins, dayIds }: Options) {
   const schedule = shiftScheduleOf(gate);
   const clock = useMemo(() => shiftClockOf(gate, fullCapacity, requiredCapacity), [gate, fullCapacity, requiredCapacity]);
   const otOn = useMemo(() => otOf(clock), [clock]);
@@ -86,15 +91,25 @@ export function useLineBoard({ gate, date, lots, capacity, fullCapacity, gateDay
       .map((draft) => extraLine(draft, full, now, gateMachines.find((machine) => machine.mcNo === draft.mcNo)?.mcType ?? null, clock))
       .filter((line) => line.shifts.day || line.shifts.night);
     const keepNight = (lot: LotItem) => nightCardIds.has(lot.id) || (lot.sourceIds ?? []).some((id) => nightCardIds.has(id));
-    const placed = opened.length ? openExtraLines(settled, running, opened, keepNight, clock) : settled;
+    const system = opened.length ? openExtraLines(settled, running, opened, keepNight, clock) : settled;
     const lines: BoardLineOption[] = [...running, ...opened];
-    return { opened, lines, placed, over: placed.filter((item) => item.shift === "over").length };
-  }, [baseLines, full, fullCapacity, now, share, baseShifts, gateMachines, nightCardIds, placements, untilMustOut, otOn, schedule, clock]);
+    // Last: the lots placed by hand, over what the board worked out for every lot.
+    const board = applyPins(system, lines, pins, dayIds, { now, clock });
+    return { opened, lines, system, ...board, over: board.placed.filter((item) => item.shift === "over").length };
+  }, [baseLines, full, fullCapacity, now, share, baseShifts, gateMachines, nightCardIds, placements, untilMustOut, otOn, schedule, clock, pins, dayIds]);
 
   const gateExtras = useMemo(() => extras.filter((extra) => extra.gate === gate), [extras, gate]);
   const board = useMemo(() => withChanges(gateExtras), [withChanges, gateExtras]);
   const columns = useMemo(() => boardColumns(board.lines, board.placed), [board]);
-  const moved = useMemo(() => movedLots(placements, board.placed), [placements, board.placed]);
+  // The lots an added or stopped machine moved; one placed by hand says so itself.
+  const moved = useMemo(
+    () => new Map([...movedLots(placements, board.system)].filter(([id]) => !board.pinned.has(id))),
+    [placements, board.system, board.pinned],
+  );
+  const overBefore = useMemo(
+    () => applyPins(placements, baseLines, pins, dayIds, { now, clock }).placed.filter((item) => item.shift === "over").length,
+    [placements, baseLines, pins, dayIds, now, clock],
+  );
   const placed = useMemo(() => columns.flatMap((column) => column.lots), [columns]);
   // AT-FIN: lines belong to MP groups and are never added or stopped here (utils/mpBoard.ts).
   const mp = useMemo(() => buildMpBoard(gate, date, lots, capacity, nightCardIds), [gate, date, lots, capacity, nightCardIds]);
@@ -143,6 +158,17 @@ export function useLineBoard({ gate, date, lots, capacity, fullCapacity, gateDay
       over: next.over,
     };
   }, [withChanges, gateExtras, board]);
+  const lineIndex = useCallback((key: string) => board.lines.findIndex((line) => line.key === key), [board.lines]);
+  /** Why a lot cannot be put on a line and shift by hand; null when it can, however full the line is. */
+  const placeBlocked = useCallback((lot: LotItem, lineKey: string, shift: PinShift) =>
+    pinBlocked(lot, lineIndex(lineKey), shift, board.lines, { now, clock }), [lineIndex, board.lines, now, clock]);
+  /** The pins after a drop, or null when nothing changes. */
+  const pinsAfterDrop = useCallback((lotId: string, lineKey: string, shift: PinShift, target?: DropPlace["target"]) => {
+    const line = lineIndex(lineKey);
+    const lot = board.placed.find((item) => item.lot.id === lotId)?.lot;
+    if (!lot || pinBlocked(lot, line, shift, board.lines, { now, clock })) return null;
+    return dropPin(pins, board, board.lines, lotId, { line, shift, target });
+  }, [lineIndex, board, pins, now, clock]);
   // Stopped lines of the capacity setting, and those of them that are stopped at this moment.
   const stopped = useMemo(() => lines.filter((line) => line.stop), [lines]);
   const stoppedNow = stopped.filter((line) => now !== null && workMinute(line.stop!.startTime) <= now).length;
@@ -153,7 +179,7 @@ export function useLineBoard({ gate, date, lots, capacity, fullCapacity, gateDay
       moved: new Map() as typeof moved, named, preview, previewUndo, now, closed: [] as typeof closed,
       lineTotal: baseLines.length, opened: [] as typeof board.opened, stopped: [] as typeof stopped, running: mp.columns.length,
       baseLines, over: mp.over.length, overBefore: mp.over.length, runs: { day: full.day > 0, night: full.night > 0 },
-      schedule, otOn, clock,
+      schedule, otOn, clock, pinned: new Set() as typeof board.pinned, lost: new Map() as typeof board.lost, placeBlocked, pinsAfterDrop,
     };
   }
   return {
@@ -165,11 +191,15 @@ export function useLineBoard({ gate, date, lots, capacity, fullCapacity, gateDay
     running: lines.length - stoppedNow,
     baseLines,
     over: board.over,
-    overBefore: placements.filter((item) => item.shift === "over").length,
+    overBefore,
     runs: { day: full.day > 0, night: full.night > 0 },
     schedule,
     otOn,
     clock,
+    pinned: board.pinned,
+    lost: board.lost,
+    placeBlocked,
+    pinsAfterDrop,
   };
 }
 

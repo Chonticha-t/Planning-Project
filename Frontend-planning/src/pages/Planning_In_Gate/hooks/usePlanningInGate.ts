@@ -28,6 +28,7 @@ import {
   mergeInGateOrders,
   orderScopeKey,
 } from "../utils/inGateOrder";
+import { pinChanges, pinsOnDay, samePins, type LotPin } from "../utils/lotPins";
 import { saveInGateOrder } from "./inGateOrderApi";
 import { useInGateOrders } from "./useInGateOrders";
 import { useSavedPlan } from "./useSavedPlan";
@@ -38,6 +39,7 @@ const CATEGORIES: InGateCategory[] = ["ALL", "EFPC_GEN", "EFPC_AUTO", "EFPC_NON"
 const DEFAULT_FPC_GATES = ["FVAC", "AT-FVAC", "FADL", "AT-FADL", "NON-FADL", "NON-FBLK", "FIN", "AT-FIN", "NON-FIN"];
 const DEFAULT_SMT_GATES = ["MMOT", "MBLK", "MFIN"];
 const TODAY_CHECK_MS = 60000;
+const NO_PINS: readonly LotPin[] = [];
 
 export interface StagedReorder {
   scopeKey: string;
@@ -94,6 +96,8 @@ export default function usePlanningInGate() {
 
   const [draftCardOrder, setDraftCardOrder] = useState<BoardCardOrder>(new Map());
   const [resetScopes, setResetScopes] = useState<ReadonlySet<string>>(new Set());
+  // Lots placed by hand and not saved yet, the whole list of a gate and day.
+  const [draftPins, setDraftPins] = useState<ReadonlyMap<string, readonly LotPin[]>>(new Map());
   const [saving, setSaving] = useState(false);
   const [historyRefreshToken, setHistoryRefreshToken] = useState(0);
 
@@ -102,6 +106,7 @@ export default function usePlanningInGate() {
   useEffect(() => {
     setDraftCardOrder(new Map());
     setResetScopes(new Set());
+    setDraftPins(new Map());
   }, [revisionFingerprint]);
 
   const planCardOrder = useMemo(() => readBoardCardOrder(saved?.snapshot.boardCardOrder), [saved]);
@@ -225,25 +230,49 @@ export default function usePlanningInGate() {
     return findDirtyOrderScopes(allBoardLots, savedCardOrder, effectiveCardOrder);
   }, [saved, allBoardLots, savedCardOrder, effectiveCardOrder, draftCardOrder.size, resetScopes.size]);
 
-  const hasUnsavedChanges = dirtyScopes.length > 0 || resetScopes.size > 0;
+  const savedPins = useMemo(
+    () => new Map(inGateOrders.orders.map((order) => [orderScopeKey(order.gate, order.date), order.pins ?? NO_PINS])),
+    [inGateOrders.orders],
+  );
+  /** The lots placed by hand on a gate and day as the board shows them: the draft, else what is saved. */
+  const pinsOf = (key: string): readonly LotPin[] =>
+    draftPins.get(key) ?? (resetScopes.has(key) ? NO_PINS : savedPins.get(key) ?? NO_PINS);
+  // A saved draft stays until the saved list has come back, so the lots do not jump back in between.
+  useEffect(() => {
+    setDraftPins((prev) => {
+      const open = [...prev].filter(([key, draft]) => !samePins(draft, savedPins.get(key) ?? NO_PINS));
+      return open.length === prev.size ? prev : new Map(open);
+    });
+  }, [savedPins]);
+  const dirtyPinKeys = [...draftPins].filter(([key, pins]) => !samePins(pins, savedPins.get(key) ?? NO_PINS)).map(([key]) => key);
+  const pins = pinsOf(orderScopeKey(gate, date));
+  // The day's whole queue, whatever the category shows, so a lot placed by hand keeps its place between the others.
+  const dayIds = useMemo(
+    () => savedPlanLots.filter((lot) => lot.gate === gate && lot.plannedDate === date).map((lot) => lot.id),
+    [savedPlanLots, gate, date],
+  );
+
+  const hasUnsavedChanges = dirtyScopes.length > 0 || resetScopes.size > 0 || dirtyPinKeys.length > 0;
 
   const pendingDiff = useMemo(() => {
     if (!saved || !hasUnsavedChanges) return null;
-    return computeOrderDiff({ capacity: boardCapacity }, savedDayPlanLots, dayPlanLots, excludedFromDayQueueIds, planNightCardIds);
-  }, [saved, boardCapacity, hasUnsavedChanges, savedDayPlanLots, dayPlanLots, excludedFromDayQueueIds, planNightCardIds]);
+    const diff = computeOrderDiff({ capacity: boardCapacity }, savedDayPlanLots, dayPlanLots, excludedFromDayQueueIds, planNightCardIds);
+    const placed = pinChanges(pinsOnDay(savedPins.get(orderScopeKey(gate, date)) ?? NO_PINS, dayIds), pins, dayPlanLots);
+    return diff || placed.length ? { moves: [], pushedOut: [], nowFit: [], ...diff, pins: placed } : null;
+  }, [saved, boardCapacity, hasUnsavedChanges, savedDayPlanLots, dayPlanLots, excludedFromDayQueueIds, planNightCardIds, savedPins, pins, dayIds, gate, date]);
 
   const currentOrder = useMemo(
     () => inGateOrders.orders.find((order) => order.gate === gate && order.date === date) ?? null,
     [inGateOrders.orders, gate, date],
   );
   const currentScopeKey = orderScopeKey(gate, date);
-  const hasSavedCurrentOrder = hasActiveInGateOrder(currentOrder);
+  const hasSavedCurrentOrder = hasActiveInGateOrder(currentOrder) || Boolean(currentOrder?.pins?.length);
   const isCurrentScopeReset = resetScopes.has(currentScopeKey);
   const canResetOrder = Boolean(
     saved
     && !saving
-    && !isCurrentScopeReset
-    && (hasSavedCurrentOrder || dirtyScopes.some((scope) => scope.key === currentScopeKey)),
+    && (dirtyPinKeys.includes(currentScopeKey)
+      || (!isCurrentScopeReset && (hasSavedCurrentOrder || dirtyScopes.some((scope) => scope.key === currentScopeKey)))),
   );
 
   const stageReorderById = (
@@ -288,9 +317,22 @@ export default function usePlanningInGate() {
     setDraftCardOrder(nextOrder);
   };
 
+  /** The day's lots placed by hand after one more was dropped or given back; back to what is saved is no draft. */
+  const stagePins = (changed: readonly LotPin[]) => {
+    const next = pinsOnDay(changed, dayIds);
+    const stored = isCurrentScopeReset ? NO_PINS : savedPins.get(currentScopeKey) ?? NO_PINS;
+    setDraftPins((prev) => {
+      const drafts = new Map(prev);
+      if (samePins(next, stored)) drafts.delete(currentScopeKey);
+      else drafts.set(currentScopeKey, next);
+      return drafts;
+    });
+  };
+
   const undoOrder = () => {
     setDraftCardOrder(new Map());
     setResetScopes(new Set());
+    setDraftPins(new Map());
   };
 
   const resetCurrentOrder = () => {
@@ -302,6 +344,7 @@ export default function usePlanningInGate() {
       next.delete(scopeKey);
       return next;
     });
+    setDraftPins((prev) => new Map([...prev].filter(([key]) => key !== scopeKey)));
     if (hasSavedCurrentOrder) {
       setResetScopes((prev) => {
         const next = new Set(prev);
@@ -315,7 +358,7 @@ export default function usePlanningInGate() {
   };
 
   const saveOrder = async (reason?: string) => {
-    if (!saved || (!dirtyScopes.length && !resetScopes.size) || saving) return;
+    if (!saved || !hasUnsavedChanges || saving) return;
     setSaving(true);
     const ordersByScope = new Map(inGateOrders.orders.map((order) => [orderScopeKey(order.gate, order.date), order]));
     const scopesToSave = dirtyScopes.map((scope) => ({
@@ -323,7 +366,8 @@ export default function usePlanningInGate() {
       isReset: resetScopes.has(scope.key),
     }));
     const includedKeys = new Set(scopesToSave.map((scope) => scope.key));
-    for (const resetKey of resetScopes) {
+    // Days whose queue did not move: reset, or only with lots placed by hand.
+    for (const resetKey of new Set([...resetScopes, ...dirtyPinKeys])) {
       if (includedKeys.has(resetKey)) continue;
       let parsedGate: string;
       let parsedDate: string;
@@ -344,7 +388,7 @@ export default function usePlanningInGate() {
         afterIds: afterLots.map((lot) => lot.id),
         beforeLots,
         afterLots,
-        isReset: true,
+        isReset: resetScopes.has(resetKey),
       });
     }
 
@@ -377,6 +421,7 @@ export default function usePlanningInGate() {
           nowFitLots: diff?.nowFit ?? [],
           reason: reason ?? (scope.isReset ? `Reset to ${scope.gate} Version ${planRevision}` : undefined),
           resetToPlan: scope.isReset,
+          ...(inGateOrders.pinReady ? { pins: pinsOnDay(pinsOf(scope.key), scope.afterIds) } : {}),
         });
         savedKeys.push(scope.key);
         lastRevision = result.order.revision;
@@ -505,5 +550,6 @@ export default function usePlanningInGate() {
     hasUnsavedChanges, saving, currentOrder, hasSavedCurrentOrder, isCurrentScopeReset, canResetOrder,
     pendingDiff, historyRefreshToken,
     stageReorderById, confirmReorder, undoOrder, resetCurrentOrder, saveOrder,
+    pins, dayIds, pinReady: inGateOrders.pinReady, stagePins,
   };
 }
