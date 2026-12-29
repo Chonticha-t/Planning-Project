@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { LotItem, LotStatus } from "../types";
 import type { PlanUpdateItem } from "./levelingCalculations.ts";
-import { countUpdates, describeUpdate, findSameCard, lotPlaceText, lotUpdatesOf, notNeededText } from "./lotUpdates.ts";
+import { findSameCard, lotPlaceText, lotUpdatesOf, notNeededText, sameCardKey } from "./lotUpdates.ts";
 import { buildSelectionFromItems } from "./updateSelection.ts";
 
 const GATES = ["AT-FVAC", "AT-FADL", "AT-FIN"];
@@ -27,8 +27,7 @@ test("a lot shows its own updates on every gate, in board order", () => {
   const found = lotUpdatesOf(card(), [
     update({ gate: "AT-FIN", lotNo: "L1" }), update({ lotNo: "L2" }), update({ lotNo: "L1" }), update({ gate: "AT-FVAC", lotNo: "L1", category: "removed_wip" }),
   ], GATES);
-  assert.deepEqual(found.own.map((group) => group.gate), GATES);
-  assert.equal(countUpdates(found.own), 3);
+  assert.deepEqual(found.own.map((item) => [item.gate, item.lotNo]), GATES.map((gate) => [gate, "L1"]));
   assert.deepEqual(found.inputWip, []);
 });
 
@@ -36,27 +35,27 @@ test("Input WIP of the same product at the same gate is listed apart from the lo
   const found = lotUpdatesOf(card(), [
     inputWip(), inputWip({ gate: "AT-FIN" }), inputWip({ prdName: "PRD-B" }), update({ lotNo: "L1" }),
   ], GATES);
-  assert.equal(countUpdates(found.own), 1);
-  assert.deepEqual(found.inputWip.map((group) => [group.gate, group.items.length]), [["AT-FADL", 1]]);
+  assert.deepEqual(found.own.map((item) => item.lotNo), ["L1"]);
+  assert.deepEqual(found.inputWip.map((item) => [item.gate, item.prdName]), [["AT-FADL", "PRD-A"]]);
 });
 
 test("a lot that replaces Input WIP owns that update; the product's other lots do not", () => {
   const replaced = inputWip({ category: "need_to_lot", lotNo: "L1, L3", lotNos: ["L1", "L3"], actionLabel: "Replace" });
-  assert.equal(countUpdates(lotUpdatesOf(card(), [replaced], GATES).own), 1);
+  assert.equal(lotUpdatesOf(card(), [replaced], GATES).own.length, 1);
   const other = lotUpdatesOf(card({ label: "L2" }), [replaced], GATES);
-  assert.deepEqual([countUpdates(other.own), countUpdates(other.inputWip)], [0, 1]);
+  assert.deepEqual([other.own.length, other.inputWip.length], [0, 1]);
 });
 
 test("an Input WIP card lists every due that its Apply changes at the gate", () => {
   const need = card({ id: "NEED:1", kind: "need", label: "Input WIP" });
   const found = lotUpdatesOf(need, [inputWip(), inputWip({ dueDate: "2027-01-15" }), inputWip({ gate: "AT-FIN", dueDate: "2027-01-15" })], GATES);
-  assert.deepEqual(found.own.map((group) => [group.gate, group.items.length]), [["AT-FADL", 2]]);
+  assert.deepEqual(found.own.map((item) => [item.gate, item.dueDate]), [["AT-FADL", "2026-12-30"], ["AT-FADL", "2027-01-15"]]);
   assert.deepEqual(found.inputWip, []);
 });
 
 test("Apply of one lot sends only that lot, per gate", () => {
   const { own } = lotUpdatesOf(card(), [update({}), update({ gate: "AT-FIN" }), update({ lotNo: "L2", syncTokens: ["L2"] })], GATES);
-  const selection = buildSelectionFromItems(own.flatMap((group) => group.items), GATES);
+  const selection = buildSelectionFromItems(own, GATES);
   assert.deepEqual(selection.gates, ["AT-FADL", "AT-FIN"]);
   assert.deepEqual(selection.syncLotsByGate, { "AT-FADL": ["L1"], "AT-FIN": ["L1"] });
   assert.deepEqual([selection.selectedCount, selection.summaryText], [2, "Update 2"]);
@@ -67,18 +66,6 @@ test("Apply opens Past at the earliest past date of each gate", () => {
     update({ pastDate: true, arriveBy: "2026-12-23" }), update({ pastDate: true, arriveBy: "2026-12-21" }), update({ gate: "AT-FIN" }),
   ], GATES);
   assert.deepEqual(selection.pastDateByGate, { "AT-FADL": "2026-12-21" });
-});
-
-test("updates are described with their old and new value", () => {
-  assert.deepEqual(describeUpdate(update({ currentPlanDate: "2027-01-18", newPlanDate: "2026-12-23", pastDate: true })), {
-    title: "Arrival date", from: "18/01/27", to: "23/12/26", detail: "26 days earlier · before today, so it goes to Past",
-  });
-  assert.deepEqual(describeUpdate(update({ category: "due_changed", oldDueDate: "2026-12-30", dueDate: "2027-01-05" })),
-    { title: "SO due", from: "30/12/26", to: "05/01/27" });
-  assert.deepEqual(describeUpdate(inputWip()),
-    { title: "Input WIP no longer needed", detail: "20,639 pcs · Arrives 23/12/26 · Due 30/12/26" });
-  assert.deepEqual(describeUpdate(inputWip({ needChangeKind: "qty", oldQty: 1000, newQty: 1500 })),
-    { title: "Input WIP quantity", from: "1,000 pcs", to: "1,500 pcs", detail: "Due 30/12/26" });
 });
 
 const status = (over: Partial<LotStatus> = {}): LotStatus => ({
@@ -109,4 +96,12 @@ test("the open card is found again after its arrive date changed its id", () => 
   assert.equal(findSameCard([card({ id: "x", label: "L2" })], card()), null);
   // Two cards of the same lot on the gate: neither is surely the one that was open.
   assert.equal(findSameCard([moved, card({ id: "z" })], card()), null);
+});
+
+test("the tab keeps its place while Apply changes the card's id, and starts again on another card", () => {
+  const key = sameCardKey(card());
+  assert.ok(key);
+  assert.equal(sameCardKey(card({ id: "LOT:L1@2026-12-23|AT-FADL", dueDate: "2027-01-05" })), key);
+  assert.notEqual(sameCardKey(card({ label: "L2" })), key);
+  assert.notEqual(sameCardKey(card({ gate: "AT-FIN" })), key);
 });
