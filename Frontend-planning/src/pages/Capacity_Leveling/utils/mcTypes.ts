@@ -1,3 +1,5 @@
+import type { ShiftCapacity } from "../types";
+
 /**
  * Gates whose MC is entered per machine type. MC is the sum of the types and is still what the
  * capacity uses. Same gates and keys as MC_TYPE_GATES in the backend capacityLeveling.js.
@@ -38,4 +40,29 @@ export const mcTypesLabel = (gate: string, types: McTypes | null | undefined) =>
   const list = mcTypesOf(gate);
   if (!list || !types || sumMcTypes(types) === null) return null;
   return list.map((type) => `${type.key} ${types[type.key] ?? 0}`).join(" · ");
+};
+
+interface TypedMinutes { mcType?: string | null; min: number }
+
+/**
+ * How full a shift is with the lots `placed` in it and those `adding` (being dropped on it). A lot of a machine type has only
+ * that type's machines, so the % is the fullest type's, never below the whole shift's, as in the day's cell. `leftMin`
+ * is what is free for the lots being added, `overMin` what of them does not fit. `pools` starts with the whole shift.
+ */
+export const shiftUse = (shift: ShiftCapacity | undefined, placed: readonly TypedMinutes[], adding: readonly TypedMinutes[] = []) => {
+  const sum = (lots: readonly TypedMinutes[], type: string | null) =>
+    lots.reduce((total, lot) => total + (type === null || lot.mcType === type ? lot.min : 0), 0);
+  const pools = [[null, shift?.capacityMin ?? 0] as const, ...Object.entries(shift?.mcTypeCapacityMin ?? {})]
+    .map(([type, capMin]) => {
+      const usedMin = sum(placed, type);
+      return { type, capMin, usedMin, addMin: sum(adding, type), leftMin: Math.max(0, capMin - usedMin) };
+    });
+  const limits = pools.filter((pool) => pool.type === null || pool.addMin > 0);
+  const filled = pools.filter((pool) => pool.capMin > 0);
+  return {
+    pools,
+    pct: filled.length ? Math.max(...filled.map((pool) => Math.round(((pool.usedMin + pool.addMin) / pool.capMin) * 100))) : null,
+    leftMin: Math.min(...limits.map((pool) => pool.leftMin)),
+    overMin: Math.max(0, ...limits.map((pool) => pool.addMin - pool.leftMin)),
+  };
 };

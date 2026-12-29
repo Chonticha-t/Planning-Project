@@ -280,16 +280,14 @@ export const moveBoardCardsToShift = (
   const groupIdSet = new Set(group.map((lot) => lot.id));
   const remaining = group.filter((lot) => !ids.has(lot.id));
 
+  // Machine types (AT-FVAC) queue apart: behind another type's Day lots, the card could sit after one of its own
+  // type in Night, which has closed Day for it. Lots without a type, so every other gate, match each other.
+  const types = new Set(moving.map((lot) => lot.mcType ?? null));
   let insertAt = 0;
-  if (targetShift === "day") {
-    for (let i = 0; i < remaining.length; i++) {
-      if (statusOf(remaining[i]) === "day") insertAt = i + 1;
-    }
-  } else {
-    for (let i = 0; i < remaining.length; i++) {
-      const st = statusOf(remaining[i]);
-      if (st === "day" || st === "night") insertAt = i + 1;
-    }
+  for (let i = 0; i < remaining.length; i++) {
+    if (!types.has(remaining[i].mcType ?? null)) continue;
+    const st = statusOf(remaining[i]);
+    if (st === "day" || (st === "night" && targetShift === "night")) insertAt = i + 1;
   }
   remaining.splice(insertAt, 0, ...moving);
 

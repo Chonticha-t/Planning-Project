@@ -261,7 +261,9 @@ export function capacityLeft(
     const split = resolveShiftSplit(day, shift, options.requiredDay);
     const remaining = shiftMinutesLeft(shift, now, value.capacityMin, { ...split, schedule });
     const left = value.capacityMin > 0 ? remaining / value.capacityMin : 0;
-    return { ...value, capacityMin: remaining, timeLeft: left };
+    const types = value.mcTypeCapacityMin;
+    return { ...value, capacityMin: remaining, timeLeft: left,
+      ...(types ? { mcTypeCapacityMin: Object.fromEntries(Object.entries(types).map(([type, min]) => [type, round2(min * left)])) } : {}) };
   };
   const shifts = { day: cut("day"), night: cut("night") };
   const open = [shifts.day, shifts.night].filter((shift) => shift?.open);
@@ -396,41 +398,28 @@ const linesFor = (lot: LotItem, lines: readonly LineOption[]): number[] => {
 
 /**
  * The shift of each lot with the time the lines have left. On a gate with machine types
- * (AT-FVAC Q, P) each type shares only its own machines' time: a Q lot cannot use a free P machine.
- * A lot longer than all the D/S time left goes to N/S without holding back the shorter lots behind it.
+ * (AT-FVAC Q, P) `allocateBoardShifts` gives each type only its own machines' time: a Q lot cannot use a free P machine.
+ * A lot longer than all the D/S time left on its machines goes to N/S without holding back the shorter lots behind it.
  */
 export function allocateOnLines(
   lots: readonly LotItem[], lines: readonly LineOption[], day: CapacityDay, gate: string, date: string, nightCardIds: ReadonlySet<string>,
 ): Map<string, BoardShiftAllocation> {
-  const share = (items: readonly LotItem[], own: readonly number[]) => {
-    const shift = (code: Shift) => {
-      const running = own.filter((index) => lines[index].shifts[code]).map((index) => lines[index].shiftMin[code]);
-      return { ...day.shifts[code], capacityMin: running.includes(null) ? null : running.reduce<number>((sum, value) => sum + (value ?? 0), 0) };
-    };
-    const shifts = { day: shift("day"), night: shift("night") };
-    const dayLeft = shifts.day.capacityMin ?? 0;
-    const tooLong = dayLeft > 0 ? items.filter((lot) => (lotLoad(lot) ?? 0) > dayLeft).map((lot) => lot.id) : [];
-    return allocateBoardShifts({ capacity: { [gate]: { [date]: { ...day, shifts } } } },
-      [...items], { excludePassed: true, nightCardIds: tooLong.length ? new Set([...nightCardIds, ...tooLong]) : nightCardIds });
+  const minutes = (code: Shift, own: readonly number[]) => {
+    const running = own.filter((index) => lines[index].shifts[code]).map((index) => lines[index].shiftMin[code]);
+    return running.includes(null) ? null : running.reduce<number>((sum, value) => sum + (value ?? 0), 0);
   };
-  const groups = new Map<string, { own: number[]; items: LotItem[] }>();
-  for (const lot of lots) {
-    const own = linesFor(lot, lines);
-    const group = groups.get(own.join()) ?? { own, items: [] };
-    group.items.push(lot);
-    groups.set(own.join(), group);
-  }
-  const result = new Map<string, BoardShiftAllocation>();
-  for (const { own, items } of groups.values()) {
-    // Lots of no type may use any line, so they queue behind the typed lots ahead of them.
-    const wide = own.length === lines.length && groups.size > 1;
-    const shared = share(wide ? lots : items, own);
-    for (const lot of items) for (const id of [lot.id, ...(lot.sourceIds ?? [])]) {
-      const allocation = shared.get(id);
-      if (allocation) result.set(id, allocation);
-    }
-  }
-  return result;
+  const types = new Map(lots.flatMap((lot) => (lot.mcType ? [[lot.mcType, linesFor(lot, lines)] as const] : [])));
+  const shift = (code: Shift) => ({
+    ...day.shifts[code],
+    capacityMin: minutes(code, lines.map((_, index) => index)),
+    mcTypeCapacityMin: Object.fromEntries([...types].map(([type, own]) => [type, minutes(code, own) ?? 0])),
+  });
+  const tooLong = lots.filter((lot) => {
+    const dayLeft = minutes("day", linesFor(lot, lines)) ?? 0;
+    return dayLeft > 0 && (lotLoad(lot) ?? 0) > dayLeft;
+  }).map((lot) => lot.id);
+  return allocateBoardShifts({ capacity: { [gate]: { [date]: { ...day, shifts: { day: shift("day"), night: shift("night") } } } } },
+    [...lots], { excludePassed: true, nightCardIds: tooLong.length ? new Set([...nightCardIds, ...tooLong]) : nightCardIds });
 }
 
 /** Whether a closing takes time from this shift. */

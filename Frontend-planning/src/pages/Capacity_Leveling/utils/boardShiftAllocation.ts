@@ -1,6 +1,7 @@
-import type { BoardShiftAllocation, CapacityResourceGroup, LevelingData, LotItem } from "../types";
+import type { BoardShiftAllocation, CapacityResourceGroup, LevelingData, LotItem, Shift, ShiftCapacity } from "../types";
 import { applyBoardCardOrder, type BoardCardOrder } from "./boardCardOrder.ts";
 import { buildBoardLots, lotKind, ZERO_LOAD_TEXT, zeroLoadReason } from "./levelingCalculations.ts";
+import { mcTypesOf } from "./mcTypes.ts";
 import { isMpGate, mpCauseText, mpDays, type MpDay } from "./mpLines.ts";
 
 const SMT_GATES = new Set(["MMOT", "MBLK", "MFIN"]);
@@ -23,6 +24,8 @@ const minuteUnits = (value: number | null | undefined): number | null => {
 type Budget = {
   day: number;
   night: number;
+  /** What the whole gate has left, shared by its machine types; the same as day / night on a gate without types. */
+  gate: { day: number; night: number };
   fullDay: number;
   fullNight: number;
   dayClosed: boolean;
@@ -73,6 +76,8 @@ const mpAllocation = (lot: LotItem, day: MpDay): BoardShiftAllocation | null => 
  * single full shift overflow on their own without locking remaining shift capacity for normal lots.
  * Cards listed in `options.nightCardIds` are placed directly into Night Shift without consuming or
  * closing Day Shift capacity for normal lots.
+ * On a gate with machine types (AT-FVAC: Q, P) all of this runs per type: a lot takes only its own type's minutes, and one
+ * type moving on to Night leaves Day open for the other. A lot of no type may use what any machine has left.
  * AT-FIN (LINE_MP_GATES) does not share one pool of minutes: its lots are laid on lines per MP group (mpLines.ts).
  */
 export const allocateBoardShifts = (
@@ -82,6 +87,7 @@ export const allocateBoardShifts = (
 ) => {
   const result = new Map<string, BoardShiftAllocation>();
   const budgets = new Map<string, Budget>();
+  const gateLeft = new Map<string, Budget["gate"]>();
   const physicalLots = new Map<string, BoardShiftAllocation>();
   const record = (lot: LotItem, allocation: BoardShiftAllocation) => {
     result.set(lot.id, allocation);
@@ -104,21 +110,27 @@ export const allocateBoardShifts = (
 
     const hasGroupedCapacity = Boolean(data.capacityByGroup);
     const resourceGroup = hasGroupedCapacity ? lotResourceGroup(lot) : "ALL";
-    const key = hasGroupedCapacity
-      ? JSON.stringify([resourceGroup, lot.gate, lot.plannedDate])
-      : JSON.stringify([lot.gate, lot.plannedDate]);
+    const capacity = hasGroupedCapacity
+      ? data.capacityByGroup?.[resourceGroup as CapacityResourceGroup]?.[lot.gate]?.[lot.plannedDate] ?? data.capacity[lot.gate]?.[lot.plannedDate]
+      : data.capacity[lot.gate]?.[lot.plannedDate];
+    const day = capacity?.shifts?.day;
+    const night = capacity?.shifts?.night;
+    const typeMin = (shift: ShiftCapacity | undefined) => (lot.mcType ? shift?.mcTypeCapacityMin?.[lot.mcType] : undefined);
+    const mcType = typeMin(day) !== undefined || typeMin(night) !== undefined ? lot.mcType! : null;
+    const gateKey = JSON.stringify([resourceGroup, lot.gate, lot.plannedDate]);
+    const key = JSON.stringify([gateKey, mcType]);
     let budget = budgets.get(key);
     if (!budget) {
-      const capacity = hasGroupedCapacity
-        ? data.capacityByGroup?.[resourceGroup as CapacityResourceGroup]?.[lot.gate]?.[lot.plannedDate] ?? data.capacity[lot.gate]?.[lot.plannedDate]
-        : data.capacity[lot.gate]?.[lot.plannedDate];
-      const day = capacity?.shifts?.day;
-      const night = capacity?.shifts?.night;
-      const dayUnits = capacity?.off ? 0 : day ? minuteUnits(day.open ? day.capacityMin : 0) : null;
-      const nightUnits = capacity?.off ? 0 : night ? minuteUnits(night.open ? night.capacityMin : 0) : null;
+      const units = (shift: ShiftCapacity | undefined, own?: number) =>
+        capacity?.off ? 0 : shift ? minuteUnits(shift.open ? own ?? shift.capacityMin : 0) : null;
+      const gate = gateLeft.get(gateKey) ?? { day: units(day) ?? 0, night: units(night) ?? 0 };
+      gateLeft.set(gateKey, gate);
+      const dayUnits = units(day, typeMin(day));
+      const nightUnits = units(night, typeMin(night));
       budget = {
         day: dayUnits ?? 0,
         night: nightUnits ?? 0,
+        gate,
         fullDay: dayUnits ?? 0,
         fullNight: nightUnits ?? 0,
         dayClosed: false,
@@ -129,6 +141,9 @@ export const allocateBoardShifts = (
     }
 
     const demand = minuteUnits(lot.loadMin);
+    const left = { day: Math.min(budget.day, budget.gate.day), night: Math.min(budget.night, budget.gate.night) };
+    const take = (shift: Shift, amount: number) => { budget[shift] -= amount; budget.gate[shift] -= amount; };
+    const typeNote = mcType ? ` Only ${mcTypesOf(lot.gate)?.find((type) => type.key === mcType)?.label ?? mcType} machines can run this lot.` : "";
     const isManualNight = Boolean(
       options.nightCardIds &&
       options.nightCardIds.size > 0 &&
@@ -147,8 +162,8 @@ export const allocateBoardShifts = (
       budget.blocked = budget.blocked ?? "A higher-priority lot has no valid workload; shift allocation is pending.";
     } else if (isManualNight) {
       // Explicitly placed in Night Shift: use Night capacity directly without closing Day for normal lots.
-      if (!budget.nightClosed && demand <= budget.night) {
-        budget.night -= demand;
+      if (!budget.nightClosed && demand <= left.night) {
+        take("night", demand);
         allocation = { status: "night", dayMin: 0, nightMin: demand / 100, overflowMin: 0 };
       } else {
         if (demand <= budget.fullNight) budget.nightClosed = true;
@@ -157,16 +172,16 @@ export const allocateBoardShifts = (
           dayMin: 0,
           nightMin: 0,
           overflowMin: demand / 100,
-          reason: manualNightOverReason(demand, budget),
+          reason: manualNightOverReason(demand, { ...budget, ...left }) + typeNote,
         };
       }
-    } else if (!budget.dayClosed && demand <= budget.day) {
-      budget.day -= demand;
+    } else if (!budget.dayClosed && demand <= left.day) {
+      take("day", demand);
       allocation = { status: "day", dayMin: demand / 100, nightMin: 0, overflowMin: 0 };
-    } else if (!budget.nightClosed && demand <= budget.night) {
+    } else if (!budget.nightClosed && demand <= left.night) {
       // Once a lot moves to Night, close Day so smaller lower-priority lots never jump back into Day.
       budget.dayClosed = true;
-      budget.night -= demand;
+      take("night", demand);
       allocation = { status: "night", dayMin: 0, nightMin: demand / 100, overflowMin: 0 };
     } else {
       // Only lots that could fit a full shift lock that shift; oversized single lots overflow on their own.
@@ -177,7 +192,7 @@ export const allocateBoardShifts = (
         dayMin: 0,
         nightMin: 0,
         overflowMin: demand / 100,
-        reason: overCapacityReason(demand, budget),
+        reason: overCapacityReason(demand, { ...budget, ...left }) + typeNote,
       };
     }
     physicalLots.set(physicalKey, allocation);

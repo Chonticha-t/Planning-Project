@@ -46,6 +46,8 @@ test("time left: a shift counts the share of its 12 hours still to come", () => 
   // A closed shift stays closed, and an unknown capacity stays unknown.
   assert.equal(capacityLeft(day({}, { open: false, capacityMin: 0 }), AT_14).capacityMin, 600);
   assert.equal(capacityLeft(day({ capacityMin: null }), AT_14).capacityMin, null);
+  // Each machine type's minutes are cut with the shift.
+  assert.deepEqual(capacityLeft(day({ mcTypeCapacityMin: { Q: 400, P: 800 } }), AT_14).shifts.day.mcTypeCapacityMin, { Q: 200, P: 400 });
 });
 
 test("an opened line works from its start (or now, when later) to the end of the shift chosen", () => {
@@ -193,6 +195,18 @@ test("each machine type has only its own time: Q lots never count on a free P ma
   assert.deepEqual([...new Set(none.after.filter((item) => item.lot.mcType === "Q").map((item) => item.shift))], ["over"]);
   assert.ok(none.after.every((item) => item.lot.mcType !== "Q" || item.line < 2));
   assert.equal(where(none.after).p, "2day");
+});
+
+test("today a lot of no type runs in the time the typed lots leave, not behind Q lots that found no machine", () => {
+  // 300 min left on each line in D/S, N/S over: three Q lots wait for the one Q machine while both P machines are free.
+  const lines = lineOptions(day({ mc: 3, mcNos: ["Q1", "P1", "P2"], capacityMin: 900 }, { open: false, capacityMin: 0, mc: 0 }),
+    [{ mcNo: "Q1", mcType: "Q-CURE" }, { mcNo: "P1", mcType: "P-TYPE" }, { mcNo: "P2", mcType: "P-TYPE" }]).options;
+  // The full shift's minutes per type stay in the setting; the lines hold what is left of them.
+  const capacity = day({ capacityMin: 900, mcTypeCapacityMin: { Q: 445, P: 890 } }, { open: false, capacityMin: 0 });
+  const queue = [lot("q1", 280, { mcType: "Q" }), lot("q2", 280, { mcType: "Q" }), lot("q3", 280, { mcType: "Q" }), lot("any", 280)]
+    .map((item) => ({ ...item, gate: "G", plannedDate: "D" }) as LotItem);
+  const shifts = allocateOnLines(queue, lines, capacity, "G", "D", new Set());
+  assert.deepEqual(queue.map((item) => shifts.get(item.id)?.status), ["day", "over", "over", "day"]);
 });
 
 test("a machine opened while another is closed takes its waiting lots, and closed lines take none back", () => {

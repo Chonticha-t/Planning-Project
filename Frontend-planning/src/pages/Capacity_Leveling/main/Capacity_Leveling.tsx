@@ -101,6 +101,7 @@ import { LevelingHeader } from "../components/LevelingHeader";
 import { GateLoadGrid } from "../components/GateLoadGrid";
 import { ReleaseBoard, type BoardJumpTarget } from "../components/ReleaseBoard";
 import { LotDetailSidePanel } from "../components/LotDetailSidePanel";
+import { shiftUse } from "../utils/mcTypes";
 import { countsPeople, isMpGate, mpDays, mpWorseDays } from "../utils/mpLines";
 import { GateDaySummaryCard } from "../components/GateDaySummaryCard";
 import { ConfirmExcludeNeedWipModal } from "../components/ConfirmExcludeNeedWipModal";
@@ -2137,16 +2138,17 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
         const needMin = Math.round(
           blockedLots.reduce((sum, lot) => sum + (lot.loadMin ?? 0), 0)
         );
-        const usedMin = Math.round(
+        // On AT-FVAC only the time of the lots' own machine type is free for them.
+        const leftMin = Math.round(shiftUse(
+          dayCap.shifts?.[shift],
           allCategoryBoardLots
             .filter((lot) => !lot.passedGate && lot.gate === firstMoving.gate && lot.plannedDate === targetDate)
-            .reduce((sum, lot) => {
-              const alloc = baseShiftAllocations.get(lot.sourceIds?.[0] ?? lot.id);
-              return sum + (shift === "day" ? (alloc?.dayMin ?? 0) : (alloc?.nightMin ?? 0));
-            }, 0)
-        );
-        const capMin = dayCap.shifts?.[shift]?.capacityMin ?? 0;
-        const leftMin = Math.max(0, Math.round(capMin - usedMin));
+            .map((lot) => ({
+              mcType: lot.mcType,
+              min: baseShiftAllocations.get(lot.sourceIds?.[0] ?? lot.id)?.[shift === "day" ? "dayMin" : "nightMin"] ?? 0,
+            })),
+          blockedLots.map((lot) => ({ mcType: lot.mcType, min: lot.loadMin ?? 0 }))
+        ).leftMin);
         const lotSubject = blockedLots.length === 1 ? "Lot takes" : `${blockedLots.length} lots take`;
         const shiftName = shift === "night" ? "Night Shift" : "Day Shift";
         const shortShift = shift === "night" ? "Night" : "Day";

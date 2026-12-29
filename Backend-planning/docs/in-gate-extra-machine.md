@@ -136,5 +136,5 @@ smartfactory owns the schema: change it in `capacity_leveling_v2`. `planning_db_
 - When a machine is stopped, the lots share the time that is left again in queue order. Lots that keep their
   shift keep their line; the stopped machine's lots join the line that runs their product, or else the line
   with the least work (`settleLots` in `Planning_In_Gate/utils/lineBoard.ts`, the rules of the whole board).
-- On AT-FVAC each machine type (Q, P) shares only its own machines' time today, so a Q lot never counts on a
-  free P machine.
+- On AT-FVAC each machine type (Q, P) shares only its own machines' time, today and on every other date, so a Q lot
+  never counts on a free P machine. A lot of no type takes what any machine has left.
