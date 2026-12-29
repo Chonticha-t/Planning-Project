@@ -4,13 +4,13 @@ import type { LotItem } from "../../Capacity_Leveling/types";
 import { smallToggleClass } from "../../Capacity_Leveling/utils/dialogStyles";
 import { loadStatus } from "../../Capacity_Leveling/utils/levelingCalculations";
 import { adviseMpDay, lotMp, mpAdviceText, mpShiftGroups } from "../../Capacity_Leveling/utils/mpLines";
+import type { ShiftOff } from "../../Capacity_Leveling/utils/shiftCalendar";
 import { ProductWipRoutingModal } from "../../Capacity_Leveling/components/ProductWipRoutingModal";
 import { prefetchProductWipRouting } from "../../Capacity_Leveling/hooks/api";
 import { lineGroups, type LineShiftPlan, type ShiftPlan, type ShiftSlice } from "../utils/lineBoard";
 import {
-  CHANGE_DONE, changeHours, isShiftEnded, otOf, shiftTimeNote, stopTakes, type ExtraMachine, type ShiftClockOptions, type UndoneChange,
+  CHANGE_DONE, changeHours, isShiftEnded, otOf, shiftTimeNote, stopTakes, type ExtraMachine, type ShiftClockOptions,
 } from "../utils/extraLines";
-import { undoneText } from "../utils/changeEffect";
 import type { LineBoardData } from "../hooks/useLineBoard";
 import { ROUTING_MESSAGES, useLotRouting, type LotRouting } from "../hooks/useLotRouting";
 import { routeBadge } from "../utils/routeBadge";
@@ -35,6 +35,9 @@ const slicesOf = (plan: LineShiftPlan, key: SectionKey) => (key === "over" || ke
 
 type Column = LineBoardData["columns"][number];
 
+/** Why a whole shift is closed on the date (shiftOff, the same words as Planning Leveling); null while it is open. */
+export type ShiftsOff = Record<"day" | "night", ShiftOff | null>;
+
 type StoredChange = Pick<ExtraMachine, "id" | "mcNo" | "action">;
 /** The tint of a line added (blue) or stopped (grey) during the shift. */
 const lineTint = (column: Column, head = false) => (column.extra ? (head ? "bg-[#316be8]/15" : "bg-[#316be8]/8")
@@ -42,6 +45,7 @@ const lineTint = (column: Column, head = false) => (column.extra ? (head ? "bg-[
 
 interface Props {
   board: LineBoardData;
+  shiftsOff: ShiftsOff;
   search: string;
   activeQueueLots?: readonly LotItem[];
   canEdit?: boolean;
@@ -50,8 +54,6 @@ interface Props {
   onStopMachine?: (mcNo: string) => void;
   /** Asks to undo a change: an added machine leaves, a stopped one runs again. */
   onUndoChange?: (change: StoredChange) => void;
-  /** The latest changes of this gate and date that someone took back. */
-  undone?: readonly UndoneChange[];
   saving?: boolean;
   /** The machine this planner just added: its column is scrolled into view once, since it sits after every other line. */
   justOpened?: { mcNo: string } | null;
@@ -69,13 +71,13 @@ interface Props {
  */
 export function LineBoard({
   board,
+  shiftsOff,
   search,
   activeQueueLots = [],
   canEdit = false,
   onDragReorder,
   onStopMachine,
   onUndoChange,
-  undone = [],
   saving = false,
   justOpened = null,
 }: Props) {
@@ -168,6 +170,7 @@ export function LineBoard({
       columns={tableColumns}
       plans={tablePlans}
       numbers={numbers}
+      shiftsOff={shiftsOff}
       matches={matches}
       routes={routing.routes}
       routeLoading={routing.loading}
@@ -198,9 +201,6 @@ export function LineBoard({
       <span>{moved.size} lot{moved.size === 1 ? "" : "s"} moved{moved.size > 0 && ", marked in blue"}</span>
       <span className="text-blue-950/70">Planning Leveling counts the same change in this date's capacity.</span>
     </div>}
-    {undone.length > 0 && <ul className="flex flex-col gap-0.5 px-1 text-xs tabular-nums text-base-content/60">
-      {undone.map((change) => <li key={change.id}>{undoneText(change, clock)}</li>)}
-    </ul>}
     {routing.error && (
       <div role="alert" className="text-xs text-amber-700">
         {routing.error}{" "}
@@ -277,6 +277,7 @@ function ShiftTable({
   columns,
   plans,
   numbers,
+  shiftsOff,
   matches,
   routes,
   routeLoading,
@@ -301,6 +302,7 @@ function ShiftTable({
   plans: readonly LineShiftPlan[];
   /** Line number shown in each column head. */
   numbers: readonly number[];
+  shiftsOff: ShiftsOff;
   matches: (lot: LotItem) => boolean;
   routes: ReadonlyMap<string, LotRouting>;
   routeLoading: boolean;
@@ -363,6 +365,24 @@ function ShiftTable({
         {empty && <tr><td colSpan={columns.length + 1} className="py-10 text-center text-base-content/50">No lot waiting for these lines on this date.</td></tr>}
         {!empty && sections.map((section) => {
           const depth = Math.max(0, ...plans.map((plan) => slicesOf(plan, section.key).length));
+          const shift = section.key === "day" || section.key === "night" ? section.key : null;
+          const off = shift && shiftsOff[shift];
+          // A closed shift is one row that says so, instead of a dash and "Not running" under every line.
+          if (shift && off && depth === 0 && !columns.some((column) => column.shifts[shift])) {
+            return <Fragment key={section.key}>
+              <tr className="border-b border-base-300 bg-slate-200">
+                <th scope="rowgroup" colSpan={columns.length + 1} className="px-3 py-1.5 text-left text-[11px] font-extrabold uppercase tracking-wide text-slate-600">
+                  {section.code}
+                  <span className="ml-2 rounded bg-slate-600 px-1.5 py-0.5 text-white">{off.label}</span>
+                </th>
+              </tr>
+              <tr className="border-b border-base-300" title={off.reason}>
+                <td colSpan={columns.length + 1} className="bg-[repeating-linear-gradient(-45deg,#f8fafc,#f8fafc_8px,#e9eef4_8px,#e9eef4_16px)] px-3 py-3 text-sm font-bold text-slate-700">
+                  {shift === "day" ? "Day" : "Night"} Shift is closed. No line runs.
+                </td>
+              </tr>
+            </Fragment>;
+          }
           return <Fragment key={section.key}>
             <tr className={`border-b border-base-300 ${section.band}`}>
               <th scope="rowgroup" colSpan={columns.length + 1} className={`px-3 py-1.5 text-left text-[11px] font-extrabold uppercase tracking-wide ${section.text}`}>

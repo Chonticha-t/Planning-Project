@@ -64,8 +64,8 @@ the gate's machines:
 - Capacity Configuration: the By date calendar names them on their date, from today on ("Line 7 added", "3 changes"), for
   the gate chosen there and, under Whole shift, the shift chosen there. The MC on the tile stays the setting, because a
   change covers only some hours. All Gates > Added / stopped lists them with Undo.
-- What was undone in the last 7 days: under the list in All Gates > Added / stopped (folded, at most 5) and under the board
-  in Planning In Gate (at most 2). Each machine of a date is named once, the last time, and not while it is added or
+- What was undone in the last 7 days: under the list in All Gates > Added / stopped (folded, at most 5) and in the
+  History panel of the gate and date in Planning In Gate, not on the board. Each machine of a date is named once, the last time, and not while it is added or
   stopped again (`latestUndone`); the table keeps every row.
 
 ## Table

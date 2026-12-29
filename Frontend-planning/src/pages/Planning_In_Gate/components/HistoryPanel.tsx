@@ -6,6 +6,8 @@ import type { OrderDiff, OrderHistoryEntry, SavedPlanInfo } from "../types";
 import { CapacityEffect, MoveLine } from "./HistoryParts";
 import { Skeleton } from "@/components/Skeleton";
 import type { LotItem } from "../../Capacity_Leveling/types";
+import type { ShiftClockOptions, UndoneChange } from "../utils/extraLines";
+import { undoneText } from "../utils/changeEffect";
 
 type Filter = "all" | "up" | "down";
 
@@ -17,6 +19,9 @@ interface HistoryPanelProps {
   plan: SavedPlanInfo | undefined;
   entries: OrderHistoryEntry[]; // newest first
   pending: OrderDiff | null; // unsaved moves
+  /** Machines added or stopped on this gate and date that someone took back, latest first. */
+  undone?: readonly UndoneChange[];
+  clock?: ShiftClockOptions;
   loading?: boolean;
   error?: string;
 }
@@ -29,6 +34,8 @@ export const HistoryPanel: React.FC<HistoryPanelProps> = ({
   plan,
   entries,
   pending,
+  undone = [],
+  clock,
   loading,
   error,
   snapshotLots,
@@ -205,6 +212,15 @@ export const HistoryPanel: React.FC<HistoryPanelProps> = ({
             </div>
           )}
           {firstLoad && <span role="status" className="sr-only">Loading order history…</span>}
+          {/* Not a queue move, so it stays out of the timeline and out of the lot filter. */}
+          {!filtering && undone.length > 0 && (
+            <section className="mb-5 rounded-xl border border-base-300/80 bg-base-200/30 px-3.5 py-3">
+              <h4 className="text-xs font-bold">Machine changes undone</h4>
+              <ul className="mt-1.5 space-y-1 text-xs tabular-nums text-base-content/70">
+                {undone.map((change) => <li key={change.id}>{undoneText(change, clock)}</li>)}
+              </ul>
+            </section>
+          )}
           <ol className="relative space-y-5 border-l-2 border-base-200 ml-2.5 pl-5">
             {/* Pending (Unsaved) */}
             {pending && pendingShown.length > 0 && (

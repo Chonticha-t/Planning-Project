@@ -19,6 +19,7 @@ import { LineBoard } from "../components/LineBoard";
 import { useExtraMachines } from "../hooks/useExtraMachines";
 import { useGateMachines } from "../hooks/useGateMachines";
 import { useLineBoard } from "../hooks/useLineBoard";
+import { shiftOff } from "../../Capacity_Leveling/utils/shiftCalendar";
 import { LineSummary } from "../components/LineSummary";
 import { AdjustCapacityDialog, UndoChangeDialog, type DialogDay } from "../components/AdjustCapacityDialog";
 import { boardChangeEffect, boardUndoEffect } from "../utils/changeEffect";
@@ -52,6 +53,10 @@ const Planning_In_Gate = () => {
   const later = date > today;
   const boardNow = factoryNow ?? (later && (machineChange || extraMachines.machines.some((item) => item.gate === gate)) ? SHIFT_START.day : null);
   const fullCapacity = saved?.snapshot.capacity?.[gate]?.[date];
+  const shiftsOff = useMemo(() => {
+    const offOf = (shift: "day" | "night") => (saved ? shiftOff(saved.snapshot, fullCapacity, date, shift) : null);
+    return { day: offOf("day"), night: offOf("night") };
+  }, [saved, fullCapacity, date]);
   const lineBoard = useLineBoard({
     gate, date, lots: activeQueueLots, capacity: dayCapacity, fullCapacity,
     requiredCapacity: saved?.snapshot.requiredCapacity?.[gate]?.[date],
@@ -248,6 +253,7 @@ const Planning_In_Gate = () => {
               <LineBoard
                 key={JSON.stringify([gate, date])}
                 board={lineBoard}
+                shiftsOff={shiftsOff}
                 search={tableSearch}
                 activeQueueLots={activeQueueLots}
                 canEdit={workMode === "edit"}
@@ -256,7 +262,6 @@ const Planning_In_Gate = () => {
                 onUndoChange={canChange ? (change) => void requirePlanner(() => setUndoId(change.id)) : undefined}
                 saving={extraMachines.busy}
                 justOpened={justAdded}
-                undone={extraMachines.undone.filter((item) => item.gate === gate && item.date === date).slice(0, 2)}
               />
             </div> : null}
         </div>
@@ -267,6 +272,8 @@ const Planning_In_Gate = () => {
             title={`${gate} · ${date}`}
             entries={orderHistory.entries}
             pending={pendingDiff}
+            undone={extraMachines.undone.filter((item) => item.gate === gate && item.date === date)}
+            clock={lineBoard.clock}
             loading={orderHistory.loading}
             error={orderHistory.error}
             snapshotLots={dayPlanLots}
