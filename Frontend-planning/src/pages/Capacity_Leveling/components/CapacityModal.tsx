@@ -65,7 +65,7 @@ import { mcTypesLabel, mcTypesOf, sameMcTypes, sumMcTypes, withMcType, type McTy
 import { changesOnDate, peopleGateReason } from "../utils/capacityChanges";
 import { dailyMcText, dateStatus, SPECIAL_LABEL, withSpecialDay } from "../utils/specialDays";
 import { hasStandard, resetGateToStandard, standardChanges, standardLabel } from "../utils/capacityStandard";
-import { capacityBasis, capacityFieldLabels, capacityFormula, formatHours, formulaLineMinutes, gatePeople, lineLimitText, mcText } from "../utils/capacityFormula";
+import { capacityBasis, capacityFieldLabels, capacityFormula, formatHours, formulaLineMinutes, gatePeople, lineLimitText, mcText, shiftOfType, typeMinutes, typeMinutesText } from "../utils/capacityFormula";
 import { customMcError, hasShiftErrors, shiftErrors, type ShiftErrors, type ShiftField } from "../utils/capacityValidation";
 import { BTN_PRIMARY, BTN_SECONDARY } from "../utils/dialogStyles";
 import type { EditingScope } from "../utils/editingPresence";
@@ -603,6 +603,10 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
   const activePeople = gateDayPeople(gateCfg);
   const fieldLabels = capacityFieldLabels(activeGate);
   const activeMcTypes = mcTypesOf(activeGate);
+  // Capacity is shown per machine type once every open shift has its count per type; an older MC without types has only a total.
+  const capacityTypes = SHIFTS.every((code) => !gateCfg.shifts[code].enabled || gateCfg.shifts[code].mcTypes) ? activeMcTypes : null;
+  const typeCapText = (codes: readonly Shift[]) =>
+    typeMinutes(activeGate, codes.map((code) => [code, gateCfg.shifts[code]]))?.map(({ label, min }) => `${label} ${formatMinutes(min)}`).join(" · ");
   const activeMachines = machinesOfGate(machines, activeGate);
   // A gate with machine types lists each type's machines in its own row; machines whose mc_type
   // names no type go to an "Other" row.
@@ -717,6 +721,14 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
     capacityBasis(activeGate) === "lineMp"
       ? lineLimitText(activeGate, shiftsOf(overrideTarget).map((s) => gateCfg.shifts[s]), otOn, mcOverride)
       : formatMinutes(overrideCapMin(otOn, mcOverride));
+  /** The same per machine type ("Q 3,560 · P 8,010"), with a Custom MC's own counts; null on a gate without types. */
+  const overrideTypeText = (otOn: boolean, types?: McTypes | null) =>
+    typeMinutesText(activeGate, shiftsOf(overrideTarget).map((s) => {
+      const shift = gateCfg.shifts[s];
+      return [s, { ...shift, enabled: true, otEnabled: otOn, mcTypes: types ?? shift.mcTypes }];
+    }));
+  /** A shift's standard MC on a date: "13 MC", or "Q 4 · P 9". */
+  const standardMcText = (shift: ShiftConfig) => mcTypesLabel(activeGate, shift.mcTypes) ?? `${mcText(activeGate, shift)} MC`;
 
   const overrideFor = (date: string): SpecialDay | undefined | "mix" => {
     const values = targetShifts.map((s) => gateCfg.shifts[s].specialDays[date]);
@@ -1122,11 +1134,11 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
           <dl className="grid grid-cols-[34%_1fr_1fr] divide-x divide-slate-200 rounded-lg border border-slate-200">
             {(
               [
-                { label: activePeople === null ? "Capacity per day" : "People per day", Icon: activePeople === null ? Gauge : Users, iconCls: "text-slate-400", minutes: activeCapMin, people: activePeople, open: true, strong: true, pad: "px-5" },
-                { label: "Day shift", Icon: Sun, iconCls: "text-amber-500", minutes: shiftCap("day"), people: gatePeople(activeGate, [dayCfg]), open: dayCfg.enabled, strong: false, pad: "px-4" },
-                { label: "Night shift", Icon: Moon, iconCls: "text-indigo-500", minutes: shiftCap("night"), people: gatePeople(activeGate, [nightCfg]), open: nightCfg.enabled, strong: false, pad: "px-4" },
+                { label: activePeople === null ? "Capacity per day" : "People per day", Icon: activePeople === null ? Gauge : Users, iconCls: "text-slate-400", minutes: activeCapMin, people: activePeople, codes: SHIFTS, open: true, strong: true, pad: "px-5" },
+                { label: "Day shift", Icon: Sun, iconCls: "text-amber-500", minutes: shiftCap("day"), people: gatePeople(activeGate, [dayCfg]), codes: ["day"], open: dayCfg.enabled, strong: false, pad: "px-4" },
+                { label: "Night shift", Icon: Moon, iconCls: "text-indigo-500", minutes: shiftCap("night"), people: gatePeople(activeGate, [nightCfg]), codes: ["night"], open: nightCfg.enabled, strong: false, pad: "px-4" },
               ] as const
-            ).map(({ label, Icon, iconCls, minutes, people, open, strong, pad }) => {
+            ).map(({ label, Icon, iconCls, minutes, people, codes, open, strong, pad }) => {
               // Minutes on every card while the day is not counted by people (a shift's people still blank).
               const byPeople = activePeople !== null && people !== null;
               const value = !open ? "Off" : byPeople ? `${people} PPL` : formatMinutes(minutes);
@@ -1140,6 +1152,7 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
                     {label}
                   </dt>
                   <dd className={`mt-1 text-xl font-semibold tracking-tight ${strong ? "text-indigo-600" : "text-slate-900"}`}>{value}{hours(minutes)}</dd>
+                  {open && capacityTypes && <dd className="mt-0.5 text-[12px] font-medium tabular-nums text-slate-600">{typeCapText(codes)}</dd>}
                 </div>
               );
             })}
@@ -1274,9 +1287,10 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
                   { error: rowHasError("manpower") }
                 )}
                 {/* The shift's capacity written out as the formula this gate uses (utils/capacityFormula.ts). A gate counted
-                    by its people has none: the fields above are its limits. */}
-                {activePeople === null && settingRow("Capacity per shift", (code, shift) => {
-                  const line = capacityFormula(activeGate, shift, code);
+                    by its people has none: the fields above are its limits. A gate with machine types has a row per type,
+                    because a lot runs only on its own type's machines. */}
+                {activePeople === null && (capacityTypes ?? [null]).map((type) => settingRow(type ? `Capacity per shift · ${type.label}` : "Capacity per shift", (code, shift) => {
+                  const line = capacityFormula(activeGate, type ? shiftOfType(shift, type.key) : shift, code);
                   const minutes = formulaLineMinutes(line);
                   return (
                     <span className="text-[12.5px] font-medium text-slate-700">
@@ -1284,7 +1298,7 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
                       {minutes !== null && <span className="ml-1 text-[11px] font-normal text-slate-400">({formatHours(minutes)})</span>}
                     </span>
                   );
-                })}
+                }))}
 
                 {fixedShiftMin ? <>
                   {sectionRow("Working time")}
@@ -1324,10 +1338,10 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
      By date tab: choose what to do on the left, then the dates on the right. A whole-shift action (special
      day, Daily MC) paints the dates and waits for Save; Some hours opens the Adjust capacity dialog.
      --------------------------------------------------------------------------------------------- */
-  const actionItems: { id: SpecialAction; label: string; sub: string }[] = [
-    { id: "mc", label: "Custom MC", sub: overrideText(customMcWithOt, customMcCount) },
-    { id: "ot", label: "Open OT", sub: overrideText(true) },
-    { id: "work", label: "Normal day", sub: overrideText(false) },
+  const actionItems: { id: SpecialAction; label: string; sub: string; typeSub?: string | null }[] = [
+    { id: "mc", label: "Custom MC", sub: overrideText(customMcWithOt, customMcCount), typeSub: overrideTypeText(customMcWithOt, customTypes) },
+    { id: "ot", label: "Open OT", sub: overrideText(true), typeSub: overrideTypeText(true) },
+    { id: "work", label: "Normal day", sub: overrideText(false), typeSub: overrideTypeText(false) },
     { id: "off", label: "Day off", sub: "0 min" },
     { id: "clear", label: "Clear", sub: "Back to standard" },
   ];
@@ -1405,7 +1419,7 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
                     active ? style.card : "border-transparent hover:bg-slate-50"
                   }`}
                 >
-                  <label className="relative flex cursor-pointer items-center gap-2.5 px-2.5 py-2 [@media(max-height:760px)]:py-0.5">
+                  <label className={`relative flex cursor-pointer items-center gap-2.5 px-2.5 [@media(max-height:760px)]:py-0.5 ${item.typeSub ? "py-1" : "py-2"}`}>
                     <input
                       type="radio"
                       name="cap-special-action"
@@ -1427,6 +1441,7 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
                     <span className="flex min-w-0 flex-1 flex-wrap items-baseline justify-between gap-x-2">
                       <span className={`text-[13px] leading-tight ${active ? "font-semibold text-slate-900" : "font-medium text-slate-700"}`}>{item.label}</span>
                       <span className={`text-[12px] ${active ? "font-semibold text-slate-800" : "text-slate-500"}`}>{item.sub}</span>
+                      {item.typeSub && <span className="w-full text-right text-[11.5px] leading-tight text-slate-600">{item.typeSub}</span>}
                     </span>
                   </label>
                   {item.id === "mc" && active && (
@@ -1603,13 +1618,13 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
               if (status === "mix") {
                 const fmtSide = (sh: ShiftConfig, s: Shift, dType: SpecialDay | undefined, mcVal: string | undefined) => {
                   if (!shiftRuns(sh.enabled, calOpen[s], dType)) return "Off";
-                  return `${mcVal ?? `${mcText(activeGate, sh)} MC`}${dType === "ot" ? " · OT" : ""}`;
+                  return `${mcVal ?? standardMcText(sh)}${dType === "ot" ? " · OT" : ""}`;
                 };
                 return { day: fmtSide(dayCfg, "day", dayOv, dayMc), night: fmtSide(nightCfg, "night", nightOv, nightMc) };
               }
               if (status) return null;
               const standard = (sh: ShiftConfig, s: Shift) =>
-                shiftRuns(sh.enabled, calOpen[s]) ? `${mcText(activeGate, sh)} MC${sh.otEnabled ? " · OT" : ""}` : "Off";
+                shiftRuns(sh.enabled, calOpen[s]) ? `${standardMcText(sh)}${sh.otEnabled ? " · OT" : ""}` : "Off";
               const both = { day: standard(dayCfg, "day"), night: standard(nightCfg, "night") };
               return both.day === both.night ? null : both;
             })();
@@ -1628,7 +1643,7 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
               const s = shownTarget === "night" ? "night" : "day";
               const sh = gateCfg.shifts[s];
               if (!shiftRuns(sh.enabled, calOpen[s])) return "Off";
-              return `${mcText(activeGate, sh)} MC${sh.otEnabled ? " · OT" : ""}`;
+              return `${standardMcText(sh)}${sh.otEnabled ? " · OT" : ""}`;
             })();
 
             const StatusIcon = status && status !== "mix" ? ACTION_STYLE[status].Icon : null;
@@ -1724,6 +1739,8 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
       mc?: string;
       /** The shift's capacity on that date: minutes, or AT-FIN's limits. */
       capacity: string;
+      /** Its minutes per machine type; null on a gate without types, a day off, or a Daily MC stored without them. */
+      typeCapacity: string | null;
     };
 
     const allOverrides: OverrideItem[] = [];
@@ -1742,7 +1759,9 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
               : capacityBasis(gate) === "lineMp"
               ? lineLimitText(gate, [sh], otOn, sh.specialMc?.[date])
               : formatMinutes(shiftCapacityMin({ ...sh, enabled: true }, s, gate, otOn, sh.specialMc?.[date]));
-          allOverrides.push({ resourceGroup: rg, gate, date, shift: s, dayType, mc, capacity });
+          const mcTypes = mc === undefined ? sh.mcTypes : sh.specialMcTypes?.[date] ?? null;
+          const typeCapacity = dayType === "off" ? null : typeMinutesText(gate, [[s, { ...sh, enabled: true, otEnabled: otOn, mcTypes }]]);
+          allOverrides.push({ resourceGroup: rg, gate, date, shift: s, dayType, mc, capacity, typeCapacity });
         }
       }
     }
@@ -1939,12 +1958,16 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
                                   <td className="whitespace-nowrap px-3 py-[7px] text-center">
                                     {s.otEnabled && <span className={`inline-block rounded px-1.5 py-0.5 text-[11px] font-semibold leading-none ${STATUS_STYLE.ot.pill}`}>OT</span>}
                                   </td>
-                                  <td className="whitespace-nowrap px-3 py-[7px] text-right text-slate-800">{byPeople ? "—" : capText(shiftCapacityMin(s, code, gateName, s.otEnabled))}</td>
+                                  <td className="whitespace-nowrap px-3 py-[7px] text-right text-slate-800">
+                                    {byPeople ? "—" : capText(shiftCapacityMin(s, code, gateName, s.otEnabled))}
+                                    <TypeLine text={typeMinutesText(gateName, [[code, s]])} />
+                                  </td>
                                 </React.Fragment>
                               );
                             })}
                             <td className="whitespace-nowrap border-l border-slate-200 px-3 py-[7px] text-right font-semibold text-indigo-700">
                               {byPeople ? "—" : capText(calcGateDayMin(g))}
+                              <TypeLine text={typeMinutesText(gateName, SHIFTS.map((code) => [code, g.shifts[code]]))} />
                             </td>
                             <td className="border-l border-slate-200 py-1 pl-3 pr-4" onClick={(e) => e.stopPropagation()}>
                               {gateItems.length > 0 && (
@@ -2063,6 +2086,7 @@ export const CapacityModal: React.FC<CapacityModalProps> = ({
                             </td>
                             <td className="whitespace-nowrap px-3 py-2.5 text-right font-semibold text-slate-800">
                               {it.capacity}
+                              <TypeLine text={it.typeCapacity} />
                             </td>
                             <td className="whitespace-nowrap py-2.5 pl-3 pr-4 text-right">
                               <div className="inline-flex items-center gap-1">
@@ -2310,6 +2334,10 @@ const McCount: React.FC<{ gate: string; shift: ShiftConfig }> = ({ gate, shift }
     </>
   );
 };
+
+/** The minutes per machine type under a total in the All Gates tables; nothing on a gate without types. */
+const TypeLine: React.FC<{ text: string | null }> = ({ text }) =>
+  text && <span className="block text-[11.5px] font-normal leading-tight text-slate-600">{text}</span>;
 
 /** Manpower of a shift in the All Gates table: bold where capacity counts it (MANPOWER_GATES, MANPOWER_ONLY_GATES), muted
  *  where it is for information only. */

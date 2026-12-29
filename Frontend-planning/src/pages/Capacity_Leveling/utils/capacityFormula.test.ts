@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import type { ShiftConfig } from "../types";
-import { capacityBasis, capacityFieldLabels, capacityFormula, formatHours, formulaLineMinutes, gatePeople, lineLimitText, mcText } from "./capacityFormula.ts";
+import { capacityBasis, capacityFieldLabels, capacityFormula, formatHours, formulaLineMinutes, gatePeople, lineLimitText, mcText, shiftOfType, typeMinutesText } from "./capacityFormula.ts";
 
 const shift = (patch: Partial<ShiftConfig> = {}): ShiftConfig => ({
   enabled: true, mcLines: 1, mcTypes: null, manpower: null, minPerShift: 540, otEnabled: false, otMinutes: 150,
@@ -42,6 +42,27 @@ test("the formula text matches the capacity the board uses", () => {
   assert.equal(capacityFormula("AT-FVAC", shift({ mcLines: 13, manpower: 4, otEnabled: true }), "day"), "13 MC × 615 min = 7,995 min");
   assert.equal(capacityFormula("FIN", shift({ mcLines: 9, manpower: 3 }), "day"), "3 PPL × 465 min = 1,395 min");
   assert.equal(capacityFormula("AT-FADL", shift({ enabled: false }), "day"), "Off");
+});
+
+test("on AT-FVAC each machine type has its own formula, with its own machines only", () => {
+  const typed = shift({ mcLines: 13, mcTypes: { Q: 4, P: 9 }, minPerShift: 520 });
+  assert.equal(capacityFormula("AT-FVAC", shiftOfType(typed, "Q"), "day"), "4 MC × 445 min = 1,780 min");
+  assert.equal(capacityFormula("AT-FVAC", shiftOfType(typed, "P"), "night"), "9 MC × 445 min = 4,005 min");
+  // A type left blank runs no machine; it does not count 1 as a blank MC does.
+  assert.equal(capacityFormula("AT-FVAC", shiftOfType(shift({ mcLines: 4, mcTypes: { Q: 4, P: null } }), "P"), "day"), "0 MC × 465 min = 0 min");
+});
+
+test("the minutes of each machine type add up over the open shifts, and need a count per type in each", () => {
+  const typed = shift({ mcLines: 13, mcTypes: { Q: 4, P: 9 }, minPerShift: 520, otMinutes: 165 });
+  const text = (day: ShiftConfig, night: ShiftConfig, gate = "AT-FVAC") => typeMinutesText(gate, [["day", day], ["night", night]]);
+  assert.equal(text(typed, typed), "Q 3,560 · P 8,010");
+  assert.equal(text({ ...typed, otEnabled: true }, { ...typed, enabled: false }), "Q 2,440 · P 5,490");
+  // A Daily MC's own types.
+  assert.equal(typeMinutesText("AT-FVAC", [["day", { ...typed, mcTypes: { Q: 0, P: 9 } }]]), "Q 0 · P 4,005");
+  // An older MC with no types has only a total; so has a gate without types, and a gate that is off.
+  assert.equal(text(typed, { ...typed, mcTypes: null }), null);
+  assert.equal(text(typed, typed, "FVAC"), null);
+  assert.equal(text({ ...typed, enabled: false }, { ...typed, enabled: false }), null);
 });
 
 test("AT-FIN shows its people once every open shift has them entered, as the cell's % counts them", () => {

@@ -1,5 +1,6 @@
 import type { Shift, ShiftConfig } from "../types";
 import { LINE_MP_GATES, MANPOWER_GATES, MANPOWER_ONLY_GATES, shiftCapacityMin, shiftMinutesPerMachine } from "./levelingCalculations.ts";
+import { mcTypesOf } from "./mcTypes.ts";
 
 /**
  * What a gate's capacity counts, so Capacity Configuration names its fields after the formula it uses:
@@ -77,6 +78,27 @@ export const formulaLineMinutes = (line: string): number | null => {
   const match = /= ([\d,.]+) min$/.exec(line);
   return match ? Number(match[1].replace(/,/g, "")) : null;
 };
+
+/** The shift with only one machine type's machines (AT-FVAC: Q, P), for that type's own capacity. */
+export const shiftOfType = (shift: ShiftConfig, key: string): ShiftConfig => ({ ...shift, mcLines: shift.mcTypes?.[key] ?? 0 });
+
+/**
+ * The capacity minutes of each machine type over the shifts that are open. null on a gate without types, and when an
+ * open shift has only a total (an MC or Daily MC stored without its types).
+ */
+export const typeMinutes = (gate: string, shifts: readonly (readonly [Shift, ShiftConfig])[]) => {
+  const types = mcTypesOf(gate);
+  const open = shifts.filter(([, shift]) => shift.enabled);
+  if (!types || !open.length || open.some(([, shift]) => !shift.mcTypes)) return null;
+  return types.map((type) => ({
+    ...type,
+    min: open.reduce((sum, [code, shift]) => sum + (shiftCapacityMin(shiftOfType(shift, type.key), code, gate) ?? 0), 0),
+  }));
+};
+
+/** The same, short, to go under a total: "Q 3,560 · P 8,010". */
+export const typeMinutesText = (gate: string, shifts: readonly (readonly [Shift, ShiftConfig])[]): string | null =>
+  typeMinutes(gate, shifts)?.map(({ key, min }) => `${key} ${num(min)}`).join(" · ") ?? null;
 
 /**
  * The shift's capacity written out as its formula, e.g. "4 lines × 3 PPL × 465 min = 5,580 min".
