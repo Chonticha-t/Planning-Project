@@ -30,6 +30,7 @@ import type {
   BoardGateStateFilter,
 } from "../types";
 import { boardCountLabel, isAtGateProcess, isNeedWipLabel, lotKind, moveWarning } from "../utils/levelingCalculations";
+import { boardSearchOptions, filteredCountLabel, matchesBoardSearch } from "../utils/boardSearch";
 import { mcTypesOf } from "../utils/mcTypes";
 import { exportGateBoardExcel } from "../utils/exportGateBoardExcel";
 import { shiftNoteKey } from "../hooks/api";
@@ -377,39 +378,14 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
     };
   }, [searchDropdownOpen]);
 
-  const searchOptions = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    const productCounts = new Map<string, number>();
-    for (const lot of lots) {
-      if (!lot.product) continue;
-      productCounts.set(lot.product, (productCounts.get(lot.product) ?? 0) + 1);
-    }
-    const products = [...productCounts.entries()]
-      .sort(([a], [b]) => a.localeCompare(b))
-      .filter(([prd]) => !q || prd.toLowerCase().includes(q))
-      .map(([product, count]) => ({ product, count }));
-
-    const matchingLots = q
-      ? lots.filter((lot) => {
-          const isNeedWip =
-            lotKind(lot) === "need" ||
-            isNeedWipLabel(lot.label);
-          return !isNeedWip && (lot.label || "").toLowerCase().includes(q);
-        })
-      : [];
-
-    return { products, matchingLots };
-  }, [lots, searchQuery]);
+  const searchOptions = useMemo(
+    () => boardSearchOptions(lots, pastLots, searchQuery),
+    [lots, pastLots, searchQuery]
+  );
 
   const filteredLots = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
     return lots.filter((lot) => {
-      if (q) {
-        const matchLotNo = (lot.label || "").toLowerCase().includes(q);
-        const matchProduct = (lot.product || "").toLowerCase().includes(q);
-        const matchItem = lot.item ? lot.item.toLowerCase().includes(q) : false;
-        if (!matchLotNo && !matchProduct && !matchItem) return false;
-      }
+      if (!matchesBoardSearch(lot, searchQuery)) return false;
 
       // A passed card keeps its saved gate state, so the other status filters leave it out explicitly.
       if (gateStateFilter === "passed") {
@@ -481,14 +457,8 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
 
   const filteredPastLots = useMemo(() => {
     if (pastLots.length === 0) return [];
-    const q = searchQuery.trim().toLowerCase();
     return pastLots.filter((lot) => {
-      if (q) {
-        const matchLotNo = (lot.label || "").toLowerCase().includes(q);
-        const matchProduct = (lot.product || "").toLowerCase().includes(q);
-        const matchItem = lot.item ? lot.item.toLowerCase().includes(q) : false;
-        if (!matchLotNo && !matchProduct && !matchItem) return false;
-      }
+      if (!matchesBoardSearch(lot, searchQuery)) return false;
       if (gateStateFilter === "passed") return false;
       if (gateStateFilter === "in_gate" && lot.gateState !== "in_gate") return false;
       if (gateStateFilter === "at_process" && !isAtGateProcess(lot)) return false;
@@ -521,12 +491,26 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
     });
   }, [pastLots, searchQuery, gateStateFilter, boardMcTypes, mcTypeFilter, fixedMcOnlyFilter, notesOnlyFilter, hasLotNote, effectiveTf2OnlyFilter, effectiveAtTf2OnlyFilter, pendingOnlyFilter, isPendingLot, removedOnlyFilter, isRemovedWipLot, newOnlyFilter, isNewLot]);
 
+  // A search that finds lots before today opens the Past rail at its first day, or they would stay hidden.
+  // Clearing the search closes a rail it opened; one the planner opened stays open.
+  const searchText = searchQuery.trim();
+  const showPastDaysRef = useRef(showPastDays);
+  showPastDaysRef.current = showPastDays;
+  const pastOpenedBySearch = useRef(false);
   useEffect(() => {
     if (filteredPastLots.length === 0) setShowPastDays(false);
     else if (removedOnlyFilter || pendingOnlyFilter) setShowPastDays(true);
-  }, [filteredPastLots.length, removedOnlyFilter, pendingOnlyFilter]);
+    else if (searchText) {
+      if (!showPastDaysRef.current) {
+        pastOpenedBySearch.current = true;
+        scrollContainerRef.current?.scrollTo({ left: 0 });
+      }
+      setShowPastDays(true);
+    } else if (pastOpenedBySearch.current) setShowPastDays(false);
+    if (!searchText) pastOpenedBySearch.current = false;
+  }, [boardGate, filteredPastLots.length, searchText, removedOnlyFilter, pendingOnlyFilter]);
 
-  const isFiltered = searchQuery.trim() !== "" || gateStateFilter !== "ALL" || shiftFilter !== "ALL" || (Boolean(boardMcTypes) && mcTypeFilter !== "ALL") || fixedMcOnlyFilter || notesOnlyFilter || effectiveTf2OnlyFilter || effectiveAtTf2OnlyFilter || pendingOnlyFilter || removedOnlyFilter || newOnlyFilter;
+  const isFiltered = searchText !== "" || gateStateFilter !== "ALL" || shiftFilter !== "ALL" || (Boolean(boardMcTypes) && mcTypeFilter !== "ALL") || fixedMcOnlyFilter || notesOnlyFilter || effectiveTf2OnlyFilter || effectiveAtTf2OnlyFilter || pendingOnlyFilter || removedOnlyFilter || newOnlyFilter;
   const clearAllFilters = useCallback(() => {
     setSearchQuery("");
     setGateStateFilter("ALL");
@@ -1192,11 +1176,7 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
                       </li>
                     );
                   })}
-                  {searchOptions.matchingLots.slice(0, 200).map((lot) => {
-                    const isNeedWip =
-                      lotKind(lot) === "need" ||
-                      isNeedWipLabel(lot.label);
-                    if (isNeedWip) return null;
+                  {searchOptions.matchingLots.slice(0, 200).map(({ lot, past }) => {
                     const isActive =
                       searchQuery.trim().toLowerCase() === lot.label.toLowerCase();
                     return (
@@ -1220,6 +1200,11 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
                             <span className="text-[11px] text-base-content/50 truncate">
                               {lot.product}
                             </span>
+                            {past && (
+                              <span className="shrink-0 rounded bg-slate-700 px-1 text-[10px] font-semibold text-white">
+                                Past {dayjs(lot.plannedDate).format("DD/MM")}
+                              </span>
+                            )}
                           </div>
                           {isActive && (
                             <Check size={13} className="text-[#4f46e5] shrink-0" />
@@ -1625,7 +1610,7 @@ const ReleaseBoardView: React.FC<ReleaseBoardProps> = ({
               className="badge badge-sm bg-primary/10 text-primary border-primary/20 hover:bg-primary/20 text-[11px] font-semibold gap-1 cursor-pointer shrink-0"
               title="Click to reset filters"
             >
-              <span>{filteredLots.length} cards</span>
+              <span>{filteredCountLabel(filteredLots.length, filteredPastLots.length)}</span>
               <X size={10} />
             </button>
           ) : (
