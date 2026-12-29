@@ -17,7 +17,7 @@ export interface LotStatus {
 export type CapacityResourceGroup = "EFPC_GEN" | "EFPC_AUTO" | "EFPC_NON" | "SMT";
 
 export type PlanMode = "required" | "planned";
-export type BoardGateStateFilter = "ALL" | "in_gate" | "coming" | "need_wip" | "passed";
+export type BoardGateStateFilter = "ALL" | "in_gate" | "at_process" | "coming" | "need_wip" | "passed";
 export type Shift = "day" | "night";
 export type SpecialDay = "ot" | "work" | "off";
 export type LoadStatus = "green" | "yellow" | "red";

@@ -320,6 +320,7 @@ test("buildGateBoardExportFileName and formatFilterSummary reflect gate, revisio
     formatFilterSummary({ gateStateFilter: "need_wip" }),
     "Status: Input WIP"
   );
+  assert.equal(formatFilterSummary({ gateStateFilter: "at_process" }, "AT-FIN"), "Status: At AT-FIN");
   assert.equal(formatFilterSummary({ gateStateFilter: "ALL", shiftFilter: "ALL" }), "");
 });
 
