@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "motion/react";
 import dayjs from "dayjs";
@@ -51,6 +51,26 @@ interface PlanUpdatesPopoverProps {
   initialFocus?: PlanUpdatesInitialFocus | null;
   onJumpToBoardLot?: (item: PlanUpdateItem) => void;
   onConfirm: (selection: UpdateLotsSelection) => void;
+}
+
+interface PlanUpdatesPanelProps {
+  busy: boolean;
+  updates: readonly PlanUpdateItem[];
+  draftChangesCount: number;
+  gates: readonly string[];
+  /** The gate shown first; empty shows every gate. */
+  currentGate: string;
+  initialFocus?: PlanUpdatesInitialFocus | null;
+  onJumpToBoardLot?: (item: PlanUpdateItem) => void;
+  onConfirm: (selection: UpdateLotsSelection) => void;
+  /** Closes the list, also on Escape. A list that is part of a page has none. */
+  onClose?: () => void;
+  /** Set when the list is about one card ("this lot"): no search, gate filter or refresh of a whole gate. */
+  onlyFor?: string;
+  /** Takes the place of the gate filter in a list about one card. */
+  headerAside?: React.ReactNode;
+  /** The list is being read again, so an empty one does not mean up to date. */
+  checking?: boolean;
 }
 
 type PopoverView = "overview" | "detail";
@@ -252,9 +272,12 @@ const formatRemovedNeedReason = (
   }
 };
 
-export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
-  isOpen,
-  onOpenChange,
+/**
+ * The list of plan updates: categories, then the items of one with their checkboxes, then Apply. The bell shows it
+ * for the board and the Updates tab of the lot details for one card, so both work the same way. It renders its
+ * header, body and footer straight into the parent, a flex column that sets --panel-x (the side padding).
+ */
+export const PlanUpdatesPanel: React.FC<PlanUpdatesPanelProps> = ({
   busy,
   updates,
   draftChangesCount,
@@ -263,12 +286,14 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
   initialFocus = null,
   onJumpToBoardLot,
   onConfirm,
+  onClose,
+  onlyFor,
+  headerAside,
+  checking = false,
 }) => {
-  const triggerRef = useRef<HTMLButtonElement>(null);
   const gateMenuRef = useRef<HTMLDivElement>(null);
   const selectAllRef = useRef<HTMLInputElement>(null);
 
-  const [anchorPos, setAnchorPos] = useState<{ top: number; right: number } | null>(null);
   const [view, setView] = useState<PopoverView>("overview");
   const [activeCategory, setActiveCategory] = useState<UpdateGroupId | "ALL">("ALL");
   const [selectedGate, setSelectedGate] = useState<string>(currentGate || "ALL");
@@ -291,22 +316,7 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
   >({});
   const [loadingRemovedNeedDetails, setLoadingRemovedNeedDetails] = useState(false);
 
-  const updateAnchorPos = useCallback(() => {
-    const rect = triggerRef.current?.getBoundingClientRect();
-    if (!rect || typeof window === "undefined") return;
-    const isTriggerOffscreen = rect.bottom < 12 || rect.top > window.innerHeight;
-    const top = isTriggerOffscreen
-      ? 64
-      : Math.max(12, Math.min(Math.round(rect.bottom + 8), window.innerHeight - 180));
-    const right = isTriggerOffscreen
-      ? 20
-      : Math.max(12, Math.round(window.innerWidth - rect.right));
-    setAnchorPos({ top, right });
-  }, []);
-
   useEffect(() => {
-    if (!isOpen) return;
-    updateAnchorPos();
     setGateMenuOpen(false);
     setRenderLimit(INITIAL_RENDER_LIMIT);
     setOpenRowMenu(null);
@@ -317,28 +327,6 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
     setRemovedDetailsByLot({});
     setRemovedNeedDetailsByKey({});
     if (initialFocus) {
-      const triggerEl = triggerRef.current;
-      if (triggerEl && typeof window !== "undefined") {
-        const rect = triggerEl.getBoundingClientRect();
-        if (rect.top < 60 || rect.bottom > window.innerHeight) {
-          let parent: HTMLElement | null = triggerEl.parentElement;
-          while (parent) {
-            const style = window.getComputedStyle(parent);
-            if (
-              (style.overflowY === "auto" || style.overflowY === "scroll") &&
-              parent.scrollTop > 0
-            ) {
-              parent.scrollTo({ top: 0, behavior: "smooth" });
-            }
-            parent = parent.parentElement;
-          }
-          if (window.scrollY > 0) {
-            window.scrollTo({ top: 0, behavior: "smooth" });
-          }
-          window.setTimeout(updateAnchorPos, 180);
-          window.setTimeout(updateAnchorPos, 420);
-        }
-      }
       const targetGroup = CATEGORY_TO_GROUP[initialFocus.category];
       const targetGate = initialFocus.gate || currentGate || "ALL";
       const targetSearch = initialFocus.search?.trim() ?? "";
@@ -365,7 +353,7 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
       setSearch("");
       setSelectedIds(new Set());
     }
-  }, [isOpen, currentGate, initialFocus, updateAnchorPos]);
+  }, [currentGate, initialFocus]);
 
   useEffect(() => {
     if (!gateMenuOpen) return;
@@ -379,7 +367,7 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
   }, [gateMenuOpen]);
 
   useEffect(() => {
-    if (!isOpen) return;
+    if (!onClose) return;
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape" && !busy) {
         if (gateMenuOpen) {
@@ -390,19 +378,13 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
           setView("overview");
           setSelectedIds(new Set());
         } else {
-          onOpenChange(false);
+          onClose();
         }
       }
     };
     window.addEventListener("keydown", handleKeyDown);
-    window.addEventListener("resize", updateAnchorPos);
-    window.addEventListener("scroll", updateAnchorPos, true);
-    return () => {
-      window.removeEventListener("keydown", handleKeyDown);
-      window.removeEventListener("resize", updateAnchorPos);
-      window.removeEventListener("scroll", updateAnchorPos, true);
-    };
-  }, [isOpen, busy, gateMenuOpen, openRowMenu, view, onOpenChange, updateAnchorPos]);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [busy, gateMenuOpen, openRowMenu, view, onClose]);
 
   const countByGate = useMemo(() => {
     const map = new Map<string, number>();
@@ -433,6 +415,21 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
     [updates, selectedGate]
   );
 
+  // The list about one card stays open after an Apply; with nothing left in the category it goes back to the
+  // overview, before the empty category is painted.
+  const rechecking = checking && scopedItems.length === 0;
+  const categoryDone =
+    Boolean(onlyFor) &&
+    !rechecking &&
+    view === "detail" &&
+    !scopedItems.some((item) => activeCategory === "ALL" || CATEGORY_TO_GROUP[item.category] === activeCategory);
+  useLayoutEffect(() => {
+    if (!categoryDone) return;
+    setView("overview");
+    setActiveCategory("ALL");
+    setSelectedIds(new Set());
+  }, [categoryDone]);
+
   const allCategoryGroups = useMemo(() => {
     const byGroup = new Map<UpdateGroupId, PlanUpdateItem[]>();
     for (const item of scopedItems) {
@@ -452,7 +449,7 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
 
   // Fetch lot_status, pending_reason, lot_problem from smart.smart_pln_wip_process_product on demand for Removed Lots.
   const removedLotsInScope = useMemo(() => {
-    if (!isOpen || !showingItemList) return [];
+    if (!showingItemList) return [];
     const lotSet = new Set<string>();
     for (const item of scopedItems) {
       if (item.category !== "removed_wip") continue;
@@ -461,7 +458,7 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
       if (lot) lotSet.add(lot);
     }
     return [...lotSet];
-  }, [isOpen, showingItemList, scopedItems, view, activeCategory]);
+  }, [showingItemList, scopedItems, view, activeCategory]);
 
   useEffect(() => {
     const missing = removedLotsInScope.filter((lot) => !(lot in removedDetailsByLot));
@@ -490,7 +487,7 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
 
   // Fetch exact removal reason for Removed Input WIP items on demand when viewing Input WIP Updated.
   const removedNeedsInScope = useMemo(() => {
-    if (!isOpen || !showingItemList) return [];
+    if (!showingItemList) return [];
     const byKey = new Map<string, { gate: string; prdName: string; dueDate: string }>();
     for (const item of scopedItems) {
       if (item.category !== "need_changed") continue;
@@ -502,7 +499,7 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
       if (!byKey.has(key)) byKey.set(key, { gate: item.gate, prdName, dueDate: item.dueDate });
     }
     return [...byKey.entries()];
-  }, [isOpen, showingItemList, scopedItems, view, activeCategory]);
+  }, [showingItemList, scopedItems, view, activeCategory]);
 
   useEffect(() => {
     const missing = removedNeedsInScope.filter(([key]) => !(key in removedNeedDetailsByKey));
@@ -722,8 +719,6 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
   };
 
   const totalCount = updates.length;
-  const currentGateCount = currentGate ? (countByGate.get(currentGate) ?? 0) : totalCount;
-  const badgeLabel = totalCount.toLocaleString("en-US");
   const refreshTargetGate = selectedGate !== "ALL" ? selectedGate : currentGate;
   const activeCatMeta = activeCategory !== "ALL" ? GROUP_META[activeCategory] : null;
   const isDateChangedDetail = view === "detail" && activeCategory === "plan_date";
@@ -1001,75 +996,9 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
   }, [isNeedChangedDetail, visibleDetailItems, renderedItems]);
 
   return (
-    <div className="relative">
-      {/* Clean Notification Bell Trigger */}
-      <button
-        ref={triggerRef}
-        type="button"
-        onClick={() => {
-          if (!isOpen) updateAnchorPos();
-          onOpenChange(!isOpen);
-        }}
-        disabled={busy && !isOpen}
-        aria-label={totalCount > 0 ? `Plan updates (${totalCount})` : "Plan updates"}
-        aria-expanded={isOpen}
-        aria-haspopup="dialog"
-        title={
-          totalCount > 0
-            ? currentGate
-              ? `All gates: ${totalCount} update(s) · ${currentGate}: ${currentGateCount}`
-              : `${totalCount} plan update(s) detected against live Summary Gate & WIP`
-            : "Plan updates (up to date)"
-        }
-        className={`relative inline-flex h-8 w-8 items-center justify-center rounded-lg border transition-colors cursor-pointer shadow-2xs ${
-          isOpen
-            ? "border-[#4f46e5] bg-indigo-50 text-[#4f46e5]"
-            : "border-base-content/15 bg-base-100 text-base-content/80 hover:border-[#4f46e5]/40 hover:bg-indigo-50/50 hover:text-[#4f46e5]"
-        }`}
-      >
-        <Bell size={15} strokeWidth={2} />
-        {totalCount > 0 && (
-          <span className="pointer-events-none absolute -top-1.5 -right-1.5 inline-flex h-[17px] min-w-[17px] items-center justify-center whitespace-nowrap rounded-full bg-rose-600 px-1.5 text-[10px] font-bold leading-none text-white ring-2 ring-white tabular-nums">
-            {badgeLabel}
-          </span>
-        )}
-      </button>
-
-      {/* Plain gray backdrop + floating popover via portal */}
-      {typeof document !== "undefined" &&
-        createPortal(
-          <AnimatePresence>
-            {isOpen && (
-              <div className="planning-summary-gate leveling-theme fixed inset-0 z-[120]">
-                <motion.div
-                  initial={{ opacity: 0 }}
-                  animate={{ opacity: 1 }}
-                  exit={{ opacity: 0 }}
-                  transition={{ duration: 0.16 }}
-                  onClick={() => {
-                    if (!busy) onOpenChange(false);
-                  }}
-                  className="fixed inset-0 bg-slate-900/45"
-                />
-
-                <motion.div
-                  role="dialog"
-                  aria-modal="true"
-                  aria-label="Plan Updates"
-                  aria-busy={busy}
-                  initial={{ opacity: 0, y: -6, scale: 0.96 }}
-                  animate={{ opacity: 1, y: 0, scale: 1 }}
-                  exit={{ opacity: 0, y: -4, scale: 0.97 }}
-                  transition={{ type: "spring", stiffness: 420, damping: 32, mass: 0.8 }}
-                  style={
-                    anchorPos
-                      ? { top: anchorPos.top, right: anchorPos.right }
-                      : { top: 68, right: 20 }
-                  }
-                  className="fixed z-10 origin-top-right flex w-[560px] max-w-[calc(100vw-1.5rem)] max-h-[calc(100vh-5.5rem)] flex-col overflow-hidden rounded-2xl border border-slate-200/90 bg-white text-slate-900 shadow-2xl tabular-nums"
-                >
+    <>
             {/* Header */}
-            <div className="flex items-center justify-between gap-2 px-7 pt-5 pb-3">
+            <div className="flex items-center justify-between gap-2 px-(--panel-x) pt-5 pb-3">
               <div className="flex items-center gap-2 min-w-0">
                 {view === "detail" && (
                   <button
@@ -1089,7 +1018,7 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
                       ? activeCatMeta.title
                       : "All Updates"}
                 </h3>
-                {view === "detail" && (
+                {view === "detail" && !rechecking && (
                   <span className="text-[13px] font-medium text-slate-400">
                     {visibleDetailItems.length}
                   </span>
@@ -1098,7 +1027,7 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
 
               <div className="flex items-center gap-1.5 shrink-0">
                 {/* Unmistakable Gate Filter Dropdown */}
-                <div className="relative" ref={gateMenuRef}>
+                {onlyFor ? headerAside : <div className="relative" ref={gateMenuRef}>
                   <button
                     type="button"
                     disabled={busy}
@@ -1211,23 +1140,23 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
                       ))}
                     </div>
                   )}
-                </div>
+                </div>}
 
-                <button
+                {onClose && <button
                   type="button"
                   disabled={busy}
-                  onClick={() => onOpenChange(false)}
+                  onClick={onClose}
                   aria-label="Close Plan Updates"
                   className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-700 transition-colors cursor-pointer"
                 >
                   <X size={17} />
-                </button>
+                </button>}
               </div>
             </div>
 
             {/* Unified Search Bar (+ Select strip when viewing items or searching) */}
-            <div className="space-y-2 border-b border-slate-100 px-7 pt-0.5 pb-2.5">
-              <div className="relative flex items-center">
+            <div className={`space-y-2 border-b border-slate-100 px-(--panel-x) ${onlyFor && (rechecking || !showingItemList) ? "" : "pt-0.5 pb-2.5"}`}>
+              {!onlyFor && <div className="relative flex items-center">
                 <Search
                   size={13}
                   className="pointer-events-none absolute left-2.5 text-slate-400"
@@ -1261,9 +1190,9 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
                     <X size={12} />
                   </button>
                 )}
-              </div>
+              </div>}
 
-              {showingItemList && (
+              {showingItemList && !rechecking && (
                 isDateChangedDetail && searchedDetailItems.length > 0 ? (() => {
                   const delayItems = searchedDetailItems.filter((item) => item.shiftDirection === "later");
                   const earlierItems = searchedDetailItems.filter((item) => item.shiftDirection === "earlier");
@@ -1357,7 +1286,7 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
                         )}
                       </div>
 
-                      <div
+                      {!onlyFor && <div
                         role="tablist"
                         aria-label="Group plan date changes"
                         className="inline-flex items-center rounded-md border border-slate-200 bg-slate-100/80 p-0.5 text-[11px]"
@@ -1388,7 +1317,7 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
                         >
                           By Product
                         </button>
-                      </div>
+                      </div>}
                     </div>
                   );
                 })() : (
@@ -1423,8 +1352,10 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
             </div>
 
             {/* Scrollable Body */}
-            <div className="min-h-0 flex-1 max-h-[520px] overflow-y-auto divide-y divide-slate-100">
-              {!showingItemList ? (
+            <div className={`min-h-0 flex-1 overflow-y-auto divide-y divide-slate-100 ${onlyFor ? "thin-scrollbar" : "max-h-[520px]"}`}>
+              {rechecking ? (
+                <div className="px-6 py-14 text-center text-xs text-slate-500">Checking for updates…</div>
+              ) : !showingItemList ? (
                 allCategoryGroups.length === 0 ? (
                   <div className="px-6 py-14 text-center">
                     <div className="mx-auto mb-3 inline-flex h-10 w-10 items-center justify-center rounded-full bg-indigo-50 text-[#4f46e5]">
@@ -1434,7 +1365,7 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
                       All caught up
                     </div>
                     <p className="mt-1 text-xs text-slate-500">
-                      No pending updates for {selectedGate === "ALL" ? "any gate" : selectedGate}.
+                      No pending updates for {onlyFor ?? (selectedGate === "ALL" ? "any gate" : selectedGate)}.
                     </p>
                   </div>
                 ) : (
@@ -1454,7 +1385,7 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
                         onClick={() => {
                           if (!busy) handleOpenCategory(meta.id);
                         }}
-                        className="group relative flex items-start gap-3.5 px-7 py-4 hover:bg-slate-50/90 transition-colors cursor-pointer"
+                        className="group relative flex items-start gap-3.5 px-(--panel-x) py-4 hover:bg-slate-50/90 transition-colors cursor-pointer"
                       >
                         {/* Soft purple-tinted circular icon matching app theme */}
                         <div className="mt-0.5 inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-indigo-50 text-[#4f46e5]">
@@ -1478,7 +1409,7 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
                           </p>
                           {pastDateCount > 0 && (
                             <p className="mt-0.5 text-[12px] font-semibold text-rose-600">
-                              {pastDateCount} {meta.id === "input_wip" ? "item" : "lot"}{pastDateCount === 1 ? "" : "s"} will {meta.id === "plan_date" ? "move to" : "be added on"} a past date
+                              {pastDateCount} {onlyFor || meta.id === "input_wip" ? "item" : "lot"}{pastDateCount === 1 ? "" : "s"} will {meta.id === "plan_date" ? "move to" : "be added on"} a past date
                             </p>
                           )}
                           <div className="mt-2.5 flex items-center gap-2">
@@ -1705,7 +1636,7 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
                       <div key={band.key}>
                         {/* Band Header + column header stay pinned together while scrolling */}
                         <div className="sticky top-0 z-10 bg-white">
-                          <div className={`flex items-center justify-between border-y border-slate-200 bg-white px-7 py-2 text-[12px] font-bold ${band.barCls}`}>
+                          <div className={`flex items-center justify-between border-y border-slate-200 bg-white px-(--panel-x) py-2 text-[12px] font-bold ${band.barCls}`}>
                             <label className="inline-flex items-center gap-2 cursor-pointer">
                               <input
                                 type="checkbox"
@@ -1726,7 +1657,7 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
                             </span>
                           </div>
                           <div
-                            className={`grid ${gridCls} items-center gap-x-2 border-b border-slate-100 bg-slate-50 px-7 py-1 text-[10px] font-semibold uppercase tracking-wide text-slate-500`}
+                            className={`grid ${gridCls} items-center gap-x-2 border-b border-slate-100 bg-slate-50 px-(--panel-x) py-1 text-[10px] font-semibold uppercase tracking-wide text-slate-500`}
                           >
                             <span />
                             <span>Product / Plan</span>
@@ -1749,7 +1680,7 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
                                 onClick={() => {
                                   if (!busy) toggleItem(item.id);
                                 }}
-                                className={`grid ${gridCls} items-center gap-x-2 gap-y-1 px-7 py-2.5 transition-colors cursor-pointer ${
+                                className={`grid ${gridCls} items-center gap-x-2 gap-y-1 px-(--panel-x) py-2.5 transition-colors cursor-pointer ${
                                   checked
                                     ? "bg-slate-50/90 hover:bg-slate-100/70"
                                     : "bg-white hover:bg-slate-50/70"
@@ -1866,7 +1797,7 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
                     return (
                       <div key={band.key}>
                         {/* Band Header (Late first, then Earlier) */}
-                        <div className={`sticky top-0 z-10 flex items-center justify-between border-y border-slate-200 bg-white px-7 py-2 text-[12px] font-bold ${band.barCls}`}>
+                        <div className={`sticky top-0 z-10 flex items-center justify-between border-y border-slate-200 bg-white px-(--panel-x) py-2 text-[12px] font-bold ${band.barCls}`}>
                           <label className="inline-flex items-center gap-2 cursor-pointer">
                             <input
                               type="checkbox"
@@ -1915,7 +1846,7 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
                                 {/* Product Accordion Summary Row */}
                                 <div
                                   onClick={() => toggleProductExpanded(group.key)}
-                                  className={`flex items-center justify-between gap-2.5 px-7 py-2.5 transition-colors cursor-pointer ${
+                                  className={`flex items-center justify-between gap-2.5 px-(--panel-x) py-2.5 transition-colors cursor-pointer ${
                                     isExpanded
                                       ? "bg-slate-50/90 hover:bg-slate-100/70"
                                       : allInGroup
@@ -1969,7 +1900,7 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
                                         showGateCol
                                           ? "grid-cols-[18px_minmax(0,1fr)_60px_76px_100px_72px]"
                                           : "grid-cols-[18px_minmax(0,1fr)_76px_100px_72px]"
-                                      } items-center gap-x-2 border-b border-slate-100 pl-12 pr-7 py-1 text-[10px] font-semibold uppercase tracking-wide text-slate-500`}
+                                      } items-center gap-x-2 border-b border-slate-100 pl-12 pr-(--panel-x) py-1 text-[10px] font-semibold uppercase tracking-wide text-slate-500`}
                                     >
                                       <span />
                                       <span>Lot</span>
@@ -1991,7 +1922,7 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
                                               showGateCol
                                                 ? "grid-cols-[18px_minmax(0,1fr)_60px_76px_100px_72px]"
                                                 : "grid-cols-[18px_minmax(0,1fr)_76px_100px_72px]"
-                                            } items-center gap-x-2 pl-12 pr-7 py-1.5 transition-colors cursor-pointer ${
+                                            } items-center gap-x-2 pl-12 pr-(--panel-x) py-1.5 transition-colors cursor-pointer ${
                                               checked
                                                 ? "bg-indigo-50/35 hover:bg-indigo-50/60"
                                                 : "bg-slate-50/30 hover:bg-slate-100/60"
@@ -2056,7 +1987,7 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
                         <div key={band.key}>
                           {/* Band header + column header stay pinned together while scrolling */}
                           <div className="sticky top-0 z-10 bg-white">
-                            <div className={`flex items-center justify-between border-y border-slate-200 bg-white px-7 py-2 text-[12px] font-bold ${band.barCls}`}>
+                            <div className={`flex items-center justify-between border-y border-slate-200 bg-white px-(--panel-x) py-2 text-[12px] font-bold ${band.barCls}`}>
                               <label className="inline-flex items-center gap-2 cursor-pointer">
                                 <input
                                   type="checkbox"
@@ -2077,7 +2008,7 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
                               </span>
                             </div>
                             <div
-                              className={`grid ${gridCls} items-center gap-x-2 border-b border-slate-100 bg-slate-50 px-7 py-1 text-[10px] font-semibold uppercase tracking-wide text-slate-500`}
+                              className={`grid ${gridCls} items-center gap-x-2 border-b border-slate-100 bg-slate-50 px-(--panel-x) py-1 text-[10px] font-semibold uppercase tracking-wide text-slate-500`}
                             >
                               <span />
                               <span>Product / Lot</span>
@@ -2097,7 +2028,7 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
                                   onClick={() => {
                                     if (!busy) toggleItem(item.id);
                                   }}
-                                  className={`grid ${gridCls} items-center gap-x-2 px-7 py-2 transition-colors cursor-pointer ${
+                                  className={`grid ${gridCls} items-center gap-x-2 px-(--panel-x) py-2 transition-colors cursor-pointer ${
                                     checked
                                       ? "bg-slate-50/90 hover:bg-slate-100/70"
                                       : "bg-white hover:bg-slate-50/70"
@@ -2169,7 +2100,7 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
                     return (
                       <>
                         <div
-                          className={`sticky top-0 z-10 grid ${gridCls} items-center gap-x-2 border-b border-slate-200 bg-slate-50 px-7 py-1.5 text-[10px] font-semibold uppercase tracking-wide text-slate-500`}
+                          className={`sticky top-0 z-10 grid ${gridCls} items-center gap-x-2 border-b border-slate-200 bg-slate-50 px-(--panel-x) py-1.5 text-[10px] font-semibold uppercase tracking-wide text-slate-500`}
                         >
                           <span />
                           <span>Product / Plan</span>
@@ -2186,7 +2117,7 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
                                 onClick={() => {
                                   if (!busy) toggleItem(item.id);
                                 }}
-                                className={`grid ${gridCls} items-center gap-x-2 px-7 py-2 transition-colors cursor-pointer ${
+                                className={`grid ${gridCls} items-center gap-x-2 px-(--panel-x) py-2 transition-colors cursor-pointer ${
                                   checked
                                     ? "bg-slate-50/90 hover:bg-slate-100/70"
                                     : "bg-white hover:bg-slate-50/70"
@@ -2278,7 +2209,7 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
                         <div key={band.key}>
                           {/* Band header + column header stay pinned together while scrolling */}
                           <div className="sticky top-0 z-10 bg-white">
-                            <div className={`flex items-center justify-between border-y border-slate-200 bg-white px-7 py-2 text-[12px] font-bold ${band.barCls}`}>
+                            <div className={`flex items-center justify-between border-y border-slate-200 bg-white px-(--panel-x) py-2 text-[12px] font-bold ${band.barCls}`}>
                               <label className="inline-flex items-center gap-2 cursor-pointer">
                                 <input
                                   type="checkbox"
@@ -2299,7 +2230,7 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
                               </span>
                             </div>
                             <div
-                              className={`grid ${gridCls} items-center gap-x-2 border-b border-slate-100 bg-slate-50 px-7 py-1 text-[10px] font-semibold uppercase tracking-wide text-slate-500`}
+                              className={`grid ${gridCls} items-center gap-x-2 border-b border-slate-100 bg-slate-50 px-(--panel-x) py-1 text-[10px] font-semibold uppercase tracking-wide text-slate-500`}
                             >
                               <span />
                               <span>Product / Lot</span>
@@ -2319,7 +2250,7 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
                                   onClick={() => {
                                     if (!busy) toggleItem(item.id);
                                   }}
-                                  className={`grid ${gridCls} items-center gap-x-2 px-7 py-2 transition-colors cursor-pointer ${
+                                  className={`grid ${gridCls} items-center gap-x-2 px-(--panel-x) py-2 transition-colors cursor-pointer ${
                                     checked
                                       ? "bg-slate-50/90 hover:bg-slate-100/70"
                                       : "bg-white hover:bg-slate-50/70"
@@ -2388,7 +2319,7 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
                         onClick={() => {
                           if (!busy) toggleItem(item.id);
                         }}
-                        className={`flex items-start gap-3 px-7 py-3 transition-colors cursor-pointer ${
+                        className={`flex items-start gap-3 px-(--panel-x) py-3 transition-colors cursor-pointer ${
                           checked
                             ? "bg-slate-50/90 hover:bg-slate-100/70"
                             : "bg-white hover:bg-slate-50/70"
@@ -2568,7 +2499,7 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
                       return (
                         <div key={groupId}>
                           <div
-                            className={`sticky top-0 z-10 flex items-center justify-between border-y border-slate-200 bg-white px-7 py-2 text-[12px] font-bold ${SEARCH_GROUP_BAR_CLASS[groupId]}`}
+                            className={`sticky top-0 z-10 flex items-center justify-between border-y border-slate-200 bg-white px-(--panel-x) py-2 text-[12px] font-bold ${SEARCH_GROUP_BAR_CLASS[groupId]}`}
                           >
                             <label className="inline-flex items-center gap-2 cursor-pointer">
                               <input
@@ -2610,7 +2541,7 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
             </div>
 
             {/* Clean Minimal Footer */}
-            <div className="flex items-center justify-between gap-2 border-t border-slate-100 bg-white px-7 py-3.5">
+            {!(onlyFor && scopedItems.length === 0) && <div className="flex items-center justify-between gap-2 border-t border-slate-100 bg-white px-(--panel-x) py-3.5">
               {!showingItemList ? (
                 <>
                   {scopedItems.length > 0 ? (
@@ -2666,7 +2597,163 @@ export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
                   </button>
                 </>
               )}
-            </div>
+            </div>}
+    </>
+  );
+};
+
+export const PlanUpdatesPopover: React.FC<PlanUpdatesPopoverProps> = ({
+  isOpen,
+  onOpenChange,
+  busy,
+  updates,
+  draftChangesCount,
+  gates,
+  currentGate,
+  initialFocus = null,
+  onJumpToBoardLot,
+  onConfirm,
+}) => {
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const [anchorPos, setAnchorPos] = useState<{ top: number; right: number } | null>(null);
+
+  const updateAnchorPos = useCallback(() => {
+    const rect = triggerRef.current?.getBoundingClientRect();
+    if (!rect || typeof window === "undefined") return;
+    const isTriggerOffscreen = rect.bottom < 12 || rect.top > window.innerHeight;
+    const top = isTriggerOffscreen
+      ? 64
+      : Math.max(12, Math.min(Math.round(rect.bottom + 8), window.innerHeight - 180));
+    const right = isTriggerOffscreen
+      ? 20
+      : Math.max(12, Math.round(window.innerWidth - rect.right));
+    setAnchorPos({ top, right });
+  }, []);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    updateAnchorPos();
+    if (initialFocus) {
+      const triggerEl = triggerRef.current;
+      if (triggerEl && typeof window !== "undefined") {
+        const rect = triggerEl.getBoundingClientRect();
+        if (rect.top < 60 || rect.bottom > window.innerHeight) {
+          let parent: HTMLElement | null = triggerEl.parentElement;
+          while (parent) {
+            const style = window.getComputedStyle(parent);
+            if (
+              (style.overflowY === "auto" || style.overflowY === "scroll") &&
+              parent.scrollTop > 0
+            ) {
+              parent.scrollTo({ top: 0, behavior: "smooth" });
+            }
+            parent = parent.parentElement;
+          }
+          if (window.scrollY > 0) {
+            window.scrollTo({ top: 0, behavior: "smooth" });
+          }
+          window.setTimeout(updateAnchorPos, 180);
+          window.setTimeout(updateAnchorPos, 420);
+        }
+      }
+    }
+  }, [isOpen, initialFocus, updateAnchorPos]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    window.addEventListener("resize", updateAnchorPos);
+    window.addEventListener("scroll", updateAnchorPos, true);
+    return () => {
+      window.removeEventListener("resize", updateAnchorPos);
+      window.removeEventListener("scroll", updateAnchorPos, true);
+    };
+  }, [isOpen, updateAnchorPos]);
+
+  const handleClose = useCallback(() => onOpenChange(false), [onOpenChange]);
+
+  const totalCount = updates.length;
+  const currentGateCount = updates.filter((item) => item.gate === currentGate).length;
+  const badgeLabel = totalCount.toLocaleString("en-US");
+
+  return (
+    <div className="relative">
+      {/* Clean Notification Bell Trigger */}
+      <button
+        ref={triggerRef}
+        type="button"
+        onClick={() => {
+          if (!isOpen) updateAnchorPos();
+          onOpenChange(!isOpen);
+        }}
+        disabled={busy && !isOpen}
+        aria-label={totalCount > 0 ? `Plan updates (${totalCount})` : "Plan updates"}
+        aria-expanded={isOpen}
+        aria-haspopup="dialog"
+        title={
+          totalCount > 0
+            ? currentGate
+              ? `All gates: ${totalCount} update(s) · ${currentGate}: ${currentGateCount}`
+              : `${totalCount} plan update(s) detected against live Summary Gate & WIP`
+            : "Plan updates (up to date)"
+        }
+        className={`relative inline-flex h-8 w-8 items-center justify-center rounded-lg border transition-colors cursor-pointer shadow-2xs ${
+          isOpen
+            ? "border-[#4f46e5] bg-indigo-50 text-[#4f46e5]"
+            : "border-base-content/15 bg-base-100 text-base-content/80 hover:border-[#4f46e5]/40 hover:bg-indigo-50/50 hover:text-[#4f46e5]"
+        }`}
+      >
+        <Bell size={15} strokeWidth={2} />
+        {totalCount > 0 && (
+          <span className="pointer-events-none absolute -top-1.5 -right-1.5 inline-flex h-[17px] min-w-[17px] items-center justify-center whitespace-nowrap rounded-full bg-rose-600 px-1.5 text-[10px] font-bold leading-none text-white ring-2 ring-white tabular-nums">
+            {badgeLabel}
+          </span>
+        )}
+      </button>
+
+      {/* Plain gray backdrop + floating popover via portal */}
+      {typeof document !== "undefined" &&
+        createPortal(
+          <AnimatePresence>
+            {isOpen && (
+              <div className="planning-summary-gate leveling-theme fixed inset-0 z-[120]">
+                <motion.div
+                  initial={{ opacity: 0 }}
+                  animate={{ opacity: 1 }}
+                  exit={{ opacity: 0 }}
+                  transition={{ duration: 0.16 }}
+                  onClick={() => {
+                    if (!busy) onOpenChange(false);
+                  }}
+                  className="fixed inset-0 bg-slate-900/45"
+                />
+
+                <motion.div
+                  role="dialog"
+                  aria-modal="true"
+                  aria-label="Plan Updates"
+                  aria-busy={busy}
+                  initial={{ opacity: 0, y: -6, scale: 0.96 }}
+                  animate={{ opacity: 1, y: 0, scale: 1 }}
+                  exit={{ opacity: 0, y: -4, scale: 0.97 }}
+                  transition={{ type: "spring", stiffness: 420, damping: 32, mass: 0.8 }}
+                  style={
+                    anchorPos
+                      ? { top: anchorPos.top, right: anchorPos.right }
+                      : { top: 68, right: 20 }
+                  }
+                  className="fixed z-10 origin-top-right flex [--panel-x:1.75rem] w-[560px] max-w-[calc(100vw-1.5rem)] max-h-[calc(100vh-5.5rem)] flex-col overflow-hidden rounded-2xl border border-slate-200/90 bg-white text-slate-900 shadow-2xl tabular-nums"
+                >
+                  <PlanUpdatesPanel
+                    busy={busy}
+                    updates={updates}
+                    draftChangesCount={draftChangesCount}
+                    gates={gates}
+                    currentGate={currentGate}
+                    initialFocus={initialFocus}
+                    onJumpToBoardLot={onJumpToBoardLot}
+                    onConfirm={onConfirm}
+                    onClose={handleClose}
+                  />
                 </motion.div>
               </div>
             )}

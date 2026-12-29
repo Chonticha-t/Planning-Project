@@ -111,7 +111,7 @@ import { SavePlanModal } from "../components/SavePlanModal";
 import { ResetRequiredModal } from "../components/ResetRequiredModal";
 import { PlanUpdatesPopover, type PlanUpdatesInitialFocus } from "../components/UpdateLotsModal";
 import { findSameCard } from "../utils/lotUpdates";
-import { buildSelectionFromItems, type UpdateLotsSelection } from "../utils/updateSelection";
+import type { UpdateLotsSelection } from "../utils/updateSelection";
 import { DraftChangesPopover, type GateDraftDetail, type DraftMovedItem, type DraftReorderedDay, type DraftSyncedItem } from "../components/DraftChangesPopover";
 import { UnstoredChangesNotice } from "../components/UnstoredChangesNotice";
 import { GateHistoryModal } from "../components/GateHistoryModal";
@@ -2866,11 +2866,6 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
   const handleSelectionChange = useCallback((ids: string[]) => setSelectedLotIds(new Set(ids)), []);
   const handleDragEnd = useCallback(() => setDraggedLot(null), []);
   const handleCloseLotDetail = useCallback(() => setSelectedLotId(null), []);
-  // The Updates tab of the lot details: the same Apply as Plan Updates, for one card.
-  const handleApplyLotUpdates = useCallback(
-    (items: readonly PlanUpdateItem[]) => handleConfirmUpdateLots(buildSelectionFromItems(items, gateNames)),
-    [handleConfirmUpdateLots, gateNames]
-  );
   const selectedLotGate = selectedLot?.gate;
   const handleOpenLotCapacity = useCallback(() => handleOpenCapacity(selectedLotGate, "standard"), [handleOpenCapacity, selectedLotGate]);
   const handleSummaryShowOnBoard = useCallback((date: string) => {
@@ -3245,7 +3240,7 @@ const Capacity_Leveling: React.FC<CapacityLevelingProps> = ({ snapshot, onExitPr
             planUpdatesReady={planUpdatesReady}
             gateNames={gateNames}
             busy={loading}
-            onApplyUpdates={handleApplyLotUpdates}
+            onApplyUpdates={handleConfirmUpdateLots}
           />
 
           <ConfirmExcludeNeedWipModal

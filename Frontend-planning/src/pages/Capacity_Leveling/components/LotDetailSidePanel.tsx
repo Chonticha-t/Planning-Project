@@ -35,7 +35,8 @@ import { ProductWipRoutingModal } from "./ProductWipRoutingModal";
 import { LotUpdatesTab } from "./LotUpdatesTab";
 import { prefetchProductWipRouting, type PlanUpdateItem } from "../hooks/api";
 import { useLotStatus } from "../hooks/useLotStatus";
-import { countUpdates, lotUpdatesOf } from "../utils/lotUpdates";
+import { lotUpdatesOf, sameCardKey } from "../utils/lotUpdates";
+import type { UpdateLotsSelection } from "../utils/updateSelection";
 import {
   countMoveHistoryKinds,
   filterMoveHistory,
@@ -73,7 +74,7 @@ interface LotDetailSidePanelProps {
   /** Every gate in board order. */
   gateNames: readonly string[];
   busy: boolean;
-  onApplyUpdates: (items: readonly PlanUpdateItem[]) => void;
+  onApplyUpdates: (selection: UpdateLotsSelection) => void;
 }
 
 const formatDate = (value: string | null) => (value ? dayjs(value).format("DD/MM/YYYY") : "-");
@@ -468,13 +469,13 @@ const LotDetailSidePanelView: React.FC<LotDetailSidePanelProps> = ({
   const fixedStatus = cell ? checkFixedMachineStatus(activeLot.fixedMcNos, dayCapacity) : null;
   const fixedExplicit = Boolean(fixedStatus && (fixedStatus.shifts.day.explicit || fixedStatus.shifts.night.explicit));
   const fixedClosed = fixedStatus?.status === "closed" || fixedStatus?.status === "shift_closed";
-  const tabs: { id: DetailTab; label: string; count: number; alert?: string }[] = [
+  const tabs: { id: DetailTab; label: string; count: number; unread?: boolean; alert?: string }[] = [
     { id: "overview", label: "Overview", count: 0 },
     { id: "dues", label: "SO dues", count: sameProductDues.length },
     { id: "history", label: "Move history", count: historyEntries.length },
     // A saved version is compared with nothing live, so its history view has no updates.
     ...(readOnly ? [] : [{
-      id: "updates" as const, label: "Updates", count: countUpdates(lotUpdates.own),
+      id: "updates" as const, label: "Updates", count: lotUpdates.own.length, unread: true,
       alert: lotStatus?.notNeeded ? "No SO due needs this lot now" : undefined,
     }]),
   ];
@@ -580,7 +581,7 @@ const LotDetailSidePanelView: React.FC<LotDetailSidePanelProps> = ({
           </div>
 
           <div role="tablist" aria-label="Lot detail sections" className="mt-3 flex gap-6 border-b border-slate-200 px-5">
-            {tabs.map(({ id, label, count, alert }) => {
+            {tabs.map(({ id, label, count, unread, alert }) => {
               const active = activeTab === id;
               return (
                 <button
@@ -597,7 +598,9 @@ const LotDetailSidePanelView: React.FC<LotDetailSidePanelProps> = ({
                 >
                   {label}
                   {count > 0 && (
-                    <span className={`rounded-full px-1.5 py-px text-[11px] font-medium ${active ? "bg-[#eef2ff] text-[#4f46e5]" : "bg-slate-100 text-slate-600"}`}>
+                    <span className={`rounded-full px-1.5 py-px text-[11px] font-medium ${
+                      unread ? "bg-rose-600 text-white" : active ? "bg-[#eef2ff] text-[#4f46e5]" : "bg-slate-100 text-slate-600"
+                    }`}>
                       {count}
                     </span>
                   )}
@@ -912,10 +915,12 @@ const LotDetailSidePanelView: React.FC<LotDetailSidePanelProps> = ({
         </div>
 
         {!readOnly && (
-          <div {...tabPanelProps("updates")}>
+          <div {...tabPanelProps("updates")} className={activeTab === "updates" ? "flex min-h-0 flex-1 flex-col" : "hidden"}>
             <LotUpdatesTab
+              key={sameCardKey(activeLot) ?? activeLot.id}
               isLot={Boolean(noteLotNo)}
               updates={lotUpdates}
+              gates={gateNames}
               status={lotStatus}
               statusFailed={lotStatusFailed}
               busy={busy}

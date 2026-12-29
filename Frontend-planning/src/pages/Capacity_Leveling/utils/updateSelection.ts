@@ -1,4 +1,4 @@
-// What Apply sends for the chosen plan updates, from the Plan Updates list or from the Updates tab of one lot.
+// What Apply sends for the plan updates chosen in the bell's list or in the Updates tab of one lot.
 
 import type { PlanUpdateAction, PlanUpdateItem } from "./levelingCalculations.ts";
 
