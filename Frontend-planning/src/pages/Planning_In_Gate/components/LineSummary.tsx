@@ -1,97 +1,110 @@
-import type { ShiftCapacity } from "../../Capacity_Leveling/types";
-import { Check, SlidersHorizontal } from "lucide-react";
+import type { ReactNode } from "react";
+import { ChevronDown, CircleCheck, Factory, Layers, Moon, Sun, type LucideIcon } from "lucide-react";
 import type { LineBoardData } from "../hooks/useLineBoard";
 import type { OutputRow } from "../utils/finishedPlan";
-import { MpQuota } from "../../Capacity_Leveling/components/MpQuota";
-import { shiftHoursText, stopTakes } from "../utils/extraLines";
+import { shiftEndText, shiftHoursText, stopTakes } from "../utils/extraLines";
+import type { ShiftsOff } from "./LineBoard";
+import "../lineBoard.css";
 
-/** "MC 6 + Line 7 − Line 2 · 4 man": the lines set in capacity, those added and stopped during the shift, then people and OT. */
-const shiftText = (shift: ShiftCapacity | undefined, changes: string) =>
-  shift?.open ? `MC ${shift.mc ?? "—"}${changes}${shift.manpower ? ` · ${shift.manpower} man` : ""}${shift.otOn ? " · OT" : ""}` : "OFF";
+/** The colours of the same shift's block in the Lines table. */
+const SHIFTS = [
+  { code: "day", title: "Day shift", short: "D/S", start: "08:00", Icon: Sun, tone: "bg-(--lb-day-band) text-(--lb-day)" },
+  { code: "night", title: "Night shift", short: "N/S", start: "20:00", Icon: Moon, tone: "bg-(--lb-night-band) text-(--lb-night)" },
+] as const;
+const PLAIN = "bg-(--lb-other-band) text-(--lb-muted)";
 
 /**
- * The gate's day at a glance, above the Lines table: lines open, each shift, the lots waiting and those finished.
+ * The gate's day at a glance, above the Lines table: a card for the lines, one for each shift, one for the queue
+ * and one for the lots finished.
  * `title` (on hover over the gate) tells which plan revision and In Gate order the queue follows.
  */
-export function LineSummary({ board, gate, title, output, onShowOutput, onAdjust, adjustBlocked }: {
+export function LineSummary({ board, gate, title, shiftsOff, output, onShowOutput }: {
   board: LineBoardData;
   gate: string;
   title: string;
+  shiftsOff: ShiftsOff;
   /** The lots finished on the day; null until they are known. */
   output: readonly OutputRow[] | null;
   /** Goes to the OUTPUT list below the lines. */
   onShowOutput: () => void;
-  /** Opens the "Adjust capacity" dialog; absent on a past day. */
-  onAdjust?: () => void;
-  /** Why no machine can be added or stopped, shown beside the disabled button. */
-  adjustBlocked?: string | null;
 }) {
-  const { mp, setup, running, closed, placed, capacity, opened, stopped, lineTotal, schedule, otOn } = board;
-  const changesIn = (code: "day" | "night") => [
-    ...opened.filter((line) => line.shifts[code]).map((line) => ` + ${line.label}`),
-    ...stopped.filter((line) => stopTakes(line.stop, code, { otOn: otOn[code], schedule })).map((line) => ` − ${line.label}`),
-  ].join("");
-  const day = capacity?.shifts?.day;
-  const night = capacity?.shifts?.night;
-  return <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2 rounded-2xl border border-base-300 bg-base-100 px-4 py-3 text-xs tabular-nums shadow-xs sm:px-5">
-    <div className="flex flex-wrap items-center gap-x-5 gap-y-1.5">
-      <span className="cursor-help text-sm font-extrabold text-base-content" title={title}>{gate}</span>
-      {!mp && <><span className="inline-flex items-baseline gap-1.5">
-        <span className="text-lg font-extrabold leading-none text-base-content">{running}</span>
-        <span className="font-semibold text-base-content/50">/ {lineTotal} lines</span>
-      </span>
-      <Divider /></>}
-      {(["day", "night"] as const).map((code) => {
-        const shift = code === "day" ? day : night;
-        const quota = mp?.day.plan.shifts[code];
-        const ended = Boolean(mp && shift?.open && shift.timeLeft === 0);
-        return <span key={code} className="inline-flex flex-wrap items-center gap-x-3 gap-y-1">
-          <ShiftInfo code={code === "day" ? "D/S" : "N/S"} hours={shiftHoursText(code, otOn[code], schedule)} open={Boolean(shift?.open)}
-            text={!mp || !shift?.open ? shiftText(shift, changesIn(code)) : ended ? "Shift ended" : shift.otOn ? "OT" : ""} />
-          {quota?.open && <>
-            {quota.lines === null
-              ? <span className="text-base-content/60" title="No max lines entered: as many as the people allow">Line <span className="font-bold text-base-content">{quota.linesUsed}</span></span>
-              : <MpQuota label="Line" used={quota.linesUsed} total={quota.lines} />}
-            <MpQuota label="People" used={quota.peopleUsed} total={quota.people} />
-          </>}
-        </span>;
-      })}
-      {closed.length > 0 && <span className="text-base-content/45" title="Machines not running in the capacity setting">Off: {closed.map((option) => option.label).join(", ")}</span>}
-    </div>
-    <div className="flex flex-wrap items-center gap-3">
-      <span className="font-semibold text-base-content/60"><span className="font-extrabold text-base-content">{placed.length}</span> lots waiting</span>
-      {output && <button type="button" onClick={onShowOutput}
-        title={`${output.length} lot${output.length === 1 ? "" : "s"} finished at ${gate} on this date. Click to see the list.`}
-        className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-3 font-bold text-emerald-800 transition-colors hover:bg-emerald-100">
-        <Check size={13} aria-hidden />
-        OUTPUT {output.length}
-      </button>}
-      {onAdjust && <span className="inline-flex flex-wrap items-center gap-2">
-        {adjustBlocked && <span id="adjust-capacity-blocked" className="font-medium text-base-content/65">{adjustBlocked}</span>}
-        <button type="button" aria-describedby={adjustBlocked ? "adjust-capacity-blocked" : undefined} disabled={Boolean(adjustBlocked)} onClick={onAdjust}
-          className="btn btn-xs btn-primary h-8 rounded-lg px-3 text-xs font-bold shadow-xs">
-          <SlidersHorizontal size={13} />
-          Adjust capacity
-        </button>
-      </span>}
-    </div>
-    {mp && (["day", "night"] as const).some((code) => mp.day.shifts[code].open && mp.day.shifts[code].people === null) && <p className="basis-full text-[11px] text-amber-700">
+  const { mp, setup, running, closed, placed, over, capacity, opened, stopped, lineTotal, schedule, otOn } = board;
+  const late = output?.filter((row) => row.timing === "Late").length ?? 0;
+  return <div className="line-board grid gap-2.5 text-xs tabular-nums text-base-content sm:grid-cols-2 lg:grid-cols-5 sm:max-lg:[&>section:last-of-type]:col-span-2">
+    <Card Icon={Factory} tone={PLAIN} heading={<span className="cursor-help" title={title}>{gate}</span>}>
+      {mp ? <Figure value={running} unit={running === 1 ? "line used" : "lines used"} title="Lines with lots in D/S or N/S. How many can open follows the people entered." />
+        : <Figure value={running} unit={`/ ${lineTotal} lines`} />}
+      {closed.length > 0 && <span className="text-(--lb-muted)" title="Machines not running in the capacity setting">Off: {closed.map((option) => option.label).join(", ")}</span>}
+    </Card>
+    {SHIFTS.map(({ code, title: name, short, start, Icon, tone }) => {
+      const shift = capacity?.shifts?.[code];
+      const quota = mp?.day.plan.shifts[code];
+      const heading = <>{name}<span className="rounded border border-(--lb-rule) px-1.5 text-[11px] font-semibold leading-4 text-(--lb-muted)">{short}</span></>;
+      if (!shift?.open) {
+        return <Card key={code} Icon={Icon} tone={PLAIN} heading={heading}>
+          <span className="text-sm font-semibold leading-6 text-(--lb-muted)" title={shiftsOff[code]?.reason}>{shiftsOff[code]?.label ?? "Off"}</span>
+        </Card>;
+      }
+      const added = opened.filter((line) => line.shifts[code]);
+      const taken = stopped.filter((line) => stopTakes(line.stop, code, { otOn: otOn[code], schedule }));
+      return <Card key={code} Icon={Icon} tone={tone} heading={heading}
+        aside={<span className="whitespace-nowrap text-(--lb-muted)" title={shiftHoursText(code, otOn[code], schedule)}>{start}–{shiftEndText(code, otOn[code], schedule)}</span>}>
+        {!mp && <Figure value={shift.mc ?? "—"} unit="MC" />}
+        {!mp && Boolean(shift.manpower) && <Figure value={shift.manpower} unit="manpower" />}
+        {quota?.open && <Quota used={quota.linesUsed} total={quota.lines} unit="lines" noLimit="No max lines entered: as many as the people allow" />}
+        {quota?.open && <Quota used={quota.peopleUsed} total={quota.people} unit="people" noLimit="People not entered in Capacity Configuration, so there is no limit" />}
+        {mp && shift.timeLeft === 0 ? <Tag>Shift ended</Tag> : shift.otOn && <Tag>OT</Tag>}
+        {added.map((line) => <Tag key={line.key} title={`${line.label} added`}>+ {line.label}</Tag>)}
+        {taken.map((line) => <Tag key={line.key} title={`${line.label} stopped`}>− {line.label}</Tag>)}
+      </Card>;
+    })}
+    <Card Icon={Layers} tone={PLAIN} heading="Queue">
+      <Figure value={placed.length} unit={placed.length === 1 ? "lot waiting" : "lots waiting"} />
+      <Figure value={over} unit="over capacity" tone={over > 0 ? "text-(--lb-red)" : undefined} />
+    </Card>
+    <Card Icon={CircleCheck} tone="bg-(--lb-done-band) text-(--lb-green)" heading="Output"
+      aside={output && output.length > 0 && <button type="button" onClick={onShowOutput} title={`Go to the lots finished at ${gate} on this date`}
+        className="-my-0.5 -mr-1.5 inline-flex cursor-pointer items-center gap-0.5 rounded-md px-1.5 py-0.5 font-semibold text-(--lb-green) transition-colors hover:bg-(--lb-done-band)">
+        View list<ChevronDown size={13} aria-hidden />
+      </button>}>
+      <Figure value={output ? output.length : "—"} unit={output?.length === 1 ? "lot finished" : "lots finished"} />
+      {late > 0 && <Figure value={late} unit="late" tone="text-(--lb-yellow)" title="Finished after their planned date in the current plan" />}
+    </Card>
+    {mp && SHIFTS.some(({ code }) => mp.day.shifts[code].open && mp.day.shifts[code].people === null) && <Warning>
       People are not entered for every shift, so they do not limit the lines. Enter them in Capacity Configuration.
-    </p>}
-    {setup.assumed && <p className="basis-full text-[11px] text-amber-700">
+    </Warning>}
+    {setup.assumed && <Warning>
       Line count unavailable from the server. Restart the backend to read MC per shift; showing 1 line.
-    </p>}
+    </Warning>}
   </div>;
 }
 
-const Divider = () => <span className="h-4 w-px bg-slate-300" aria-hidden />;
+/** One card: a tinted icon, a heading with a note or button on its right, then the figures. */
+const Card = ({ Icon, tone, heading, aside, children }: { Icon: LucideIcon; tone: string; heading: ReactNode; aside?: ReactNode; children: ReactNode }) =>
+  <section className="flex items-start gap-3 rounded-2xl border border-base-300 bg-base-100 p-4 shadow-xs lg:max-xl:gap-2.5 lg:max-xl:p-3">
+    <span aria-hidden className={`grid size-10 shrink-0 place-items-center rounded-xl ${tone}`}><Icon size={20} /></span>
+    <div className="min-w-0 flex-1">
+      <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
+        <h3 className="flex items-center gap-2 text-sm font-bold">{heading}</h3>
+        {aside}
+      </div>
+      <div className="mt-1 flex flex-wrap items-baseline gap-x-4 gap-y-1">{children}</div>
+    </div>
+  </section>;
 
-/** One shift: the same colours as the Lines table (D/S amber square, N/S purple dot). */
-function ShiftInfo({ code, hours, text, open }: { code: "D/S" | "N/S"; hours: string; text: string; open: boolean }) {
-  const day = code === "D/S";
-  return <span className={`inline-flex items-center gap-1.5 ${open ? "" : "text-base-content/40"}`} title={`${code} ${hours}`}>
-    <span className={`h-2 w-2 ${day ? "rounded-xs" : "rounded-full"}`} style={{ background: open ? (day ? "#f59e0b" : "#6d4fd8") : "#cbd5e1" }} />
-    <span className={`font-extrabold ${open ? (day ? "text-[#8a5a00]" : "text-[#5a3fc0]") : ""}`}>{code}</span>
-    <span className="font-semibold text-base-content/70">{text}</span>
+const Figure = ({ value, unit, tone = "", title }: { value: ReactNode; unit: string; tone?: string; title?: string }) =>
+  <span className="inline-flex items-baseline gap-1.5 whitespace-nowrap" title={title}>
+    <span className={`text-xl font-bold leading-6 ${tone}`}>{value}</span>
+    <span className={tone || "text-(--lb-muted)"}>{unit}</span>
   </span>;
-}
+
+/** AT-FIN: what the shift uses of its lines or people. `total` null = no limit. */
+const Quota = ({ used, total, unit, noLimit }: { used: number; total: number | null; unit: string; noLimit: string }) =>
+  <Figure value={used} unit={total === null ? unit : `/ ${total} ${unit}`}
+    title={total === null ? noLimit : `${used} of ${total} ${unit} used, ${Math.max(0, total - used)} left`} />;
+
+const Tag = ({ title, children }: { title?: string; children: ReactNode }) =>
+  <span className="rounded border border-base-content/20 px-1.5 text-[11px] font-semibold leading-4 text-(--lb-muted)" title={title}>{children}</span>;
+
+const Warning = ({ children }: { children: ReactNode }) =>
+  <p className="col-span-full rounded-lg bg-(--lb-day-band) px-3 py-2 text-(--lb-day)">{children}</p>;

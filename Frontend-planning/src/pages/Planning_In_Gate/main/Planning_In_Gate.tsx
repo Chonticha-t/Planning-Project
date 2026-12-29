@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useMemo, useRef, useState, useTransition } from "react";
 import dayjs from "dayjs";
 import toast from "react-hot-toast";
-import { History, RotateCcw } from "lucide-react";
+import { History, Maximize2, Minimize2, RotateCcw, SlidersHorizontal } from "lucide-react";
 import "../../Planning_Summary_Gate/gateTheme.css";
 import { useAuth } from "@/context/AuthContext";
 import { ConfirmReorderModal } from "../../Capacity_Leveling/components/ConfirmReorderModal";
@@ -30,6 +30,8 @@ import { SHIFT_START, startChoices } from "../utils/extraLines";
 import { removePin } from "../utils/lotPins";
 
 type DropArgs = Parameters<PlaceByHand["onPlace"]>;
+/** A dialog or dropdown that is open: Escape closes that first. */
+const OPEN_LAYER = '[role="dialog"], [role="alertdialog"], [aria-haspopup="listbox"][aria-expanded="true"]';
 interface Drop { lotId: DropArgs[0]; spot: DropArgs[1]; target: DropArgs[2] }
 
 const Planning_In_Gate = () => {
@@ -63,6 +65,15 @@ const Planning_In_Gate = () => {
     outputRef.current.scrollIntoView({ behavior: "smooth", block: "nearest" });
   };
   const showLines = view === "day" && Boolean(saved && gate);
+  const [fullView, setFullView] = useState(false);
+  const full = fullView && showLines;
+  // Esc leaves the full view, as on the Planning Leveling board. Capture: an open dialog is still there to be seen.
+  useEffect(() => {
+    if (!full) return;
+    const onKey = (event: KeyboardEvent) => { if (event.key === "Escape" && !document.querySelector(OPEN_LAYER)) setFullView(false); };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [full]);
   const gateMachines = useGateMachines(showLines);
   const extraMachines = useExtraMachines(date, date, view === "day");
   // A later date shares its full shifts over the lines again only once a machine is, or is about to be, changed on it.
@@ -182,9 +193,7 @@ const Planning_In_Gate = () => {
           {error && <button type="button" className="btn btn-xs ml-2" onClick={reload}>Retry plan</button>}
         </div>}
         {/* The gate name only; the plan revision and order revision are on hover and in History. */}
-        {showLines && saved && <LineSummary board={lineBoard} gate={gate} output={output} onShowOutput={showOutput}
-          onAdjust={canChange ? () => void requirePlanner(() => setMachineChange({})) : undefined}
-          adjustBlocked={adjustBlocked} title={[
+        {showLines && saved && <LineSummary board={lineBoard} gate={gate} shiftsOff={shiftsOff} output={output} onShowOutput={showOutput} title={[
           gateRevision
             ? `${planLabel} · saved ${dayjs(gateRevision.savedAt).isValid() ? dayjs(gateRevision.savedAt).format("DD/MM HH:mm") : gateRevision.savedAt} · ${gateRevision.savedByName}\nLot status as at this save`
             : `${planLabel} · follows Summary Gate live`,
@@ -192,8 +201,8 @@ const Planning_In_Gate = () => {
             ? `In Gate order Version ${currentOrder.revision} · saved by ${currentOrder.updatedBy} · ${dayjs(currentOrder.updatedAt).format("DD/MM HH:mm")}`
             : null,
         ].filter(Boolean).join("\n")} />}
-        <div className="rounded-2xl bg-base-100 border border-base-300 shadow-xs overflow-visible">
-          {(gates.length > 0 || (view === "day" && saved && gate)) && <div className="flex flex-wrap items-center justify-between gap-3 px-4 pt-4 sm:px-5 sm:pt-5">
+        <div className={full ? "fixed inset-0 z-[100] overflow-auto overscroll-contain bg-base-100" : "rounded-2xl bg-base-100 border border-base-300 shadow-xs overflow-visible"}>
+          {(gates.length > 0 || (view === "day" && saved && gate)) && <div className={`flex flex-wrap items-center justify-between gap-3 px-4 sm:px-5 ${full ? "sticky top-0 z-30 border-b border-base-300 bg-base-100 py-3" : "pt-4 sm:pt-5"}`}>
             {gates.length > 0 && <div role="group" aria-label="Gate" className="inline-flex h-8 max-w-full items-center gap-0.5 overflow-x-auto rounded-lg border border-base-300 bg-base-100 p-0.5">
               {gateGroups.map((group, groupIndex) => <Fragment key={group.title}>
                 {groupIndex > 0 && <span aria-hidden className="mx-0.5 h-4 w-px shrink-0 bg-base-300" />}
@@ -222,6 +231,19 @@ const Planning_In_Gate = () => {
                 <History size={13} />
                 History
               </button>
+              {canChange && <>
+                {adjustBlocked && <span id="adjust-capacity-blocked" className="text-xs font-medium text-base-content/65">{adjustBlocked}</span>}
+                <button
+                  type="button"
+                  aria-describedby={adjustBlocked ? "adjust-capacity-blocked" : undefined}
+                  disabled={Boolean(adjustBlocked)}
+                  onClick={() => void requirePlanner(() => setMachineChange({}))}
+                  className="btn btn-xs btn-primary h-8 rounded-lg px-3 text-xs font-bold shadow-xs"
+                >
+                  <SlidersHorizontal size={13} />
+                  Adjust capacity
+                </button>
+              </>}
               {workMode === "edit" && (
                 <>
                   <button
@@ -261,6 +283,16 @@ const Planning_In_Gate = () => {
                   </button>
                 </>
               )}
+              <button
+                type="button"
+                aria-pressed={full}
+                onClick={() => setFullView((value) => !value)}
+                title={full ? "Exit full view (Esc)" : "Expand the table to full view"}
+                className={`btn btn-xs h-8 rounded-lg border px-3 text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer ${full ? "border-primary bg-primary text-primary-content" : "border-base-300 bg-base-100 text-base-content/80 hover:bg-base-200"}`}
+              >
+                {full ? <Minimize2 size={13} /> : <Maximize2 size={13} />}
+                {full ? "Exit" : "Full"}
+              </button>
             </div>}
           </div>}
           {/* Only gates saved in Capacity Leveling are listed; this category has none yet. */}
@@ -301,7 +333,7 @@ const Planning_In_Gate = () => {
                 saving={extraMachines.busy}
                 justOpened={justAdded}
               />
-              {output && <OutputSection key={JSON.stringify(["output", gate, date])} ref={outputRef} output={output} gate={gate} search={tableSearch} now={factoryNow} />}
+              {output && output.length > 0 && <OutputSection key={JSON.stringify(["output", gate, date])} ref={outputRef} output={output} gate={gate} search={tableSearch} now={factoryNow} />}
             </div> : null}
         </div>
         {saved && (

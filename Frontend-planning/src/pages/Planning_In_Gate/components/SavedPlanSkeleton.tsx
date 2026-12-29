@@ -1,20 +1,17 @@
 import { Skeleton, SkeletonRegion, SkeletonTable } from "@/components/Skeleton";
 
-/** First load of the day view: the summary card, then the gate bar, its controls and the queue table. */
+/** First load of the day view: the summary cards, then the gate bar, its controls and the queue table. */
 export const SavedPlanSkeleton = () => (
   <SkeletonRegion label="Loading saved plan…" className="flex flex-col gap-2.5">
-    {/* Summary card: plan, lines, shifts | lots and priorities */}
-    <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2 rounded-2xl border border-base-300 bg-base-100 px-4 py-3 shadow-xs sm:px-5">
-      <div className="flex items-center gap-5">
-        <Skeleton className="h-4 w-20" />
-        <Skeleton className="h-4 w-16" />
-        <Skeleton className="h-3 w-28" />
-        <Skeleton className="h-3 w-28" />
-      </div>
-      <div className="flex items-center gap-2">
-        <Skeleton className="h-3 w-12" />
-        {Array.from({ length: 3 }, (_, i) => <Skeleton key={i} className="h-6 w-16 rounded-md" />)}
-      </div>
+    {/* Summary cards: lines, day shift, night shift, queue, output */}
+    <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-5">
+      {Array.from({ length: 5 }, (_, i) => <div key={i} className="flex items-start gap-3 rounded-2xl border border-base-300 bg-base-100 p-4 shadow-xs">
+        <Skeleton className="size-10 rounded-xl" />
+        <div className="flex flex-col gap-3 pt-1.5">
+          <Skeleton className="h-4 w-24" />
+          <Skeleton className="h-5 w-32" />
+        </div>
+      </div>)}
     </div>
 
     <div className="rounded-2xl bg-base-100 border border-base-300 shadow-xs overflow-hidden">

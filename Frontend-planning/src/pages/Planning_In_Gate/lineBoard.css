@@ -1,0 +1,45 @@
+/*
+ * Colours of the Lines table and the cards above it. Each is made from the theme's own surface and text colour,
+ * so every theme of the switcher keeps readable text without a palette of its own.
+ */
+.line-board {
+  --lb-rule: color-mix(in oklab, var(--color-base-content) 9%, var(--color-base-100));
+  --lb-row: color-mix(in oklab, var(--color-base-content) 5%, var(--color-base-100));
+  --lb-head: color-mix(in oklab, var(--color-base-content) 4%, var(--color-base-100));
+  --lb-muted: color-mix(in oklab, var(--color-base-content) 82%, var(--color-base-100));
+
+  /* band: a block's heading; rail: its number column. */
+  --lb-day-tint: #ffe04d;
+  --lb-day-band: color-mix(in oklab, var(--lb-day-tint) 22%, var(--color-base-100));
+  --lb-day-rail: color-mix(in oklab, var(--lb-day-tint) 6%, var(--color-base-100));
+  --lb-night-band: color-mix(in oklab, #5a4bb5 10%, var(--color-base-100));
+  --lb-night-rail: color-mix(in oklab, #5a4bb5 3%, var(--color-base-100));
+  --lb-over-band: color-mix(in oklab, #e11d48 8%, var(--color-base-100));
+  --lb-over-rail: color-mix(in oklab, #e11d48 3%, var(--color-base-100));
+  --lb-done-band: color-mix(in oklab, #059669 14%, var(--color-base-100));
+  --lb-other-band: color-mix(in oklab, var(--color-base-content) 7%, var(--color-base-100));
+
+  /* Text colours, for a browser without relative colours. */
+  --lb-day: color-mix(in oklab, #b45309 60%, var(--color-base-content));
+  --lb-night: color-mix(in oklab, #5b3fd0 60%, var(--color-base-content));
+  --lb-red: color-mix(in oklab, #d01145 60%, var(--color-base-content));
+  --lb-yellow: var(--lb-day);
+  --lb-green: color-mix(in oklab, #047857 60%, var(--color-base-content));
+}
+
+/*
+ * The theme's text or surface colour decides the step: a light theme gets the dark one, a dark theme the light one.
+ * light-dark() cannot: color-scheme is not set right on every theme of this app.
+ */
+@supports (color: oklch(from red l c h)) {
+  .line-board {
+    --lb-step: clamp(0.43, (l - 0.62) * 99, 0.85);
+    /* A clear yellow on light themes; it would turn olive on dark ones, which get amber. */
+    --lb-day-tint: oklch(from var(--color-base-content) clamp(0.6, (0.62 - l) * 99, 0.91) 0.16 clamp(68, (0.62 - l) * 999, 100));
+    /* Yellow, purple and red are as light as the surface lets them be: 0.55 to 0.53 on white, darker on a tinted one. */
+    --lb-day: oklch(from var(--color-base-100) clamp(l - 0.45, (0.6 - l) * 99, 0.86) 0.125 62);
+    --lb-night: oklch(from var(--color-base-100) clamp(l - 0.47, (0.6 - l) * 99, 0.85) 0.14 284);
+    --lb-red: oklch(from var(--color-base-100) clamp(l - 0.47, (0.6 - l) * 99, 0.85) 0.18 18);
+    --lb-green: oklch(from var(--color-base-content) var(--lb-step) 0.1 160);
+  }
+}

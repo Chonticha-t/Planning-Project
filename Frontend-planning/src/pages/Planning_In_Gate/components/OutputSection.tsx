@@ -21,7 +21,7 @@ const sheetsText = (rows: readonly OutputRow[]) => {
 /**
  * The lots that finished at the gate on the day, hour by hour, below the Lines table: which lots are done, whether
  * they kept to the plan, and when the gate was quiet. They stand apart from the lines because no scan says which
- * machine ran a lot. What most lots share (the next gate) is said once; a lot shows only what differs.
+ * machine ran a lot. The page leaves it out while no lot has finished. What most lots share (the next gate) is said once; a lot shows only what differs.
  */
 export function OutputSection({ output, gate, search, now, ref }: {
   output: readonly OutputRow[];
@@ -52,45 +52,42 @@ export function OutputSection({ output, gate, search, now, ref }: {
           <h3 className="text-sm font-extrabold text-base-content">OUTPUT {gate}</h3>
         </span>
         <span><span className="text-lg font-extrabold leading-none text-(--done)">{output.length}</span> lot{output.length === 1 ? "" : "s"}</span>
-        {output.length > 0 && <>
-          <span>{sheetsText(output)}</span>
-          <span>to {nextGates.map(([name, count]) => `${name} ${count}`).join(", ")}</span>
-          <span className="flex flex-wrap gap-x-3 border-l border-slate-300 pl-5" title={`The day a lot finished against its planned date at ${gate} in the current plan`}>
-            {timings.map(({ timing, count }) => <span key={timing} className={timing === "Late" ? "text-(--late)" : ""}>
-              {timing} <span className={`font-extrabold ${timing === "Late" ? "" : "text-base-content"}`}>{count}</span>
-            </span>)}
-          </span>
-          <span className="ml-auto text-base-content/50" title={`Not when the machine at ${gate} stopped`}>Time = next gate scan in</span>
-        </>}
+        <span>{sheetsText(output)}</span>
+        <span>to {nextGates.map(([name, count]) => `${name} ${count}`).join(", ")}</span>
+        <span className="flex flex-wrap gap-x-3 border-l border-slate-300 pl-5" title={`The day a lot finished against its planned date at ${gate} in the current plan`}>
+          {timings.map(({ timing, count }) => <span key={timing} className={timing === "Late" ? "text-(--late)" : ""}>
+            {timing} <span className={`font-extrabold ${timing === "Late" ? "" : "text-base-content"}`}>{count}</span>
+          </span>)}
+        </span>
+        <span className="ml-auto text-base-content/50" title={`Not when the machine at ${gate} stopped`}>Time = next gate scan in</span>
       </summary>
-      {output.length === 0 ? <p className="border-t border-base-300 px-3 py-6 text-center text-sm text-base-content/50">No lot finished on this day.</p>
-        : <div className={`grid items-start border-t border-base-300 ${shifts.length > 1 ? "lg:grid-cols-2" : ""}`}>
-          {shifts.map(({ key, code, band, rows, hours }, index) => <section key={key} className={index > 0 ? "h-full border-slate-300 max-lg:border-t lg:border-l" : ""}>
-            <h4 className={`px-3 py-1.5 text-[11px] font-extrabold ${band}`}>
-              {/* One shift alone has the totals of the header above it. */}
-              {code}{shifts.length > 1 && <span className="ml-2.5 font-semibold">{lotsText(rows.length)}{rows.length > 0 && `, ${sheetsText(rows)}`}</span>}
-            </h4>
-            <ol>
-              {hours.map((hour) => hour.rows.length === 0 && !hour.now
-                ? <li key={hour.from} className="border-t border-base-300 bg-slate-50/80 px-3 py-0.5 text-[11px] text-base-content/60">
-                  {hour.from}–{hour.to}<span className="ml-3 font-semibold">No output</span>
-                </li>
-                : <li key={hour.from} className={`grid grid-cols-[66px_minmax(0,1fr)] gap-x-6 border-t border-base-300 px-3 py-1.5 text-sm ${hour.now ? "shadow-[inset_3px_0_0_#316be8]" : ""}`}>
-                  <div title={hour.now ? "The hour now" : undefined}>
-                    <div className="flex justify-between">
-                      <span className={`font-bold ${hour.now ? "text-blue-600" : ""}`}>{hour.from}</span>
-                      <span className="font-extrabold text-(--done)" title={lotsText(hour.rows.length)}>{hour.rows.length || ""}</span>
-                    </div>
-                    <div aria-hidden className="mt-1 h-1.5 rounded-full bg-(--done)/40" style={{ width: `${(hour.rows.length / busiest) * 100}%` }} />
+      <div className={`grid items-start border-t border-base-300 ${shifts.length > 1 ? "lg:grid-cols-2" : ""}`}>
+        {shifts.map(({ key, code, band, rows, hours }, index) => <section key={key} className={index > 0 ? "h-full border-slate-300 max-lg:border-t lg:border-l" : ""}>
+          <h4 className={`px-3 py-1.5 text-[11px] font-extrabold ${band}`}>
+            {/* One shift alone has the totals of the header above it. */}
+            {code}{shifts.length > 1 && <span className="ml-2.5 font-semibold">{lotsText(rows.length)}{rows.length > 0 && `, ${sheetsText(rows)}`}</span>}
+          </h4>
+          <ol>
+            {hours.map((hour) => hour.rows.length === 0 && !hour.now
+              ? <li key={hour.from} className="border-t border-base-300 bg-slate-50/80 px-3 py-0.5 text-[11px] text-base-content/60">
+                {hour.from}–{hour.to}<span className="ml-3 font-semibold">No output</span>
+              </li>
+              : <li key={hour.from} className={`grid grid-cols-[66px_minmax(0,1fr)] gap-x-6 border-t border-base-300 px-3 py-1.5 text-sm ${hour.now ? "shadow-[inset_3px_0_0_#316be8]" : ""}`}>
+                <div title={hour.now ? "The hour now" : undefined}>
+                  <div className="flex justify-between">
+                    <span className={`font-bold ${hour.now ? "text-blue-600" : ""}`}>{hour.from}</span>
+                    <span className="font-extrabold text-(--done)" title={lotsText(hour.rows.length)}>{hour.rows.length || ""}</span>
                   </div>
-                  {hour.rows.length === 0 ? <span className="text-xs leading-5 text-base-content/60">No output yet</span>
-                    : <ul className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,168px),1fr))] gap-x-6 gap-y-1">
-                      {hour.rows.map((row) => <OutputLot key={row.key} row={row} dimmed={!matches(row)} usualNextGate={nextGates[0][0]} onOpen={() => setRoutingLot(row)} />)}
-                    </ul>}
-                </li>)}
-            </ol>
-          </section>)}
-        </div>}
+                  <div aria-hidden className="mt-1 h-1.5 rounded-full bg-(--done)/40" style={{ width: `${(hour.rows.length / busiest) * 100}%` }} />
+                </div>
+                {hour.rows.length === 0 ? <span className="text-xs leading-5 text-base-content/60">No output yet</span>
+                  : <ul className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,168px),1fr))] gap-x-6 gap-y-1">
+                    {hour.rows.map((row) => <OutputLot key={row.key} row={row} dimmed={!matches(row)} usualNextGate={nextGates[0][0]} onOpen={() => setRoutingLot(row)} />)}
+                  </ul>}
+              </li>)}
+          </ol>
+        </section>)}
+      </div>
     </details>
     <ProductWipRoutingModal
       isOpen={Boolean(routingLot)}
